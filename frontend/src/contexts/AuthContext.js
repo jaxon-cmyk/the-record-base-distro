@@ -180,12 +180,20 @@ export function AuthProvider({ children }) {
     setUser(false);
   };
 
+  const stopImpersonation = async () => {
+    const { data } = await axios.post(`${API}/auth/impersonation/stop`, {}, { withCredentials: true });
+    const nextUser = data?.user || data;
+    setUser(nextUser);
+    cacheUser(nextUser);
+    return nextUser;
+  };
+
   const refreshUser = async () => {
     await checkAuth();
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, error, login, register, logout, refreshUser }}>
+    <AuthContext.Provider value={{ user, loading, error, login, register, logout, stopImpersonation, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );

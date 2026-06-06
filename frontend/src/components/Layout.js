@@ -1,6 +1,6 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
-import { adminAPI, labelSiteAPI, notificationsAPI, paymentsAPI } from '../lib/api';
+import { adminAPI, authAPI, labelSiteAPI, notificationsAPI, paymentsAPI } from '../lib/api';
 import { adminPanelRoles, getAdminLandingPath, getAdminHomeLabel } from './ProtectedRoute';
 import { Badge } from './ui/badge';
 import { 
@@ -144,7 +144,7 @@ function buildManagedImageUrl(imageUrl) {
 }
 
 export function Layout({ children }) {
-  const { user, logout } = useAuth();
+  const { user, logout, stopImpersonation } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -161,6 +161,7 @@ export function Layout({ children }) {
   const [markingAllNotifications, setMarkingAllNotifications] = useState(false);
   const [startingTrial, setStartingTrial] = useState(false);
   const [enterpriseBrandProfile, setEnterpriseBrandProfile] = useState(null);
+  const [stoppingImpersonation, setStoppingImpersonation] = useState(false);
   const isAdminHost = typeof window !== 'undefined' && window.location.hostname.toLowerCase().startsWith('admin.');
   const notificationsUserKey = user ? String(user._id || user.id || user.email || '') : '';
   const isEnterpriseAccount = !isAdminHost && hasEnterprisePortalAccess(user);
@@ -197,6 +198,7 @@ export function Layout({ children }) {
     : 'The Record Base';
   const enterpriseBrandLogo = isEnterpriseAccount ? buildManagedImageUrl(enterpriseBrandProfile?.logo_url || '') : '';
   const logoTarget = isEnterpriseAccount ? '/overview' : '/';
+  const impersonation = user?.impersonation?.active ? user.impersonation : null;
 
   useEffect(() => {
     if (!isEnterpriseAccount) {
@@ -423,6 +425,43 @@ export function Layout({ children }) {
     navigate('/login', { replace: true });
   };
 
+  const handleStopImpersonation = async () => {
+    setStoppingImpersonation(true);
+    try {
+      if (stopImpersonation) {
+        await stopImpersonation();
+      } else {
+        await authAPI.stopImpersonation();
+      }
+      navigate('/admin/users', { replace: true });
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Could not return to the owner account.');
+    } finally {
+      setStoppingImpersonation(false);
+    }
+  };
+
+  const impersonationBanner = impersonation ? (
+    <div className="border-b border-amber-300/20 bg-amber-400/10 px-4 py-2 text-sm text-amber-50">
+      <div className="mx-auto flex max-w-[1680px] flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <span className="font-semibold">Acting as {impersonation.target_name || user?.name || user?.email}</span>
+          <span className="text-amber-100/75"> from owner account {impersonation.owner_name || impersonation.owner_email || 'Owner'}.</span>
+        </div>
+        <Button
+          type="button"
+          size="sm"
+          onClick={handleStopImpersonation}
+          disabled={stoppingImpersonation}
+          className="h-8 shrink-0 border border-amber-200/30 bg-black/30 px-3 text-amber-50 hover:bg-black/45"
+        >
+          <RefreshCw className={`mr-2 h-3.5 w-3.5 ${stoppingImpersonation ? 'animate-spin' : ''}`} />
+          Return to owner
+        </Button>
+      </div>
+    </div>
+  ) : null;
+
   const handleStartTrial = async () => {
     const trialPlan = (user?.trial_offer_plan || '').toLowerCase();
     if (!['manager', 'label'].includes(trialPlan)) return;
@@ -508,6 +547,7 @@ export function Layout({ children }) {
     const adminHomeLabel = getAdminHomeLabel();
     return (
       <div className="min-h-screen bg-[#050505] text-white">
+        {impersonationBanner}
         <header className="sticky top-0 z-50 border-b border-white/10 bg-black/90 backdrop-blur">
           <div className="max-w-[1680px] mx-auto px-4 sm:px-5 lg:px-6">
             <div className="flex h-16 items-center gap-4">
@@ -607,6 +647,7 @@ export function Layout({ children }) {
     <div className="min-h-screen bg-[#0a0a0a]">
       {/* Header */}
       <header className="fixed top-0 left-0 right-0 z-50 glass border-b border-white/10">
+        {impersonationBanner}
         <div className="max-w-[1680px] mx-auto px-4 sm:px-5 lg:px-6">
           <div className="flex items-center justify-between h-16 gap-4">
             {/* Logo */}
@@ -956,7 +997,7 @@ export function Layout({ children }) {
       </header>
 
       {/* Main Content */}
-      <main className="pt-16 min-h-screen">
+      <main className={`${impersonation ? 'pt-28 sm:pt-24' : 'pt-16'} min-h-screen`}>
         {user?.trial_offer_visible && (
           <div className="px-4 sm:px-6 lg:px-8 pt-6">
             <TrialOfferBanner

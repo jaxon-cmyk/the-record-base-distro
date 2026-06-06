@@ -15445,6 +15445,12 @@ def serialize_demo_account(user: dict, include_password: Optional[str] = None) -
     return payload
 
 # JWT helpers
+IMPERSONATION_CONTEXT_COOKIE = "impersonation_context"
+IMPERSONATOR_ACCESS_COOKIE = "impersonator_access_token"
+IMPERSONATOR_REFRESH_COOKIE = "impersonator_refresh_token"
+IMPERSONATION_TTL_SECONDS = min(ACCESS_TOKEN_TTL_SECONDS, 4 * 60 * 60)
+
+
 def create_access_token(user_id: str, email: str) -> str:
     payload = {"sub": user_id, "email": email, "type": "access"}
     return create_signed_token(payload, ttl_seconds=ACCESS_TOKEN_TTL_SECONDS)
@@ -15489,6 +15495,50 @@ def set_access_cookie(response: Response, access_token: str) -> None:
         path="/",
         max_age=ACCESS_TOKEN_TTL_SECONDS,
     )
+
+
+def set_secure_session_cookie(response: Response, key: str, value: str, max_age: int) -> None:
+    response.set_cookie(
+        key=key,
+        value=value,
+        httponly=True,
+        secure=COOKIE_SECURE,
+        samesite=COOKIE_SAMESITE,
+        path="/",
+        max_age=max_age,
+    )
+
+
+def clear_session_cookie(response: Response, key: str) -> None:
+    response.delete_cookie(key, path="/", secure=COOKIE_SECURE, samesite=COOKIE_SAMESITE)
+
+
+def create_impersonation_context_token(owner: dict, target: dict, session_id: str) -> str:
+    payload = {
+        "type": "impersonation_context",
+        "owner_id": str(owner.get("_id") or owner.get("id") or ""),
+        "owner_email": owner.get("email"),
+        "owner_name": owner.get("name") or owner.get("email"),
+        "target_id": str(target.get("_id") or target.get("id") or ""),
+        "target_email": target.get("email"),
+        "target_name": target.get("name") or target.get("artist_name") or target.get("label_name") or target.get("email"),
+        "session_id": session_id,
+        "started_at": utc_now().isoformat(),
+    }
+    return create_signed_token(payload, ttl_seconds=IMPERSONATION_TTL_SECONDS)
+
+
+def decode_impersonation_context_from_request(request: Request) -> Optional[dict]:
+    token = request.cookies.get(IMPERSONATION_CONTEXT_COOKIE)
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
+        if payload.get("type") != "impersonation_context":
+            return None
+        return payload
+    except jwt.InvalidTokenError:
+        return None
 
 
 async def persist_refresh_token_id(user_id: Any, refresh_token_id: Optional[str]) -> None:
@@ -16078,6 +16128,7 @@ async def serialize_auth_user(user: dict) -> dict:
         "signup_kyc": serialize_signup_kyc_payload(user),
         "signup_kyc_required": user_signup_kyc_required(user),
         "signup_kyc_status": user_signup_kyc_status(user),
+        "impersonation": user.get("impersonation"),
     }
 
 async def get_current_user(request: Request) -> dict:
@@ -16118,6 +16169,19 @@ async def get_current_user(request: Request) -> dict:
         user["compliance_status"] = get_compliance_status(user)
         user["agreement_version_accepted"] = get_agreement_version_accepted(user)
         user.update(get_user_power_context(user))
+        impersonation_context = decode_impersonation_context_from_request(request)
+        if impersonation_context and str(impersonation_context.get("target_id") or "") == str(user.get("_id") or ""):
+            user["impersonation"] = {
+                "active": True,
+                "owner_id": impersonation_context.get("owner_id"),
+                "owner_email": impersonation_context.get("owner_email"),
+                "owner_name": impersonation_context.get("owner_name"),
+                "target_id": impersonation_context.get("target_id"),
+                "target_email": impersonation_context.get("target_email"),
+                "target_name": impersonation_context.get("target_name"),
+                "session_id": impersonation_context.get("session_id"),
+                "started_at": impersonation_context.get("started_at"),
+            }
         return user
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Token expired")
@@ -24601,6 +24665,9 @@ async def logout(request: Request, response: Response):
             pass
     response.delete_cookie("access_token", path="/")
     response.delete_cookie("refresh_token", path="/")
+    response.delete_cookie(IMPERSONATION_CONTEXT_COOKIE, path="/")
+    response.delete_cookie(IMPERSONATOR_ACCESS_COOKIE, path="/")
+    response.delete_cookie(IMPERSONATOR_REFRESH_COOKIE, path="/")
     response.delete_cookie(OWNER_VAULT_ACCESS_COOKIE, path="/")
     response.delete_cookie(OWNER_VAULT_FILE_ACCESS_COOKIE, path="/")
     return {"message": "Logged out"}
@@ -24759,7 +24826,60 @@ async def get_me(request: Request):
         "signup_kyc": serialize_signup_kyc_payload(user),
         "signup_kyc_required": user_signup_kyc_required(user),
         "signup_kyc_status": user_signup_kyc_status(user),
+        "impersonation": user.get("impersonation"),
     }
+
+
+@api_router.post("/auth/impersonation/stop")
+async def stop_impersonation(request: Request, response: Response):
+    context = decode_impersonation_context_from_request(request)
+    owner_access_token = request.cookies.get(IMPERSONATOR_ACCESS_COOKIE)
+    if not context or not owner_access_token:
+        raise HTTPException(status_code=400, detail="No active impersonation session")
+
+    owner_id = context.get("owner_id")
+    target_id = context.get("target_id")
+    if not owner_id or not ObjectId.is_valid(str(owner_id)):
+        raise HTTPException(status_code=400, detail="Invalid impersonation owner")
+    try:
+        owner_access_payload = jwt.decode(owner_access_token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
+        if owner_access_payload.get("type") != "access" or str(owner_access_payload.get("sub") or "") != str(owner_id):
+            raise HTTPException(status_code=401, detail="Invalid owner return token")
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Owner return token expired")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="Invalid owner return token")
+
+    owner = await db.users.find_one({"_id": ObjectId(str(owner_id))}, {"password_hash": 0})
+    if not owner:
+        raise HTTPException(status_code=404, detail="Owner account not found")
+
+    set_access_cookie(response, owner_access_token)
+    owner_refresh_token = request.cookies.get(IMPERSONATOR_REFRESH_COOKIE)
+    if owner_refresh_token:
+        set_secure_session_cookie(response, "refresh_token", owner_refresh_token, REFRESH_TOKEN_TTL_SECONDS)
+    else:
+        clear_session_cookie(response, "refresh_token")
+    clear_session_cookie(response, IMPERSONATION_CONTEXT_COOKIE)
+    clear_session_cookie(response, IMPERSONATOR_ACCESS_COOKIE)
+    clear_session_cookie(response, IMPERSONATOR_REFRESH_COOKIE)
+
+    target = None
+    if target_id and ObjectId.is_valid(str(target_id)):
+        target = await db.users.find_one({"_id": ObjectId(str(target_id))}, {"password_hash": 0})
+    await log_activity_event(
+        action="owner_impersonation_stopped",
+        message=f"{owner.get('name') or owner.get('email')} stopped impersonating {context.get('target_email') or target_id}",
+        actor={**owner, "_id": str(owner.get("_id"))},
+        metadata={
+            "impersonation_session_id": context.get("session_id"),
+            "target_user_id": str(target.get("_id")) if target else target_id,
+            "target_email": (target or {}).get("email") or context.get("target_email"),
+        },
+    )
+
+    owner["_id"] = str(owner["_id"])
+    return {"message": "Returned to owner account", "user": await serialize_auth_user(owner)}
 
 
 @api_router.post("/compliance/upload")
@@ -40602,6 +40722,73 @@ async def get_all_users(request: Request):
         u["id"] = str(u.pop("_id"))
         users_list.append(u)
     return users_list
+
+
+@api_router.post("/admin/users/{user_id}/impersonate")
+async def impersonate_user(user_id: str, request: Request, response: Response):
+    owner = await get_current_user(request)
+    if get_user_role_key(owner) != "owner":
+        raise HTTPException(status_code=403, detail="Only the owner can act as another user")
+    if owner.get("impersonation", {}).get("active"):
+        raise HTTPException(status_code=400, detail="Return to the owner account before starting another impersonation session")
+    if not ObjectId.is_valid(user_id):
+        raise HTTPException(status_code=400, detail="Invalid user id")
+    if str(owner.get("_id") or "") == str(user_id):
+        raise HTTPException(status_code=400, detail="You are already signed in as this account")
+
+    target = await db.users.find_one({"_id": ObjectId(user_id)}, {"password_hash": 0})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    target_role = get_user_role_key(target)
+    if target_role in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Owner impersonation is limited to customer accounts")
+    ban_status = get_active_ban_status(target)
+    if ban_status.get("active"):
+        raise HTTPException(status_code=403, detail="Cannot impersonate an account while it is banned")
+
+    current_owner_access_token = create_access_token(str(owner["_id"]), owner["email"])
+    current_owner_refresh_token = request.cookies.get("refresh_token")
+    target_access_token = create_access_token(str(target["_id"]), target["email"])
+    session_id = str(uuid.uuid4())
+    context_token = create_impersonation_context_token(owner, target, session_id)
+
+    set_access_cookie(response, target_access_token)
+    clear_session_cookie(response, "refresh_token")
+    set_secure_session_cookie(response, IMPERSONATION_CONTEXT_COOKIE, context_token, IMPERSONATION_TTL_SECONDS)
+    set_secure_session_cookie(response, IMPERSONATOR_ACCESS_COOKIE, current_owner_access_token, IMPERSONATION_TTL_SECONDS)
+    if current_owner_refresh_token:
+        set_secure_session_cookie(response, IMPERSONATOR_REFRESH_COOKIE, current_owner_refresh_token, IMPERSONATION_TTL_SECONDS)
+
+    owner_name = owner.get("name") or owner.get("email")
+    target_name = target.get("name") or target.get("artist_name") or target.get("label_name") or target.get("email")
+    await log_activity_event(
+        action="owner_impersonation_started",
+        message=f"{owner_name} started impersonating {target_name}",
+        actor=owner,
+        metadata={
+            "impersonation_session_id": session_id,
+            "target_user_id": str(target.get("_id")),
+            "target_email": target.get("email"),
+            "target_role": target.get("role"),
+        },
+    )
+
+    target["_id"] = str(target["_id"])
+    target["impersonation"] = {
+        "active": True,
+        "owner_id": str(owner.get("_id") or ""),
+        "owner_email": owner.get("email"),
+        "owner_name": owner_name,
+        "target_id": str(target.get("_id") or ""),
+        "target_email": target.get("email"),
+        "target_name": target_name,
+        "session_id": session_id,
+        "started_at": utc_now().isoformat(),
+    }
+    return {
+        "message": f"Now acting as {target_name}",
+        "user": await serialize_auth_user(target),
+    }
 
 
 @api_router.get("/admin/users/{user_id}/tos-signing")

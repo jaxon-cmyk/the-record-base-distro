@@ -12,7 +12,7 @@ import {
 } from '../../components/ui/dialog';
 import {
   Users2, Search, Loader2, Check, Shield, Crown, Mic2, Eye, 
-  Building2, Headphones, UserCog, ChevronDown, Ban, DollarSign, Trash2, FileSignature, Clock3, MailCheck, ShieldAlert
+  Building2, Headphones, UserCog, ChevronDown, Ban, DollarSign, Trash2, FileSignature, Clock3, MailCheck, ShieldAlert, LogIn
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -47,6 +47,8 @@ const roleOptions = [
   { value: 'qc_officer', label: 'QC Officer (Internal)' },
   { value: 'support_agent', label: 'Support Agent (Internal)' },
 ];
+
+const internalRoles = ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'];
 
 const departmentOptions = [
   'Boardroom',
@@ -197,6 +199,8 @@ export default function AdminUsers() {
   const [ageStatusReason, setAgeStatusReason] = useState('');
   const [ageStatusSaving, setAgeStatusSaving] = useState(false);
   const [ageStatusResult, setAgeStatusResult] = useState(null);
+  const [impersonatingId, setImpersonatingId] = useState(null);
+  const [impersonationResult, setImpersonationResult] = useState(null);
 
   useEffect(() => {
     loadUsers();
@@ -488,6 +492,26 @@ export default function AdminUsers() {
     }
   };
 
+  const handleImpersonate = async (user) => {
+    if (!user?.id) return;
+    const displayName = user.name || user.artist_name || user.label_name || user.email;
+    if (!window.confirm(`Act as ${displayName}? You will be signed into their account until you return to the owner account.`)) return;
+    setImpersonatingId(user.id);
+    setImpersonationResult(null);
+    try {
+      await adminAPI.impersonateUser(user.id);
+      localStorage.removeItem('auth_user');
+      window.location.assign('/dashboard');
+    } catch (err) {
+      console.error('Failed to impersonate user:', err);
+      setImpersonationResult({
+        error: err.response?.data?.detail || 'Failed to act as this user.',
+      });
+    } finally {
+      setImpersonatingId(null);
+    }
+  };
+
   const canCancelSubscription = Boolean(
     editUser?.has_paid_subscription &&
     ['manager', 'growth', 'label'].includes((editUser?.active_paid_plan || editUser?.plan || '').toLowerCase())
@@ -546,7 +570,7 @@ export default function AdminUsers() {
   };
 
   const roleBadge = (role) => {
-    const internal = ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'].includes(role);
+    const internal = internalRoles.includes(role);
     return (
       <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${internal ? 'bg-amber-500/20 text-amber-400' : 'bg-white/10 text-gray-300'}`}>
         {roleOptions.find(r => r.value === role)?.label || role}
@@ -607,6 +631,12 @@ export default function AdminUsers() {
             {ageCheckResult.url && (
               <p className="mt-2 break-all text-xs text-sky-200/80">Verification URL: {ageCheckResult.url}</p>
             )}
+          </div>
+        )}
+
+        {impersonationResult?.error && (
+          <div className="mb-6 rounded-lg border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-200">
+            {impersonationResult.error}
           </div>
         )}
 
@@ -703,6 +733,19 @@ export default function AdminUsers() {
                           >
                             Edit
                           </Button>
+                          {!internalRoles.includes(u.role) && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleImpersonate(u)}
+                              disabled={impersonatingId === u.id || !!u.banned_at}
+                              className="whitespace-nowrap text-emerald-200 hover:bg-emerald-500/10"
+                              title={u.banned_at ? 'Banned accounts cannot be impersonated' : 'Act as this user'}
+                            >
+                              {impersonatingId === u.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
+                              <span className="sr-only sm:not-sr-only sm:ml-1">Act as user</span>
+                            </Button>
+                          )}
                           {u.banned_at ? (
                             <Button
                               size="sm"
