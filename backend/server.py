@@ -7597,13 +7597,27 @@ async def ensure_release_in_store(release: dict, source: str = "release_status",
         store_doc["created_at"] = now
     await db.store_releases.update_one(
         {"release_id": release_id},
-        {"$set": store_doc, "$setOnInsert": {"created_at": now}},
+        {"$set": store_doc},
         upsert=True,
     )
+    existing_tracks = {}
+    track_ids = [track_doc["id"] for track_doc in track_docs if track_doc.get("id")]
+    if track_ids:
+        existing_track_docs = await db.store_tracks.find(
+            {"id": {"$in": track_ids}},
+            {"_id": 0, "id": 1, "created_at": 1, "play_count": 1},
+        ).to_list(len(track_ids))
+        existing_tracks = {track.get("id"): track for track in existing_track_docs}
     for track_doc in track_docs:
+        existing_track = existing_tracks.get(track_doc["id"]) or {}
+        if existing_track:
+            track_doc["created_at"] = existing_track.get("created_at") or now
+            track_doc["play_count"] = int(float(existing_track.get("play_count") or 0) or 0)
+        else:
+            track_doc["created_at"] = now
         await db.store_tracks.update_one(
             {"id": track_doc["id"]},
-            {"$set": track_doc, "$setOnInsert": {"created_at": now}},
+            {"$set": track_doc},
             upsert=True,
         )
     await ensure_store_claim_for_artist(artist, release, store_release_id, source, actor, now)
