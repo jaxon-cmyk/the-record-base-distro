@@ -2298,6 +2298,20 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       }
 
       if (isEditMode) {
+        if (existingRelease?.imported_from_catalog) {
+          const importedSaveMessage = adminEditMode
+            ? 'Imported release changes saved from admin.'
+            : 'Imported release changes saved.';
+          setUploadPhase('Changes saved');
+          setUploadProgress(100);
+          setSuccessMessage(importedSaveMessage);
+          setTimeout(() => {
+            navigate(adminEditMode ? adminReturnTo : '/music', {
+              state: { successMessage: importedSaveMessage }
+            });
+          }, 900);
+          return;
+        }
         if (isVideoDistribution) {
           setUploadPhase('Submitting release...');
           setUploadProgress(90);

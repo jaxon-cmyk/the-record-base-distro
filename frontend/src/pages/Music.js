@@ -925,7 +925,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                         </Button>
                       </Link>
 
-                      {!['takedown_requested', 'takedown_completed'].includes(release.status) && !isViewer && !manualReviewLocked && !release.imported_from_catalog && (
+                      {!['takedown_requested', 'takedown_completed'].includes(release.status) && !isViewer && !manualReviewLocked && (
                         <Link to={`/upload?releaseId=${release.id}`}>
                           <Button
                             size="sm"

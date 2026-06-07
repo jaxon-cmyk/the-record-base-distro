@@ -31485,8 +31485,7 @@ async def update_release(
     
     if not can_access_release(user, release):
         raise HTTPException(status_code=403, detail="Access denied")
-    if release.get("imported_from_catalog"):
-        raise HTTPException(status_code=400, detail="Imported catalog releases are read-only")
+    is_imported_catalog_release = bool(release.get("imported_from_catalog"))
 
     update_dict = {k: v for k, v in update_data.model_dump(by_alias=True).items() if v is not None}
     save_as_draft = bool(update_dict.pop("save_as_draft", False))
@@ -31676,7 +31675,7 @@ async def update_release(
         )
 
     split_only_update = release_update_is_split_only(update_dict, release)
-    should_resubmit_for_review = release.get("status") != "draft" and not split_only_update
+    should_resubmit_for_review = release.get("status") != "draft" and not split_only_update and not is_imported_catalog_release
     if should_resubmit_for_review:
         next_status = "owner_review" if release.get("owner_approval_required") else "pending"
         edit_baseline_snapshot = release.get("edit_baseline_snapshot") or capture_release_edit_snapshot(release)
