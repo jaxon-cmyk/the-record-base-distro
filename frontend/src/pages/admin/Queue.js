@@ -1077,7 +1077,7 @@ export default function AdminQueue({ sandboxMode = false }) {
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
                       <div>
                         <span className="text-gray-500">Genre</span>
-                        <p className="text-white">{release.genre}</p>
+                        <p className="text-white">{release.genre}{release.secondary_genre ? ` / ${release.secondary_genre}` : ''}</p>
                       </div>
                       <div>
                         <span className="text-gray-500">Language</span>

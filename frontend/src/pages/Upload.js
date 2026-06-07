@@ -421,6 +421,12 @@ const createContributorEntry = (overrides = {}) => ({
   ...overrides,
 });
 
+const TRACK_CONTRIBUTOR_ROLES = {
+  featured: 'Featured',
+  additional_primary: 'Additional Primary Artist',
+  remixer: 'Remixer',
+};
+
 const normalizeContributorEntry = (artist) => {
   if (typeof artist === 'string') {
     return createContributorEntry({ name: artist });
@@ -671,6 +677,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const [title, setTitle] = useState('');
   const [genre, setGenre] = useState('');
   const [customGenre, setCustomGenre] = useState('');
+  const [secondaryGenre, setSecondaryGenre] = useState('');
+  const [customSecondaryGenre, setCustomSecondaryGenre] = useState('');
   const [language, setLanguage] = useState('English');
   const [releaseDate, setReleaseDate] = useState(null);
   const [releaseTime, setReleaseTime] = useState('00:00');
@@ -853,6 +861,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     return step;
   }), [isVideoDistribution]);
   const effectiveGenre = genre === 'Other' ? customGenre.trim() : genre;
+  const effectiveSecondaryGenre = secondaryGenre === 'Other' ? customSecondaryGenre.trim() : secondaryGenre;
   const readiness = useMemo(() => buildReadinessScore({
     title,
     genre: effectiveGenre,
@@ -923,6 +932,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         setTitle(data.title || '');
         setGenre(data.genre || '');
         setCustomGenre(genres.includes(data.genre || '') ? '' : (data.genre || ''));
+        setSecondaryGenre(data.secondary_genre ? (genres.includes(data.secondary_genre) ? data.secondary_genre : 'Other') : '');
+        setCustomSecondaryGenre(data.secondary_genre && !genres.includes(data.secondary_genre) ? data.secondary_genre : '');
         setLanguage(data.language || 'English');
         setReleaseTime(data.release_time || '00:00');
         setExplicit(Boolean(data.is_explicit || data.explicit));
@@ -1019,20 +1030,34 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               return [...acc, { name: credit.name || '', roles: credit.role ? [credit.role] : [] }];
             }, []) : [],
             songwriterNames: track.songwriter_names || [],
-            guestContributors: (
+            guestContributors: [
+              ...((track.primary_artists_full || [])
+                .filter((artist) => !((data.primary_artists || []).some((name) => (name || '').trim().toLowerCase() === (artist.name || '').trim().toLowerCase())))
+                .map((artist) => createContributorEntry({
+                  name: artist.name || '',
+                  roleType: 'additional_primary',
+                  spotifyUri: artist.spotifyUri || '',
+                  appleId: artist.appleId || '',
+                  showSocials: Boolean(artist.instagram || artist.tiktok),
+                  instagram: artist.instagram || '',
+                  tiktok: artist.tiktok || '',
+                  libraryKey: '',
+                }))),
+              ...(
               (track.featured_artists_full || []).length > 0
                 ? (track.featured_artists_full || [])
                 : ((data.tracks || []).length === 1 ? (data.featured_artists_full || []) : [])
-            ).map((artist) => createContributorEntry({
-              name: artist.name || '',
-              roleType: 'featured',
-              spotifyUri: artist.spotifyUri || '',
-              appleId: artist.appleId || '',
-              showSocials: Boolean(artist.instagram || artist.tiktok),
-              instagram: artist.instagram || '',
-              tiktok: artist.tiktok || '',
-              libraryKey: '',
-            })),
+              ).map((artist) => createContributorEntry({
+                name: artist.name || '',
+                roleType: artist.roleType || artist.role_type || 'featured',
+                spotifyUri: artist.spotifyUri || '',
+                appleId: artist.appleId || '',
+                showSocials: Boolean(artist.instagram || artist.tiktok),
+                instagram: artist.instagram || '',
+                tiktok: artist.tiktok || '',
+                libraryKey: '',
+              })),
+            ],
             inheritedGenre: track.genre || data.genre || '',
             inheritedLanguage: track.language || data.language || '',
             inheritedPrimaryArtists: data.primary_artists || [],
@@ -1914,6 +1939,15 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         const trackContributors = (track.guestContributors || [])
           .map((artist) => normalizeContributorEntry(artist))
           .filter((artist) => artist.name?.trim());
+        const additionalPrimaryArtists = trackContributors
+          .filter((artist) => artist.roleType === 'additional_primary')
+          .map((artist) => ({
+            name: artist.name.trim(),
+            spotifyUri: normalizeSpotifyArtistInput(artist.spotifyUri) || null,
+            appleId: normalizeAppleArtistInput(artist.appleId) || null,
+            instagram: artist.showSocials ? (artist.instagram || null) : null,
+            tiktok: artist.showSocials ? (artist.tiktok || null) : null,
+          }));
 
         return {
           id: track.existingTrackId || null,
@@ -1928,7 +1962,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           lyrics_origin: track.lyricsOrigin || 'unknown',
           ai_rights_confirmed: track.aiUsage === 'none' ? false : Boolean(track.aiRightsConfirmed),
           featured_artists: trackContributors
-            .filter((artist) => artist.roleType !== 'remixer')
+            .filter((artist) => artist.roleType === 'featured')
             .map((artist) => ({
               name: artist.name.trim(),
               spotifyUri: normalizeSpotifyArtistInput(artist.spotifyUri) || null,
@@ -1936,6 +1970,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               instagram: artist.showSocials ? (artist.instagram || null) : null,
               tiktok: artist.showSocials ? (artist.tiktok || null) : null,
             })),
+          primary_artists: [...primaryData, ...additionalPrimaryArtists],
           credits: (track.credits || [])
             .map(normalizeCreditEntry)
             .filter((credit) => credit.name && credit.roles.length > 0)
@@ -1988,6 +2023,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         title,
         distribution_mode: isVideoDistribution ? 'video' : 'music',
         genre: effectiveGenre,
+        secondary_genre: effectiveSecondaryGenre || null,
         language,
         release_date: format(releaseDate, 'yyyy-MM-dd'),
         release_time: releaseTime,
@@ -2428,6 +2464,37 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 <p className="text-xs text-gray-500 mt-2">
                   If your genre is not listed, choose `Other` and type exactly what fits your music.
                 </p>
+              </div>
+
+              <div>
+                <Label className="text-gray-300">Secondary Genre</Label>
+                <Select value={secondaryGenre} onValueChange={(value) => {
+                  setSecondaryGenre(value);
+                  if (value !== 'Other') setCustomSecondaryGenre('');
+                }}>
+                  <SelectTrigger className="mt-1 bg-surface border-white/10 text-white" data-testid="upload-secondary-genre">
+                    <SelectValue placeholder="Select secondary genre" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-surface border-white/10">
+                    {genres.map((g) => (
+                      <SelectItem key={g} value={g} className="text-white hover:bg-white/10">
+                        {g}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {secondaryGenre === 'Other' && (
+                  <div className="mt-3">
+                    <Label className="text-gray-400 text-sm">Custom Secondary Genre</Label>
+                    <Input
+                      value={customSecondaryGenre}
+                      onChange={(e) => setCustomSecondaryGenre(e.target.value)}
+                      placeholder="Enter secondary genre"
+                      className="mt-1 bg-surface border-white/10 text-white"
+                      data-testid="upload-custom-secondary-genre"
+                    />
+                  </div>
+                )}
               </div>
 
               <div>
@@ -3985,8 +4052,9 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                                   <SelectValue placeholder="Artist type" />
                                 </SelectTrigger>
                                 <SelectContent className="bg-surface border-white/10">
-                                  <SelectItem value="featured" className="text-white">Featured</SelectItem>
-                                  <SelectItem value="remixer" className="text-white">Remixer</SelectItem>
+                                  {Object.entries(TRACK_CONTRIBUTOR_ROLES).map(([value, label]) => (
+                                    <SelectItem key={value} value={value} className="text-white">{label}</SelectItem>
+                                  ))}
                                 </SelectContent>
                               </Select>
                               <Button type="button" variant="ghost" size="icon" onClick={() => removeTrackContributor(trackIndex, contributorIndex)} className="text-gray-400 hover:text-red-400">
@@ -4216,7 +4284,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     ...((track.guestContributors || [])
                       .map((artist) => normalizeContributorEntry(artist))
                       .filter((artist) => artist.roleType !== 'remixer' && artist.name?.trim())
-                      .map((artist) => artist.name.trim())),
+                      .map((artist) => artist.roleType === 'additional_primary' ? `${artist.name.trim()} (primary)` : artist.name.trim())),
                   ];
                   const uniqueTrackArtistNames = [...new Set(trackArtistNames.filter(Boolean))];
 
@@ -4231,7 +4299,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                             {trackIndex + 1}. {getDisplayTrackTitle(track, trackIndex)}
                           </p>
                           <p className="text-xs text-gray-400 mt-1">
-                            {uniqueTrackArtistNames.join(', ') || 'Primary Artist'} • {track.inheritedGenre || genre || 'Genre'} • {track.inheritedLanguage || language || 'Language'}
+                            {uniqueTrackArtistNames.join(', ') || 'Primary Artist'} • {track.inheritedGenre || genre || 'Genre'}{effectiveSecondaryGenre ? ` / ${effectiveSecondaryGenre}` : ''} • {track.inheritedLanguage || language || 'Language'}
                           </p>
                         </div>
                       <div className="text-sm text-gray-400 sm:text-right">

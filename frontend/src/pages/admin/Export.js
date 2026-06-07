@@ -126,6 +126,7 @@ function formatCreditsList(credits = []) {
 function formatTrackSummary(track, releaseUpc) {
   const parts = [];
   if (track?.genre) parts.push(`Genre: ${track.genre}`);
+  if (track?.secondary_genre) parts.push(`Secondary Genre: ${track.secondary_genre}`);
   if (track?.language) parts.push(`Language: ${track.language}`);
   if (releaseUpc) parts.push(`UPC: ${sanitizeDisplayCode(releaseUpc)}`);
   if (track?.isrc) parts.push(`ISRC: ${sanitizeDisplayCode(track.isrc)}`);
@@ -412,6 +413,7 @@ export default function AdminExport() {
       ['Featured Artists', selectedRelease.featured_artists?.join(', ')],
       ['Instagram / TikTok', buildCombinedSocials(selectedRelease)],
       ['Genre', selectedRelease.genre],
+      ['Secondary Genre', selectedRelease.secondary_genre],
       ['Language', selectedRelease.language],
       ['Release Date', selectedRelease.release_date],
       ['Transfer Release', selectedRelease.is_transfer ? 'YES' : 'NO'],
@@ -456,6 +458,7 @@ export default function AdminExport() {
           ['Featured Artists', selectedRelease.featured_artists?.join(', ')],
           ['Artist Display', artists],
           ['Genre', selectedRelease.genre],
+          ['Secondary Genre', selectedRelease.secondary_genre],
           ['Language', selectedRelease.language],
           ['Release Date', selectedRelease.release_date],
           ['Release Time', selectedRelease.release_time],

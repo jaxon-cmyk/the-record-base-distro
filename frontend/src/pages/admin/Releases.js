@@ -940,6 +940,7 @@ export default function AdminReleases() {
                                   {release.primary_artists?.join(', ') || 'Unknown artist'}
                                 </p>
                                 <div className="flex flex-wrap items-center gap-4 mt-2 text-xs text-gray-500">
+                                  <span>Genre: {release.genre || '—'}{release.secondary_genre ? ` / ${release.secondary_genre}` : ''}</span>
                                   <span>Release date: {release.release_date || 'TBA'}</span>
                                   <span>Created: {release.created_at ? new Date(release.created_at).toLocaleDateString() : 'Unknown'}</span>
                                   {release.assigned_artist_name && <span>Assigned artist: {release.assigned_artist_name}</span>}

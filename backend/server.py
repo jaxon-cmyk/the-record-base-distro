@@ -6231,6 +6231,22 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
         if not title:
             raise HTTPException(status_code=400, detail=f"Track {index + 1} is missing a title")
         title = normalize_tier_title(title)
+        track_primary_artists = []
+        raw_track_primary_artists = track.get("primary_artists") or []
+        for artist in raw_track_primary_artists:
+            if isinstance(artist, dict):
+                track_primary_artists.append(normalize_artist_profile_links(artist))
+            else:
+                name = str(artist or "").strip()
+                if name:
+                    track_primary_artists.append({"name": name, "isNewArtist": False})
+        if not track_primary_artists:
+            track_primary_artists = primary_artists
+        track_primary_names = [
+            artist.get("name", "").strip()
+            for artist in track_primary_artists
+            if artist.get("name", "").strip()
+        ]
         normalized_tracks.append({
             "id": str(track.get("id") or "").strip() or str(uuid.uuid4()),
             "track_number": index + 1,
@@ -6250,7 +6266,10 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
             "isrc": sanitize_export_code((track.get("isrc") or "").strip()) or None,
             "credits": normalize_credit_entries(track.get("credits") or []),
             "songwriter_names": [name.strip() for name in (track.get("songwriter_names") or []) if str(name).strip()],
-            "primary_artists": [artist.get("name", "") for artist in primary_artists if artist.get("name")],
+            "primary_artists": track_primary_names,
+            "primary_artists_full": track_primary_artists,
+            "artists": track_primary_names,
+            "artists_full": track_primary_artists,
             "featured_artists_full": normalize_featured_artist_entries(track.get("featured_artists") or []),
             "featured_artists": [
                 artist.get("name", "").strip()
@@ -6259,6 +6278,7 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
             ],
             **normalize_release_ai_disclosure(track, index),
             "genre": track.get("genre") or genre,
+            "secondary_genre": track.get("secondary_genre") or release_data.secondary_genre or None,
             "language": track.get("language") or language,
         })
 
@@ -6285,6 +6305,9 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
             "credits": normalize_credit_entries(release_data.credits or []),
             "songwriter_names": [name.strip() for name in (release_data.songwriter_names or []) if str(name).strip()],
             "primary_artists": [artist.get("name", "") for artist in primary_artists if artist.get("name")],
+            "primary_artists_full": primary_artists,
+            "artists": [artist.get("name", "") for artist in primary_artists if artist.get("name")],
+            "artists_full": primary_artists,
             "featured_artists_full": normalize_featured_artist_entries(release_data.featured_artists or []),
             "featured_artists": [
                 artist.get("name", "").strip()
@@ -6300,6 +6323,7 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
             "lyrics_origin": None,
             "ai_rights_confirmed": False,
             "genre": genre,
+            "secondary_genre": release_data.secondary_genre or None,
             "language": language,
         })
 
@@ -21063,6 +21087,7 @@ class ReleaseCreate(BaseModel):
     title: str
     distribution_mode: Optional[str] = "music"
     genre: str
+    secondary_genre: Optional[str] = None
     language: str
     release_date: str
     release_time: Optional[str] = "00:00"
@@ -27840,6 +27865,7 @@ async def create_release_for_user(
         else:
             primary_artists.append({"name": str(a), "isNewArtist": False})
     
+    secondary_genre = (release_data.secondary_genre or "").strip() or None
     tracks = normalize_release_tracks(release_data, genre=release_data.genre, language=release_data.language, primary_artists=primary_artists)
     ai_disclosure_summary = summarize_release_ai_disclosure_from_tracks(tracks)
     primary_track = tracks[0]
@@ -27872,6 +27898,7 @@ async def create_release_for_user(
         "title": title,
         "distribution_mode": distribution_mode,
         "genre": release_data.genre,
+        "secondary_genre": secondary_genre,
         "language": release_data.language,
         "release_date": release_data.release_date,
         "release_time": release_data.release_time,
@@ -31487,6 +31514,9 @@ async def update_release(
     if "title" in update_dict:
         update_dict["title"] = normalize_tier_title(update_dict["title"])
 
+    if "secondary_genre" in update_dict:
+        update_dict["secondary_genre"] = (update_dict.get("secondary_genre") or "").strip() or None
+
     if "primary_artists" in update_dict:
         normalized_primary = []
         for artist in update_dict["primary_artists"] or []:
@@ -31518,6 +31548,7 @@ async def update_release(
             ReleaseCreate(
                 title=update_dict.get("title") or release.get("title"),
                 genre=genre_value,
+                secondary_genre=update_dict.get("secondary_genre") if "secondary_genre" in update_dict else release.get("secondary_genre"),
                 language=language_value,
                 release_date=update_dict.get("release_date") or release.get("release_date"),
                 release_time=update_dict.get("release_time") or release.get("release_time") or "00:00",
