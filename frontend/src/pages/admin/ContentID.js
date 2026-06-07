@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { BadgeCheck, ExternalLink, Loader2, Search, ShieldCheck, Trash2, UploadCloud, XCircle } from 'lucide-react';
+import { BadgeCheck, Download, ExternalLink, Loader2, Search, ShieldCheck, Trash2, UploadCloud, XCircle } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { toast } from '../../components/ui/sonner';
@@ -202,6 +202,35 @@ function ContentIdStages({ item }) {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+function ContentIdAudioPreview({ item }) {
+  if (!item?.content_id_audio_url) return null;
+  const downloadUrl = item.content_id_audio_download_url || `${item.content_id_audio_url}${item.content_id_audio_url.includes('?') ? '&' : '?'}download=1`;
+  const filename = item.content_id_audio_original_filename || item.content_id_track_title || item.release_title || 'Content ID audio';
+
+  return (
+    <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Audio Preview</p>
+        <Button
+          asChild
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-8 border-white/10 text-gray-200 hover:bg-white/10"
+        >
+          <a href={downloadUrl} download={filename}>
+            <Download className="mr-2 h-3.5 w-3.5" />
+            Download
+          </a>
+        </Button>
+      </div>
+      <audio controls preload="metadata" src={item.content_id_audio_url} className="w-full">
+        <a href={item.content_id_audio_url}>Open audio</a>
+      </audio>
     </div>
   );
 }
@@ -1327,14 +1356,7 @@ export default function AdminContentID() {
                     {item.notes && (
                       <p className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3 text-sm text-gray-300">{item.notes}</p>
                     )}
-                    {item.content_id_audio_url && (
-                      <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3">
-                        <p className="mb-2 text-xs uppercase tracking-[0.2em] text-gray-500">Audio Preview</p>
-                        <audio controls preload="metadata" src={item.content_id_audio_url} className="w-full">
-                          <a href={item.content_id_audio_url}>Open audio</a>
-                        </audio>
-                      </div>
-                    )}
+                    <ContentIdAudioPreview item={item} />
                     <AcrCloudSummary item={item} />
                   </div>
 
@@ -1647,14 +1669,7 @@ export default function AdminContentID() {
                       SourceAudio publish status: {item.sourceaudio_import_publish_error}
                     </p>
                   )}
-	                  {item.content_id_audio_url && (
-	                    <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3">
-	                      <p className="mb-2 text-xs uppercase tracking-[0.2em] text-gray-500">Audio Preview</p>
-	                      <audio controls preload="metadata" src={item.content_id_audio_url} className="w-full">
-	                        <a href={item.content_id_audio_url}>Open audio</a>
-	                      </audio>
-	                    </div>
-	                  )}
+	                  <ContentIdAudioPreview item={item} />
 	                  <AcrCloudSummary item={item} />
 	                  <Button
 	                    onClick={() => deleteContentIdCase(item)}

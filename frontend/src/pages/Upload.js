@@ -605,6 +605,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const isEditMode = Boolean(editingReleaseId);
   const [currentStep, setCurrentStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitMode, setSubmitMode] = useState('');
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState(location.state?.successMessage || '');
   const [, setReleaseId] = useState(null);
@@ -1350,6 +1351,23 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     throw lastError;
   };
 
+  const runWithConcurrency = async (items, limit, worker) => {
+    const results = [];
+    let nextIndex = 0;
+    const workerCount = Math.min(limit, items.length);
+
+    const runWorker = async () => {
+      while (nextIndex < items.length) {
+        const currentIndex = nextIndex;
+        nextIndex += 1;
+        results[currentIndex] = await worker(items[currentIndex], currentIndex);
+      }
+    };
+
+    await Promise.all(Array.from({ length: workerCount }, runWorker));
+    return results;
+  };
+
   const clearAudioPolling = useCallback(() => {
     if (audioPollingRef.current) {
       window.clearInterval(audioPollingRef.current);
@@ -1414,7 +1432,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       };
 
       poll();
-      audioPollingRef.current = window.setInterval(poll, 4000);
+      audioPollingRef.current = window.setInterval(poll, 2500);
     });
   }, [clearAudioPolling]);
 
@@ -1779,7 +1797,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
   const handlePublishConfirm = async () => {
     setPublishConfirmOpen(false);
-    await handleSubmit();
+    await handleSubmit('publish');
   };
 
   const toggleDeliveryStore = (storeId) => {
@@ -1906,8 +1924,10 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     );
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (mode = 'publish') => {
+    const isDraftSave = mode === 'draft';
     setIsSubmitting(true);
+    setSubmitMode(mode);
     setError('');
     setSuccessMessage('');
     setAudioProcessingTaskIds([]);
@@ -1951,7 +1971,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
         return {
           id: track.existingTrackId || null,
-          title: track.title,
+          title: track.title?.trim() || (isDraftSave ? `Track ${index + 1}` : track.title),
           isrc: (track.isrc || (isTransfer && tracks.length === 1 ? originalIsrc.trim() : '')) || null,
           ai_usage: track.aiUsage || 'none',
           ai_tool: track.aiUsage === 'none' ? null : (track.aiTool || '').trim() || null,
@@ -1976,7 +1996,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             .filter((credit) => credit.name && credit.roles.length > 0)
             .flatMap((credit) => credit.roles.map((role) => ({ name: credit.name, role }))),
           songwriter_names: (track.songwriterNames || []).filter((name) => name.trim()),
-          genre: track.inheritedGenre || effectiveGenre,
+          genre: track.inheritedGenre || effectiveGenre || (isDraftSave ? 'Unknown' : effectiveGenre),
           language: track.inheritedLanguage || language,
           dolby_atmos_enabled: Boolean(track.atmosEnabled),
           atmos_secondary_isrc: track.atmosEnabled ? (track.atmosSecondaryIsrc || '').trim() || null : null,
@@ -2020,19 +2040,19 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       }
 
       const releaseData = {
-        title,
+        title: title.trim() || (isDraftSave ? 'Untitled Release Draft' : title),
         distribution_mode: isVideoDistribution ? 'video' : 'music',
-        genre: effectiveGenre,
+        genre: effectiveGenre || (isDraftSave ? 'Unknown' : effectiveGenre),
         secondary_genre: effectiveSecondaryGenre || null,
         language,
-        release_date: format(releaseDate, 'yyyy-MM-dd'),
+        release_date: releaseDate ? format(releaseDate, 'yyyy-MM-dd') : format(new Date(), 'yyyy-MM-dd'),
         release_time: releaseTime,
         sublabel_name: cmgMode ? (selectedCMGLabel?.name || 'Christian Music Group') : canUseReleaseBranding ? (sublabelName.trim() || null) : null,
         is_transfer: isTransfer,
         original_release_date: isTransfer ? originalReleaseDate : null,
         original_upc: isTransfer ? (originalUpc.trim() || null) : null,
         original_isrc: isTransfer ? (originalIsrc.trim() || null) : null,
-        rights_certified: rightsCertified,
+        rights_certified: isDraftSave ? true : rightsCertified,
         primary_artists: primaryData,
         featured_artists: featuredData,
         producers: producers.filter(a => a.trim()),
@@ -2059,6 +2079,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         vevo_channel_action: isVideoDistribution ? vevoChannelAction : null,
         vevo_channel_reference: isVideoDistribution ? (vevoChannelReference.trim() || null) : null,
         video_beta_acknowledged: isVideoDistribution ? videoBetaAcknowledged : null,
+        save_as_draft: isDraftSave,
         delivery_store_mode: hasLimitedDeliveryPlan ? 'limited' : (deliveryStoreMode === 'manual' ? 'manual' : 'all_stores'),
         selected_delivery_stores: hasLimitedDeliveryPlan
           ? limitedDeliveryStoreIds
@@ -2112,22 +2133,32 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
       if (isVideoDistribution && videoFile) {
         if (!vevoChannelReady) {
-          throw new Error('Set up a TRB Managed Channel in the dashboard before uploading the video.');
+          if (isDraftSave) {
+            setVideoUploadStatus({ state: 'idle', message: 'Video file not uploaded yet. Set up the TRB channel before attaching it.' });
+          } else {
+            throw new Error('Set up a TRB Managed Channel in the dashboard before uploading the video.');
+          }
         }
         if (!videoDistributionPaid) {
-          throw new Error('Video payment must be complete before the file can be uploaded.');
+          if (isDraftSave) {
+            setVideoUploadStatus({ state: 'idle', message: 'Video file not uploaded yet. Complete video payment before attaching it.' });
+          } else {
+            throw new Error('Video payment must be complete before the file can be uploaded.');
+          }
         }
-        setUploadPhase('Uploading video...');
-        setUploadProgress(35);
-        setVideoUploadStatus({ state: 'uploading', message: 'Uploading video...' });
-        await uploadWithRetry(
-          (attempt) => releasesAPI.uploadVideo(releaseId, videoFile, (progress) => {
-            setUploadProgress(Math.max(15, Math.min(45, progress)));
-            setUploadPhase(`Uploading video${attempt > 1 ? ` (attempt ${attempt})` : ''}...`);
-          }),
-          (attempt) => setVideoUploadStatus({ state: 'retrying', message: `Retrying video upload (attempt ${attempt + 1}/3)...` }),
-        );
-        setVideoUploadStatus({ state: 'done', message: 'Video uploaded.' });
+        if (vevoChannelReady && videoDistributionPaid) {
+          setUploadPhase('Uploading video...');
+          setUploadProgress(35);
+          setVideoUploadStatus({ state: 'uploading', message: 'Uploading video...' });
+          await uploadWithRetry(
+            (attempt) => releasesAPI.uploadVideo(releaseId, videoFile, (progress) => {
+              setUploadProgress(Math.max(15, Math.min(45, progress)));
+              setUploadPhase(`Uploading video${attempt > 1 ? ` (attempt ${attempt})` : ''}...`);
+            }),
+            (attempt) => setVideoUploadStatus({ state: 'retrying', message: `Retrying video upload (attempt ${attempt + 1}/3)...` }),
+          );
+          setVideoUploadStatus({ state: 'done', message: 'Video uploaded.' });
+        }
       }
 
       if (agreementFile) {
@@ -2144,37 +2175,51 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         setAgreementUploadStatus({ state: 'done', message: 'Agreement uploaded.' });
       }
       
-      for (let trackIndex = 0; trackIndex < tracks.length; trackIndex += 1) {
-        const track = tracks[trackIndex];
-        if (!track.audioFile) continue;
-        setUploadPhase(`Uploading track ${trackIndex + 1} of ${tracks.length}...`);
-        setUploadProgress(35 + Math.round(((trackIndex + 1) / tracks.length) * 45));
-        setTrackUploadStatus((current) => ({
-          ...current,
-          [trackIndex]: { state: 'uploading', message: 'Uploading...' },
-        }));
-        const { data: uploadResult } = await uploadWithRetry(
-          (attempt) => releasesAPI.uploadTrackAudio(releaseId, trackIndex + 1, track.audioFile, (progress) => {
-            setTrackUploadStatus((current) => ({
-              ...current,
-              [trackIndex]: { state: 'uploading', message: `${progress}% uploaded${attempt > 1 ? ` on attempt ${attempt}` : ''}` },
-            }));
-          }),
-          (attempt) => setTrackUploadStatus((current) => ({
+      const audioUploadItems = tracks
+        .map((track, trackIndex) => ({ track, trackIndex }))
+        .filter(({ track }) => Boolean(track.audioFile));
+      if (audioUploadItems.length > 0) {
+        let completedAudioUploads = 0;
+        setUploadPhase(`Uploading ${audioUploadItems.length} track${audioUploadItems.length === 1 ? '' : 's'}...`);
+        setTrackUploadStatus((current) => {
+          const next = { ...current };
+          audioUploadItems.forEach(({ trackIndex }) => {
+            next[trackIndex] = { state: 'uploading', message: 'Waiting to upload...' };
+          });
+          return next;
+        });
+
+        await runWithConcurrency(audioUploadItems, 3, async ({ track, trackIndex }) => {
+          setTrackUploadStatus((current) => ({
             ...current,
-            [trackIndex]: { state: 'retrying', message: `Retrying upload (${attempt + 1}/3)...` },
-          })),
-        );
-        if (uploadResult?.task_id) {
-          audioTasks.push({ taskId: uploadResult.task_id, trackIndex });
-        }
-        setTrackUploadStatus((current) => ({
-          ...current,
-          [trackIndex]: {
-            state: uploadResult?.status === 'processing' ? 'processing' : 'done',
-            message: uploadResult?.status === 'processing' ? 'Processing Audio...' : 'Uploaded successfully.',
-          },
-        }));
+            [trackIndex]: { state: 'uploading', message: 'Uploading...' },
+          }));
+          const { data: uploadResult } = await uploadWithRetry(
+            (attempt) => releasesAPI.uploadTrackAudio(releaseId, trackIndex + 1, track.audioFile, (progress) => {
+              setTrackUploadStatus((current) => ({
+                ...current,
+                [trackIndex]: { state: 'uploading', message: `${progress}% uploaded${attempt > 1 ? ` on attempt ${attempt}` : ''}` },
+              }));
+            }),
+            (attempt) => setTrackUploadStatus((current) => ({
+              ...current,
+              [trackIndex]: { state: 'retrying', message: `Retrying upload (${attempt + 1}/3)...` },
+            })),
+          );
+          if (uploadResult?.task_id) {
+            audioTasks.push({ taskId: uploadResult.task_id, trackIndex });
+          }
+          completedAudioUploads += 1;
+          setUploadProgress(35 + Math.round((completedAudioUploads / audioUploadItems.length) * 45));
+          setTrackUploadStatus((current) => ({
+            ...current,
+            [trackIndex]: {
+              state: uploadResult?.status === 'processing' ? 'processing' : 'done',
+              message: uploadResult?.status === 'processing' ? 'Processing Audio...' : 'Uploaded successfully.',
+            },
+          }));
+          return uploadResult;
+        });
       }
 
       const audioTaskIds = audioTasks.map((task) => task.taskId);
@@ -2191,39 +2236,65 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         });
       }
 
-      for (let trackIndex = 0; trackIndex < tracks.length; trackIndex += 1) {
-        const track = tracks[trackIndex];
-        if (!track.atmosEnabled || !track.atmosFile) continue;
-        setUploadPhase(`Uploading Dolby Atmos track ${trackIndex + 1} of ${tracks.length}...`);
-        setUploadProgress(78 + Math.round(((trackIndex + 1) / tracks.length) * 10));
-        setAtmosUploadStatus((current) => ({
-          ...current,
-          [trackIndex]: { state: 'uploading', message: 'Uploading Dolby Atmos file...' },
-        }));
-        const { data: atmosResult } = await uploadWithRetry(
-          (attempt) => releasesAPI.uploadTrackAtmos(releaseId, trackIndex + 1, track.atmosFile, (progress) => {
-            setAtmosUploadStatus((current) => ({
-              ...current,
-              [trackIndex]: { state: 'uploading', message: `${progress}% uploaded${attempt > 1 ? ` on attempt ${attempt}` : ''}` },
-            }));
-          }),
-          (attempt) => setAtmosUploadStatus((current) => ({
-            ...current,
-            [trackIndex]: { state: 'retrying', message: `Retrying Dolby Atmos upload (${attempt + 1}/3)...` },
-          })),
-        );
-        if (atmosResult?.qc_status !== 'passed') {
-          const reason = atmosResult?.qc_details?.reason || 'Dolby Atmos QC did not pass.';
+      const atmosUploadItems = tracks
+        .map((track, trackIndex) => ({ track, trackIndex }))
+        .filter(({ track }) => Boolean(track.atmosEnabled && track.atmosFile));
+      if (atmosUploadItems.length > 0) {
+        let completedAtmosUploads = 0;
+        setUploadPhase(`Uploading ${atmosUploadItems.length} Dolby Atmos file${atmosUploadItems.length === 1 ? '' : 's'}...`);
+        setAtmosUploadStatus((current) => {
+          const next = { ...current };
+          atmosUploadItems.forEach(({ trackIndex }) => {
+            next[trackIndex] = { state: 'uploading', message: 'Waiting to upload Dolby Atmos file...' };
+          });
+          return next;
+        });
+
+        await runWithConcurrency(atmosUploadItems, 2, async ({ track, trackIndex }) => {
           setAtmosUploadStatus((current) => ({
             ...current,
-            [trackIndex]: { state: 'error', message: reason },
+            [trackIndex]: { state: 'uploading', message: 'Uploading Dolby Atmos file...' },
           }));
-          throw new Error(`Track ${trackIndex + 1}: ${reason}`);
-        }
-        setAtmosUploadStatus((current) => ({
-          ...current,
-          [trackIndex]: { state: 'done', message: 'Dolby Atmos uploaded and QC passed.' },
-        }));
+          const { data: atmosResult } = await uploadWithRetry(
+            (attempt) => releasesAPI.uploadTrackAtmos(releaseId, trackIndex + 1, track.atmosFile, (progress) => {
+              setAtmosUploadStatus((current) => ({
+                ...current,
+                [trackIndex]: { state: 'uploading', message: `${progress}% uploaded${attempt > 1 ? ` on attempt ${attempt}` : ''}` },
+              }));
+            }),
+            (attempt) => setAtmosUploadStatus((current) => ({
+              ...current,
+              [trackIndex]: { state: 'retrying', message: `Retrying Dolby Atmos upload (${attempt + 1}/3)...` },
+            })),
+          );
+          if (atmosResult?.qc_status !== 'passed') {
+            const reason = atmosResult?.qc_details?.reason || 'Dolby Atmos QC did not pass.';
+            setAtmosUploadStatus((current) => ({
+              ...current,
+              [trackIndex]: { state: 'error', message: reason },
+            }));
+            throw new Error(`Track ${trackIndex + 1}: ${reason}`);
+          }
+          completedAtmosUploads += 1;
+          setUploadProgress(78 + Math.round((completedAtmosUploads / atmosUploadItems.length) * 10));
+          setAtmosUploadStatus((current) => ({
+            ...current,
+            [trackIndex]: { state: 'done', message: 'Dolby Atmos uploaded and QC passed.' },
+          }));
+          return atmosResult;
+        });
+      }
+
+      if (isDraftSave) {
+        setUploadPhase('Draft saved');
+        setUploadProgress(100);
+        setSuccessMessage('Draft saved. You can finish and publish it later from Music.');
+        setTimeout(() => {
+          navigate(cmgMode ? '/cmgadmin' : (adminEditMode ? adminReturnTo : '/music'), {
+            state: { successMessage: 'Draft saved. You can finish and publish it later.' }
+          });
+        }, 900);
+        return;
       }
 
       if (isEditMode) {
@@ -2329,9 +2400,20 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       if (uploadPhase.toLowerCase().includes('agreement')) {
         setAgreementUploadStatus({ state: 'error', message: apiMessage });
       }
+      if (uploadPhase.toLowerCase().includes('atmos')) {
+        setAtmosUploadStatus((current) => Object.fromEntries(
+          Object.entries(current).map(([key, value]) => [
+            key,
+            value?.state === 'uploading' || value?.state === 'retrying'
+              ? { state: 'error', message: apiMessage }
+              : value,
+          ]),
+        ));
+      }
       setError([phasePrefix, apiMessage].filter(Boolean).join(' '));
     } finally {
       setIsSubmitting(false);
+      setSubmitMode('');
     }
   };
 
@@ -4776,40 +4858,55 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 <ArrowLeft className="w-4 h-4 mr-2" />
                 Back
               </Button>
-              <Button
-                type="button"
-                onClick={handleNext}
-                disabled={isSubmitting}
-                className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
-                data-testid="upload-next"
-              >
-                {isSubmitting && audioProcessingMessage ? (
-                  <span
-                    className="inline-flex items-center rounded-md border border-[#66a8ff]/30 bg-[#0070f3]/10 px-2.5 py-0.5 text-xs font-semibold text-[#d8ebff]"
-                    data-testid="audio-processing-submit-badge"
-                    aria-label={`Processing ${audioProcessingTaskIds.length || 1} audio task${audioProcessingTaskIds.length === 1 ? '' : 's'}`}
-                  >
-                    {audioProcessingMessage}
-                  </span>
-                ) : isSubmitting ? (
-                  <>
+              <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => handleSubmit('draft')}
+                  disabled={isSubmitting}
+                  className="border-white/10 bg-surface text-gray-200 hover:bg-white/10 hover:text-white"
+                  data-testid="upload-save-draft"
+                >
+                  {isSubmitting && submitMode === 'draft' ? (
                     <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                    {currentStep === 6 ? (uploadPhase || 'Creating...') : 'Processing...'}
-                  </>
-                ) : currentStep === 6 ? (
-                  <>
-                    {isVideoDistribution
-                      ? videoSubmitButtonLabel
-                      : (isEditMode ? 'Save Changes' : cmgMode ? 'Submit CMG Release' : 'Publish Release')}
-                    <Check className="w-4 h-4 ml-2" />
-                  </>
-                ) : (
-                  <>
-                    Next
-                    <ArrowRight className="w-4 h-4 ml-2" />
-                  </>
-                )}
-              </Button>
+                  ) : null}
+                  {isSubmitting && submitMode === 'draft' ? (uploadPhase || 'Saving Draft...') : 'Save Draft'}
+                </Button>
+                <Button
+                  type="button"
+                  onClick={handleNext}
+                  disabled={isSubmitting}
+                  className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                  data-testid="upload-next"
+                >
+                  {isSubmitting && submitMode !== 'draft' && audioProcessingMessage ? (
+                    <span
+                      className="inline-flex items-center rounded-md border border-[#66a8ff]/30 bg-[#0070f3]/10 px-2.5 py-0.5 text-xs font-semibold text-[#d8ebff]"
+                      data-testid="audio-processing-submit-badge"
+                      aria-label={`Processing ${audioProcessingTaskIds.length || 1} audio task${audioProcessingTaskIds.length === 1 ? '' : 's'}`}
+                    >
+                      {audioProcessingMessage}
+                    </span>
+                  ) : isSubmitting && submitMode !== 'draft' ? (
+                    <>
+                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                      {currentStep === 6 ? (uploadPhase || 'Creating...') : 'Processing...'}
+                    </>
+                  ) : currentStep === 6 ? (
+                    <>
+                      {isVideoDistribution
+                        ? videoSubmitButtonLabel
+                        : (isEditMode ? 'Save Changes' : cmgMode ? 'Submit CMG Release' : 'Publish Release')}
+                      <Check className="w-4 h-4 ml-2" />
+                    </>
+                  ) : (
+                    <>
+                      Next
+                      <ArrowRight className="w-4 h-4 ml-2" />
+                    </>
+                  )}
+                </Button>
+              </div>
           </div>
         </motion.div>
           </>

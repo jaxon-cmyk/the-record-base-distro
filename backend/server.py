@@ -20105,6 +20105,15 @@ def _content_id_acrcloud_audio_path(case_doc: dict, release: Optional[dict]) -> 
     return _sourceaudio_track_audio_path(release, selected_track)
 
 
+def _content_id_case_audio_url(case_doc: dict) -> Optional[str]:
+    case_id = str(case_doc.get("id") or "").strip()
+    if not case_id or (case_doc.get("type") or "").strip().lower() != "application":
+        return None
+    if str(case_doc.get("content_id_audio_path") or "").strip() or str(case_doc.get("content_id_audio_url") or "").strip() or str(case_doc.get("release_id") or "").strip():
+        return f"/api/admin/youtube-resolution/{case_id}/audio"
+    return None
+
+
 def _content_id_acrcloud_payload(result: Optional[dict]) -> dict:
     if not isinstance(result, dict):
         return {
@@ -20771,7 +20780,8 @@ def serialize_youtube_resolution_case(case_doc: dict) -> dict:
         "lyrics_origin": case_doc.get("lyrics_origin"),
         "ai_rights_attestation": bool(case_doc.get("ai_rights_attestation")),
         "content_id_audio_source": case_doc.get("content_id_audio_source") or "existing",
-        "content_id_audio_url": None,
+        "content_id_audio_url": _content_id_case_audio_url(case_doc),
+        "content_id_audio_download_url": f"{_content_id_case_audio_url(case_doc)}?download=1" if _content_id_case_audio_url(case_doc) else None,
         "content_id_audio_original_filename": case_doc.get("content_id_audio_original_filename"),
         "content_id_audio_size_bytes": case_doc.get("content_id_audio_size_bytes"),
         "content_id_audio_uploaded_at": case_doc.get("content_id_audio_uploaded_at"),
@@ -21137,6 +21147,7 @@ class ReleaseCreate(BaseModel):
     delivery_store_mode: Optional[str] = None
     selected_delivery_stores: Optional[List[str]] = []
     marketing_settings: Optional[MarketingSettings] = None
+    save_as_draft: Optional[bool] = False
 
 
 class AdminSandboxReleaseCreate(BaseModel):
@@ -21148,6 +21159,7 @@ class ReleaseUpdate(BaseModel):
     title: Optional[str] = None
     distribution_mode: Optional[str] = None
     genre: Optional[str] = None
+    secondary_genre: Optional[str] = None
     language: Optional[str] = None
     release_time: Optional[str] = None
     release_date: Optional[str] = None
@@ -21187,6 +21199,7 @@ class ReleaseUpdate(BaseModel):
     delivery_store_mode: Optional[str] = None
     selected_delivery_stores: Optional[List[str]] = None
     marketing_settings: Optional[MarketingSettings] = None
+    save_as_draft: Optional[bool] = False
 
 
 class AdminCatalogImportTrack(BaseModel):
@@ -27809,21 +27822,22 @@ async def create_release_for_user(
 ):
     require_non_viewer(user, "Viewer accounts cannot create releases")
     distribution_mode = (release_data.distribution_mode or "music").strip().lower()
+    save_as_draft = bool(release_data.save_as_draft)
     vevo_channel_action = (release_data.vevo_channel_action or "").strip().lower() or None
     vevo_channel_reference = (release_data.vevo_channel_reference or "").strip() or None
     vevo_channel_review_status = normalize_vevo_channel_review_status(release_data.vevo_channel_review_status)
     if distribution_mode == "video":
         if not has_video_distribution_access(user):
             raise HTTPException(status_code=403, detail="Enterprise plan access is required to create video releases")
-        if not release_data.video_beta_acknowledged:
+        if not save_as_draft and not release_data.video_beta_acknowledged:
             raise HTTPException(status_code=400, detail="Please acknowledge the video distribution checklist")
         if vevo_channel_action not in {None, "existing", "create"}:
             raise HTTPException(status_code=400, detail="Invalid TRB channel action")
-        if not vevo_channel_action:
+        if not save_as_draft and not vevo_channel_action:
             raise HTTPException(status_code=400, detail="Choose an existing YouTube/OAC channel or request a new TRB Managed Channel in the dashboard")
-        if vevo_channel_action == "existing" and not vevo_channel_reference:
+        if not save_as_draft and vevo_channel_action == "existing" and not vevo_channel_reference:
             raise HTTPException(status_code=400, detail="An existing YouTube/OAC channel ID or URL is required")
-        if vevo_channel_action == "create" and vevo_channel_review_status not in {None, "pending"}:
+        if not save_as_draft and vevo_channel_action == "create" and vevo_channel_review_status not in {None, "pending"}:
             raise HTTPException(status_code=400, detail="New TRB Managed Channel requests start as pending")
     label_context = label_context or {}
     parent_label_name = (label_context.get("parent_label_name") or get_release_brand_name(user) or "").strip()
@@ -27847,9 +27861,9 @@ async def create_release_for_user(
         invited_by_user_id=str(user.get("_id") or ""),
     )
 
-    if is_transfer and not (original_release_date and original_upc and original_isrc):
+    if not save_as_draft and is_transfer and not (original_release_date and original_upc and original_isrc):
         raise HTTPException(status_code=400, detail="Original release date, original UPC, and original ISRC are required for transfers")
-    if not release_data.rights_certified:
+    if not save_as_draft and not release_data.rights_certified:
         raise HTTPException(status_code=400, detail="You must certify that you own the rights to this audio and artwork")
     delivery_selection = normalize_delivery_store_selection(
         plan_rules,
@@ -31475,6 +31489,7 @@ async def update_release(
         raise HTTPException(status_code=400, detail="Imported catalog releases are read-only")
 
     update_dict = {k: v for k, v in update_data.model_dump(by_alias=True).items() if v is not None}
+    save_as_draft = bool(update_dict.pop("save_as_draft", False))
     update_dict = remove_server_owned_release_update_fields(update_dict, user)
     now = datetime.now(timezone.utc).isoformat()
     update_dict["updated_at"] = now
@@ -31498,13 +31513,13 @@ async def update_release(
     if distribution_mode == "video":
         if not has_video_distribution_access(user):
             raise HTTPException(status_code=403, detail="Viewer accounts cannot edit video releases")
-        if not (update_dict.get("video_beta_acknowledged") if "video_beta_acknowledged" in update_dict else release.get("video_beta_acknowledged")):
+        if not save_as_draft and not (update_dict.get("video_beta_acknowledged") if "video_beta_acknowledged" in update_dict else release.get("video_beta_acknowledged")):
             raise HTTPException(status_code=400, detail="Please acknowledge the video distribution checklist")
         if vevo_channel_action not in {None, "existing", "create"}:
             raise HTTPException(status_code=400, detail="Invalid TRB channel action")
-        if not vevo_channel_action:
+        if not save_as_draft and not vevo_channel_action:
             raise HTTPException(status_code=400, detail="Choose an existing YouTube/OAC channel or request a new TRB Managed Channel in the dashboard")
-        if vevo_channel_action == "existing" and not vevo_channel_reference:
+        if not save_as_draft and vevo_channel_action == "existing" and not vevo_channel_reference:
             raise HTTPException(status_code=400, detail="An existing YouTube/OAC channel ID or URL is required")
         if vevo_channel_action == "create" and vevo_channel_review_status is None:
             vevo_channel_review_status = "pending"
@@ -32309,20 +32324,23 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
                 remove_file_if_exists(candidate)
 
         stored_path = str(path)
-        track_entry["audio_path"] = stored_path
-        track_entry["audio_uploaded"] = True
-        track_entry["audio_url"] = build_track_audio_url(release_id, track_number)
-        track_entry["audio_original_filename"] = file.filename
         uploaded_at = datetime.now(timezone.utc).isoformat()
-        track_entry["audio_size_bytes"] = bytes_written
-        track_entry["audio_uploaded_at"] = uploaded_at
-        first_track_path = tracks[0].get("audio_path") if tracks and isinstance(tracks[0], dict) else None
+        track_index = track_number - 1
+        track_update_fields = {
+            f"tracks.{track_index}.audio_path": stored_path,
+            f"tracks.{track_index}.audio_uploaded": True,
+            f"tracks.{track_index}.audio_url": build_track_audio_url(release_id, track_number),
+            f"tracks.{track_index}.audio_original_filename": file.filename,
+            f"tracks.{track_index}.audio_size_bytes": bytes_written,
+            f"tracks.{track_index}.audio_uploaded_at": uploaded_at,
+        }
+        if track_number == 1:
+            track_update_fields["audio_path"] = stored_path
         moderation_status = "PENDING" if release.get("owner_approval_required") else "PROCESSING"
         await db.releases.update_one(
             {"id": release_id},
             {"$set": {
-                "audio_path": first_track_path,
-                "tracks": tracks,
+                **track_update_fields,
                 "moderation_status": moderation_status,
                 "moderation_reason": None,
                 "moderation_checked_at": None,
@@ -32448,19 +32466,20 @@ async def upload_track_atmos_audio(release_id: str, track_number: int, request: 
         stereo_path = resolve_track_audio_path(release_id, track_entry)
         qc_result = await run_dolby_atmos_preflight_check(stored_path, stereo_path)
         uploaded_at = datetime.now(timezone.utc).isoformat()
-        track_entry["atmos_audio_path"] = stored_path
-        track_entry["atmos_audio_url"] = build_track_atmos_url(release_id, track_number)
-        track_entry["atmos_audio_uploaded"] = True
-        track_entry["atmos_original_filename"] = file.filename
-        track_entry["atmos_size_bytes"] = bytes_written
-        track_entry["atmos_uploaded_at"] = uploaded_at
-        track_entry["atmos_qc_status"] = "passed" if qc_result.get("passed") else "failed"
-        track_entry["atmos_qc_details"] = qc_result
+        atmos_qc_status = "passed" if qc_result.get("passed") else "failed"
+        track_index = track_number - 1
 
         await db.releases.update_one(
             {"id": release_id},
             {"$set": {
-                "tracks": tracks,
+                f"tracks.{track_index}.atmos_audio_path": stored_path,
+                f"tracks.{track_index}.atmos_audio_url": build_track_atmos_url(release_id, track_number),
+                f"tracks.{track_index}.atmos_audio_uploaded": True,
+                f"tracks.{track_index}.atmos_original_filename": file.filename,
+                f"tracks.{track_index}.atmos_size_bytes": bytes_written,
+                f"tracks.{track_index}.atmos_uploaded_at": uploaded_at,
+                f"tracks.{track_index}.atmos_qc_status": atmos_qc_status,
+                f"tracks.{track_index}.atmos_qc_details": qc_result,
                 "updated_at": uploaded_at,
             }}
         )
@@ -32471,7 +32490,7 @@ async def upload_track_atmos_audio(release_id: str, track_number: int, request: 
             "message": "Dolby Atmos file uploaded and checked",
             "path": stored_path,
             "url": build_track_atmos_url(release_id, track_number),
-            "qc_status": track_entry["atmos_qc_status"],
+            "qc_status": atmos_qc_status,
             "qc_details": qc_result,
         }
     except HTTPException:
@@ -37897,6 +37916,53 @@ async def get_youtube_resolution_center(request: Request):
         "dispute_count": dispute_count,
         "audit_log": recent_logs,
     }
+
+
+@api_router.get("/admin/youtube-resolution/{case_id}/audio")
+async def stream_youtube_resolution_case_audio(case_id: str, request: Request, download: bool = Query(False)):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "content_id")
+
+    case_doc = await db.youtube_content_id_cases.find_one({"id": case_id, "type": "application"}, {"_id": 0})
+    if not case_doc:
+        raise HTTPException(status_code=404, detail="Content ID application not found")
+
+    audio_path = str(case_doc.get("content_id_audio_path") or "").strip()
+    filename = case_doc.get("content_id_audio_original_filename")
+    if audio_path and Path(audio_path).exists():
+        path = Path(audio_path)
+        return FileResponse(
+            path,
+            media_type=media_type_for_upload_path(path),
+            filename=filename or path.name,
+            content_disposition_type="attachment" if download else "inline",
+        )
+
+    audio_url = str(case_doc.get("content_id_audio_url") or "").strip()
+    if audio_url.startswith(("http://", "https://")):
+        return RedirectResponse(audio_url)
+
+    release_id = str(case_doc.get("release_id") or "").strip()
+    if release_id:
+        release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+        if release:
+            release = await reclaim_release_audio_links(release)
+            selected_track = _content_id_track_for_release(release, case_doc.get("content_id_track_number"))
+            resolved_path = _sourceaudio_track_audio_path(release, selected_track)
+            if resolved_path and Path(resolved_path).exists():
+                path = Path(resolved_path)
+                track_filename = selected_track.get("audio_original_filename") or path.name
+                return FileResponse(
+                    path,
+                    media_type=media_type_for_upload_path(path),
+                    filename=track_filename,
+                    content_disposition_type="attachment" if download else "inline",
+                )
+            resolved_url = _sourceaudio_track_audio_url(release, selected_track)
+            if resolved_url.startswith(("http://", "https://")):
+                return RedirectResponse(resolved_url)
+
+    raise HTTPException(status_code=404, detail="Content ID audio not found")
 
 
 @api_router.post("/admin/youtube-resolution/manual-import")
