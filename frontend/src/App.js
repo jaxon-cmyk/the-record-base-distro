@@ -715,6 +715,11 @@ function App() {
               <VerificationPortal />
             </ProtectedRoute>
           } />
+          <Route path="/bulk-upload" element={
+            <ProtectedRoute requiredAccess="bulk_upload">
+              <BulkUpload />
+            </ProtectedRoute>
+          } />
           <Route path="/upload/bulk" element={
             <ProtectedRoute requiredAccess="bulk_upload">
               <BulkUpload />
