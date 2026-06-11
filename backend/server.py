@@ -2195,6 +2195,8 @@ def get_active_ban_message(user: dict) -> Optional[str]:
 def has_artist_roster_access(user: dict) -> bool:
     if user.get("role") in INTERNAL_ROLES:
         return True
+    if is_label_team_member(user):
+        return True
     if user.get("role") in {"label_owner", "label_manager"}:
         return True
     plan = get_user_plan(user)
@@ -2254,7 +2256,7 @@ def get_artist_profile_owner_id(user: dict):
 async def enforce_artist_roster_limit(user: dict, *, additional_count: int = 1) -> None:
     if user.get("role") in INTERNAL_ROLES or user.get("role") in {"label_owner", "label_manager"}:
         return
-    limit = get_plan_artist_limit(get_user_plan(user))
+    limit = get_plan_artist_limit(get_user_artist_roster_plan(user))
     if limit is None:
         return
     current_count = await db.artist_profiles.count_documents(get_artist_profile_scope_query(user))
@@ -16377,6 +16379,19 @@ def get_user_entitlement_plan(user: Optional[dict]) -> str:
     if is_label_team_member(user):
         return "label"
     return get_user_plan(user or {})
+
+
+def get_user_artist_roster_plan(user: Optional[dict]) -> str:
+    normalized_user = user or {}
+    if is_label_team_member(normalized_user):
+        return "label"
+    plan = get_user_plan(normalized_user)
+    if plan in SELF_SERVE_PAID_PLANS and not (
+        normalized_user.get("has_paid_subscription")
+        and normalized_user.get("active_paid_plan") == plan
+    ):
+        return "artist"
+    return plan
 
 
 def has_video_distribution_access(user: Optional[dict]) -> bool:

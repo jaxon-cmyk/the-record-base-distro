@@ -60,6 +60,11 @@ export function getPlanComplianceRules(user) {
   };
 }
 
+export function getPlanArtistLimit(user) {
+  const plan = getEntitlementPlan(user);
+  return (PLAN_CATALOG[plan] || PLAN_CATALOG.artist).artistLimit;
+}
+
 export function hasPaidSubscription(user) {
   return Boolean(user?.has_paid_subscription && getEffectivePlan(user) && SELF_SERVE_PAID_PLANS.has(getEffectivePlan(user)));
 }

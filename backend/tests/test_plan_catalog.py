@@ -135,6 +135,22 @@ def test_roster_limits_block_artist_and_musician_after_one_profile(monkeypatch):
         assert exc_info.value.status_code == 403
 
 
+def test_roster_limits_do_not_use_unpaid_selected_paid_plan(monkeypatch):
+    monkeypatch.setattr(server, "db", SimpleNamespace(artist_profiles=FakeArtistProfiles(1)))
+
+    for plan in ("musician_pro", "label", "api_portal"):
+        user = {
+            "_id": "user-1",
+            "role": "artist",
+            "plan": plan,
+            "active_paid_plan": None,
+            "has_paid_subscription": False,
+        }
+        with pytest.raises(HTTPException) as exc_info:
+            asyncio.run(server.enforce_artist_roster_limit(user, additional_count=1))
+        assert exc_info.value.status_code == 403
+
+
 def test_roster_limits_allow_musician_pro_until_five_profiles(monkeypatch):
     user = {
         "_id": "user-1",
@@ -151,6 +167,27 @@ def test_roster_limits_allow_musician_pro_until_five_profiles(monkeypatch):
     with pytest.raises(HTTPException) as exc_info:
         asyncio.run(server.enforce_artist_roster_limit(user, additional_count=1))
     assert exc_info.value.status_code == 403
+
+
+def test_roster_limits_allow_active_label_and_label_team_members(monkeypatch):
+    monkeypatch.setattr(server, "db", SimpleNamespace(artist_profiles=FakeArtistProfiles(25)))
+
+    active_label_user = {
+        "_id": "user-1",
+        "role": "artist",
+        "plan": "label",
+        "active_paid_plan": "label",
+        "has_paid_subscription": True,
+    }
+    team_artist_user = {
+        "_id": "user-2",
+        "role": "artist",
+        "team_id": "team-1",
+        "plan": "artist",
+    }
+
+    asyncio.run(server.enforce_artist_roster_limit(active_label_user, additional_count=1))
+    asyncio.run(server.enforce_artist_roster_limit(team_artist_user, additional_count=1))
 
 
 def test_branding_access_forced_for_artist_and_musician_allowed_pro_plus():

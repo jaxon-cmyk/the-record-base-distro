@@ -16,7 +16,7 @@ import {
   Loader2, Lock, Plus, Trash2, Users, Link2, Music, Search, UploadCloud, PencilLine, RotateCcw, AlertTriangle, CalendarClock, CheckCircle2, Download,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
-import { getEffectivePlan, hasArtistRosterAccess } from '../lib/entitlements';
+import { getEffectivePlan, getPlanArtistLimit, hasArtistRosterAccess } from '../lib/entitlements';
 
 const initialForm = {
   name: '',
@@ -139,6 +139,12 @@ export default function EnterpriseArtists() {
   const fileInputRef = useRef(null);
 
   const canAccessRoster = hasArtistRosterAccess(user);
+  const artistLimit = getPlanArtistLimit(user);
+  const hasArtistLimit = Number.isInteger(artistLimit);
+  const artistSlotsUsed = artists.length;
+  const artistSlotsRemaining = hasArtistLimit ? Math.max(artistLimit - artistSlotsUsed, 0) : null;
+  const artistLimitReached = hasArtistLimit && artistSlotsRemaining <= 0;
+  const canCreateArtistProfile = editingId || !artistLimitReached;
   const isTrueEnterprisePortal = getEffectivePlan(user) === 'enterprise' || Boolean(user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner);
   const Shell = isTrueEnterprisePortal ? EnterpriseShell : Layout;
   const shellProps = isTrueEnterprisePortal ? {
@@ -217,6 +223,10 @@ export default function EnterpriseArtists() {
     setSuccess('');
     if (!form.name.trim()) {
       setError('Artist name is required.');
+      return;
+    }
+    if (!editingId && artistLimitReached) {
+      setError(`Your plan includes ${artistLimit} artist roster profile${artistLimit === 1 ? '' : 's'}. Upgrade to add more artists.`);
       return;
     }
 
@@ -334,7 +344,9 @@ export default function EnterpriseArtists() {
           </div>
           <div className="rounded-lg border border-[#0070f3]/20 bg-[#0070f3]/10 px-4 py-3 space-y-3">
             <p className="text-sm text-blue-100">
-              Saved artist profiles flow into the enterprise upload library and are available across the private portal.
+              {hasArtistLimit
+                ? `Your plan includes ${artistLimit} artist roster profile${artistLimit === 1 ? '' : 's'} with ${artistSlotsRemaining} open slot${artistSlotsRemaining === 1 ? '' : 's'} remaining.`
+                : 'Saved artist profiles flow into the enterprise upload library and are available across the private portal.'}
             </p>
             <div className="flex flex-col sm:flex-row gap-3">
               <input ref={fileInputRef} type="file" accept=".csv" className="hidden" onChange={handleImport} />
@@ -419,6 +431,14 @@ export default function EnterpriseArtists() {
                 </Button>
               )}
             </div>
+            {artistLimitReached && !editingId && (
+              <div className="flex items-start gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
+                <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-200" />
+                <p>
+                  Your plan includes {artistLimit} artist roster profile{artistLimit === 1 ? '' : 's'}. Edit an existing artist or upgrade to add more.
+                </p>
+              </div>
+            )}
 
             <div>
               <Label className="text-gray-300">Artist Name *</Label>
@@ -515,7 +535,7 @@ export default function EnterpriseArtists() {
               <Textarea value={form.notes} onChange={(e) => updateForm('notes', e.target.value)} placeholder="Campaign notes, roster notes, preferred naming, launch timing, or profile reminders..." className="mt-1 bg-surface-elevated border-white/10 text-white text-sm h-28 resize-none" />
             </div>
 
-            <Button type="submit" disabled={saving} className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white">
+            <Button type="submit" disabled={saving || !canCreateArtistProfile} className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white">
               {saving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Saving...</> : <>{editingId ? <PencilLine className="w-4 h-4 mr-2" /> : <Plus className="w-4 h-4 mr-2" />}{editingId ? 'Update Artist' : 'Save Artist'}</>}
             </Button>
           </motion.form>
