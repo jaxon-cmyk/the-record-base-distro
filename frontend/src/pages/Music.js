@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import ReleaseTimelineTracker from '../components/ReleaseTimelineTracker';
@@ -89,7 +89,7 @@ const canDeleteReleaseFromWebsite = (release) => {
 };
 
 export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const isViewer = user?.role === 'viewer';
   const manualReviewLocked = isManualReviewActive(user);
   const canAccessVideoDistribution = hasVideoDistributionAccess(user);
@@ -97,6 +97,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const refreshedEntitlementsRef = useRef(false);
   const [releases, setReleases] = useState([]);
   const [vevoSignup, setVevoSignup] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -145,6 +146,14 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
   const updateVideoTab = (nextTab) => {
     navigate(nextTab === 'vevo' ? '/videos?tab=vevo' : '/videos');
   };
+
+  useEffect(() => {
+    if (refreshedEntitlementsRef.current) return;
+    refreshedEntitlementsRef.current = true;
+    refreshUser().catch((err) => {
+      console.error('Failed to refresh music entitlements:', err);
+    });
+  }, [refreshUser]);
 
   const videoCatalogReleases = useMemo(
     () => releases.filter((release) => (release.distribution_mode || 'music').toLowerCase() === 'video'),

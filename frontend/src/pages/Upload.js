@@ -595,10 +595,11 @@ const buildReadinessScore = ({
 };
 
 export default function Upload({ enterpriseMode = false, cmgMode = false }) {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const refreshedEntitlementsRef = useRef(false);
   const editingReleaseId = searchParams.get('releaseId');
   const adminEditMode = searchParams.get('adminEdit') === '1';
   const adminReturnTo = searchParams.get('returnTo') || '/admin/releases';
@@ -674,6 +675,14 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const modeVideoLabel = isEnterprisePortal ? 'Enterprise Video' : 'Upload TRB Video';
   const bulkUploadLabel = isEnterprisePortal ? 'Enterprise Bulk Import' : 'Bulk Upload';
   const canAccessBulkUpload = hasBulkUploadAccess(user);
+
+  useEffect(() => {
+    if (refreshedEntitlementsRef.current) return;
+    refreshedEntitlementsRef.current = true;
+    refreshUser().catch((err) => {
+      console.error('Failed to refresh upload entitlements:', err);
+    });
+  }, [refreshUser]);
 
   // Step 1: Metadata
   const [title, setTitle] = useState('');

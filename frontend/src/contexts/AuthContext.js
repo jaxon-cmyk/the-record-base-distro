@@ -188,9 +188,9 @@ export function AuthProvider({ children }) {
     return nextUser;
   };
 
-  const refreshUser = async () => {
+  const refreshUser = useCallback(async () => {
     await checkAuth();
-  };
+  }, [checkAuth]);
 
   return (
     <AuthContext.Provider value={{ user, loading, error, login, register, logout, stopImpersonation, refreshUser }}>
