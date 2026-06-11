@@ -2,6 +2,7 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { Loader2 } from 'lucide-react';
 import { hasArtistRosterAccess, hasBulkUploadAccess, hasEnterprisePortalAccess, hasTeamAccess, hasVideoDistributionAccess } from '../lib/entitlements';
+import { useEffect, useState } from 'react';
 
 const ADMIN_HOST_ROLES = new Set([
   'owner',
@@ -33,9 +34,32 @@ export function hasAdminHostAccess(user) {
 }
 
 export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
-  const { user, loading } = useAuth();
+  const { user, loading, refreshUser } = useAuth();
   const location = useLocation();
+  const [accessRefreshKey, setAccessRefreshKey] = useState('');
   const isAdminHost = typeof window !== 'undefined' && window.location.hostname.toLowerCase().startsWith('admin.');
+
+  useEffect(() => {
+    if (
+      loading ||
+      requiredAccess !== 'bulk_upload' ||
+      !user ||
+      user === false ||
+      hasBulkUploadAccess(user) ||
+      accessRefreshKey
+    ) {
+      return;
+    }
+    let active = true;
+    setAccessRefreshKey('bulk_upload_refreshing');
+    refreshUser().finally(() => {
+      if (!active) return;
+      setAccessRefreshKey('bulk_upload_done');
+    });
+    return () => {
+      active = false;
+    };
+  }, [accessRefreshKey, loading, refreshUser, requiredAccess, user]);
 
   if (loading) {
     if (user && user !== false) {
@@ -89,6 +113,13 @@ export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
   }
 
   if (requiredAccess === 'bulk_upload' && !hasBulkUploadAccess(user)) {
+    if (accessRefreshKey !== 'bulk_upload_done') {
+      return (
+        <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center">
+          <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
+        </div>
+      );
+    }
     return <Navigate to="/dashboard" replace />;
   }
 

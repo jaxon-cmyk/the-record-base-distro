@@ -159,6 +159,7 @@ export default function AdminUsers() {
   const [filterPlan, setFilterPlan] = useState('all');
   const [editUser, setEditUser] = useState(null);
   const [editPlan, setEditPlan] = useState('');
+  const [editPlanTouched, setEditPlanTouched] = useState(false);
   const [editRole, setEditRole] = useState('');
   const [editPowerLevel, setEditPowerLevel] = useState(0);
   const [editSeatTitle, setEditSeatTitle] = useState('');
@@ -220,7 +221,8 @@ export default function AdminUsers() {
 
   const openEdit = (user) => {
     setEditUser(user);
-    setEditPlan(user.plan || 'artist');
+    setEditPlan(user.plan || user.active_paid_plan || 'artist');
+    setEditPlanTouched(false);
     setEditRole(user.role || 'artist');
     const defaults = roleDefaults[user.role] || roleDefaults.artist;
     setEditPowerLevel(Number.isFinite(Number(user.power_level)) ? Number(user.power_level) : defaults.power_level);
@@ -251,7 +253,6 @@ export default function AdminUsers() {
     setSaving(true);
     try {
       const payload = {
-        plan: editPlan,
         role: editRole,
         power_level: editPowerLevel,
         seat_title: editSeatTitle,
@@ -262,6 +263,9 @@ export default function AdminUsers() {
         w9_verified: w9Verified,
         account_priority_level: accountPriorityLevel,
       };
+      if (editPlanTouched) {
+        payload.plan = editPlan;
+      }
       if (editPlan === 'partner') {
         Object.assign(payload, {
           label_name: partnerRecordLabelName,
@@ -871,7 +875,13 @@ export default function AdminUsers() {
 
                 <div>
                   <label className="text-gray-400 text-sm block mb-1">Plan</label>
-                  <Select value={editPlan} onValueChange={setEditPlan}>
+                  <Select
+                    value={editPlan}
+                    onValueChange={(value) => {
+                      setEditPlan(value);
+                      setEditPlanTouched(true);
+                    }}
+                  >
                     <SelectTrigger className="bg-surface-elevated border-white/10 text-white" data-testid="edit-plan-select">
                       <SelectValue />
                     </SelectTrigger>

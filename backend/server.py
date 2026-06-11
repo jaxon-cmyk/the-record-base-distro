@@ -42630,7 +42630,7 @@ async def update_user(user_id: str, request: Request):
                 update_fields.setdefault("team_seat_limit", seat_limit)
                 update_fields.setdefault("seat_limit", seat_limit)
                 update_fields.setdefault("max_team_seats", seat_limit)
-        elif body.get("clear_paid_plan") or requested_plan == "artist":
+        elif body.get("clear_paid_plan"):
             update_fields.update({
                 "active_paid_plan": None,
                 "has_paid_subscription": False,
