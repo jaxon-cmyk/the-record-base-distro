@@ -36,7 +36,7 @@ export function hasAdminHostAccess(user) {
 export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
   const { user, loading, refreshUser } = useAuth();
   const location = useLocation();
-  const [accessRefreshKey, setAccessRefreshKey] = useState('');
+  const [bulkAccessRefreshStatus, setBulkAccessRefreshStatus] = useState('idle');
   const isAdminHost = typeof window !== 'undefined' && window.location.hostname.toLowerCase().startsWith('admin.');
 
   useEffect(() => {
@@ -46,20 +46,25 @@ export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
       !user ||
       user === false ||
       hasBulkUploadAccess(user) ||
-      accessRefreshKey
+      bulkAccessRefreshStatus !== 'idle'
     ) {
       return;
     }
     let active = true;
-    setAccessRefreshKey('bulk_upload_refreshing');
+    const timeout = window.setTimeout(() => {
+      if (active) setBulkAccessRefreshStatus('done');
+    }, 4000);
+    setBulkAccessRefreshStatus('refreshing');
     refreshUser().finally(() => {
       if (!active) return;
-      setAccessRefreshKey('bulk_upload_done');
+      window.clearTimeout(timeout);
+      setBulkAccessRefreshStatus('done');
     });
     return () => {
       active = false;
+      window.clearTimeout(timeout);
     };
-  }, [accessRefreshKey, loading, refreshUser, requiredAccess, user]);
+  }, [bulkAccessRefreshStatus, loading, refreshUser, requiredAccess, user]);
 
   if (loading) {
     if (user && user !== false) {
@@ -113,7 +118,7 @@ export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
   }
 
   if (requiredAccess === 'bulk_upload' && !hasBulkUploadAccess(user)) {
-    if (accessRefreshKey !== 'bulk_upload_done') {
+    if (bulkAccessRefreshStatus === 'idle' || bulkAccessRefreshStatus === 'refreshing') {
       return (
         <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center">
           <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
