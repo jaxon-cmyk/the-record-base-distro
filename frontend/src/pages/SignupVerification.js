@@ -68,6 +68,17 @@ export default function SignupVerification() {
         return;
       }
       await refreshUser();
+      if (hasStoredNextPath()) {
+        const { data } = await paymentsAPI.createSignupCardCheckCheckout(window.location.origin, nextPath);
+        if (!data?.url) throw new Error('Card check did not return a redirect URL.');
+        try {
+          window.sessionStorage.removeItem(SIGNUP_POST_KYC_NEXT_PATH_KEY);
+        } catch {
+          // Non-critical.
+        }
+        window.location.href = data.url;
+        return;
+      }
       window.location.replace(user?.onboarding_complete ? '/dashboard' : '/onboarding/plan');
     } catch (err) {
       setError(err.response?.data?.detail || err.message || 'Unable to continue right now.');

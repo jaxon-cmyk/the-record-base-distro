@@ -608,6 +608,7 @@ function buildReleasePayload(item, libraryMatch, userPlan) {
     apple_uri: primaryArtists.find((artist) => artist.appleId)?.appleId || null,
     upc: row.upc || null,
     rights_certified: true,
+    import_source: 'bulk_upload',
     internal_notes: row.internal_notes || null,
     assigned_artist_name: ['manager', 'label', 'enterprise'].includes(userPlan) ? (row.assigned_artist_name || primaryArtistNames[0] || null) : null,
     tracks: tracks.map((track) => ({

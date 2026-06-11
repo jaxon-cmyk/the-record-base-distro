@@ -104,6 +104,11 @@ export function hasVideoDistributionAccess(user) {
   return Boolean(user?.role) && user.role !== 'viewer';
 }
 
+export function hasBulkUploadAccess(user) {
+  if (INTERNAL_ROLES.has(user?.role)) return true;
+  return Boolean(user?.bulk_upload_enabled);
+}
+
 export function hasEnterprisePortalAccess(user) {
   if (INTERNAL_ROLES.has(user?.role)) return true;
   if (isLabelTeamMember(user)) return true;

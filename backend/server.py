@@ -2035,6 +2035,12 @@ def has_team_access(user: dict) -> bool:
     return bool(user.get("team_access_enabled") or plan == "enterprise")
 
 
+def has_bulk_upload_access(user: dict) -> bool:
+    if user.get("role") in INTERNAL_ROLES:
+        return True
+    return bool(user.get("bulk_upload_enabled"))
+
+
 def has_enterprise_portal_access(user: dict) -> bool:
     if user.get("role") in INTERNAL_ROLES:
         return True
@@ -15624,6 +15630,15 @@ def user_signup_kyc_required(user: dict) -> bool:
     return bool(user.get("signup_kyc_required")) and user_signup_kyc_status(user) != "approved"
 
 
+def require_signup_age_verified(user: dict) -> None:
+    if user_signup_kyc_required(user):
+        raise HTTPException(status_code=403, detail={
+            "code": "signup_kyc_required",
+            "message": "Age verification must be approved before using portal tools.",
+            "signup_kyc": serialize_signup_kyc_payload(user),
+        })
+
+
 def serialize_signup_kyc_payload(user: dict) -> dict:
     return {
         "required": user_signup_kyc_required(user),
@@ -16127,6 +16142,7 @@ async def serialize_auth_user(user: dict) -> dict:
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
         "team_access_enabled": user.get("team_access_enabled", False),
+        "bulk_upload_enabled": user.get("bulk_upload_enabled", False),
         "enterprise_portal_enabled": user.get("enterprise_portal_enabled", False),
         "enterprise_access_enabled": user.get("enterprise_access_enabled", False),
         "enterprise_partner": user.get("enterprise_partner", False),
@@ -21139,6 +21155,7 @@ class ReleaseCreate(BaseModel):
     social_media_sound_pack_rights_confirmed: bool = False
     assigned_artist_key: Optional[str] = None
     assigned_artist_name: Optional[str] = None
+    import_source: Optional[str] = None
     internal_notes: Optional[str] = None
     vevo_channel_action: Optional[str] = None
     vevo_channel_reference: Optional[str] = None
@@ -24126,6 +24143,7 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "onboarding_complete": False,
         "team_id": None,
         "team_access_enabled": False,
+        "bulk_upload_enabled": False,
         "enterprise_portal_enabled": False,
         "enterprise_access_enabled": False,
         "enterprise_partner": False,
@@ -24142,50 +24160,12 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "created_at": datetime.now(timezone.utc).isoformat()
     }
     if DIDIT_SIGNUP_KYC_ACTIVE:
-        attempt_token = secrets.token_urlsafe(32)
-        now = utc_now().isoformat()
-        attempt_doc = {
-            "email": email,
-            "name": user_data.name,
-            "user_doc": user_doc,
-            "attempt_token_hash": hash_signup_attempt_token(attempt_token),
+        user_doc.update({
+            "signup_kyc_required": True,
             "signup_kyc_provider": "didit",
             "signup_kyc_status": "pending",
             "signup_kyc_min_age": DIDIT_SIGNUP_MIN_AGE,
-            "signup_kyc_required": True,
-            "legal_consent": {
-                "accepted_terms": user_data.agreement_version or CURRENT_AGREEMENT_TERMS_KEY,
-                "guardian_name": guardian_name,
-                "dob": user_data.dob,
-            },
-            "created_at": now,
-            "updated_at": now,
-            "expires_at": (utc_now() + timedelta(hours=24)).isoformat(),
-        }
-        attempt_result = await db.signup_kyc_attempts.insert_one(attempt_doc)
-        attempt_doc["_id"] = attempt_result.inserted_id
-        session = await create_didit_signup_attempt_session(attempt_doc)
-        status = normalize_didit_status(session.get("status") or "not_started")
-        update = {
-            "signup_kyc_status": status,
-            "signup_kyc_workflow_id": session.get("workflow_id") or DIDIT_SIGNUP_WORKFLOW_ID,
-            "signup_kyc_session_id": session.get("session_id"),
-            "signup_kyc_session_url": session.get("url"),
-            "signup_kyc_session_number": session.get("session_number"),
-            "signup_kyc_started_at": now,
-            "signup_kyc_last_checked_at": now,
-            "updated_at": now,
-        }
-        await db.signup_kyc_attempts.update_one({"_id": attempt_result.inserted_id}, {"$set": update})
-        attempt_doc.update(update)
-        return {
-            "signup_kyc_required": True,
-            "signup_kyc_status": status,
-            "signup_kyc_url": session.get("url"),
-            "signup_kyc": serialize_signup_attempt_kyc_payload(attempt_doc),
-            "signup_attempt_id": str(attempt_result.inserted_id),
-            "signup_attempt_token": attempt_token,
-        }
+        })
     result = await db.users.insert_one(user_doc)
     user_id = str(result.inserted_id)
     user_doc["_id"] = user_id
@@ -24221,6 +24201,7 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "seat_status": user_doc["seat_status"],
         "onboarding_complete": False,
         "team_access_enabled": False,
+        "bulk_upload_enabled": False,
         "enterprise_portal_enabled": False,
         "enterprise_access_enabled": False,
         "enterprise_partner": False,
@@ -24355,6 +24336,7 @@ async def complete_register_age_check(payload: SignupAgeCheckRequest, response: 
         "seat_status": user_doc.get("seat_status"),
         "onboarding_complete": False,
         "team_access_enabled": False,
+        "bulk_upload_enabled": False,
         "enterprise_portal_enabled": False,
         "enterprise_access_enabled": False,
         "enterprise_partner": False,
@@ -24438,6 +24420,7 @@ async def login(credentials: UserLogin, response: Response, request: Request):
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
         "team_access_enabled": user.get("team_access_enabled", False),
+        "bulk_upload_enabled": user.get("bulk_upload_enabled", False),
         "enterprise_portal_enabled": user.get("enterprise_portal_enabled", False),
         "enterprise_access_enabled": user.get("enterprise_access_enabled", False),
         "enterprise_partner": user.get("enterprise_partner", False),
@@ -24835,6 +24818,7 @@ async def get_me(request: Request):
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
         "team_access_enabled": user.get("team_access_enabled", False),
+        "bulk_upload_enabled": user.get("bulk_upload_enabled", False),
         "enterprise_portal_enabled": user.get("enterprise_portal_enabled", False),
         "enterprise_access_enabled": user.get("enterprise_access_enabled", False),
         "enterprise_partner": user.get("enterprise_partner", False),
@@ -27094,6 +27078,7 @@ async def update_profile(profile_data: UserProfileUpdate, request: Request):
         "onboarding_complete": updated_user.get("onboarding_complete", False),
         "team_id": updated_user.get("team_id"),
         "team_access_enabled": updated_user.get("team_access_enabled", False),
+        "bulk_upload_enabled": updated_user.get("bulk_upload_enabled", False),
         "enterprise_portal_enabled": updated_user.get("enterprise_portal_enabled", False),
         "enterprise_access_enabled": updated_user.get("enterprise_access_enabled", False),
         "enterprise_partner": updated_user.get("enterprise_partner", False),
@@ -27822,6 +27807,9 @@ async def create_release_for_user(
 ):
     require_non_viewer(user, "Viewer accounts cannot create releases")
     distribution_mode = (release_data.distribution_mode or "music").strip().lower()
+    import_source = (release_data.import_source or "").strip().lower() or None
+    if import_source == "bulk_upload" and not has_bulk_upload_access(user):
+        raise HTTPException(status_code=403, detail="Bulk upload access must be enabled by an admin")
     save_as_draft = bool(release_data.save_as_draft)
     vevo_channel_action = (release_data.vevo_channel_action or "").strip().lower() or None
     vevo_channel_reference = (release_data.vevo_channel_reference or "").strip() or None
@@ -27953,6 +27941,7 @@ async def create_release_for_user(
         "social_media_sound_pack_rights_confirmed": bool(release_data.social_media_sound_pack_rights_confirmed),
         "assigned_artist_key": (release_data.assigned_artist_key or "").strip() or None,
         "assigned_artist_name": (release_data.assigned_artist_name or "").strip() or None,
+        "import_source": import_source,
         "internal_notes": (release_data.internal_notes or "").strip() or None,
         "vevo_channel_action": vevo_channel_action,
         "vevo_channel_reference": vevo_channel_reference,
@@ -28033,6 +28022,7 @@ async def create_release_for_user(
 @api_router.post("/releases")
 async def create_release(release_data: ReleaseCreate, request: Request):
     user = await get_current_user(request)
+    require_signup_age_verified(user)
     require_not_manual_review(user, "create new releases")
     return await create_release_for_user(release_data, request, user)
 
@@ -42671,6 +42661,8 @@ async def update_user(user_id: str, request: Request):
             update_fields["seat_status"] = SEAT_STATUS_ACTIVE
     if "team_access_enabled" in body:
         update_fields["team_access_enabled"] = bool(body["team_access_enabled"])
+    if "bulk_upload_enabled" in body:
+        update_fields["bulk_upload_enabled"] = bool(body["bulk_upload_enabled"])
     if "enterprise_portal_enabled" in body:
         update_fields["enterprise_portal_enabled"] = bool(body["enterprise_portal_enabled"])
     if "enterprise_access_enabled" in body:

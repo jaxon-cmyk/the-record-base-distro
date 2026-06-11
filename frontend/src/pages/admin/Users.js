@@ -165,6 +165,7 @@ export default function AdminUsers() {
   const [editSeatDepartment, setEditSeatDepartment] = useState('');
   const [editSeatStatus, setEditSeatStatus] = useState('active');
   const [teamAccessEnabled, setTeamAccessEnabled] = useState(false);
+  const [bulkUploadEnabled, setBulkUploadEnabled] = useState(false);
   const [w9Verified, setW9Verified] = useState(false);
   const [partnerRecordLabelName, setPartnerRecordLabelName] = useState('');
   const [partnerArtistType, setPartnerArtistType] = useState('artist');
@@ -227,6 +228,7 @@ export default function AdminUsers() {
     setEditSeatDepartment(user.seat_department || defaults.seat_department);
     setEditSeatStatus(user.seat_status || 'active');
     setTeamAccessEnabled(!!user.team_access_enabled);
+    setBulkUploadEnabled(!!user.bulk_upload_enabled);
     setW9Verified(!!user.w9_verified);
     setPartnerRecordLabelName(user.label_name || '');
     setPartnerArtistType(
@@ -256,6 +258,7 @@ export default function AdminUsers() {
         seat_department: editSeatDepartment,
         seat_status: editSeatStatus,
         team_access_enabled: teamAccessEnabled,
+        bulk_upload_enabled: bulkUploadEnabled,
         w9_verified: w9Verified,
         account_priority_level: accountPriorityLevel,
       };
@@ -1041,6 +1044,19 @@ export default function AdminUsers() {
                     onCheckedChange={setTeamAccessEnabled}
                     className="data-[state=checked]:bg-[#0070f3]"
                     data-testid="edit-team-access-switch"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between rounded-lg bg-surface-elevated border border-white/10 px-4 py-3">
+                  <div className="pr-4">
+                    <p className="text-sm text-white font-medium">Bulk Upload</p>
+                    <p className="text-xs text-gray-400">Enables the CSV bulk upload tool for this user.</p>
+                  </div>
+                  <Switch
+                    checked={bulkUploadEnabled}
+                    onCheckedChange={setBulkUploadEnabled}
+                    className="data-[state=checked]:bg-[#0070f3]"
+                    data-testid="edit-bulk-upload-switch"
                   />
                 </div>
 

@@ -4,7 +4,7 @@ import { Layout } from '../components/Layout';
 import ReleaseTimelineTracker from '../components/ReleaseTimelineTracker';
 import { paymentsAPI, releasesAPI, vevoAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { hasArtistRosterAccess, hasVideoDistributionAccess } from '../lib/entitlements';
+import { hasArtistRosterAccess, hasBulkUploadAccess, hasVideoDistributionAccess } from '../lib/entitlements';
 import { getReleaseTimelineSummary } from '../lib/releaseTimeline';
 import ManualReviewNotice from '../components/ManualReviewNotice';
 import { isManualReviewActive } from '../lib/manualReview';
@@ -126,7 +126,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
   const catalogEmptyActionLink = isVideoCatalog ? '/upload?mode=video' : '/upload';
   const primaryActionLabel = isVideoCatalog ? 'New TRB Video Release' : 'New Release';
   const primaryActionLink = isVideoCatalog ? '/upload?mode=video' : '/upload';
-  const bulkActionVisible = !isVideoCatalog;
+  const bulkActionVisible = !isVideoCatalog && hasBulkUploadAccess(user);
   const isVevoDashboard = isVideoCatalog && searchParams.get('tab') === 'vevo';
   const createVevoChannelLink = '/videos/channel/create';
   const getVevoChannelReady = (release) => {

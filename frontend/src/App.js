@@ -716,13 +716,15 @@ function App() {
             </ProtectedRoute>
           } />
           <Route path="/upload/bulk" element={
-            <ProtectedRoute>
+            <ProtectedRoute requiredAccess="bulk_upload">
               <BulkUpload />
             </ProtectedRoute>
           } />
           <Route path="/enterprise/upload/bulk" element={
             <ProtectedRoute requiredAccess="enterprise_portal">
-              <BulkUpload enterpriseMode />
+              <ProtectedRoute requiredAccess="bulk_upload">
+                <BulkUpload enterpriseMode />
+              </ProtectedRoute>
             </ProtectedRoute>
           } />
           <Route path="/music/:releaseId/command-center" element={

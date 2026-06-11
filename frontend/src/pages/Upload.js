@@ -32,7 +32,7 @@ import {
 import { motion } from 'framer-motion';
 import { adminAPI, cmgAPI, paymentsAPI, releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, hasEnterprisePortalAccess, hasVideoDistributionAccess, getEffectivePlan, getPlanComplianceRules } from '../lib/entitlements';
+import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, hasBulkUploadAccess, hasEnterprisePortalAccess, hasVideoDistributionAccess, getEffectivePlan, getPlanComplianceRules } from '../lib/entitlements';
 import { format } from 'date-fns';
 import { EnterpriseShell } from '../components/EnterpriseShell';
 import ManualReviewNotice from '../components/ManualReviewNotice';
@@ -673,6 +673,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const modeMusicLabel = cmgMode ? 'CMG Music' : isEnterprisePortal ? 'Enterprise Release' : 'Upload Music';
   const modeVideoLabel = isEnterprisePortal ? 'Enterprise Video' : 'Upload TRB Video';
   const bulkUploadLabel = isEnterprisePortal ? 'Enterprise Bulk Import' : 'Bulk Upload';
+  const canAccessBulkUpload = hasBulkUploadAccess(user);
 
   // Step 1: Metadata
   const [title, setTitle] = useState('');
@@ -4760,14 +4761,16 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   </Tooltip>
                 </TooltipProvider>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => navigate(isEnterprisePortal ? '/enterprise/upload/bulk' : '/upload/bulk')}
-                className="border-white/10 text-white hover:bg-white/5"
-              >
-                {bulkUploadLabel}
-              </Button>
+              {canAccessBulkUpload && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => navigate(isEnterprisePortal ? '/enterprise/upload/bulk' : '/upload/bulk')}
+                  className="border-white/10 text-white hover:bg-white/5"
+                >
+                  {bulkUploadLabel}
+                </Button>
+              )}
             </div>
           )}
         </div>

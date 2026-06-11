@@ -167,11 +167,17 @@ export default function Signup() {
       if (registeredUser?.signup_kyc_required) {
         try {
           window.sessionStorage.setItem(SIGNUP_POST_KYC_NEXT_PATH_KEY, nextPath);
-          window.sessionStorage.setItem(SIGNUP_KYC_ATTEMPT_KEY, JSON.stringify({
-            attempt_id: registeredUser.signup_attempt_id || registeredUser.signup_kyc?.attempt_id,
-            attempt_token: registeredUser.signup_attempt_token,
-            session_url: registeredUser.signup_kyc_url || registeredUser.signup_kyc?.session_url,
-          }));
+          const attemptId = registeredUser.signup_attempt_id || registeredUser.signup_kyc?.attempt_id;
+          const attemptToken = registeredUser.signup_attempt_token;
+          if (attemptId && attemptToken) {
+            window.sessionStorage.setItem(SIGNUP_KYC_ATTEMPT_KEY, JSON.stringify({
+              attempt_id: attemptId,
+              attempt_token: attemptToken,
+              session_url: registeredUser.signup_kyc_url || registeredUser.signup_kyc?.session_url,
+            }));
+          } else {
+            window.sessionStorage.removeItem(SIGNUP_KYC_ATTEMPT_KEY);
+          }
         } catch {
           // The verification page falls back to onboarding.
         }
