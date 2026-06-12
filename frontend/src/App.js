@@ -101,6 +101,7 @@ import AccountStanding from "./pages/AccountStanding";
 import Awards from "./pages/Awards";
 import Fans from "./pages/Fans";
 import InstantClaim from "./pages/InstantClaim";
+import TRBVideoComingSoon from "./pages/TRBVideoComingSoon";
 const ArtistProfileSettings = lazy(() => import("./pages/ArtistProfileSettings"));
 const BulkUpload = lazy(() => import("./pages/BulkUpload"));
 const ReleaseCommandCenter = lazy(() => import("./pages/ReleaseCommandCenter"));
@@ -581,8 +582,8 @@ function App() {
           } />
           <Route path="/podcasts" element={<Navigate to="/music" replace />} />
           <Route path="/videos" element={
-            <ProtectedRoute requiredAccess="video_distribution">
-              <VevoDashboard />
+            <ProtectedRoute>
+              <TRBVideoComingSoon />
             </ProtectedRoute>
           } />
           <Route path="/overview" element={
@@ -597,7 +598,7 @@ function App() {
           } />
           <Route path="/video-network" element={
             <ProtectedRoute requiredAccess="enterprise_portal">
-              <EnterpriseDashboard section="vevo" />
+              <TRBVideoComingSoon />
             </ProtectedRoute>
           } />
           <Route path="/vevo" element={<Navigate to="/video-network" replace />} />
@@ -612,8 +613,8 @@ function App() {
             </ProtectedRoute>
           } />
           <Route path="/videos/channel/create" element={
-            <ProtectedRoute requiredAccess="video_distribution">
-              <VevoChannelDashboard />
+            <ProtectedRoute>
+              <TRBVideoComingSoon />
             </ProtectedRoute>
           } />
           <Route path="/vevo/create" element={<Navigate to="/videos/channel/create" replace />} />

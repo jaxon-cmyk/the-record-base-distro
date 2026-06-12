@@ -17,6 +17,7 @@ const TEAM_ENABLED_PLANS = new Set(['musician_pro', 'label', 'api_portal', 'ente
 const ROSTER_ENABLED_PLANS = new Set(['artist', 'musician', 'musician_pro', 'label', 'api_portal', 'enterprise', 'manager']);
 const BRANDING_ENABLED_PLANS = new Set(['musician_pro', 'label', 'api_portal', 'enterprise']);
 const PLAN_SORT_ORDER = ['enterprise', 'api_portal', 'label', 'musician_pro', 'musician', 'growth', 'manager', 'partner', 'artist'];
+export const TRB_VIDEO_AVAILABLE = false;
 
 export function formatPlanName(plan) {
   const normalized = (plan || 'artist').toString().trim().toLowerCase();
@@ -105,6 +106,7 @@ export function hasArtistRosterAccess(user) {
 }
 
 export function hasVideoDistributionAccess(user) {
+  if (!TRB_VIDEO_AVAILABLE) return false;
   if (INTERNAL_ROLES.has(user?.role)) return true;
   return Boolean(user?.role) && user.role !== 'viewer';
 }

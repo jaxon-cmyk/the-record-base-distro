@@ -618,7 +618,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const isEnterprisePortal = !cmgMode && (enterpriseMode || hasEnterprisePortalAccess(user));
   const Shell = cmgMode ? CMGUploadShell : isEnterprisePortal ? EnterpriseShell : Layout;
   const selectedMode = (
-    searchParams.get('mode') === 'video'
+    canAccessVideoDistribution && searchParams.get('mode') === 'video'
     || (isEditMode && (existingRelease?.distribution_mode || '').toLowerCase() === 'video')
   ) ? 'video' : 'music';
   const isVideoDistribution = selectedMode === 'video';
@@ -672,7 +672,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         ? 'Prepare a TRB video delivery request'
         : 'Distribute your music to 450+ platforms');
   const modeMusicLabel = cmgMode ? 'CMG Music' : isEnterprisePortal ? 'Enterprise Release' : 'Upload Music';
-  const modeVideoLabel = isEnterprisePortal ? 'Enterprise Video' : 'Upload TRB Video';
+  const modeVideoLabel = 'TRB Video Coming Soon';
   const bulkUploadLabel = isEnterprisePortal ? 'Enterprise Bulk Import' : 'Bulk Upload';
   const canAccessBulkUpload = hasBulkUploadAccess(user);
 
@@ -2442,6 +2442,10 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   };
 
   const setDistributionMode = (mode) => {
+    if (mode === 'video' && !canAccessVideoDistribution) {
+      setError('TRB Video is coming soon.');
+      return;
+    }
     const nextParams = new URLSearchParams(searchParams);
     if (mode === 'video') {
       nextParams.set('mode', 'video');
@@ -4751,7 +4755,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                           type="button"
                           variant={isVideoDistribution ? 'default' : 'outline'}
                           onClick={() => setDistributionMode('video')}
-                          disabled={!canAccessVideoDistribution}
+                          disabled
                           className={isVideoDistribution
                             ? 'bg-amber-500 hover:bg-amber-400 text-black'
                             : 'border-white/10 text-white hover:bg-white/5'}
@@ -4765,7 +4769,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     <TooltipContent className="max-w-xs border border-white/10 bg-surface-elevated text-gray-200">
                       {canAccessVideoDistribution
                         ? 'Video distribution is available to all non-viewer accounts.'
-                        : 'Viewer accounts cannot use video distribution uploads.'}
+                        : 'TRB Video is coming soon.'}
                     </TooltipContent>
                   </Tooltip>
                 </TooltipProvider>

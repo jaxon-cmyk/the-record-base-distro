@@ -27830,6 +27830,7 @@ async def create_release_for_user(
     vevo_channel_reference = (release_data.vevo_channel_reference or "").strip() or None
     vevo_channel_review_status = normalize_vevo_channel_review_status(release_data.vevo_channel_review_status)
     if distribution_mode == "video":
+        raise HTTPException(status_code=403, detail="TRB Video is coming soon")
         if not has_video_distribution_access(user):
             raise HTTPException(status_code=403, detail="Enterprise plan access is required to create video releases")
         if not save_as_draft and not release_data.video_beta_acknowledged:
@@ -31515,6 +31516,7 @@ async def update_release(
     vevo_channel_reference = (update_dict.get("vevo_channel_reference") or release.get("vevo_channel_reference") or "").strip() or None
     vevo_channel_review_status = normalize_vevo_channel_review_status(update_dict.get("vevo_channel_review_status") or release.get("vevo_channel_review_status"))
     if distribution_mode == "video":
+        raise HTTPException(status_code=403, detail="TRB Video is coming soon")
         if not has_video_distribution_access(user):
             raise HTTPException(status_code=403, detail="Viewer accounts cannot edit video releases")
         if not save_as_draft and not (update_dict.get("video_beta_acknowledged") if "video_beta_acknowledged" in update_dict else release.get("video_beta_acknowledged")):
