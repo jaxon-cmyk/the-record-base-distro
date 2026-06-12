@@ -973,6 +973,8 @@ export default function AdminQueue({ sandboxMode = false }) {
               const scanDecision = release?.moderation_details?.scan_decision;
               const hasVerificationReview = ['requested', 'responded'].includes((release.verification_status || '').toLowerCase());
               const canOverrideApproval = hasVerificationReview || (release.moderation_status !== 'FLAGGED' && ['needs_review', 'provider_unavailable'].includes((scanDecision?.scan_status || '').toLowerCase()));
+              const editChangeSummary = Array.isArray(release.edit_change_summary) ? release.edit_change_summary : [];
+              const hasEditChangeSummary = editChangeSummary.length > 0;
               return (
               <motion.div
                 key={release.id}
@@ -987,7 +989,7 @@ export default function AdminQueue({ sandboxMode = false }) {
                     <span className={`px-3 py-1 rounded-full text-xs font-medium ${moderationConfig[release.moderation_status]?.className || moderationConfig.PENDING.className}`}>
                       {moderationConfig[release.moderation_status]?.label || release.moderation_status}
                     </span>
-                    {release.edit_pending_review && (
+                    {(release.edit_pending_review || hasEditChangeSummary) && (
                       <span className="px-3 py-1 rounded-full text-xs font-medium bg-[#0070f3]/10 text-[#66a8ff] border border-[#0070f3]/30">
                         Edited Release
                       </span>
@@ -1012,11 +1014,11 @@ export default function AdminQueue({ sandboxMode = false }) {
                     </p>
                   </div>
                 )}
-                {release.edit_pending_review && Array.isArray(release.edit_change_summary) && release.edit_change_summary.length > 0 && (
+                {hasEditChangeSummary && (
                   <div className="mb-4 rounded-lg border border-[#0070f3]/20 bg-[#0070f3]/5 p-3">
-                    <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Edited Fields</p>
+                    <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Resubmitted Edit Changes</p>
                     <div className="space-y-2">
-                      {release.edit_change_summary.map((change) => (
+                      {editChangeSummary.map((change) => (
                         <div key={`${release.id}-${change.field}`} className="rounded border border-white/5 bg-black/20 p-2">
                           <p className="text-sm font-medium text-white">{change.label}</p>
                           <div className="mt-2 grid gap-3 lg:grid-cols-2">

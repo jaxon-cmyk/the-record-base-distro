@@ -31815,9 +31815,13 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
     now = datetime.now(timezone.utc).isoformat()
     next_status = "owner_review" if release.get("owner_approval_required") else "pending"
     next_priority = get_release_queue_priority_for_user(user)
+    edit_change_summary = build_release_edit_change_summary(release.get("edit_baseline_snapshot"), release)
+    is_edit_resubmission = bool(edit_change_summary)
     update_fields = {
         "status": next_status,
-        "edit_pending_review": False,
+        "edit_pending_review": is_edit_resubmission,
+        "edit_change_summary": edit_change_summary if is_edit_resubmission else release.get("edit_change_summary", []),
+        "edit_change_summary_updated_at": now if is_edit_resubmission else release.get("edit_change_summary_updated_at"),
         "submitted_at": now,
         "updated_at": now,
         "store_rejection_reason": None,
@@ -39161,6 +39165,18 @@ async def get_admin_queue(
         query["distribution_mode"] = normalized_distribution_mode
 
     releases = await db.releases.find(query, {"_id": 0}).to_list(250)
+    for index, release in enumerate(releases):
+        if not release.get("edit_baseline_snapshot"):
+            continue
+        if not release.get("edit_change_summary"):
+            release = await sync_release_edit_change_summary(release.get("id")) or release
+        if release.get("edit_change_summary") and not release.get("edit_pending_review"):
+            await db.releases.update_one(
+                {"id": release.get("id")},
+                {"$set": {"edit_pending_review": True}},
+            )
+            release["edit_pending_review"] = True
+        releases[index] = release
     user_ids = list({release.get("user_id") for release in releases if release.get("user_id")})
     owners = []
     for user_id in user_ids:
