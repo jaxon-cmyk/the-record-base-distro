@@ -31685,7 +31685,9 @@ async def update_release(
     should_resubmit_for_review = release.get("status") != "draft" and not split_only_update and not is_imported_catalog_release
     if should_resubmit_for_review:
         next_status = "owner_review" if release.get("owner_approval_required") else "pending"
-        edit_baseline_snapshot = release.get("edit_baseline_snapshot") or capture_release_edit_snapshot(release)
+        edit_baseline_snapshot = release.get("edit_baseline_snapshot") if release.get("edit_pending_review") else None
+        if not edit_baseline_snapshot:
+            edit_baseline_snapshot = capture_release_edit_snapshot(release)
         update_dict.update({
             "status": next_status,
             "edit_pending_review": True,
