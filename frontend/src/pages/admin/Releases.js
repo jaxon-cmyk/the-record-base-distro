@@ -151,6 +151,7 @@ export default function AdminReleases() {
   const [catalogError, setCatalogError] = useState('');
   const [catalogSuccess, setCatalogSuccess] = useState('');
   const [catalogLinkSelections, setCatalogLinkSelections] = useState({});
+  const [catalogLinkSearches, setCatalogLinkSearches] = useState({});
   const [catalogLinkingKey, setCatalogLinkingKey] = useState('');
   const [releaseCodeDrafts, setReleaseCodeDrafts] = useState({});
   const [codeSavingId, setCodeSavingId] = useState('');
@@ -717,6 +718,22 @@ export default function AdminReleases() {
                       const itemKey = getCatalogPreviewKey(item);
                       const targetEmail = catalogTargetEmails[itemKey] || '';
                       const suggestedUser = item.suggested_user;
+                      const linkSearch = (catalogLinkSearches[itemKey] || '').trim().toLowerCase();
+                      const linkCandidates = item.link_candidates || [];
+                      const filteredLinkCandidates = linkSearch
+                        ? linkCandidates.filter((candidate) => {
+                          const haystack = [
+                            candidate.title,
+                            ...(candidate.primary_artists || []),
+                            candidate.upc,
+                            candidate.isrc,
+                            ...(candidate.tracks || []).flatMap((track) => [track?.title, track?.isrc]),
+                            `${candidate.matching_track_isrc_count || 0} isrc`,
+                          ].filter(Boolean).join(' ').toLowerCase();
+                          return haystack.includes(linkSearch);
+                        })
+                        : linkCandidates;
+                      const selectedLinkCandidate = linkCandidates.find((candidate) => candidate.id === catalogLinkSelections[itemKey]);
                       return (
                         <div key={itemKey} className="px-4 py-4">
                           <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
@@ -779,6 +796,15 @@ export default function AdminReleases() {
                                   <p className="mt-1 text-[11px] text-[#b9d8ff]/80">
                                     Use this when the song already exists in our system and you just want to attach the live catalog metadata and ISRCs.
                                   </p>
+                                  <Input
+                                    value={catalogLinkSearches[itemKey] || ''}
+                                    onChange={(event) => setCatalogLinkSearches((current) => ({
+                                      ...current,
+                                      [itemKey]: event.target.value,
+                                    }))}
+                                    placeholder="Search by title, artist, UPC, or ISRC"
+                                    className="mt-3 bg-surface border-white/10 text-white"
+                                  />
                                   <select
                                     value={catalogLinkSelections[itemKey] || ''}
                                     onChange={(event) => setCatalogLinkSelections((current) => ({
@@ -788,12 +814,21 @@ export default function AdminReleases() {
                                     className="mt-3 w-full rounded-md border border-white/10 bg-surface px-3 py-2 text-sm text-white outline-none"
                                   >
                                     <option value="">Choose existing release</option>
-                                    {(item.link_candidates || []).map((candidate) => (
+                                    {filteredLinkCandidates.map((candidate) => (
                                       <option key={candidate.id} value={candidate.id}>
                                         {candidate.title} • {(candidate.primary_artists || []).join(', ') || 'Unknown artist'} • {candidate.matching_track_isrc_count} ISRC match{candidate.matching_track_isrc_count === 1 ? '' : 'es'}
                                       </option>
                                     ))}
                                   </select>
+                                  {linkSearch && filteredLinkCandidates.length === 0 && (
+                                    <p className="mt-2 text-xs text-amber-200">No matching releases found.</p>
+                                  )}
+                                  {selectedLinkCandidate && (
+                                    <p className="mt-2 text-xs text-[#b9d8ff]/80">
+                                      Selected: {selectedLinkCandidate.title} by {(selectedLinkCandidate.primary_artists || []).join(', ') || 'Unknown artist'}
+                                      {selectedLinkCandidate.upc ? ` • UPC ${selectedLinkCandidate.upc}` : ''}
+                                    </p>
+                                  )}
                                   <Button
                                     type="button"
                                     variant="outline"
