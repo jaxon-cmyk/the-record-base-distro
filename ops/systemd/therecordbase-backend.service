@@ -9,7 +9,7 @@ Group=ubuntu
 WorkingDirectory=/home/ubuntu/the-record-base-distro
 EnvironmentFile=/etc/therecordbase/backend.env
 Environment=PATH=/home/ubuntu/the-record-base-distro/.venv/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=/usr/bin/env uvicorn backend.server:app --host 127.0.0.1 --port 8001
+ExecStart=/home/ubuntu/the-record-base-distro/ops/pm2/start-backend.sh
 Restart=always
 RestartSec=5
 

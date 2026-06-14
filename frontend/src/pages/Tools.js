@@ -22,8 +22,6 @@ import { isManualReviewActive } from '../lib/manualReview';
 const specialAccessOptions = [
   { value: 'youtube_oac', label: 'YouTube OAC' },
   { value: 'spotify_verification', label: 'Spotify Verification' },
-  { value: 'spotify_promo', label: 'Spotify Free Campaign' },
-  { value: 'playlist_pitch', label: 'Spotify Playlist Prioritizing' },
 ];
 
 const fixerPlatforms = ['spotify', 'apple_music', 'youtube_music', 'amazon_music', 'deezer', 'tidal', 'other'];

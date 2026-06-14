@@ -38,6 +38,7 @@ import shutil
 import traceback
 import tempfile
 import time
+import fcntl
 import requests
 import resend
 import stripe
@@ -78,9 +79,37 @@ SYSTEM_HEALTH_LOG_PATH = Path(
 )
 UPLOAD_STREAM_CHUNK_SIZE_BYTES = 1024 * 1024
 
+
+def read_int_env(name: str, default: int, *, minimum: Optional[int] = None, maximum: Optional[int] = None) -> int:
+    raw_value = os.environ.get(name)
+    try:
+        value = int(raw_value) if raw_value not in (None, "") else default
+    except (TypeError, ValueError):
+        logger.warning("Invalid integer for %s=%r; using %s.", name, raw_value, default)
+        value = default
+    if minimum is not None:
+        value = max(minimum, value)
+    if maximum is not None:
+        value = min(maximum, value)
+    return value
+
+
 # MongoDB connection
 mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
+MONGO_MAX_POOL_SIZE = read_int_env("MONGO_MAX_POOL_SIZE", 40, minimum=5)
+MONGO_MIN_POOL_SIZE = read_int_env("MONGO_MIN_POOL_SIZE", 2, minimum=0, maximum=MONGO_MAX_POOL_SIZE)
+MONGO_CONNECT_TIMEOUT_MS = read_int_env("MONGO_CONNECT_TIMEOUT_MS", 5000, minimum=1000)
+MONGO_SERVER_SELECTION_TIMEOUT_MS = read_int_env("MONGO_SERVER_SELECTION_TIMEOUT_MS", 5000, minimum=1000)
+MONGO_WAIT_QUEUE_TIMEOUT_MS = read_int_env("MONGO_WAIT_QUEUE_TIMEOUT_MS", 5000, minimum=1000)
+client = AsyncIOMotorClient(
+    mongo_url,
+    maxPoolSize=MONGO_MAX_POOL_SIZE,
+    minPoolSize=MONGO_MIN_POOL_SIZE,
+    connectTimeoutMS=MONGO_CONNECT_TIMEOUT_MS,
+    serverSelectionTimeoutMS=MONGO_SERVER_SELECTION_TIMEOUT_MS,
+    waitQueueTimeoutMS=MONGO_WAIT_QUEUE_TIMEOUT_MS,
+    retryWrites=True,
+)
 db = client[os.environ['DB_NAME']]
 
 # JWT Config
@@ -23933,7 +23962,106 @@ _billing_trial_reminder_stop = asyncio.Event()
 _first_release_award_scan_task: Optional[asyncio.Task] = None
 _first_release_award_scan_stop = asyncio.Event()
 _chromaprint_reconciliation_cursor: Optional[str] = None
+_background_worker_lock_file = None
 ensure_upload_dirs()
+
+
+STARTUP_INDEX_SPECS = [
+    ("users", "email", {"unique": True}),
+    ("users", "refresh_token_jti", {}),
+    ("users", "team_id", {}),
+    ("users", "role", {}),
+    ("users", "plan", {}),
+    ("users", "signup_kyc_session_id", {}),
+    ("login_attempts", "identifier", {}),
+    ("password_resets", "email", {}),
+    ("password_resets", "token_hash", {}),
+    ("releases", "id", {}),
+    ("releases", "user_id", {}),
+    ("releases", "status", {}),
+    ("releases", "updated_at", {}),
+    ("releases", "created_at", {}),
+    ("releases", "release_date", {}),
+    ("releases", "promo_slug", {}),
+    ("releases", [("status", 1), ("updated_at", -1)], {}),
+    ("developer_api_usage_events", "api_key_id", {}),
+    ("developer_api_usage_events", "user_id", {}),
+    ("developer_api_usage_events", "created_at", {}),
+    ("artist_awards", [("award_key", 1), ("user_id", 1), ("release_id", 1)], {}),
+    ("artist_awards", [("award_key", 1), ("user_id", 1)], {}),
+    ("artist_awards", "created_at", {}),
+    ("help_articles", "slug", {"unique": True}),
+    ("news_posts", "slug", {"unique": True}),
+    ("mafa_applications", "contact_email", {}),
+    ("mafa_news", "slug", {"unique": True}),
+    ("site_settings", "key", {"unique": True}),
+    ("tickets", "updated_at", {}),
+    ("tickets", "status", {}),
+    ("ticket_messages", "ticket_id", {}),
+    ("notifications", [("user_id", 1), ("created_at", -1)], {}),
+    ("artist_profiles", "user_id", {}),
+    ("artist_profiles", "public_slug", {}),
+    ("payment_transactions", [("user_id", 1), ("created_at", -1)], {}),
+    ("withdrawals", [("user_id", 1), ("status", 1), ("created_at", -1)], {}),
+    ("store_releases", "id", {}),
+    ("store_releases", "artist_id", {}),
+    ("store_tracks", "store_release_id", {}),
+    ("pre_save_signups", "release_id", {}),
+]
+
+
+async def ensure_startup_indexes() -> None:
+    tasks = []
+    for collection_name, keys, options in STARTUP_INDEX_SPECS:
+        collection = getattr(db, collection_name, None)
+        if collection is None:
+            continue
+        tasks.append(_ensure_startup_index(collection_name, collection, keys, options))
+    if tasks:
+        await asyncio.gather(*tasks)
+
+
+async def _ensure_startup_index(collection_name: str, collection: Any, keys: Any, options: dict) -> None:
+    try:
+        await collection.create_index(keys, **options)
+    except Exception as exc:
+        logger.warning("Could not ensure Mongo index on %s %s: %s", collection_name, keys, exc)
+
+
+def acquire_background_worker_lock() -> bool:
+    global _background_worker_lock_file
+    if _background_worker_lock_file is not None:
+        return True
+
+    lock_path = Path(os.environ.get("BACKGROUND_WORKER_LOCK_PATH", "/tmp/therecordbase-background-worker.lock"))
+    try:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        lock_file = open(lock_path, "w")
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        lock_file.write(str(os.getpid()))
+        lock_file.truncate()
+        lock_file.flush()
+        _background_worker_lock_file = lock_file
+        return True
+    except BlockingIOError:
+        logger.info("Background loops are already owned by another API worker.")
+        return False
+    except Exception as exc:
+        logger.warning("Could not acquire background worker lock: %s", exc)
+        return False
+
+
+def release_background_worker_lock() -> None:
+    global _background_worker_lock_file
+    if _background_worker_lock_file is None:
+        return
+    try:
+        fcntl.flock(_background_worker_lock_file.fileno(), fcntl.LOCK_UN)
+        _background_worker_lock_file.close()
+    except Exception as exc:
+        logger.warning("Could not release background worker lock: %s", exc)
+    finally:
+        _background_worker_lock_file = None
 
 
 @app.get("/uploads/{category}/{filename:path}")
@@ -48667,23 +48795,7 @@ async def startup():
     _billing_trial_reminder_stop.clear()
     _first_release_award_scan_stop.clear()
     ensure_upload_dirs()
-    await db.users.create_index("email", unique=True)
-    await db.users.create_index("refresh_token_jti")
-    await db.login_attempts.create_index("identifier")
-    await db.password_resets.create_index("email")
-    await db.password_resets.create_index("token_hash")
-    await db.releases.create_index("user_id")
-    await db.releases.create_index("status")
-    await db.developer_api_usage_events.create_index("api_key_id")
-    await db.developer_api_usage_events.create_index("user_id")
-    await db.developer_api_usage_events.create_index("created_at")
-    await db.artist_awards.create_index([("award_key", 1), ("user_id", 1), ("release_id", 1)])
-    await db.artist_awards.create_index([("award_key", 1), ("user_id", 1)])
-    await db.help_articles.create_index("slug", unique=True)
-    await db.news_posts.create_index("slug", unique=True)
-    await db.mafa_applications.create_index("contact_email")
-    await db.mafa_news.create_index("slug", unique=True)
-    await db.site_settings.create_index("key", unique=True)
+    await ensure_startup_indexes()
     await db.career_applications.update_many(
         {"$or": [
             {"status": "new"},
@@ -48694,14 +48806,15 @@ async def startup():
     )
     await seed_admin()
     await seed_help_articles()
-    if CHROMAPRINT_ENABLE_AUTO_RECONCILIATION and (_catalog_reconciliation_task is None or _catalog_reconciliation_task.done()):
-        _catalog_reconciliation_task = asyncio.create_task(_catalog_reconciliation_loop())
-    elif not CHROMAPRINT_ENABLE_AUTO_RECONCILIATION:
-        logger.info("Chromaprint auto reconciliation is disabled by configuration.")
-    if _billing_trial_reminder_task is None or _billing_trial_reminder_task.done():
-        _billing_trial_reminder_task = asyncio.create_task(_billing_trial_reminder_loop())
-    if _first_release_award_scan_task is None or _first_release_award_scan_task.done():
-        _first_release_award_scan_task = asyncio.create_task(_first_release_award_scan_loop())
+    if acquire_background_worker_lock():
+        if CHROMAPRINT_ENABLE_AUTO_RECONCILIATION and (_catalog_reconciliation_task is None or _catalog_reconciliation_task.done()):
+            _catalog_reconciliation_task = asyncio.create_task(_catalog_reconciliation_loop())
+        elif not CHROMAPRINT_ENABLE_AUTO_RECONCILIATION:
+            logger.info("Chromaprint auto reconciliation is disabled by configuration.")
+        if _billing_trial_reminder_task is None or _billing_trial_reminder_task.done():
+            _billing_trial_reminder_task = asyncio.create_task(_billing_trial_reminder_loop())
+        if _first_release_award_scan_task is None or _first_release_award_scan_task.done():
+            _first_release_award_scan_task = asyncio.create_task(_first_release_award_scan_loop())
     logger.info("The Record Base API started")
 
 @app.on_event("shutdown")
@@ -48731,4 +48844,5 @@ async def shutdown():
         except asyncio.CancelledError:
             pass
     _first_release_award_scan_task = None
+    release_background_worker_lock()
     client.close()
