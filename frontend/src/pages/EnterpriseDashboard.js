@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
   Area,
@@ -276,7 +276,8 @@ function SectionHeader({ eyebrow, title, body, action }) {
 
 function MetricCard({ label, value, helper, icon: Icon, tone = 'text-white' }) {
   return (
-    <Card className="rounded-lg border-white/10 bg-surface text-white">
+    <Card className="overflow-hidden rounded-md border-white/10 bg-[#0b0d12] text-white shadow-none">
+      <div className="h-px bg-gradient-to-r from-[#0070f3]/70 via-white/15 to-transparent" />
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-xs uppercase tracking-[0.28em] text-white/60">
           {Icon ? <Icon className={cn('h-4 w-4', tone)} /> : null}
@@ -295,7 +296,7 @@ function MetricCard({ label, value, helper, icon: Icon, tone = 'text-white' }) {
 
 function PortalPanel({ children, className = '' }) {
   return (
-    <div className={cn('rounded-lg border border-white/10 bg-surface shadow-[0_12px_40px_rgba(0,0,0,0.18)]', className)}>
+    <div className={cn('overflow-hidden rounded-md border border-white/10 bg-[#0b0d12] shadow-none', className)}>
       {children}
     </div>
   );
@@ -588,6 +589,7 @@ function VevoSubmissionModal({
 export default function EnterpriseDashboard({ section = 'overview' }) {
   const { user, refreshUser } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const manualReviewLocked = isManualReviewActive(user);
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState(null);
@@ -621,6 +623,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
   });
   const [oacSubmitting, setOacSubmitting] = useState(false);
   const [oacMessage, setOacMessage] = useState('');
+  const [ownerApprovingId, setOwnerApprovingId] = useState('');
 
   const currentSection = sectionMeta[section] ? section : 'overview';
   const portalLabelName = user?.label_name || user?.artist_name || 'Enterprise Portal';
@@ -704,6 +707,12 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
   }, []);
 
   useEffect(() => {
+    if (!location.state?.successMessage) return;
+    toast.success(location.state.successMessage);
+    navigate(location.pathname, { replace: true, state: {} });
+  }, [location.pathname, location.state, navigate]);
+
+  useEffect(() => {
     setLabelName(user?.label_name || '');
   }, [user?.label_name]);
 
@@ -746,6 +755,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
   const activeMembers = Array.isArray(teamData.members) ? teamData.members.length : 0;
   const pendingInvites = Array.isArray(teamData.invites) ? teamData.invites.length : 0;
   const teamSeatCap = Number(user?.team_seat_limit || user?.seat_limit || user?.max_team_seats || 0);
+  const canOwnerQcReleases = ['label_owner', 'label_manager', 'owner', 'admin', 'qc_officer'].includes(user?.role);
   const canManageLabelBranding = hasBrandingAccess(user);
   const hasW9 = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING')).toUpperCase() === 'VERIFIED';
   const effectivePlan = getEffectivePlan(user);
@@ -823,6 +833,35 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
       tone: 'text-[#66a8ff] bg-[#0070f3]/15',
     },
   ];
+  const whiteLabelReadiness = [
+    {
+      label: 'Brand Layer',
+      value: portalLabelName,
+      helper: canManageLabelBranding ? 'Portal identity and public profile controls are available.' : 'Brand controls unlock on the right enterprise plan.',
+      icon: Building2,
+      tone: 'text-[#66a8ff] bg-[#0070f3]/15',
+    },
+    {
+      label: 'Compliance',
+      value: hasW9 ? 'Verified' : 'Needs W-9',
+      helper: hasW9 ? 'Payout readiness is active for this workspace.' : 'Upload tax details before high-volume payouts.',
+      icon: hasW9 ? ShieldCheck : Clock,
+      tone: hasW9 ? 'text-emerald-300 bg-emerald-500/15' : 'text-amber-300 bg-amber-500/15',
+    },
+    {
+      label: 'Seat Matrix',
+      value: `${activeMembers}/${teamSeatCap || 'Unset'}`,
+      helper: `${pendingInvites} pending invite${pendingInvites === 1 ? '' : 's'} across admins and roster seats.`,
+      icon: Users,
+      tone: 'text-white bg-white/10',
+    },
+  ];
+  const operationsRail = [
+    { label: 'Release Intake', value: `${releaseQueueCount} queued`, icon: UploadCloud },
+    { label: 'Catalog Assets', value: `${liveAssets} live`, icon: Disc },
+    { label: 'TRB Video', value: verifiedBadge.replace('TRB Video ', ''), icon: Video },
+    { label: 'Wallet Ready', value: formatMoney(stats?.wallet_balance ?? bankSummary?.wallet_balance ?? bankSummary?.bank_balance ?? 0), icon: Wallet },
+  ];
 
   const sortedReleases = [...releases].sort((left, right) => new Date(right.created_at || 0) - new Date(left.created_at || 0));
   const commandCenterItems = sortedReleases
@@ -879,6 +918,10 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
   const releaseOptions = useMemo(
     () => [...releases].sort((a, b) => new Date(b.updated_at || b.created_at || 0).getTime() - new Date(a.updated_at || a.created_at || 0).getTime()),
     [releases],
+  );
+  const ownerQcReleases = useMemo(
+    () => releaseOptions.filter((release) => release.status === 'owner_review').slice(0, 4),
+    [releaseOptions],
   );
   const timelineReleases = useMemo(
     () => releaseOptions
@@ -1009,6 +1052,20 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
     }
   };
 
+  const handleOwnerApprove = async (releaseId) => {
+    setOwnerApprovingId(releaseId);
+    try {
+      const { data } = await releasesAPI.ownerApprove(releaseId);
+      toast.success(data?.message || 'Release approved for TRB platform review.');
+      await loadData(false);
+    } catch (err) {
+      console.error('Failed to approve release for platform review:', err);
+      toast.error(err.response?.data?.detail || 'Unable to move this release into TRB review.');
+    } finally {
+      setOwnerApprovingId('');
+    }
+  };
+
   const handleSaveLabelName = async (event) => {
     event.preventDefault();
     if (!labelName.trim()) return;
@@ -1059,20 +1116,28 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
         initial={{ opacity: 0, y: 14 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3 }}
-        className="overflow-hidden rounded-lg border border-white/10 bg-[radial-gradient(circle_at_top_left,rgba(0,112,243,0.2),rgba(12,12,12,0.96)_62%)]"
+        className="overflow-hidden rounded-md border border-white/10 bg-[#08090c]"
       >
-        <div className="grid gap-6 p-6 lg:grid-cols-[1fr_auto] lg:items-center">
-          <div className="max-w-3xl">
-            <p className="text-xs uppercase tracking-[0.22em] text-[#66a8ff]">Welcome back</p>
-            <h2 className="mt-3 font-unbounded text-2xl font-bold text-white sm:text-3xl">
-              Hello, {welcomeName}
-            </h2>
-            <p className="mt-3 max-w-2xl text-sm leading-7 text-gray-300 sm:text-base">
-              Everything from the regular dashboard is here for your enterprise workspace: uploads, catalog health, TRB Video, artists, team seats, branding, finance, compliance, and support.
-            </p>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:min-w-[420px]">
-            <Button asChild={!manualReviewLocked} disabled={manualReviewLocked} className={manualReviewLocked ? 'cursor-not-allowed bg-white/10 text-gray-400 hover:bg-white/10' : 'bg-[#0070f3] text-white hover:bg-[#328bf6]'}>
+        <div className="grid gap-0 lg:grid-cols-[1.1fr_0.9fr]">
+          <div className="relative min-h-[360px] overflow-hidden border-b border-white/10 p-6 sm:p-7 lg:border-b-0 lg:border-r">
+            <div className="absolute inset-0 bg-[radial-gradient(circle_at_16%_18%,rgba(0,112,243,0.28),transparent_34%),linear-gradient(135deg,rgba(255,255,255,0.08),transparent_32%)]" />
+            <div className="absolute inset-x-0 bottom-0 h-32 bg-[linear-gradient(180deg,transparent,rgba(0,0,0,0.74))]" />
+            <div className="relative">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge className="rounded-md border-[#0070f3]/35 bg-[#0070f3]/15 text-[#9cc7ff]">
+                  <Sparkles className="mr-2 h-3.5 w-3.5" />
+                  White-label command
+                </Badge>
+                <Badge className="rounded-md border-white/10 bg-white/[0.045] text-white/65">TRB enterprise rails</Badge>
+              </div>
+              <h2 className="mt-5 max-w-3xl font-unbounded text-2xl font-semibold leading-tight text-white sm:text-4xl">
+                {portalLabelName} runs on The Record Base.
+              </h2>
+              <p className="mt-4 max-w-2xl text-sm leading-7 text-white/68 sm:text-base">
+                Welcome back, {welcomeName}. This portal keeps your label-facing experience branded while TRB handles the distribution engine underneath: releases, team seats, video intake, finance, compliance, and priority support.
+              </p>
+              <div className="mt-7 grid gap-3 sm:grid-cols-2">
+                <Button asChild={!manualReviewLocked} disabled={manualReviewLocked} data-testid="enterprise-overview-upload-music" className={manualReviewLocked ? 'cursor-not-allowed rounded-md bg-white/10 text-gray-400 hover:bg-white/10' : 'rounded-md bg-[#0070f3] text-white shadow-[0_0_28px_rgba(0,112,243,0.28)] hover:bg-[#328bf6]'}>
               {manualReviewLocked ? (
                 <span>
                   <Music className="mr-2 h-4 w-4" />
@@ -1084,8 +1149,8 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                 Upload Music
                 </Link>
               )}
-            </Button>
-            <Button asChild={!manualReviewLocked} disabled={manualReviewLocked} variant="outline" className={manualReviewLocked ? 'cursor-not-allowed border-white/10 text-gray-500 hover:bg-transparent' : 'border-white/10 text-white hover:bg-white/5'}>
+                </Button>
+                <Button asChild={!manualReviewLocked} disabled={manualReviewLocked} variant="outline" data-testid="enterprise-overview-open-video" className={manualReviewLocked ? 'cursor-not-allowed rounded-md border-white/10 text-gray-500 hover:bg-transparent' : 'rounded-md border-white/10 bg-white/[0.035] text-white hover:bg-white/[0.08]'}>
               {manualReviewLocked ? (
                 <span>
                   <Video className="mr-2 h-4 w-4" />
@@ -1097,23 +1162,122 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                 Open TRB Video
                 </Link>
               )}
-            </Button>
+                </Button>
+              </div>
+            </div>
+            <div className="relative mt-8 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+              {operationsRail.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <div key={item.label} className="rounded-md border border-white/10 bg-black/35 px-4 py-3 backdrop-blur">
+                    <div className="mb-3 flex h-8 w-8 items-center justify-center rounded-md bg-[#0070f3]/15 text-[#66a8ff]">
+                      <Icon className="h-4 w-4" />
+                    </div>
+                    <p className="text-[10px] uppercase tracking-[0.22em] text-white/42">{item.label}</p>
+                    <p className="mt-1 truncate text-sm font-semibold text-white">{item.value}</p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="bg-[#0b0d12]">
+            <div className="border-b border-white/10 px-6 py-5">
+              <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">Portal Readiness</p>
+              <h3 className="mt-2 font-unbounded text-xl text-white">White-label status board</h3>
+            </div>
+            <div className="divide-y divide-white/10">
+              {whiteLabelReadiness.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <div key={item.label} className="grid gap-4 px-6 py-5 sm:grid-cols-[auto_1fr]">
+                    <div className={cn('flex h-11 w-11 items-center justify-center rounded-md', item.tone)}>
+                      <Icon className="h-5 w-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[11px] uppercase tracking-[0.22em] text-white/42">{item.label}</p>
+                      <p className="mt-1 truncate text-lg font-semibold text-white">{item.value}</p>
+                      <p className="mt-2 text-sm leading-6 text-white/55">{item.helper}</p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
-        <div className="grid border-t border-white/10 sm:grid-cols-4">
-          {[
-            { label: 'Catalog', value: `${liveAssets} assets` },
-            { label: 'Artists', value: `${groupedCatalogArtists.length} rostered` },
-            { label: 'Team', value: `${activeMembers}/${teamSeatCap || 'Unset'} seats` },
-            { label: 'Wallet', value: formatMoney(stats?.wallet_balance ?? bankSummary?.wallet_balance ?? bankSummary?.bank_balance ?? 0) },
-          ].map((item) => (
-            <div key={item.label} className="border-t border-white/10 px-5 py-4 sm:border-l sm:border-t-0 first:sm:border-l-0">
-              <p className="text-xs uppercase tracking-[0.18em] text-gray-500">{item.label}</p>
-              <p className="mt-2 font-unbounded text-lg text-white">{item.value}</p>
-            </div>
-          ))}
-        </div>
       </motion.div>
+
+      {canOwnerQcReleases && (
+        <PortalPanel>
+          <div className="grid gap-0 xl:grid-cols-[0.78fr_1.22fr]">
+            <div className="border-b border-white/10 bg-[#090b10] px-6 py-5 xl:border-b-0 xl:border-r">
+              <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">Label Owner QC</p>
+              <h3 className="mt-2 font-unbounded text-xl text-white">Approve before TRB review</h3>
+              <p className="mt-3 text-sm leading-6 text-white/58">
+                White-label admins and roster seats can upload music here. Their submissions stop in this owner QC lane first, then move to the main TRB admin queue after approval.
+              </p>
+              <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-1">
+                <div className="rounded-md border border-white/10 bg-white/[0.035] p-4">
+                  <p className="text-xs uppercase tracking-[0.22em] text-white/42">Waiting on label QC</p>
+                  <p className="mt-2 font-unbounded text-3xl text-white">{ownerQcReleases.length}</p>
+                </div>
+                <div className="rounded-md border border-emerald-400/20 bg-emerald-400/10 p-4">
+                  <p className="text-xs uppercase tracking-[0.22em] text-emerald-200/75">Next stop</p>
+                  <p className="mt-2 font-semibold text-emerald-100">TRB admin queue</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="divide-y divide-white/10">
+              {ownerQcReleases.length === 0 ? (
+                <div className="px-6 py-10 text-sm text-white/55">
+                  No white-label submissions are waiting on owner QC right now.
+                </div>
+              ) : ownerQcReleases.map((release) => (
+                <div key={release.id} className="grid gap-4 px-6 py-5 lg:grid-cols-[1fr_auto] lg:items-center">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge className="rounded-md border-amber-400/25 bg-amber-400/10 text-amber-200">Owner QC</Badge>
+                      <Badge className="rounded-md border-white/10 bg-white/[0.04] text-white/55">
+                        {deriveAssetType(release)}
+                      </Badge>
+                    </div>
+                    <p className="mt-3 truncate text-lg font-semibold text-white">{release.title || 'Untitled Release'}</p>
+                    <p className="mt-1 text-sm text-white/50">
+                      {(release.primary_artists || []).join(', ') || release.assigned_artist_name || 'Unassigned artist'}
+                    </p>
+                    <p className="mt-2 text-xs uppercase tracking-[0.18em] text-white/35">
+                      Submitted {formatDate(release.submitted_at || release.updated_at || release.created_at)}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2 lg:justify-end">
+                    <Button asChild variant="outline" className="rounded-md border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+                      <Link to={getEnterpriseReleaseEditUrl(release.id)}>
+                        <Music2 className="mr-2 h-4 w-4" />
+                        Open QC
+                      </Link>
+                    </Button>
+                    <Button
+                      type="button"
+                      onClick={() => handleOwnerApprove(release.id)}
+                      disabled={manualReviewLocked || ownerApprovingId === release.id}
+                      className="rounded-md bg-[#0070f3] text-white hover:bg-[#328bf6]"
+                      data-testid={`enterprise-owner-approve-${release.id}`}
+                    >
+                      {ownerApprovingId === release.id ? (
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="mr-2 h-4 w-4" />
+                      )}
+                      Approve to TRB Queue
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </PortalPanel>
+      )}
 
       <div className="grid gap-6 xl:grid-cols-[0.95fr_1.05fr]">
         <PortalPanel>

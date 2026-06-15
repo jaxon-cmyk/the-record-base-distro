@@ -965,7 +965,13 @@ def is_allowed_request_origin(origin: str) -> bool:
     normalized_origin = (origin or "").strip().rstrip("/")
     if not normalized_origin:
         return False
-    return normalized_origin in build_cors_allow_origins()
+    if normalized_origin in build_cors_allow_origins():
+        return True
+    parsed = urlparse(normalized_origin)
+    if parsed.scheme != "https" or not parsed.hostname:
+        return False
+    host = parsed.hostname.lower()
+    return host.startswith("portal.") and "." in host.removeprefix("portal.")
 
 
 def resolve_checkout_origin(origin_url: Optional[str]) -> str:
@@ -8499,6 +8505,23 @@ def normalize_label_site_slug(value: Optional[str], label_name: str = "") -> str
     return slug or f"label-{uuid.uuid4().hex[:8]}"
 
 
+def normalize_custom_portal_domain(value: Optional[str]) -> Optional[str]:
+    raw = (value or "").strip().lower()
+    if not raw:
+        return None
+    if "://" in raw:
+        parsed = urlparse(raw)
+        raw = parsed.netloc or parsed.path
+    raw = raw.split("/")[0].split("?")[0].split("#")[0].strip(".")
+    if ":" in raw:
+        raw = raw.split(":", 1)[0]
+    if not raw or raw in {"localhost", "127.0.0.1"}:
+        return None
+    if not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", raw):
+        raise HTTPException(status_code=400, detail="Enter a valid custom portal domain")
+    return raw
+
+
 def serialize_label_site(site: dict) -> dict:
     serialized = dict(site)
     if "_id" in serialized:
@@ -8508,6 +8531,7 @@ def serialize_label_site(site: dict) -> dict:
     if serialized.get("owner_team_id") is not None:
         serialized["owner_team_id"] = str(serialized["owner_team_id"])
     serialized["slug"] = normalize_label_site_slug(serialized.get("slug"), serialized.get("label_name") or "")
+    serialized["custom_portal_domain"] = normalize_custom_portal_domain(serialized.get("custom_portal_domain"))
     serialized["active"] = bool(serialized.get("active", True))
     serialized["staff"] = sorted(
         [
@@ -16404,6 +16428,15 @@ def is_label_team_member(user: Optional[dict]) -> bool:
     return bool(user.get("team_id"))
 
 
+def requires_label_owner_qc(user: Optional[dict]) -> bool:
+    role = (user.get("role") or "").strip().lower()
+    if role in {"owner", "admin", "qc_officer", "support_agent"}:
+        return False
+    if not is_label_team_member(user):
+        return False
+    return role not in {"label_owner", "viewer"}
+
+
 def get_user_entitlement_plan(user: Optional[dict]) -> str:
     if is_label_team_member(user):
         return "label"
@@ -23272,12 +23305,19 @@ class EnterpriseAccessProfileUpdate(BaseModel):
     team_seat_limit: Optional[int] = None
     distributor_name: Optional[str] = None
     slug: Optional[str] = None
+    custom_portal_domain: Optional[str] = None
     active: Optional[bool] = True
     logo_url: Optional[str] = None
     hero_image_url: Optional[str] = None
     headline: Optional[str] = None
     about: Optional[str] = None
+    website_url: Optional[str] = None
+    instagram_url: Optional[str] = None
+    tiktok_url: Optional[str] = None
+    youtube_url: Optional[str] = None
     contact_email: Optional[EmailStr] = None
+    staff: Optional[List[LabelSiteStaffEntry]] = None
+    artists: Optional[List[LabelSiteArtistEntry]] = None
 
 
 class ArtistSiteCreate(BaseModel):
@@ -23999,6 +24039,7 @@ STARTUP_INDEX_SPECS = [
     ("tickets", "status", {}),
     ("ticket_messages", "ticket_id", {}),
     ("notifications", [("user_id", 1), ("created_at", -1)], {}),
+    ("label_sites", "custom_portal_domain", {}),
     ("artist_profiles", "user_id", {}),
     ("artist_profiles", "public_slug", {}),
     ("payment_transactions", [("user_id", 1), ("created_at", -1)], {}),
@@ -28112,7 +28153,7 @@ async def create_release_for_user(
         "admin_priority": get_release_queue_priority_for_user(user),
         "admin_internal_notes": None,
         "marketing_settings": normalize_marketing_settings(release_data.marketing_settings.model_dump() if release_data.marketing_settings else None),
-        "owner_approval_required": bool(user.get("team_id") and user.get("role") in {"label_manager", "artist"}),
+        "owner_approval_required": requires_label_owner_qc(user),
         "rights_certified_at": datetime.now(timezone.utc).isoformat(),
         "rights_certified_ip": request.client.host if request.client else None,
         "artwork_path": None,
@@ -34891,6 +34932,17 @@ async def update_cmg_team_member(member_id: str, payload: CMGTeamMemberUpdate, r
 @api_router.get("/public/label-sites/{slug}")
 async def get_public_label_site(slug: str):
     site = await db.label_sites.find_one({"slug": normalize_label_site_slug(slug)}, {"_id": 0})
+    if not site or not site.get("active", True):
+        raise HTTPException(status_code=404, detail="Label site not found")
+    return serialize_label_site(site)
+
+
+@api_router.get("/public/label-sites/by-host/{hostname}")
+async def get_public_label_site_by_host(hostname: str):
+    custom_domain = normalize_custom_portal_domain(hostname)
+    if not custom_domain:
+        raise HTTPException(status_code=404, detail="Label site not found")
+    site = await db.label_sites.find_one({"custom_portal_domain": custom_domain}, {"_id": 0})
     if not site or not site.get("active", True):
         raise HTTPException(status_code=404, detail="Label site not found")
     return serialize_label_site(site)
@@ -42655,12 +42707,19 @@ async def update_enterprise_access_profile(user_id: str, payload: EnterpriseAcce
     site_fields = {
         "distributor_name",
         "slug",
+        "custom_portal_domain",
         "active",
         "logo_url",
         "hero_image_url",
         "headline",
         "about",
+        "website_url",
+        "instagram_url",
+        "tiktok_url",
+        "youtube_url",
         "contact_email",
+        "staff",
+        "artists",
     }
     should_update_site = any(field in body for field in site_fields)
     if should_update_site:
@@ -42680,6 +42739,16 @@ async def update_enterprise_access_profile(user_id: str, payload: EnterpriseAcce
             label_name,
         )
         await ensure_public_slug_available(slug, owner_key=owner_key)
+        custom_portal_domain = normalize_custom_portal_domain(
+            body.get("custom_portal_domain") if "custom_portal_domain" in body else (existing_site or {}).get("custom_portal_domain")
+        )
+        if custom_portal_domain:
+            domain_conflict = await db.label_sites.find_one(
+                {"custom_portal_domain": custom_portal_domain, "owner_key": {"$ne": owner_key}},
+                {"_id": 1},
+            )
+            if domain_conflict:
+                raise HTTPException(status_code=409, detail="That custom portal domain is already in use")
 
         active = bool(body.get("active") if "active" in body else (existing_site or {}).get("active", True))
         headline = str(body.get("headline") or (existing_site or {}).get("headline") or f"{label_name} enterprise access").strip()
@@ -42688,19 +42757,20 @@ async def update_enterprise_access_profile(user_id: str, payload: EnterpriseAcce
             **(existing_site or {}),
             "id": (existing_site or {}).get("id") or str(uuid.uuid4()),
             "slug": slug,
+            "custom_portal_domain": custom_portal_domain,
             "label_name": label_name,
             "headline": headline or f"{label_name} enterprise access",
             "about": about or "Sign in to access this enterprise workspace on The Record Base.",
             "logo_url": body.get("logo_url") if "logo_url" in body else (existing_site or {}).get("logo_url"),
             "hero_image_url": body.get("hero_image_url") if "hero_image_url" in body else (existing_site or {}).get("hero_image_url"),
-            "website_url": (existing_site or {}).get("website_url"),
-            "instagram_url": (existing_site or {}).get("instagram_url"),
-            "tiktok_url": (existing_site or {}).get("tiktok_url"),
-            "youtube_url": (existing_site or {}).get("youtube_url"),
+            "website_url": body.get("website_url") if "website_url" in body else (existing_site or {}).get("website_url"),
+            "instagram_url": body.get("instagram_url") if "instagram_url" in body else (existing_site or {}).get("instagram_url"),
+            "tiktok_url": body.get("tiktok_url") if "tiktok_url" in body else (existing_site or {}).get("tiktok_url"),
+            "youtube_url": body.get("youtube_url") if "youtube_url" in body else (existing_site or {}).get("youtube_url"),
             "contact_email": str(body.get("contact_email")) if body.get("contact_email") else ((existing_site or {}).get("contact_email") or target.get("email")),
             "active": active,
-            "staff": (existing_site or {}).get("staff", []),
-            "artists": (existing_site or {}).get("artists", []),
+            "staff": body.get("staff") if "staff" in body else (existing_site or {}).get("staff", []),
+            "artists": body.get("artists") if "artists" in body else (existing_site or {}).get("artists", []),
             "enterprise_access_enabled": True,
             "owner_key": owner_key,
             "owner_user_id": str(target.get("_id") or ""),
@@ -48694,6 +48764,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
     allow_origins=build_cors_allow_origins(),
+    allow_origin_regex=r"^https://portal\.[a-z0-9.-]+\.[a-z]{2,63}$",
     allow_methods=["*"],
     allow_headers=["*"],
 )

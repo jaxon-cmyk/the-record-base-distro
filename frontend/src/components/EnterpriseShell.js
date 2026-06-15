@@ -61,20 +61,21 @@ export function EnterpriseShell({
   const brandLogo = brandProfile?.logo_url || '';
 
   return (
-    <div className="min-h-screen bg-[radial-gradient(circle_at_top_left,rgba(0,112,243,0.08),#08090c_34%,#050505_100%)] text-white">
-      <header className="fixed top-0 left-0 right-0 z-50 glass border-b border-white/10">
-        <div className="max-w-[1680px] mx-auto px-4 sm:px-5 lg:px-6">
+    <div className="min-h-screen bg-[#050505] text-white">
+      <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_18%_0%,rgba(0,112,243,0.18),transparent_32%),linear-gradient(180deg,rgba(255,255,255,0.035)_0,transparent_38%)]" />
+      <header className="fixed top-0 left-0 right-0 z-50 border-b border-white/10 bg-[#050505]/88 backdrop-blur-xl">
+        <div className="max-w-[1720px] mx-auto px-4 sm:px-5 lg:px-6">
           <div className="flex items-center justify-between h-16 gap-4">
             <Link to="/overview" className="flex items-center gap-2 shrink-0 whitespace-nowrap mr-3">
               {brandLogo ? (
-                <img src={brandLogo} alt={brandName} className="h-9 w-9 shrink-0 rounded bg-white object-contain p-1" />
+                <img src={brandLogo} alt={brandName} className="h-9 w-9 shrink-0 rounded-md border border-white/10 bg-white object-contain p-1" />
               ) : (
-                <div className="w-8 h-8 rounded bg-[#0070f3] flex items-center justify-center shrink-0">
+                <div className="w-9 h-9 rounded-md border border-[#0070f3]/50 bg-[#0070f3] flex items-center justify-center shrink-0 shadow-[0_0_26px_rgba(0,112,243,0.45)]">
                   <Building2 className="w-5 h-5 text-white" />
                 </div>
               )}
-              <span className="font-unbounded font-bold text-white text-base xl:text-lg hidden xl:block whitespace-nowrap leading-none">
-                {brandName}
+              <span className="hidden xl:block whitespace-nowrap leading-none">
+                <span className="block font-unbounded text-base font-bold text-white xl:text-lg">{brandName}</span>
               </span>
             </Link>
 
@@ -89,8 +90,8 @@ export function EnterpriseShell({
                     className={cn(
                       'flex items-center gap-1.5 px-2.5 py-2 rounded-md text-[15px] font-medium transition-colors whitespace-nowrap',
                       active
-                        ? 'bg-[#0070f3]/20 text-[#0070f3]'
-                        : 'text-gray-400 hover:text-white hover:bg-white/5',
+                        ? 'border border-[#0070f3]/35 bg-[#0070f3]/18 text-[#8fc2ff]'
+                        : 'border border-transparent text-gray-400 hover:text-white hover:bg-white/[0.055]',
                     )}
                   >
                     <Icon className="w-4 h-4" />
@@ -106,7 +107,7 @@ export function EnterpriseShell({
                 {status}
               </Badge>
               <div className="hidden lg:block text-right leading-tight">
-                <p className="text-xs uppercase tracking-[0.2em] text-white/45">Enterprise</p>
+                <p className="text-xs uppercase tracking-[0.2em] text-white/45">White Label</p>
                 <p className="text-sm text-white/80 truncate max-w-[180px]">{brandName}</p>
               </div>
               <Button
@@ -121,8 +122,8 @@ export function EnterpriseShell({
         </div>
       </header>
 
-      <main className="pt-16">
-        <div className="border-b border-white/10 bg-surface/95 px-4 py-4 backdrop-blur xl:px-8">
+      <main className="relative pt-16">
+        <div className="border-b border-white/10 bg-[#0a0a0a]/86 px-4 py-4 backdrop-blur xl:px-8">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div>
               <div className="mb-2 flex flex-wrap items-center gap-2 md:hidden">
@@ -131,7 +132,8 @@ export function EnterpriseShell({
                   {status}
                 </Badge>
               </div>
-              <h1 className="font-unbounded text-2xl text-white sm:text-3xl">{title}</h1>
+              <p className="mb-2 hidden text-[11px] uppercase tracking-[0.28em] text-[#66a8ff] sm:block">The Record Base Enterprise</p>
+              <h1 className="font-unbounded text-2xl font-semibold text-white sm:text-3xl">{title}</h1>
               {subtitle ? <p className="mt-2 max-w-3xl text-sm leading-6 text-white/65">{subtitle}</p> : null}
             </div>
             <div className="flex flex-wrap items-center gap-3">
@@ -140,7 +142,7 @@ export function EnterpriseShell({
           </div>
         </div>
 
-        <div className="border-b border-white/10 bg-surface/95 px-4 py-3 md:hidden">
+        <div className="border-b border-white/10 bg-[#0a0a0a]/92 px-4 py-3 md:hidden">
           <div className="flex gap-2 overflow-x-auto pb-1">
             {enterpriseNavItems.map((item) => (
               <Link

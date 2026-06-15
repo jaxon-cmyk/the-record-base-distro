@@ -2325,18 +2325,20 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         if (isVideoDistribution) {
           setUploadPhase('Submitting release...');
           setUploadProgress(90);
+          let submitResponse = null;
           if (adminEditMode) {
             await adminAPI.resubmitRelease(editingReleaseId);
           } else {
-            await releasesAPI.submit(editingReleaseId);
+            submitResponse = await releasesAPI.submit(editingReleaseId);
           }
           setUploadPhase('Submission successful');
           setUploadProgress(100);
-          setSuccessMessage(adminEditMode ? 'Release changes saved and resubmitted from admin.' : 'Your video release has been submitted for review.');
+          const reviewMessage = submitResponse?.data?.message || 'Your video release has been submitted for review.';
+          setSuccessMessage(adminEditMode ? 'Release changes saved and resubmitted from admin.' : reviewMessage);
           setTimeout(() => {
-            navigate(adminEditMode ? adminReturnTo : '/music', {
+            navigate(adminEditMode ? adminReturnTo : (isEnterprisePortal ? '/overview' : '/music'), {
               state: {
-                successMessage: adminEditMode ? 'Release changes saved and resubmitted from admin.' : 'Your video release has been submitted for review.'
+                successMessage: adminEditMode ? 'Release changes saved and resubmitted from admin.' : reviewMessage
               }
             });
           }, 1200);
@@ -2352,7 +2354,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         setUploadProgress(100);
         setSuccessMessage(adminEditMode ? 'Release changes saved and resubmitted from admin.' : 'Release changes saved and sent back into review.');
         setTimeout(() => {
-          navigate(adminEditMode ? adminReturnTo : '/music', {
+          navigate(adminEditMode ? adminReturnTo : (isEnterprisePortal ? '/overview' : '/music'), {
             state: {
               successMessage: adminEditMode ? 'Release changes saved and resubmitted from admin.' : 'Release changes saved and sent back into review.'
             }
@@ -2363,7 +2365,14 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
       setUploadPhase('Submitting release...');
       setUploadProgress(90);
-      await releasesAPI.submit(releaseId);
+      const submitResponse = await releasesAPI.submit(releaseId);
+      const submissionMessage = submitResponse?.data?.message || (
+        cmgMode
+          ? 'CMG release uploaded privately, attached to CMG, and sent into review.'
+          : isEnterprisePortal
+            ? 'Release submitted to the label owner QC lane.'
+            : 'Successful submission. Your release is now in review and we will email you if action is required.'
+      );
 
       const needsReleaseAddonCheckout = (!priorityReleaseActive && priorityReleaseRequested) || (!coverSongLicenseActive && coverSongLicenseRequested);
       if (needsReleaseAddonCheckout) {
@@ -2387,16 +2396,12 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       
       setUploadPhase('Submission successful');
       setUploadProgress(100);
-      setSuccessMessage(cmgMode
-        ? 'CMG release uploaded privately, attached to CMG, and sent into review.'
-        : 'Successful submission. Your release is now in review and we will email you if action is required.');
+      setSuccessMessage(submissionMessage);
       
       setTimeout(() => {
-        navigate(cmgMode ? '/cmgadmin' : '/music', {
+        navigate(cmgMode ? '/cmgadmin' : (isEnterprisePortal ? '/overview' : '/music'), {
           state: {
-            successMessage: cmgMode
-              ? 'CMG release uploaded privately and sent for review.'
-              : 'Successful submission. Your release has been sent for review.'
+            successMessage: submissionMessage
           }
         });
       }, 1200);

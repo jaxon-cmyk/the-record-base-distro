@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
@@ -9,6 +9,7 @@ import { motion } from 'framer-motion';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { getAdminLandingPath, hasAdminHostAccess } from '../components/ProtectedRoute';
 import { hasEnterprisePortalAccess } from '../lib/entitlements';
+import { publicAPI } from '../lib/api';
 
 const SIGNUP_KYC_ATTEMPT_KEY = 'trb_signup_kyc_attempt';
 
@@ -36,7 +37,38 @@ export default function Login() {
   const [error, setError] = useState('');
   const { user: currentUser, login, logout } = useAuth();
   const navigate = useNavigate();
-  const isAdminHost = typeof window !== 'undefined' && window.location.hostname.toLowerCase().startsWith('admin.');
+  const hostname = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+  const isAdminHost = hostname.startsWith('admin.');
+  const isPortalHost = hostname.startsWith('portal.');
+  const [customPortalSite, setCustomPortalSite] = useState(null);
+
+  useEffect(() => {
+    if (!isPortalHost || !hostname) return undefined;
+    let active = true;
+    publicAPI.getLabelSiteByHost(hostname)
+      .then(({ data }) => {
+        if (active) setCustomPortalSite(data || null);
+      })
+      .catch(() => {
+        if (active) setCustomPortalSite(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [hostname, isPortalHost]);
+
+  const isAllowedForCustomPortal = (nextUser) => {
+    if (!customPortalSite) return hasEnterprisePortalAccess(nextUser);
+    const siteTeamId = String(customPortalSite.owner_team_id || '').trim();
+    const siteOwnerId = String(customPortalSite.owner_user_id || '').trim();
+    const userTeamId = String(nextUser?.team_id || '').trim();
+    const userId = String(nextUser?.id || nextUser?._id || '').trim();
+    return hasEnterprisePortalAccess(nextUser) && (
+      (siteTeamId && userTeamId && siteTeamId === userTeamId)
+      || (siteOwnerId && userId && siteOwnerId === userId)
+      || ['owner', 'admin', 'qc_officer'].includes(nextUser?.role)
+    );
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -48,6 +80,13 @@ export default function Login() {
       if (isAdminHost && !hasAdminHostAccess(user)) {
         await logout();
         setError('Admin access required. Please sign in with an admin account.');
+        return;
+      }
+      if (isPortalHost && !isAllowedForCustomPortal(user)) {
+        await logout();
+        setError(customPortalSite
+          ? `That account is not enabled for ${customPortalSite.label_name}.`
+          : 'Enterprise portal access required.');
         return;
       }
       if (user.signup_kyc_required) {
@@ -64,6 +103,8 @@ export default function Login() {
         } else {
           navigate(getAdminLandingPath(user));
         }
+      } else if (isPortalHost) {
+        navigate(hasEnterprisePortalAccess(user) ? '/overview' : '/enterprise/access-denied');
       } else if (redirectPath) {
         navigate(`${redirectPath}${redirectSearch}`);
       } else if (user.role === 'support_agent') {
@@ -104,6 +145,12 @@ export default function Login() {
     ? { plan: 'enterprise' }
     : undefined;
   const logoTarget = isAdminHost ? '/login' : '/';
+  const loginBrandName = isAdminHost ? 'The Record Base Admin' : customPortalSite?.label_name || 'The Record Base';
+  const loginSubtitle = isAdminHost
+    ? 'Sign in with an admin account to access the boardroom.'
+    : customPortalSite
+      ? `Sign in to access ${customPortalSite.label_name}.`
+      : 'Sign in to your account to continue';
 
   return (
     <div className="min-h-screen bg-[#0a0a0a]">
@@ -118,28 +165,32 @@ export default function Login() {
             transition={{ duration: 0.4 }}
           >
             <Link to={logoTarget} className="flex items-center gap-2 mb-8" data-testid="login-logo">
-              <div className="w-10 h-10 rounded bg-[#0070f3] flex items-center justify-center">
-                <Music className="w-6 h-6 text-white" />
-              </div>
+              {customPortalSite?.logo_url ? (
+                <img src={customPortalSite.logo_url} alt={customPortalSite.label_name} className="h-10 w-10 rounded bg-white object-contain p-1" />
+              ) : (
+                <div className="w-10 h-10 rounded bg-[#0070f3] flex items-center justify-center">
+                  <Music className="w-6 h-6 text-white" />
+                </div>
+              )}
               <span className="font-unbounded font-bold text-white text-xl">
-                {isAdminHost ? 'The Record Base Admin' : 'The Record Base'}
+                {loginBrandName}
               </span>
             </Link>
 
             <h1 className="font-unbounded text-2xl font-bold text-white mb-2" data-testid="login-title">
-              {isAdminHost ? 'Admin sign in' : 'Welcome back'}
+              {isAdminHost ? 'Admin sign in' : customPortalSite ? 'Workspace sign in' : 'Welcome back'}
             </h1>
             <p className="text-gray-400 mb-8">
-              {isAdminHost ? 'Sign in with an admin account to access the boardroom.' : 'Sign in to your account to continue'}
+              {loginSubtitle}
             </p>
 
             {currentUser && currentUser !== false && !isAdminHost && (
               <div className="mb-6 rounded border border-[#0070f3]/30 bg-[#0070f3]/10 p-4" data-testid="already-signed-in-panel">
                 <p className="text-sm font-medium text-white">You are already signed in.</p>
                 <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                  <Link to="/dashboard" className="flex-1">
+                  <Link to={isPortalHost ? '/overview' : '/dashboard'} className="flex-1">
                     <Button className="w-full bg-[#0070f3] text-white hover:bg-[#328bf6]" data-testid="login-dashboard-link">
-                      Open Dashboard
+                      {isPortalHost ? 'Open Workspace' : 'Open Dashboard'}
                     </Button>
                   </Link>
                   <Button

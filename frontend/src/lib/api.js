@@ -276,6 +276,7 @@ export const publicAPI = {
   getLegalPage: (slug) => api.get(`/public/legal-pages/${slug}`),
   getSiteStaff: () => api.get('/public/site-staff'),
   getLabelSite: (slug) => api.get(`/public/label-sites/${slug}`),
+  getLabelSiteByHost: (hostname) => api.get(`/public/label-sites/by-host/${encodeURIComponent(hostname)}`),
   getCMGSite: () => api.get('/public/cmg'),
   getOurDesignsSite: () => api.get('/public/ourdesigns'),
   submitOurDesignsInquiry: (data) => api.post('/public/ourdesigns/inquiries', data),

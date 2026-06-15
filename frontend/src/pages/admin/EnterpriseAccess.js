@@ -8,7 +8,7 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Textarea } from '../../components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
-import { Building2, Crown, ExternalLink, Globe2, Image, Loader2, Pencil, RefreshCw, Save, Search, ShieldCheck, ToggleLeft, ToggleRight } from 'lucide-react';
+import { Building2, Crown, ExternalLink, Globe2, Image, Loader2, Pencil, Plus, RefreshCw, Save, Search, ShieldCheck, ToggleLeft, ToggleRight, Trash2 } from 'lucide-react';
 import { getEffectivePlan, hasEnterprisePortalAccess, isLabelTeamMember } from '../../lib/entitlements';
 
 const INTERNAL_ROLES = new Set(['owner', 'admin', 'qc_officer', 'support_agent']);
@@ -27,6 +27,52 @@ function fallbackSlug(user) {
   return user?.enterprise_access_site?.slug || '';
 }
 
+function makeStaffDraft(entry = {}, index = 0) {
+  return {
+    name: entry.name || '',
+    title: entry.title || '',
+    image_url: entry.image_url || '',
+    description: entry.description || '',
+    order_index: Number.isFinite(Number(entry.order_index)) ? Number(entry.order_index) : index,
+  };
+}
+
+function makeArtistDraft(entry = {}, index = 0) {
+  return {
+    name: entry.name || '',
+    headline: entry.headline || '',
+    image_url: entry.image_url || '',
+    public_slug: entry.public_slug || '',
+    order_index: Number.isFinite(Number(entry.order_index)) ? Number(entry.order_index) : index,
+  };
+}
+
+function cleanStaffEntries(entries = []) {
+  return entries
+    .map((entry, index) => makeStaffDraft(entry, index))
+    .filter((entry) => entry.name.trim() || entry.title.trim() || entry.image_url.trim() || entry.description.trim())
+    .map((entry, index) => ({
+      name: entry.name.trim() || 'Team member',
+      title: entry.title.trim() || 'Team',
+      image_url: entry.image_url.trim() || null,
+      description: entry.description.trim() || null,
+      order_index: index,
+    }));
+}
+
+function cleanArtistEntries(entries = []) {
+  return entries
+    .map((entry, index) => makeArtistDraft(entry, index))
+    .filter((entry) => entry.name.trim() || entry.headline.trim() || entry.image_url.trim() || entry.public_slug.trim())
+    .map((entry, index) => ({
+      name: entry.name.trim() || 'Artist',
+      headline: entry.headline.trim() || null,
+      image_url: entry.image_url.trim() || null,
+      public_slug: entry.public_slug.trim() || null,
+      order_index: index,
+    }));
+}
+
 function makeDraft(user) {
   const site = user?.enterprise_access_site || {};
   const distributorName = fallbackDistributorName(user);
@@ -34,12 +80,19 @@ function makeDraft(user) {
   return {
     distributorName,
     slug: fallbackSlug(user),
+    customDomain: site.custom_portal_domain || '',
     seatLimit: normalizeSeatDraft(user?.team_seat_limit ?? user?.seat_limit ?? user?.max_team_seats ?? ''),
     logoUrl: site.logo_url || '',
     heroImageUrl: site.hero_image_url || '',
     headline: site.headline || (distributorName ? `${distributorName} enterprise access` : ''),
     about: site.about || 'Sign in to access this enterprise workspace on The Record Base.',
+    websiteUrl: site.website_url || '',
+    instagramUrl: site.instagram_url || '',
+    tiktokUrl: site.tiktok_url || '',
+    youtubeUrl: site.youtube_url || '',
     contactEmail: site.contact_email || user?.email || '',
+    staff: Array.isArray(site.staff) ? site.staff.map(makeStaffDraft) : [],
+    artists: Array.isArray(site.artists) ? site.artists.map(makeArtistDraft) : [],
     teamAccess: Boolean(user?.team_access_enabled || inheritedTeamAccess),
   };
 }
@@ -122,6 +175,51 @@ export default function AdminEnterpriseAccess() {
     }));
   };
 
+  const updateListItem = (userId, listName, index, field, value) => {
+    setProfileDrafts((current) => {
+      const currentDraft = current[userId] || {};
+      const nextList = [...(currentDraft[listName] || [])];
+      nextList[index] = {
+        ...(nextList[index] || {}),
+        [field]: value,
+      };
+      return {
+        ...current,
+        [userId]: {
+          ...currentDraft,
+          [listName]: nextList,
+        },
+      };
+    });
+  };
+
+  const addListItem = (userId, listName, factory) => {
+    setProfileDrafts((current) => {
+      const currentDraft = current[userId] || {};
+      const nextList = [...(currentDraft[listName] || []), factory({}, currentDraft[listName]?.length || 0)];
+      return {
+        ...current,
+        [userId]: {
+          ...currentDraft,
+          [listName]: nextList,
+        },
+      };
+    });
+  };
+
+  const removeListItem = (userId, listName, index) => {
+    setProfileDrafts((current) => {
+      const currentDraft = current[userId] || {};
+      return {
+        ...current,
+        [userId]: {
+          ...currentDraft,
+          [listName]: (currentDraft[listName] || []).filter((_, itemIndex) => itemIndex !== index),
+        },
+      };
+    });
+  };
+
   const saveProfile = async (user, options = {}) => {
     if (!user) return;
     const draft = profileDrafts[user.id] || makeDraft(user);
@@ -146,12 +244,19 @@ export default function AdminEnterpriseAccess() {
         team_seat_limit: seatLimit,
         distributor_name: draft.distributorName.trim(),
         slug: draft.slug.trim() || undefined,
+        custom_portal_domain: draft.customDomain.trim() || null,
         active: true,
         logo_url: draft.logoUrl.trim() || null,
         hero_image_url: draft.heroImageUrl.trim() || null,
         headline: draft.headline.trim() || undefined,
         about: draft.about.trim() || undefined,
+        website_url: draft.websiteUrl.trim() || null,
+        instagram_url: draft.instagramUrl.trim() || null,
+        tiktok_url: draft.tiktokUrl.trim() || null,
+        youtube_url: draft.youtubeUrl.trim() || null,
         contact_email: draft.contactEmail.trim() || undefined,
+        staff: cleanStaffEntries(draft.staff),
+        artists: cleanArtistEntries(draft.artists),
       });
       setMessage(`${draft.distributorName.trim()} enterprise access profile saved.`);
       await loadUsers();
@@ -207,6 +312,7 @@ export default function AdminEnterpriseAccess() {
         user.plan,
         site.label_name,
         site.slug,
+        site.custom_portal_domain,
       ]
         .filter(Boolean)
         .join(' ')
@@ -317,6 +423,8 @@ export default function AdminEnterpriseAccess() {
                   const draft = profileDrafts[user.id] || makeDraft(user);
                   const slug = draft.slug.trim() || user.enterprise_access_site?.slug || '';
                   const publicUrl = slug ? buildPublicSiteUrl(slug) : '';
+                  const customDomain = draft.customDomain.trim() || user.enterprise_access_site?.custom_portal_domain || '';
+                  const customPortalUrl = customDomain ? `https://${customDomain}` : '';
                   const savingProfile = savingProfileUserId === user.id;
                   const savingAccess = savingUserId === user.id;
                   const actionDisabled = state.locked || savingAccess || savingProfile;
@@ -375,6 +483,12 @@ export default function AdminEnterpriseAccess() {
                             placeholder="holyhouserecords"
                             className="w-72 border-white/10 bg-surface text-white"
                           />
+                          <Input
+                            value={draft.customDomain}
+                            onChange={(event) => updateDraft(user.id, 'customDomain', event.target.value)}
+                            placeholder="portal.mennengarecords.com"
+                            className="w-72 border-white/10 bg-surface text-white"
+                          />
                           <div className="flex flex-wrap gap-2 pt-1">
                             <label className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-gray-300">
                               <input
@@ -403,14 +517,22 @@ export default function AdminEnterpriseAccess() {
                       </td>
                       <td className="px-4 py-4 align-top">
                         {publicUrl ? (
-                          <a href={publicUrl} target="_blank" rel="noreferrer" className="inline-flex max-w-[320px] items-center gap-2 truncate text-sm text-[#66a8ff] hover:underline">
-                            <ExternalLink className="h-4 w-4 shrink-0" />
-                            <span className="truncate">{publicUrl}</span>
-                          </a>
+                          <div className="grid gap-2">
+                            {customPortalUrl && (
+                              <a href={customPortalUrl} target="_blank" rel="noreferrer" className="inline-flex max-w-[320px] items-center gap-2 truncate text-sm text-emerald-300 hover:underline">
+                                <ExternalLink className="h-4 w-4 shrink-0" />
+                                <span className="truncate">{customPortalUrl}</span>
+                              </a>
+                            )}
+                            <a href={publicUrl} target="_blank" rel="noreferrer" className="inline-flex max-w-[320px] items-center gap-2 truncate text-sm text-[#66a8ff] hover:underline">
+                              <ExternalLink className="h-4 w-4 shrink-0" />
+                              <span className="truncate">{publicUrl}</span>
+                            </a>
+                          </div>
                         ) : (
                           <span className="text-sm text-gray-500">Save a slug to generate a URL.</span>
                         )}
-                        <p className="mt-2 text-[11px] uppercase tracking-[0.18em] text-gray-600">Branded login entry</p>
+                        <p className="mt-2 text-[11px] uppercase tracking-[0.18em] text-gray-600">Custom domain + fallback slug</p>
                       </td>
                       <td className="px-4 py-4 align-top">
                         <Input
@@ -471,7 +593,7 @@ export default function AdminEnterpriseAccess() {
         )}
 
         <Dialog open={Boolean(editingUser)} onOpenChange={(open) => !open && setEditingUserId(null)}>
-          <DialogContent className="border-white/10 bg-[#090909] text-white sm:max-w-3xl">
+          <DialogContent className="max-h-[88vh] overflow-y-auto border-white/10 bg-[#090909] text-white sm:max-w-4xl">
             <DialogHeader>
               <DialogTitle className="font-unbounded text-white">Edit Branded Access Page</DialogTitle>
             </DialogHeader>
@@ -498,6 +620,19 @@ export default function AdminEnterpriseAccess() {
                 </div>
 
                 <div>
+                  <label className="text-sm text-gray-300">Custom Portal Domain</label>
+                  <Input
+                    value={editingDraft.customDomain}
+                    onChange={(event) => updateDraft(editingUser.id, 'customDomain', event.target.value)}
+                    className="mt-2 border-white/10 bg-surface text-white"
+                    placeholder="portal.mennengarecords.com"
+                  />
+                  <p className="mt-2 text-xs text-gray-500">
+                    After their CNAME points to our white-label portal host, save the domain here to attach the hostname to this branded portal.
+                  </p>
+                </div>
+
+                <div>
                   <label className="text-sm text-gray-300">Headline</label>
                   <Input
                     value={editingDraft.headline}
@@ -515,6 +650,45 @@ export default function AdminEnterpriseAccess() {
                     className="mt-2 min-h-24 border-white/10 bg-surface text-white"
                     placeholder="Sign in to manage releases, catalog, finance, and team workflows."
                   />
+                </div>
+
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div>
+                    <label className="text-sm text-gray-300">Website URL</label>
+                    <Input
+                      value={editingDraft.websiteUrl}
+                      onChange={(event) => updateDraft(editingUser.id, 'websiteUrl', event.target.value)}
+                      className="mt-2 border-white/10 bg-surface text-white"
+                      placeholder="https://mennengarecords.com"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-sm text-gray-300">Instagram URL</label>
+                    <Input
+                      value={editingDraft.instagramUrl}
+                      onChange={(event) => updateDraft(editingUser.id, 'instagramUrl', event.target.value)}
+                      className="mt-2 border-white/10 bg-surface text-white"
+                      placeholder="https://instagram.com/..."
+                    />
+                  </div>
+                  <div>
+                    <label className="text-sm text-gray-300">TikTok URL</label>
+                    <Input
+                      value={editingDraft.tiktokUrl}
+                      onChange={(event) => updateDraft(editingUser.id, 'tiktokUrl', event.target.value)}
+                      className="mt-2 border-white/10 bg-surface text-white"
+                      placeholder="https://tiktok.com/@..."
+                    />
+                  </div>
+                  <div>
+                    <label className="text-sm text-gray-300">YouTube URL</label>
+                    <Input
+                      value={editingDraft.youtubeUrl}
+                      onChange={(event) => updateDraft(editingUser.id, 'youtubeUrl', event.target.value)}
+                      className="mt-2 border-white/10 bg-surface text-white"
+                      placeholder="https://youtube.com/..."
+                    />
+                  </div>
                 </div>
 
                 <div className="grid gap-4 md:grid-cols-2">
@@ -556,6 +730,122 @@ export default function AdminEnterpriseAccess() {
                       {uploadingImageKey === `${editingUser.id}:heroImageUrl` && <Loader2 className="h-4 w-4 animate-spin text-[#66a8ff]" />}
                     </div>
                   </div>
+                </div>
+
+                <div className="space-y-3 rounded-lg border border-white/10 bg-white/[0.03] p-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-semibold text-white">Client Staff</p>
+                      <p className="text-xs text-gray-500">Shown on the client's branded label site and portal surfaces.</p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => addListItem(editingUser.id, 'staff', makeStaffDraft)}
+                      className="border-white/10 text-white hover:bg-white/10"
+                    >
+                      <Plus className="mr-2 h-4 w-4" />
+                      Add
+                    </Button>
+                  </div>
+                  {editingDraft.staff.length === 0 && <p className="rounded border border-dashed border-white/10 px-3 py-4 text-sm text-gray-500">No staff added yet.</p>}
+                  {editingDraft.staff.map((member, index) => (
+                    <div key={`staff-${index}`} className="grid gap-3 rounded border border-white/10 bg-black/20 p-3 md:grid-cols-2">
+                      <Input
+                        value={member.name}
+                        onChange={(event) => updateListItem(editingUser.id, 'staff', index, 'name', event.target.value)}
+                        className="border-white/10 bg-surface text-white"
+                        placeholder="Name"
+                      />
+                      <Input
+                        value={member.title}
+                        onChange={(event) => updateListItem(editingUser.id, 'staff', index, 'title', event.target.value)}
+                        className="border-white/10 bg-surface text-white"
+                        placeholder="Title"
+                      />
+                      <Input
+                        value={member.image_url}
+                        onChange={(event) => updateListItem(editingUser.id, 'staff', index, 'image_url', event.target.value)}
+                        className="border-white/10 bg-surface text-white md:col-span-2"
+                        placeholder="Image URL"
+                      />
+                      <Textarea
+                        value={member.description}
+                        onChange={(event) => updateListItem(editingUser.id, 'staff', index, 'description', event.target.value)}
+                        className="min-h-20 border-white/10 bg-surface text-white md:col-span-2"
+                        placeholder="Short bio or role note"
+                      />
+                      <div className="md:col-span-2">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          onClick={() => removeListItem(editingUser.id, 'staff', index)}
+                          className="text-red-300 hover:bg-red-500/10 hover:text-red-200"
+                        >
+                          <Trash2 className="mr-2 h-4 w-4" />
+                          Remove
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="space-y-3 rounded-lg border border-white/10 bg-white/[0.03] p-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-semibold text-white">Client Artists</p>
+                      <p className="text-xs text-gray-500">Use public slugs to link artist pages that should appear under this client.</p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => addListItem(editingUser.id, 'artists', makeArtistDraft)}
+                      className="border-white/10 text-white hover:bg-white/10"
+                    >
+                      <Plus className="mr-2 h-4 w-4" />
+                      Add
+                    </Button>
+                  </div>
+                  {editingDraft.artists.length === 0 && <p className="rounded border border-dashed border-white/10 px-3 py-4 text-sm text-gray-500">No artists added yet.</p>}
+                  {editingDraft.artists.map((artist, index) => (
+                    <div key={`artist-${index}`} className="grid gap-3 rounded border border-white/10 bg-black/20 p-3 md:grid-cols-2">
+                      <Input
+                        value={artist.name}
+                        onChange={(event) => updateListItem(editingUser.id, 'artists', index, 'name', event.target.value)}
+                        className="border-white/10 bg-surface text-white"
+                        placeholder="Artist name"
+                      />
+                      <Input
+                        value={artist.public_slug}
+                        onChange={(event) => updateListItem(editingUser.id, 'artists', index, 'public_slug', event.target.value)}
+                        className="border-white/10 bg-surface text-white"
+                        placeholder="artist-public-slug"
+                      />
+                      <Input
+                        value={artist.headline}
+                        onChange={(event) => updateListItem(editingUser.id, 'artists', index, 'headline', event.target.value)}
+                        className="border-white/10 bg-surface text-white md:col-span-2"
+                        placeholder="Headline"
+                      />
+                      <Input
+                        value={artist.image_url}
+                        onChange={(event) => updateListItem(editingUser.id, 'artists', index, 'image_url', event.target.value)}
+                        className="border-white/10 bg-surface text-white md:col-span-2"
+                        placeholder="Image URL"
+                      />
+                      <div className="md:col-span-2">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          onClick={() => removeListItem(editingUser.id, 'artists', index)}
+                          className="text-red-300 hover:bg-red-500/10 hover:text-red-200"
+                        >
+                          <Trash2 className="mr-2 h-4 w-4" />
+                          Remove
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
 
                 <div className="grid gap-4 md:grid-cols-[1fr_auto] md:items-end">

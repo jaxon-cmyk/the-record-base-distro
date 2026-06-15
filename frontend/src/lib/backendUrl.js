@@ -35,7 +35,7 @@ function getDerivedPublicOrigin() {
 export function getBackendBaseUrl() {
   const appHost =
     typeof window !== 'undefined' &&
-    ['admin.', 'store.'].some((prefix) => window.location.hostname.toLowerCase().startsWith(prefix));
+    ['admin.', 'portal.', 'store.'].some((prefix) => window.location.hostname.toLowerCase().startsWith(prefix));
   const adminBackendUrl = (process.env.REACT_APP_ADMIN_BACKEND_URL || '').trim().replace(/\/$/, '');
   const backendUrl = (process.env.REACT_APP_BACKEND_URL || '').trim().replace(/\/$/, '');
 

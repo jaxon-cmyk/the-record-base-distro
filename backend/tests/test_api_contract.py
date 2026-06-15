@@ -462,6 +462,14 @@ def test_user_submit_rejected_release_clears_needs_fixes_state(monkeypatch):
     assert update_fields["moderation_details"] is None
 
 
+def test_label_team_non_owner_uploads_require_owner_qc():
+    assert server.requires_label_owner_qc({"_id": "manager-1", "role": "label_manager", "team_id": "team-1"}) is True
+    assert server.requires_label_owner_qc({"_id": "artist-1", "role": "artist", "team_id": "team-1"}) is True
+    assert server.requires_label_owner_qc({"_id": "owner-1", "role": "label_owner", "team_id": "team-1"}) is False
+    assert server.requires_label_owner_qc({"_id": "viewer-1", "role": "viewer", "team_id": "team-1"}) is False
+    assert server.requires_label_owner_qc({"_id": "admin-1", "role": "admin", "team_id": "team-1"}) is False
+
+
 def test_release_catalog_visibility_filter_excludes_hidden_releases():
     query = server.add_release_catalog_visibility_filter({"user_id": "user-1"})
 
@@ -524,9 +532,20 @@ def test_enterprise_access_portals_alias_and_team_access_payload_are_exposed():
 
     assert "PATCH" in {method.upper() for method in paths.get("/api/admin/enterprise-access/{user_id}", {}).keys()}
     assert "PATCH" in {method.upper() for method in paths.get("/api/admin/enterprise-access-portals/{user_id}", {}).keys()}
+    assert "GET" in {method.upper() for method in paths.get("/api/public/label-sites/by-host/{hostname}", {}).keys()}
 
-    payload = server.EnterpriseAccessProfileUpdate(team_access_enabled=True)
+    payload = server.EnterpriseAccessProfileUpdate(
+        team_access_enabled=True,
+        custom_portal_domain="portal.mennengarecords.com",
+        website_url="https://mennengarecords.com",
+        staff=[server.LabelSiteStaffEntry(name="QC Lead", title="A&R")],
+        artists=[server.LabelSiteArtistEntry(name="Mennenga Artist", public_slug="mennenga-artist")],
+    )
     assert payload.model_dump()["team_access_enabled"] is True
+    assert payload.model_dump()["custom_portal_domain"] == "portal.mennengarecords.com"
+    assert payload.model_dump()["website_url"] == "https://mennengarecords.com"
+    assert payload.model_dump()["staff"][0]["name"] == "QC Lead"
+    assert payload.model_dump()["artists"][0]["public_slug"] == "mennenga-artist"
 
 
 def test_team_enterprise_grant_detects_enterprise_owner(monkeypatch):
@@ -2025,6 +2044,15 @@ def test_build_cors_allow_origins_normalizes_and_deduplicates(monkeypatch):
     assert origins.count("https://custom.therecordbase.com") == 1
     assert all(origin == origin.rstrip("/") for origin in origins)
     assert "" not in origins
+
+
+def test_portal_custom_domains_are_allowed_origins(monkeypatch):
+    monkeypatch.setenv("CORS_ORIGINS", "")
+
+    assert server.is_allowed_request_origin("https://portal.mennengarecords.com") is True
+    assert server.is_allowed_request_origin("https://portal.mennengarecords.com/") is True
+    assert server.is_allowed_request_origin("http://portal.mennengarecords.com") is False
+    assert server.is_allowed_request_origin("https://app.mennengarecords.com") is False
 
 
 def test_startup_does_not_wait_on_chromaprint_backfill(monkeypatch):
