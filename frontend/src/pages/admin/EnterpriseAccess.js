@@ -348,7 +348,7 @@ export default function AdminEnterpriseAccess() {
             <p className="mb-2 text-xs uppercase tracking-[0.25em] text-amber-300">Enterprise</p>
             <h1 className="font-unbounded text-3xl font-bold text-white">Enterprise Access Portals</h1>
             <p className="mt-2 max-w-4xl text-gray-400">
-              See who has portal access, grant enterprise and team portals, and assign each distributor a branded entry path like therecordbase.com/holyhouserecords.
+              See who has portal access, grant enterprise and team portals, and assign each distributor a branded entry path or custom portal domain.
             </p>
           </div>
           <div className="flex flex-wrap gap-3">
@@ -628,7 +628,7 @@ export default function AdminEnterpriseAccess() {
                     placeholder="portal.mennengarecords.com"
                   />
                   <p className="mt-2 text-xs text-gray-500">
-                    After their CNAME points to our white-label portal host, save the domain here to attach the hostname to this branded portal.
+                    After their CNAME points to wl.therecordbase.com, save the domain here to attach that hostname to this client's branded portal.
                   </p>
                 </div>
 

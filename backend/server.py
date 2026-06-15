@@ -8517,6 +8517,8 @@ def normalize_custom_portal_domain(value: Optional[str]) -> Optional[str]:
         raw = raw.split(":", 1)[0]
     if not raw or raw in {"localhost", "127.0.0.1"}:
         return None
+    if raw == "wl.therecordbase.com":
+        raise HTTPException(status_code=400, detail="wl.therecordbase.com is only the DNS target, not a client portal domain")
     if not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", raw):
         raise HTTPException(status_code=400, detail="Enter a valid custom portal domain")
     return raw

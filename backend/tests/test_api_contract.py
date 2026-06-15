@@ -548,6 +548,13 @@ def test_enterprise_access_portals_alias_and_team_access_payload_are_exposed():
     assert payload.model_dump()["artists"][0]["public_slug"] == "mennenga-artist"
 
 
+def test_white_label_target_host_cannot_be_saved_as_client_portal():
+    with pytest.raises(server.HTTPException) as exc:
+        server.normalize_custom_portal_domain("wl.therecordbase.com")
+
+    assert exc.value.status_code == 400
+
+
 def test_team_enterprise_grant_detects_enterprise_owner(monkeypatch):
     class FakeCursor:
         async def to_list(self, _limit):
