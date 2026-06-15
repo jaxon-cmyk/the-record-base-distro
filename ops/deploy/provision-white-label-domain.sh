@@ -36,6 +36,7 @@ if [[ "$RESOLVED_CNAME" != "$TARGET_HOST" ]]; then
 fi
 
 OUTPUT_PATH="$AVAILABLE_DIR/white-label-$DOMAIN.conf"
+sudo mkdir -p "$CERTBOT_WEBROOT"
 sudo sed "s/__CLIENT_PORTAL_DOMAIN__/$DOMAIN/g" "$TEMPLATE_PATH" | sudo tee "$OUTPUT_PATH" >/dev/null
 sudo certbot certonly --webroot -w "$CERTBOT_WEBROOT" -d "$DOMAIN"
 sudo ln -sfn "$OUTPUT_PATH" "$ENABLED_DIR/white-label-$DOMAIN.conf"
