@@ -32,7 +32,7 @@ import {
 import { motion } from 'framer-motion';
 import { adminAPI, cmgAPI, paymentsAPI, releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, hasBulkUploadAccess, hasEnterprisePortalAccess, hasVideoDistributionAccess, getEffectivePlan, getPlanComplianceRules } from '../lib/entitlements';
+import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, hasBulkUploadAccess, hasEnterprisePortalAccess, hasVideoDistributionAccess, getEntitlementPlan, getPlanComplianceRules } from '../lib/entitlements';
 import { format } from 'date-fns';
 import { EnterpriseShell } from '../components/EnterpriseShell';
 import ManualReviewNotice from '../components/ManualReviewNotice';
@@ -746,8 +746,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const [artistLibrary, setArtistLibrary] = useState([]);
   const canUseReleaseBranding = cmgMode || hasBrandingAccess(user);
   const hasArtistRosterAccess = hasRosterAccess(user);
-  const effectivePlan = getEffectivePlan(user);
-  const hasLimitedDeliveryPlan = effectivePlan === 'artist';
+  const entitlementPlan = getEntitlementPlan(user);
+  const hasLimitedDeliveryPlan = entitlementPlan === 'artist';
   const planRules = getPlanComplianceRules(user);
   const canCustomizePlines = planRules.customPlines;
   const complianceStatus = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING') || 'PENDING').toUpperCase();

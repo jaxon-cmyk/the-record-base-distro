@@ -93,6 +93,7 @@ function makeDraft(user) {
     contactEmail: site.contact_email || user?.email || '',
     staff: Array.isArray(site.staff) ? site.staff.map(makeStaffDraft) : [],
     artists: Array.isArray(site.artists) ? site.artists.map(makeArtistDraft) : [],
+    whiteLabelSignupsEnabled: site.white_label_signups_enabled !== false,
     teamAccess: Boolean(user?.team_access_enabled || inheritedTeamAccess),
   };
 }
@@ -257,6 +258,7 @@ export default function AdminEnterpriseAccess() {
         contact_email: draft.contactEmail.trim() || undefined,
         staff: cleanStaffEntries(draft.staff),
         artists: cleanArtistEntries(draft.artists),
+        white_label_signups_enabled: draft.whiteLabelSignupsEnabled !== false,
       });
       setMessage(`${draft.distributorName.trim()} enterprise access profile saved.`);
       await loadUsers();
@@ -631,6 +633,21 @@ export default function AdminEnterpriseAccess() {
                     After their CNAME points to wl.therecordbase.com, save the domain here to attach that hostname to this client's branded portal.
                   </p>
                 </div>
+
+                <label className="flex items-start justify-between gap-4 rounded-lg border border-white/10 bg-white/[0.03] p-4">
+                  <span>
+                    <span className="block text-sm font-semibold text-white">Allow Portal Signups</span>
+                    <span className="mt-1 block text-xs text-gray-500">
+                      When enabled, visitors who sign up from this custom portal are created as TRB users scoped to this client's white-label workspace.
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={editingDraft.whiteLabelSignupsEnabled !== false}
+                    onChange={(event) => updateDraft(editingUser.id, 'whiteLabelSignupsEnabled', event.target.checked)}
+                    className="mt-1 h-4 w-4 rounded border-white/20 bg-black text-[#0070f3] focus:ring-[#0070f3]"
+                  />
+                </label>
 
                 <div>
                   <label className="text-sm text-gray-300">Headline</label>

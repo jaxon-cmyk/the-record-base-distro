@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
@@ -11,7 +11,7 @@ import { motion } from 'framer-motion';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { CalendarIcon } from 'lucide-react';
 import { format } from 'date-fns';
-import { paymentsAPI } from '../lib/api';
+import { paymentsAPI, publicAPI } from '../lib/api';
 import { PUBLIC_PAID_PLANS } from '../lib/entitlements';
 
 const GIVEAWAY_SIGNUP_INTENT_KEY = 'trb_giveaway_signup_intent';
@@ -64,6 +64,8 @@ export default function Signup() {
   const redirectFrom = location.state?.from;
   const redirectPath = redirectFrom?.pathname;
   const paidPlans = new Set(PUBLIC_PAID_PLANS);
+  const hostname = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+  const isPortalHost = hostname.startsWith('portal.');
   
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -75,6 +77,8 @@ export default function Signup() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [portalSite, setPortalSite] = useState(null);
+  const [portalLoading, setPortalLoading] = useState(isPortalHost);
   const { register } = useAuth();
   const age = dob ? (() => {
     const birthDate = new Date(`${dob}T00:00:00`);
@@ -97,6 +101,29 @@ export default function Signup() {
     const day = String(date.getDate()).padStart(2, '0');
     setDob(`${year}-${month}-${day}`);
   };
+
+  useEffect(() => {
+    if (!isPortalHost || !hostname) {
+      setPortalLoading(false);
+      setPortalSite(null);
+      return undefined;
+    }
+    let active = true;
+    setPortalLoading(true);
+    publicAPI.getLabelSiteByHost(hostname)
+      .then(({ data }) => {
+        if (active) setPortalSite(data || null);
+      })
+      .catch(() => {
+        if (active) setPortalSite(null);
+      })
+      .finally(() => {
+        if (active) setPortalLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [hostname, isPortalHost]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -132,6 +159,18 @@ export default function Signup() {
       setError('You must accept the Master Distribution Agreement to continue');
       return;
     }
+    if (isPortalHost && portalLoading) {
+      setError('Portal settings are still loading. Please try again in a moment.');
+      return;
+    }
+    if (isPortalHost && !portalSite) {
+      setError('This portal is not configured for signups yet.');
+      return;
+    }
+    if (isPortalHost && portalSite?.white_label_signups_enabled === false) {
+      setError(`Signups are currently closed for ${portalSite.label_name || 'this portal'}.`);
+      return;
+    }
 
     setLoading(true);
 
@@ -147,17 +186,18 @@ export default function Signup() {
         signup_intent_source: isGiveawaySignup ? 'giveaway' : undefined,
         signup_intent_plan: isGiveawaySignup ? giveawayPlan : undefined,
         signup_intent_promo_code: isGiveawaySignup ? GIVEAWAY_CODE : undefined,
+        white_label_portal_domain: isPortalHost ? hostname : undefined,
       });
-      let nextPath = `/onboarding/plan${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : ''}`;
-      if (inviteId) {
+      let nextPath = isPortalHost ? '/overview' : `/onboarding/plan${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : ''}`;
+      if (!isPortalHost && inviteId) {
         nextPath = `/invite/${encodeURIComponent(inviteId)}`;
-      } else if (isGiveawaySignup && paidPlans.has(giveawayPlan)) {
+      } else if (!isPortalHost && isGiveawaySignup && paidPlans.has(giveawayPlan)) {
         nextPath = `/giveaway?checkout_plan=${encodeURIComponent(giveawayPlan)}`;
-      } else if (initialPlan === 'enterprise') {
+      } else if (!isPortalHost && initialPlan === 'enterprise') {
         nextPath = `/onboarding/enterprise${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : ''}`;
-      } else if (redirectPath) {
+      } else if (!isPortalHost && redirectPath) {
         nextPath = `${redirectPath}${redirectFrom?.search || ''}`;
-      } else if (paidPlans.has(initialPlan)) {
+      } else if (!isPortalHost && paidPlans.has(initialPlan)) {
         const paidPlanParams = new URLSearchParams({ checkout_plan: initialPlan });
         if (referralSlug) paidPlanParams.set('ref', referralSlug);
         nextPath = `/pricing?${paidPlanParams.toString()}`;
@@ -211,7 +251,7 @@ export default function Signup() {
 
   return (
     <div className="min-h-screen bg-[#0a0a0a]">
-      <AnnouncementBanner />
+      {!isPortalHost && <AnnouncementBanner />}
       <div className="flex min-h-[calc(100vh-0px)]">
         {/* Left side - Image */}
         <div className="hidden lg:block lg:w-1/2 relative">
@@ -232,20 +272,28 @@ export default function Signup() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.4 }}
           >
-            <Link to="/" className="flex items-center gap-2 mb-8" data-testid="signup-logo">
-              <div className="w-10 h-10 rounded bg-[#0070f3] flex items-center justify-center">
-                <Music className="w-6 h-6 text-white" />
-              </div>
+            <Link to={isPortalHost ? '/login' : '/'} className="flex items-center gap-2 mb-8" data-testid="signup-logo">
+              {portalSite?.logo_url ? (
+                <img src={portalSite.logo_url} alt={portalSite.label_name || 'Portal'} className="h-10 w-10 rounded bg-white object-contain p-1" />
+              ) : (
+                <div className="w-10 h-10 rounded bg-[#0070f3] flex items-center justify-center">
+                  <Music className="w-6 h-6 text-white" />
+                </div>
+              )}
               <span className="font-unbounded font-bold text-white text-xl">
-                The Record Base
+                {portalSite?.label_name || (isPortalHost ? 'Enterprise Portal' : 'The Record Base')}
               </span>
             </Link>
 
             <h1 className="font-unbounded text-2xl font-bold text-white mb-2" data-testid="signup-title">
-              Create your account
+              {isPortalHost ? `Create your ${portalSite?.label_name || 'portal'} account` : 'Create your account'}
             </h1>
             <p className="text-gray-400 mb-8">
-              Start distributing your music today
+              {isPortalHost
+                ? (portalSite?.white_label_signups_enabled === false
+                  ? 'This workspace is invite-only right now.'
+                  : `Join ${portalSite?.label_name || 'this workspace'} to submit music and manage releases.`)
+                : 'Start distributing your music today'}
             </p>
 
             <form onSubmit={handleSubmit} className="space-y-6">
@@ -408,7 +456,7 @@ export default function Signup() {
 
               <Button
                 type="submit"
-                disabled={loading}
+                disabled={loading || portalLoading || (isPortalHost && (!portalSite || portalSite.white_label_signups_enabled === false))}
                 className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
                 data-testid="signup-submit-btn"
               >
@@ -418,7 +466,7 @@ export default function Signup() {
                     Creating account...
                   </>
                 ) : (
-                  'Accept & Create Account'
+                  portalLoading ? 'Loading portal...' : 'Accept & Create Account'
                 )}
               </Button>
             </form>

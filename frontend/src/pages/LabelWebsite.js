@@ -31,6 +31,7 @@ const initialForm = {
   youtube_url: '',
   contact_email: '',
   active: true,
+  white_label_signups_enabled: true,
   staff: [emptyStaff()],
   artists: [emptyArtist()],
 };
@@ -74,6 +75,7 @@ export default function LabelWebsite() {
           youtube_url: data?.youtube_url || '',
           contact_email: data?.contact_email || '',
           active: data?.active !== false,
+          white_label_signups_enabled: data?.white_label_signups_enabled !== false,
           staff: normalizeList(data?.staff, emptyStaff),
           artists: normalizeList(data?.artists, emptyArtist),
         });
@@ -166,6 +168,7 @@ export default function LabelWebsite() {
         youtube_url: form.youtube_url.trim() || null,
         contact_email: form.contact_email.trim() || null,
         active: Boolean(form.active),
+        white_label_signups_enabled: form.white_label_signups_enabled !== false,
         staff: form.staff
           .map((entry, index) => ({
             ...entry,
@@ -192,6 +195,7 @@ export default function LabelWebsite() {
         youtube_url: data?.youtube_url || '',
         contact_email: data?.contact_email || '',
         active: data?.active !== false,
+        white_label_signups_enabled: data?.white_label_signups_enabled !== false,
         staff: normalizeList(data?.staff, emptyStaff),
         artists: normalizeList(data?.artists, emptyArtist),
       });
@@ -384,6 +388,18 @@ export default function LabelWebsite() {
               <p className="text-sm text-gray-400">When enabled, the public page is live at your label slug.</p>
             </div>
             <Switch disabled={manualReviewLocked} checked={form.active} onCheckedChange={(checked) => updateField('active', checked)} />
+          </div>
+
+          <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-black/20 p-4">
+            <div>
+              <p className="text-sm font-medium text-white">Allow portal signups</p>
+              <p className="text-sm text-gray-400">When enabled, visitors can create an account from your custom portal domain and enter this workspace.</p>
+            </div>
+            <Switch
+              disabled={manualReviewLocked}
+              checked={form.white_label_signups_enabled !== false}
+              onCheckedChange={(checked) => updateField('white_label_signups_enabled', checked)}
+            />
           </div>
           </fieldset>
         </motion.form>

@@ -2054,6 +2054,8 @@ async def send_career_application_status_email(*, to_email: str, application: di
 
 
 def has_team_access(user: dict) -> bool:
+    if is_white_label_artist_portal_user(user):
+        return False
     plan = get_user_plan(user)
     if user.get("team_id"):
         return True
@@ -2076,7 +2078,26 @@ def has_bulk_upload_access(user: dict) -> bool:
     return bool(user.get("bulk_upload_enabled"))
 
 
+def is_portal_super_admin(user: Optional[dict]) -> bool:
+    return str((user or {}).get("email") or "").strip().lower() in PORTAL_SUPER_ADMIN_EMAILS
+
+
+def is_white_label_artist_portal_user(user: Optional[dict]) -> bool:
+    if not user or is_portal_super_admin(user):
+        return False
+    if user.get("role") in INTERNAL_ROLES:
+        return False
+    role = str(user.get("role") or "").strip().lower()
+    return role in {"artist", "viewer"} and bool(
+        user.get("white_label_signup")
+        or user.get("white_label_owner_key")
+        or user.get("white_label_portal_domain")
+    )
+
+
 def has_enterprise_portal_access(user: dict) -> bool:
+    if is_portal_super_admin(user):
+        return True
     if user.get("role") in INTERNAL_ROLES:
         return True
     if is_label_team_member(user):
@@ -2111,6 +2132,8 @@ def require_api_portal_access(user: dict) -> None:
 def user_has_explicit_enterprise_access(user: Optional[dict]) -> bool:
     if not user:
         return False
+    if is_portal_super_admin(user):
+        return True
     if user.get("role") in INTERNAL_ROLES:
         return True
     plan = get_user_plan(user)
@@ -2228,6 +2251,8 @@ def get_active_ban_message(user: dict) -> Optional[str]:
 
 
 def has_artist_roster_access(user: dict) -> bool:
+    if is_white_label_artist_portal_user(user):
+        return False
     if user.get("role") in INTERNAL_ROLES:
         return True
     if is_label_team_member(user):
@@ -2253,6 +2278,8 @@ def get_effective_team_id(user: dict) -> Optional[str]:
 def get_artist_profile_scope_query(user: dict) -> dict:
     if user.get("role") in INTERNAL_ROLES:
         return {}
+    if is_white_label_artist_portal_user(user):
+        return {"owner_user_id": user.get("_id")}
 
     effective_team_id = get_effective_team_id(user)
     clauses = []
@@ -2318,6 +2345,10 @@ def get_release_scope_query(user: dict) -> dict:
             continue
         seen_user_id_markers.add(marker)
         user_id_clauses.append({"user_id": candidate})
+    if is_white_label_artist_portal_user(user):
+        if len(user_id_clauses) == 1:
+            return user_id_clauses[0]
+        return {"$or": user_id_clauses}
     effective_team_id = get_effective_team_id(user)
     if effective_team_id:
         return {"$or": [*user_id_clauses, {"team_id": effective_team_id}]}
@@ -8524,6 +8555,28 @@ def normalize_custom_portal_domain(value: Optional[str]) -> Optional[str]:
     return raw
 
 
+def get_request_hostname(request: Request) -> str:
+    forwarded_host = (request.headers.get("x-forwarded-host") or "").split(",", 1)[0].strip()
+    raw_host = forwarded_host or (request.headers.get("host") or "").strip()
+    return raw_host.split(":", 1)[0].strip().lower()
+
+
+async def load_white_label_signup_site(request: Request, requested_domain: Optional[str]) -> Optional[dict]:
+    candidate = requested_domain or get_request_hostname(request)
+    try:
+        custom_domain = normalize_custom_portal_domain(candidate)
+    except HTTPException:
+        return None
+    if not custom_domain:
+        return None
+    site = await db.label_sites.find_one({"custom_portal_domain": custom_domain}, {"_id": 0})
+    if not site or not site.get("active", True):
+        raise HTTPException(status_code=404, detail="White-label portal not found")
+    if site.get("white_label_signups_enabled") is False:
+        raise HTTPException(status_code=403, detail=f"Signups are currently closed for {site.get('label_name') or 'this portal'}.")
+    return site
+
+
 def serialize_label_site(site: dict) -> dict:
     serialized = dict(site)
     if "_id" in serialized:
@@ -8535,6 +8588,7 @@ def serialize_label_site(site: dict) -> dict:
     serialized["slug"] = normalize_label_site_slug(serialized.get("slug"), serialized.get("label_name") or "")
     serialized["custom_portal_domain"] = normalize_custom_portal_domain(serialized.get("custom_portal_domain"))
     serialized["active"] = bool(serialized.get("active", True))
+    serialized["white_label_signups_enabled"] = serialized.get("white_label_signups_enabled") is not False
     serialized["staff"] = sorted(
         [
             {
@@ -16310,6 +16364,7 @@ INTERNAL_ROLES = [
     "qc_officer",
     "support_agent",
 ]
+PORTAL_SUPER_ADMIN_EMAILS = {"jaxon@therecordbase.com"}
 EXTERNAL_ROLES = ["label_owner", "label_manager", "artist", "viewer"]
 ALL_ROLES = INTERNAL_ROLES + EXTERNAL_ROLES
 TEAM_ENABLED_PLANS = {"musician_pro", "label", "api_portal", "enterprise", "manager"}
@@ -19166,6 +19221,8 @@ async def cancel_paid_subscription_at_period_end_for_user(user: dict, reason: Op
 
 
 def has_branding_access(user: dict) -> bool:
+    if is_white_label_artist_portal_user(user):
+        return False
     plan = get_user_plan(user)
     if is_label_team_member(user):
         return True
@@ -19296,6 +19353,7 @@ class UserRegister(BaseModel):
     signup_intent_source: Optional[str] = None
     signup_intent_plan: Optional[str] = None
     signup_intent_promo_code: Optional[str] = None
+    white_label_portal_domain: Optional[str] = None
 
 class UserLogin(BaseModel):
     email: EmailStr
@@ -21098,6 +21156,8 @@ def normalize_delivery_store_selection(plan_rules: dict, delivery_store_mode: Op
         }
 
     requested_mode = (delivery_store_mode or "all_stores").strip().lower()
+    if requested_mode == "limited":
+        requested_mode = "all_stores"
     if requested_mode not in {"all_stores", "manual"}:
         raise HTTPException(status_code=400, detail="Invalid delivery store mode")
 
@@ -23279,6 +23339,7 @@ class LabelSiteCreate(BaseModel):
     youtube_url: Optional[str] = None
     contact_email: Optional[EmailStr] = None
     active: bool = True
+    white_label_signups_enabled: bool = True
     staff: List[LabelSiteStaffEntry] = Field(default_factory=list)
     artists: List[LabelSiteArtistEntry] = Field(default_factory=list)
 
@@ -23295,6 +23356,7 @@ class LabelSiteUpdate(BaseModel):
     youtube_url: Optional[str] = None
     contact_email: Optional[EmailStr] = None
     active: Optional[bool] = None
+    white_label_signups_enabled: Optional[bool] = None
     staff: Optional[List[LabelSiteStaffEntry]] = None
     artists: Optional[List[LabelSiteArtistEntry]] = None
 
@@ -23320,6 +23382,7 @@ class EnterpriseAccessProfileUpdate(BaseModel):
     contact_email: Optional[EmailStr] = None
     staff: Optional[List[LabelSiteStaffEntry]] = None
     artists: Optional[List[LabelSiteArtistEntry]] = None
+    white_label_signups_enabled: Optional[bool] = None
 
 
 class ArtistSiteCreate(BaseModel):
@@ -24269,6 +24332,11 @@ async def developer_api_usage_middleware(request: Request, call_next):
 @api_router.post("/auth/register")
 async def register(user_data: UserRegister, response: Response, request: Request):
     email = user_data.email.lower()
+    request_hostname = get_request_hostname(request)
+    portal_domain_candidate = (user_data.white_label_portal_domain or "").strip() or (
+        request_hostname if request_hostname.startswith("portal.") else ""
+    )
+    white_label_site = await load_white_label_signup_site(request, portal_domain_candidate) if portal_domain_candidate else None
     register_identifiers = [
         f"register:email:{email}",
         f"register:ip:{get_request_client_host(request)}",
@@ -24308,6 +24376,9 @@ async def register(user_data: UserRegister, response: Response, request: Request
         signup_intent_promo_code = None
 
     hashed = hash_password(user_data.password)
+    white_label_owner_key = str((white_label_site or {}).get("owner_key") or "").strip() or None
+    white_label_team_id = str((white_label_site or {}).get("owner_team_id") or "").strip() or white_label_owner_key
+    white_label_domain = (white_label_site or {}).get("custom_portal_domain")
     user_doc = {
         "email": email,
         "password_hash": hashed,
@@ -24318,7 +24389,7 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "seat_department": ROLE_DEPARTMENTS["artist"],
         "seat_status": SEAT_STATUS_ACTIVE,
         "agreement_version_accepted": CURRENT_AGREEMENT_VERSION,
-        "label_name": None,
+        "label_name": (white_label_site or {}).get("label_name") if white_label_site else None,
         "artist_name": None,
         "legal_name": None,
         "compliance_status": "PENDING",
@@ -24327,11 +24398,11 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "guardian_agreement": bool(user_data.guardian_agreement),
         "plan": None,
         "onboarding_complete": False,
-        "team_id": None,
-        "team_access_enabled": False,
+        "team_id": white_label_team_id if white_label_site else None,
+        "team_access_enabled": bool(white_label_site),
         "bulk_upload_enabled": False,
-        "enterprise_portal_enabled": False,
-        "enterprise_access_enabled": False,
+        "enterprise_portal_enabled": bool(white_label_site),
+        "enterprise_access_enabled": bool(white_label_site),
         "enterprise_partner": False,
         "team_seat_limit": None,
         "seat_limit": None,
@@ -24343,6 +24414,11 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "signup_intent_source": "giveaway" if is_giveaway_signup_intent else None,
         "signup_intent_plan": signup_intent_plan,
         "signup_intent_promo_code": GIVEAWAY_PROMO_CODE if is_giveaway_signup_intent else None,
+        "white_label_signup": bool(white_label_site),
+        "white_label_owner_key": white_label_owner_key,
+        "white_label_portal_domain": white_label_domain,
+        "white_label_site_id": (white_label_site or {}).get("id"),
+        "white_label_label_name": (white_label_site or {}).get("label_name"),
         "created_at": datetime.now(timezone.utc).isoformat()
     }
     if DIDIT_SIGNUP_KYC_ACTIVE:
@@ -24385,11 +24461,13 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "seat_title": user_doc["seat_title"],
         "seat_department": user_doc["seat_department"],
         "seat_status": user_doc["seat_status"],
+        "label_name": user_doc.get("label_name"),
         "onboarding_complete": False,
-        "team_access_enabled": False,
+        "team_id": user_doc.get("team_id"),
+        "team_access_enabled": user_doc.get("team_access_enabled", False),
         "bulk_upload_enabled": False,
-        "enterprise_portal_enabled": False,
-        "enterprise_access_enabled": False,
+        "enterprise_portal_enabled": user_doc.get("enterprise_portal_enabled", False),
+        "enterprise_access_enabled": user_doc.get("enterprise_access_enabled", False),
         "enterprise_partner": False,
         "team_seat_limit": None,
         "seat_limit": None,
@@ -24404,6 +24482,10 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "signup_intent_source": user_doc.get("signup_intent_source"),
         "signup_intent_plan": user_doc.get("signup_intent_plan"),
         "signup_intent_promo_code": user_doc.get("signup_intent_promo_code"),
+        "white_label_signup": user_doc.get("white_label_signup", False),
+        "white_label_owner_key": user_doc.get("white_label_owner_key"),
+        "white_label_portal_domain": user_doc.get("white_label_portal_domain"),
+        "white_label_label_name": user_doc.get("white_label_label_name"),
         "signup_kyc": serialize_signup_kyc_payload(user_doc),
         "signup_kyc_required": user_signup_kyc_required(user_doc),
         "signup_kyc_status": user_signup_kyc_status(user_doc),
@@ -34991,6 +35073,7 @@ async def save_my_label_site(site: LabelSiteCreate | LabelSiteUpdate, request: R
         "youtube_url": (payload.get("youtube_url") or (existing or {}).get("youtube_url") or None),
         "contact_email": (payload.get("contact_email") or (existing or {}).get("contact_email") or user.get("email")),
         "active": bool(payload.get("active") if "active" in payload else (existing or {}).get("active", True)),
+        "white_label_signups_enabled": bool(payload.get("white_label_signups_enabled") if "white_label_signups_enabled" in payload else (existing or {}).get("white_label_signups_enabled", True)),
         "staff": payload.get("staff") if "staff" in payload else (existing or {}).get("staff", []),
         "artists": payload.get("artists") if "artists" in payload else (existing or {}).get("artists", []),
         "updated_at": now,
@@ -42722,6 +42805,7 @@ async def update_enterprise_access_profile(user_id: str, payload: EnterpriseAcce
         "contact_email",
         "staff",
         "artists",
+        "white_label_signups_enabled",
     }
     should_update_site = any(field in body for field in site_fields)
     if should_update_site:
@@ -42771,6 +42855,7 @@ async def update_enterprise_access_profile(user_id: str, payload: EnterpriseAcce
             "youtube_url": body.get("youtube_url") if "youtube_url" in body else (existing_site or {}).get("youtube_url"),
             "contact_email": str(body.get("contact_email")) if body.get("contact_email") else ((existing_site or {}).get("contact_email") or target.get("email")),
             "active": active,
+            "white_label_signups_enabled": bool(body.get("white_label_signups_enabled") if "white_label_signups_enabled" in body else (existing_site or {}).get("white_label_signups_enabled", True)),
             "staff": body.get("staff") if "staff" in body else (existing_site or {}).get("staff", []),
             "artists": body.get("artists") if "artists" in body else (existing_site or {}).get("artists", []),
             "enterprise_access_enabled": True,

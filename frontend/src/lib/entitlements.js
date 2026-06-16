@@ -1,4 +1,5 @@
 const INTERNAL_ROLES = new Set(['owner', 'admin', 'qc_officer', 'support_agent']);
+const PORTAL_SUPER_ADMIN_EMAILS = new Set(['jaxon@therecordbase.com']);
 export const PLAN_CATALOG = {
   artist: { label: 'Artist', price: '$0/year', royaltySplit: 90, artistLimit: 1, customBranding: false },
   musician: { label: 'Musician', price: '$10.99/year', royaltySplit: 100, artistLimit: 1, customBranding: false },
@@ -42,6 +43,7 @@ export function getEffectivePlan(user) {
 
 export function isLabelTeamMember(user) {
   if (!user || INTERNAL_ROLES.has(user?.role)) return false;
+  if (isWhiteLabelArtistPortalUser(user)) return false;
   return Boolean(user?.team_id);
 }
 
@@ -71,6 +73,7 @@ export function hasPaidSubscription(user) {
 }
 
 export function hasBrandingAccess(user) {
+  if (isWhiteLabelArtistPortalUser(user)) return false;
   const plan = getEntitlementPlan(user);
   if (isLabelTeamMember(user)) return true;
   if (user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner) return true;
@@ -82,6 +85,7 @@ export function hasBrandingAccess(user) {
 }
 
 export function hasTeamAccess(user) {
+  if (isWhiteLabelArtistPortalUser(user)) return false;
   const plan = getEntitlementPlan(user);
   if (user?.team_id) return true;
   if (['label_owner', 'label_manager'].includes(user?.role)) return true;
@@ -95,6 +99,7 @@ export function hasTeamAccess(user) {
 }
 
 export function hasArtistRosterAccess(user) {
+  if (isWhiteLabelArtistPortalUser(user)) return false;
   if (INTERNAL_ROLES.has(user?.role)) return true;
   if (isLabelTeamMember(user) || ['label_owner', 'label_manager'].includes(user?.role)) return true;
   const plan = getEntitlementPlan(user);
@@ -116,7 +121,20 @@ export function hasBulkUploadAccess(user) {
   return Boolean(user?.bulk_upload_enabled);
 }
 
+export function isPortalSuperAdmin(user) {
+  return PORTAL_SUPER_ADMIN_EMAILS.has(String(user?.email || '').trim().toLowerCase());
+}
+
+export function isWhiteLabelArtistPortalUser(user) {
+  if (!user || isPortalSuperAdmin(user)) return false;
+  if (INTERNAL_ROLES.has(user?.role)) return false;
+  const role = String(user?.role || '').trim().toLowerCase();
+  return Boolean(user?.white_label_signup || user?.white_label_owner_key || user?.white_label_portal_domain)
+    && ['artist', 'viewer'].includes(role);
+}
+
 export function hasEnterprisePortalAccess(user) {
+  if (isPortalSuperAdmin(user)) return true;
   if (INTERNAL_ROLES.has(user?.role)) return true;
   if (isLabelTeamMember(user)) return true;
   const plan = getEntitlementPlan(user);
@@ -136,6 +154,7 @@ export function hasApiPortalAccess(user) {
 }
 
 export function hasPrioritySupportAccess(user) {
+  if (isWhiteLabelArtistPortalUser(user)) return false;
   if (INTERNAL_ROLES.has(user?.role)) return true;
   if (isLabelTeamMember(user)) return true;
   const explicitEnterprise = ['plan', 'active_paid_plan', 'current_plan', 'subscription_plan', 'plan_type']

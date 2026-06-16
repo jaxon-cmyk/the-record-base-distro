@@ -63,7 +63,7 @@ import ReleaseTimelineTracker from '../components/ReleaseTimelineTracker';
 import TaxComplianceModule from '../components/TaxComplianceModule';
 import ManualReviewNotice from '../components/ManualReviewNotice';
 import { authAPI, bankAPI, complianceAPI, dashboardAPI, enterpriseAPI, releasesAPI, teamAPI, toolsAPI } from '../lib/api';
-import { getEffectivePlan, hasBrandingAccess } from '../lib/entitlements';
+import { getEffectivePlan, hasBrandingAccess, isWhiteLabelArtistPortalUser } from '../lib/entitlements';
 import { EnterpriseShell } from '../components/EnterpriseShell';
 import { SUPPORT_CENTER_URL } from '../lib/support';
 import { isManualReviewActive } from '../lib/manualReview';
@@ -78,6 +78,11 @@ const sectionMeta = {
     eyebrow: 'Catalog',
     title: 'Catalog Manager',
     subtitle: 'A full view of the release library, built for serious day-to-day operations.',
+  },
+  qc: {
+    eyebrow: 'QC Queue',
+    title: 'White-Label QC Queue',
+    subtitle: 'Review artist submissions inside this portal before they move into the main platform approval queue.',
   },
   vevo: {
     eyebrow: 'Video',
@@ -628,6 +633,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
   const currentSection = sectionMeta[section] ? section : 'overview';
   const portalLabelName = user?.label_name || user?.artist_name || 'Enterprise Portal';
   const welcomeName = user?.artist_name || user?.name || portalLabelName;
+  const artistPortalUser = isWhiteLabelArtistPortalUser(user);
 
   const loadData = async (showLoading = false) => {
     if (showLoading) {
@@ -750,6 +756,9 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
   const verifiedBadge = user?.vevo_verified || stats?.video_distribution_enabled || stats?.vevo_verified
     ? 'TRB Video Certified'
     : 'TRB Video Pending';
+  const artistVerificationBadge = user?.vevo_verified || stats?.video_distribution_enabled || stats?.vevo_verified
+    ? 'Certified'
+    : 'Pending';
 
   const releaseQueueCount = recentSubmissions.length;
   const activeMembers = Array.isArray(teamData.members) ? teamData.members.length : 0;
@@ -797,14 +806,14 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
       color: 'text-purple-400',
       bgColor: 'bg-purple-500/20',
     },
-    ...(teamData?.members?.length ? [{
+    ...(!artistPortalUser && teamData?.members?.length ? [{
       label: 'Roster Artists',
       value: stats?.roster_total || 0,
       icon: Users,
       color: 'text-cyan-300',
       bgColor: 'bg-cyan-500/20',
     }] : []),
-    ...((['manager', 'label', 'enterprise'].includes(effectivePlan)) ? [{
+    ...(!artistPortalUser && (['manager', 'label', 'enterprise'].includes(effectivePlan)) ? [{
       label: 'Owner Review',
       value: stats?.owner_review_releases || 0,
       icon: ShieldCheck,
@@ -859,7 +868,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
   const operationsRail = [
     { label: 'Release Intake', value: `${releaseQueueCount} queued`, icon: UploadCloud },
     { label: 'Catalog Assets', value: `${liveAssets} live`, icon: Disc },
-    { label: 'TRB Video', value: verifiedBadge.replace('TRB Video ', ''), icon: Video },
+    ...(!artistPortalUser ? [{ label: 'TRB Video', value: verifiedBadge.replace('TRB Video ', ''), icon: Video }] : []),
     { label: 'Wallet Ready', value: formatMoney(stats?.wallet_balance ?? bankSummary?.wallet_balance ?? bankSummary?.bank_balance ?? 0), icon: Wallet },
   ];
 
@@ -920,9 +929,10 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
     [releases],
   );
   const ownerQcReleases = useMemo(
-    () => releaseOptions.filter((release) => release.status === 'owner_review').slice(0, 4),
+    () => releaseOptions.filter((release) => release.status === 'owner_review'),
     [releaseOptions],
   );
+  const ownerQcPreviewReleases = useMemo(() => ownerQcReleases.slice(0, 4), [ownerQcReleases]);
   const timelineReleases = useMemo(
     () => releaseOptions
       .filter((release) => release.status !== 'deleted')
@@ -985,8 +995,10 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
     [teamData],
   );
 
-  const sectionTitle = sectionMeta[currentSection].title;
-  const sectionSubtitle = sectionMeta[currentSection].subtitle;
+  const sectionTitle = artistPortalUser && currentSection === 'overview' ? 'Dashboard' : sectionMeta[currentSection].title;
+  const sectionSubtitle = artistPortalUser && currentSection === 'overview'
+    ? 'Your artist workspace for uploads, release status, catalog tools, earnings, awards, and support.'
+    : sectionMeta[currentSection].subtitle;
   const sectionEyebrow = sectionMeta[currentSection].eyebrow;
 
   const handleVevoSubmit = async () => {
@@ -1088,6 +1100,104 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
     }
   };
 
+  const renderOwnerQcRows = (rows, { compact = false } = {}) => (
+    <div className="divide-y divide-white/10">
+      {rows.length === 0 ? (
+        <div className="px-6 py-10 text-sm text-white/55">
+          No submissions are waiting on label QC right now.
+        </div>
+      ) : rows.map((release) => (
+        <div key={release.id} className="grid gap-4 px-6 py-5 lg:grid-cols-[1fr_auto] lg:items-center">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge className="rounded-md border-amber-400/25 bg-amber-400/10 text-amber-200">Owner QC</Badge>
+              <Badge className="rounded-md border-white/10 bg-white/[0.04] text-white/55">
+                {deriveAssetType(release)}
+              </Badge>
+              {!compact && release.team_id ? (
+                <Badge className="rounded-md border-white/10 bg-white/[0.04] text-white/45">
+                  Team {String(release.team_id).slice(0, 8)}
+                </Badge>
+              ) : null}
+            </div>
+            <p className="mt-3 truncate text-lg font-semibold text-white">{release.title || 'Untitled Release'}</p>
+            <p className="mt-1 text-sm text-white/50">
+              {(release.primary_artists || []).join(', ') || release.assigned_artist_name || 'Unassigned artist'}
+            </p>
+            <p className="mt-2 text-xs uppercase tracking-[0.18em] text-white/35">
+              Submitted {formatDate(release.submitted_at || release.updated_at || release.created_at)}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2 lg:justify-end">
+            <Button asChild variant="outline" className="rounded-md border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+              <Link to={getEnterpriseReleaseEditUrl(release.id)}>
+                <Music2 className="mr-2 h-4 w-4" />
+                Open QC
+              </Link>
+            </Button>
+            <Button
+              type="button"
+              onClick={() => handleOwnerApprove(release.id)}
+              disabled={manualReviewLocked || ownerApprovingId === release.id}
+              className="rounded-md bg-[#0070f3] text-white hover:bg-[#328bf6]"
+              data-testid={`enterprise-owner-approve-${release.id}`}
+            >
+              {ownerApprovingId === release.id ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <CheckCircle2 className="mr-2 h-4 w-4" />
+              )}
+              Approve to Main Queue
+            </Button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+
+  const qcContent = (
+    <div className="space-y-6">
+      {!canOwnerQcReleases ? (
+        <PortalPanel>
+          <div className="p-8">
+            <Badge className="rounded-md border-amber-400/25 bg-amber-400/10 text-amber-200">Owner/admin only</Badge>
+            <h2 className="mt-4 font-unbounded text-2xl text-white">QC Queue access is limited</h2>
+            <p className="mt-3 max-w-2xl text-sm leading-6 text-white/60">
+              Only the white-label owner, managers, and approved operators can review submissions before they move into the main platform approval queue.
+            </p>
+          </div>
+        </PortalPanel>
+      ) : (
+        <>
+          <div className="grid gap-4 md:grid-cols-3">
+            <MetricCard label="Waiting on QC" value={String(ownerQcReleases.length)} helper="Artist submissions parked in owner review." icon={ShieldCheck} tone="text-amber-300" />
+            <MetricCard label="Next Step" value="Main Queue" helper="Approved releases move into platform review." icon={CheckCircle2} tone="text-emerald-300" />
+            <MetricCard label="Scope" value={portalLabelName} helper="This queue follows the current portal/team scope." icon={Building2} tone="text-[#66a8ff]" />
+          </div>
+
+          <PortalPanel>
+            <div className="grid gap-0 xl:grid-cols-[0.42fr_1fr]">
+              <div className="border-b border-white/10 bg-[#090b10] px-6 py-5 xl:border-b-0 xl:border-r">
+                <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">White-Label Admin</p>
+                <h3 className="mt-2 font-unbounded text-xl text-white">Owner QC Queue</h3>
+                <p className="mt-3 text-sm leading-6 text-white/58">
+                  Review each submission, open the release if metadata or files need a closer look, then approve it into the main platform queue.
+                </p>
+                <Button asChild className="mt-5 rounded-md bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                  <Link to="/enterprise/upload">
+                    <UploadCloud className="mr-2 h-4 w-4" />
+                    Upload New Release
+                  </Link>
+                </Button>
+              </div>
+              {renderOwnerQcRows(ownerQcReleases)}
+            </div>
+          </PortalPanel>
+        </>
+      )}
+    </div>
+  );
+
   const handleComplianceUpload = async (event) => {
     event.preventDefault();
     if (!complianceFile) return;
@@ -1118,23 +1228,25 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
         transition={{ duration: 0.3 }}
         className="overflow-hidden rounded-md border border-white/10 bg-[#08090c]"
       >
-        <div className="grid gap-0 lg:grid-cols-[1.1fr_0.9fr]">
-          <div className="relative min-h-[360px] overflow-hidden border-b border-white/10 p-6 sm:p-7 lg:border-b-0 lg:border-r">
+        <div className={cn('grid gap-0', !artistPortalUser && 'lg:grid-cols-[1.1fr_0.9fr]')}>
+          <div className={cn('relative min-h-[360px] overflow-hidden border-white/10 p-6 sm:p-7', !artistPortalUser && 'border-b lg:border-b-0 lg:border-r')}>
             <div className="absolute inset-0 bg-[radial-gradient(circle_at_16%_18%,rgba(0,112,243,0.28),transparent_34%),linear-gradient(135deg,rgba(255,255,255,0.08),transparent_32%)]" />
             <div className="absolute inset-x-0 bottom-0 h-32 bg-[linear-gradient(180deg,transparent,rgba(0,0,0,0.74))]" />
             <div className="relative">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge className="rounded-md border-[#0070f3]/35 bg-[#0070f3]/15 text-[#9cc7ff]">
                   <Sparkles className="mr-2 h-3.5 w-3.5" />
-                  White-label command
+                  {artistPortalUser ? 'Artist workspace' : 'Portal command'}
                 </Badge>
-                <Badge className="rounded-md border-white/10 bg-white/[0.045] text-white/65">TRB enterprise rails</Badge>
+                {!artistPortalUser && <Badge className="rounded-md border-white/10 bg-white/[0.045] text-white/65">Enterprise tools</Badge>}
               </div>
               <h2 className="mt-5 max-w-3xl font-unbounded text-2xl font-semibold leading-tight text-white sm:text-4xl">
-                {portalLabelName} runs on The Record Base.
+                {artistPortalUser ? `Welcome to ${portalLabelName}.` : `${portalLabelName} portal command.`}
               </h2>
               <p className="mt-4 max-w-2xl text-sm leading-7 text-white/68 sm:text-base">
-                Welcome back, {welcomeName}. This portal keeps your label-facing experience branded while TRB handles the distribution engine underneath: releases, team seats, video intake, finance, compliance, and priority support.
+                {artistPortalUser
+                  ? `Welcome back, ${welcomeName}. Upload music, track release progress, manage your catalog tools, and view your artist activity inside this portal.`
+                  : `Welcome back, ${welcomeName}. This portal keeps your label-facing experience branded while your team manages releases, seats, video intake, finance, compliance, and support.`}
               </p>
               <div className="mt-7 grid gap-3 sm:grid-cols-2">
                 <Button asChild={!manualReviewLocked} disabled={manualReviewLocked} data-testid="enterprise-overview-upload-music" className={manualReviewLocked ? 'cursor-not-allowed rounded-md bg-white/10 text-gray-400 hover:bg-white/10' : 'rounded-md bg-[#0070f3] text-white shadow-[0_0_28px_rgba(0,112,243,0.28)] hover:bg-[#328bf6]'}>
@@ -1150,19 +1262,21 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                 </Link>
               )}
                 </Button>
-                <Button asChild={!manualReviewLocked} disabled={manualReviewLocked} variant="outline" data-testid="enterprise-overview-open-video" className={manualReviewLocked ? 'cursor-not-allowed rounded-md border-white/10 text-gray-500 hover:bg-transparent' : 'rounded-md border-white/10 bg-white/[0.035] text-white hover:bg-white/[0.08]'}>
-              {manualReviewLocked ? (
-                <span>
-                  <Video className="mr-2 h-4 w-4" />
-                  Open TRB Video
-                </span>
-              ) : (
-                <Link to="/enterprise/upload?mode=video">
-                <Video className="mr-2 h-4 w-4" />
-                Open TRB Video
-                </Link>
-              )}
-                </Button>
+                {!artistPortalUser && (
+                  <Button asChild={!manualReviewLocked} disabled={manualReviewLocked} variant="outline" data-testid="enterprise-overview-open-video" className={manualReviewLocked ? 'cursor-not-allowed rounded-md border-white/10 text-gray-500 hover:bg-transparent' : 'rounded-md border-white/10 bg-white/[0.035] text-white hover:bg-white/[0.08]'}>
+                    {manualReviewLocked ? (
+                      <span>
+                        <Video className="mr-2 h-4 w-4" />
+                        Open TRB Video
+                      </span>
+                    ) : (
+                      <Link to="/enterprise/upload?mode=video">
+                        <Video className="mr-2 h-4 w-4" />
+                        Open TRB Video
+                      </Link>
+                    )}
+                  </Button>
+                )}
               </div>
             </div>
             <div className="relative mt-8 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
@@ -1181,10 +1295,10 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
             </div>
           </div>
 
-          <div className="bg-[#0b0d12]">
+          {!artistPortalUser && <div className="bg-[#0b0d12]">
             <div className="border-b border-white/10 px-6 py-5">
               <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">Portal Readiness</p>
-              <h3 className="mt-2 font-unbounded text-xl text-white">White-label status board</h3>
+              <h3 className="mt-2 font-unbounded text-xl text-white">Portal status board</h3>
             </div>
             <div className="divide-y divide-white/10">
               {whiteLabelReadiness.map((item) => {
@@ -1203,7 +1317,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                 );
               })}
             </div>
-          </div>
+          </div>}
         </div>
       </motion.div>
 
@@ -1226,60 +1340,20 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                   <p className="mt-2 font-semibold text-emerald-100">TRB admin queue</p>
                 </div>
               </div>
+              <Button asChild className="mt-5 w-full rounded-md bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                <Link to="/enterprise/qc">
+                  <ShieldCheck className="mr-2 h-4 w-4" />
+                  Open QC Queue
+                </Link>
+              </Button>
             </div>
 
-            <div className="divide-y divide-white/10">
-              {ownerQcReleases.length === 0 ? (
-                <div className="px-6 py-10 text-sm text-white/55">
-                  No white-label submissions are waiting on owner QC right now.
-                </div>
-              ) : ownerQcReleases.map((release) => (
-                <div key={release.id} className="grid gap-4 px-6 py-5 lg:grid-cols-[1fr_auto] lg:items-center">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge className="rounded-md border-amber-400/25 bg-amber-400/10 text-amber-200">Owner QC</Badge>
-                      <Badge className="rounded-md border-white/10 bg-white/[0.04] text-white/55">
-                        {deriveAssetType(release)}
-                      </Badge>
-                    </div>
-                    <p className="mt-3 truncate text-lg font-semibold text-white">{release.title || 'Untitled Release'}</p>
-                    <p className="mt-1 text-sm text-white/50">
-                      {(release.primary_artists || []).join(', ') || release.assigned_artist_name || 'Unassigned artist'}
-                    </p>
-                    <p className="mt-2 text-xs uppercase tracking-[0.18em] text-white/35">
-                      Submitted {formatDate(release.submitted_at || release.updated_at || release.created_at)}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-2 lg:justify-end">
-                    <Button asChild variant="outline" className="rounded-md border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
-                      <Link to={getEnterpriseReleaseEditUrl(release.id)}>
-                        <Music2 className="mr-2 h-4 w-4" />
-                        Open QC
-                      </Link>
-                    </Button>
-                    <Button
-                      type="button"
-                      onClick={() => handleOwnerApprove(release.id)}
-                      disabled={manualReviewLocked || ownerApprovingId === release.id}
-                      className="rounded-md bg-[#0070f3] text-white hover:bg-[#328bf6]"
-                      data-testid={`enterprise-owner-approve-${release.id}`}
-                    >
-                      {ownerApprovingId === release.id ? (
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                      ) : (
-                        <CheckCircle2 className="mr-2 h-4 w-4" />
-                      )}
-                      Approve to TRB Queue
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </div>
+            {renderOwnerQcRows(ownerQcPreviewReleases, { compact: true })}
           </div>
         </PortalPanel>
       )}
 
-      <div className="grid gap-6 xl:grid-cols-[0.95fr_1.05fr]">
+      {!artistPortalUser && <div className="grid gap-6 xl:grid-cols-[0.95fr_1.05fr]">
         <PortalPanel>
           <div className="grid gap-5 p-6 md:grid-cols-[auto_1fr]">
             <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-[#0070f3]/15">
@@ -1361,7 +1435,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
             </div>
           </div>
         </PortalPanel>
-      </div>
+      </div>}
 
       <div className="grid gap-4 xl:grid-cols-4">
         <MetricCard
@@ -1378,13 +1452,15 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
           icon={FileVideo}
           tone="text-[#66a8ff]"
         />
-        <MetricCard
-          label="Roster Artists"
-          value={String(groupedCatalogArtists.length)}
-          helper="Artists currently represented inside this portal."
-          icon={Users}
-          tone="text-[#66a8ff]"
-        />
+        {!artistPortalUser && (
+          <MetricCard
+            label="Roster Artists"
+            value={String(groupedCatalogArtists.length)}
+            helper="Artists currently represented inside this portal."
+            icon={Users}
+            tone="text-[#66a8ff]"
+          />
+        )}
         <Card className="border-white/10 bg-surface text-white">
           <CardHeader className="pb-3">
             <CardTitle className="flex items-center gap-2 text-xs uppercase tracking-[0.28em] text-white/60">
@@ -1394,11 +1470,13 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
           </CardHeader>
           <CardContent className="flex items-end justify-between gap-4">
             <div>
-              <div className="text-3xl font-semibold text-white">{verifiedBadge}</div>
-              <p className="mt-2 text-sm leading-6 text-white/55">TRB video and platform verification posture.</p>
+              <div className="text-3xl font-semibold text-white">{artistPortalUser ? artistVerificationBadge : verifiedBadge}</div>
+              <p className="mt-2 text-sm leading-6 text-white/55">
+                {artistPortalUser ? 'Your current artist verification posture.' : 'TRB video and platform verification posture.'}
+              </p>
             </div>
-            <Badge className={verifiedBadge === 'TRB Video Certified' ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300' : 'border-amber-400/30 bg-amber-400/10 text-amber-200'}>
-              {verifiedBadge === 'TRB Video Certified' ? 'Live' : 'Pending'}
+            <Badge className={artistVerificationBadge === 'Certified' ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300' : 'border-amber-400/30 bg-amber-400/10 text-amber-200'}>
+              {artistVerificationBadge === 'Certified' ? 'Live' : 'Pending'}
             </Badge>
           </CardContent>
         </Card>
@@ -1410,34 +1488,56 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
             <p className="text-[11px] uppercase tracking-[0.24em] text-[#66a8ff]">Workspace Launchpad</p>
             <h3 className="mt-2 font-unbounded text-xl text-white">Start the next job fast</h3>
             <p className="mt-2 text-sm leading-6 text-white/55">
-              Upload, review catalog health, manage seats, update the public access page, or open support from one row.
+              {artistPortalUser
+                ? 'Upload, review your music, check payouts, and open support from one row.'
+                : 'Upload, review catalog health, manage seats, update the public access page, or open support from one row.'}
             </p>
           </div>
-          <div className="grid gap-2 sm:grid-cols-5 lg:min-w-[680px]">
+          <div className={cn('grid gap-2 lg:min-w-[680px]', artistPortalUser ? 'sm:grid-cols-4' : canOwnerQcReleases ? 'sm:grid-cols-6' : 'sm:grid-cols-5')}>
             <Button asChild className="justify-start bg-[#0070f3] text-white hover:bg-[#328bf6]">
               <Link to="/enterprise/upload">
                 <UploadCloud className="mr-2 h-4 w-4" />
                 Upload
               </Link>
             </Button>
+            {!artistPortalUser && canOwnerQcReleases && (
+              <Button asChild variant="outline" className="justify-start border-amber-400/20 bg-amber-400/10 text-amber-100 hover:bg-amber-400/15">
+                <Link to="/enterprise/qc">
+                  <ShieldCheck className="mr-2 h-4 w-4" />
+                  QC Queue
+                </Link>
+              </Button>
+            )}
             <Button asChild variant="outline" className="justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
-              <Link to="/catalog">
+              <Link to={artistPortalUser ? '/music' : '/catalog'}>
                 <Disc className="mr-2 h-4 w-4" />
-                Catalog
+                {artistPortalUser ? 'Music' : 'Catalog'}
               </Link>
             </Button>
-            <Button asChild variant="outline" className="justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
-              <Link to="/enterprise/dashboard/team">
-                <Users className="mr-2 h-4 w-4" />
-                Team
-              </Link>
-            </Button>
-            <Button asChild variant="outline" className="justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
-              <Link to="/website">
-                <Globe className="mr-2 h-4 w-4" />
-                Website
-              </Link>
-            </Button>
+            {!artistPortalUser && (
+              <>
+                <Button asChild variant="outline" className="justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+                  <Link to="/enterprise/dashboard/team">
+                    <Users className="mr-2 h-4 w-4" />
+                    Team
+                  </Link>
+                </Button>
+                <Button asChild variant="outline" className="justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+                  <Link to="/website">
+                    <Globe className="mr-2 h-4 w-4" />
+                    Website
+                  </Link>
+                </Button>
+              </>
+            )}
+            {artistPortalUser && (
+              <Button asChild variant="outline" className="justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+                <Link to="/bank">
+                  <Wallet className="mr-2 h-4 w-4" />
+                  Bank
+                </Link>
+              </Button>
+            )}
             <Button asChild variant="outline" className="justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
               <a href={SUPPORT_CENTER_URL}>
                 <Clock className="mr-2 h-4 w-4" />
@@ -1449,22 +1549,24 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
       </PortalPanel>
 
       <div className="grid gap-4 lg:grid-cols-4">
-        <PortalPanel>
-          <div className="p-5">
-            <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-[#0070f3]/15">
-              <Building2 className="h-5 w-5 text-[#66a8ff]" />
+        {!artistPortalUser && (
+          <PortalPanel>
+            <div className="p-5">
+              <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-[#0070f3]/15">
+                <Building2 className="h-5 w-5 text-[#66a8ff]" />
+              </div>
+              <p className="text-xs uppercase tracking-[0.2em] text-white/45">Brand</p>
+              <p className="mt-2 truncate text-xl font-semibold text-white">{portalLabelName}</p>
+              <p className="mt-2 min-h-10 text-sm leading-5 text-white/55">Company name, logo, access page, and public label website.</p>
+              <Button asChild variant="outline" className="mt-4 w-full justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+                <Link to="/website">
+                  <Globe className="mr-2 h-4 w-4" />
+                  Manage Brand
+                </Link>
+              </Button>
             </div>
-            <p className="text-xs uppercase tracking-[0.2em] text-white/45">Brand</p>
-            <p className="mt-2 truncate text-xl font-semibold text-white">{portalLabelName}</p>
-            <p className="mt-2 min-h-10 text-sm leading-5 text-white/55">Company name, logo, access page, and public label website.</p>
-            <Button asChild variant="outline" className="mt-4 w-full justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
-              <Link to="/website">
-                <Globe className="mr-2 h-4 w-4" />
-                Manage Brand
-              </Link>
-            </Button>
-          </div>
-        </PortalPanel>
+          </PortalPanel>
+        )}
 
         <PortalPanel>
           <div className="p-5">
@@ -1500,9 +1602,9 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
             <p className="mt-2 text-xl font-semibold text-white">{formatMoney(stats?.wallet_balance ?? bankSummary?.wallet_balance ?? bankSummary?.bank_balance ?? 0)}</p>
             <p className="mt-2 min-h-10 text-sm leading-5 text-white/55">Available balance, withdrawals, and recent financial activity.</p>
             <Button asChild variant="outline" className="mt-4 w-full justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
-              <Link to="/finance">
+              <Link to={artistPortalUser ? '/bank' : '/finance'}>
                 <DollarSign className="mr-2 h-4 w-4" />
-                Open Finance
+                {artistPortalUser ? 'Open Bank' : 'Open Finance'}
               </Link>
             </Button>
           </div>
@@ -1517,9 +1619,9 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
             <p className="mt-2 truncate text-xl font-semibold text-white">{displayUpc}</p>
             <p className="mt-2 min-h-10 text-sm leading-5 text-white/55">UPC and ISRC references from the newest catalog item.</p>
             <Button asChild variant="outline" className="mt-4 w-full justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
-              <Link to="/catalog">
+              <Link to={artistPortalUser ? '/music' : '/catalog'}>
                 <Music2 className="mr-2 h-4 w-4" />
-                View Catalog
+                {artistPortalUser ? 'View Music' : 'View Catalog'}
               </Link>
             </Button>
           </div>
@@ -1585,15 +1687,17 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                 <p className="mt-2 text-2xl font-semibold text-white">{stats?.pending_releases ?? recentSubmissions.filter((row) => row.status !== 'Live').length}</p>
                 <p className="mt-2 text-sm text-white/55">Current items waiting on delivery or approval.</p>
               </div>
-              <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
-                <p className="text-xs uppercase tracking-[0.22em] text-white/45">Team Seats</p>
-                <p className="mt-2 text-2xl font-semibold text-white">
-                  {activeMembers}/{teamSeatCap || 'Unset'}
-                </p>
-                <p className="mt-2 text-sm text-white/55">
-                  {pendingInvites} invite{pendingInvites === 1 ? '' : 's'} waiting on review.
-                </p>
-              </div>
+              {!artistPortalUser && (
+                <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                  <p className="text-xs uppercase tracking-[0.22em] text-white/45">Team Seats</p>
+                  <p className="mt-2 text-2xl font-semibold text-white">
+                    {activeMembers}/{teamSeatCap || 'Unset'}
+                  </p>
+                  <p className="mt-2 text-sm text-white/55">
+                    {pendingInvites} invite{pendingInvites === 1 ? '' : 's'} waiting on review.
+                  </p>
+                </div>
+              )}
             </div>
           </PortalPanel>
 
@@ -1606,21 +1710,31 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                 {manualReviewLocked ? (
                   <span>
                     <UploadCloud className="mr-2 h-4 w-4" />
-                    Open Enterprise Upload
+                    Open Upload
                   </span>
                 ) : (
                   <Link to="/enterprise/upload">
                   <UploadCloud className="mr-2 h-4 w-4" />
-                  Open Enterprise Upload
+                  Open Upload
                   </Link>
                 )}
               </Button>
-              <Button asChild variant="outline" className="justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
-                <Link to="/enterprise/dashboard/team">
-                  <Users className="mr-2 h-4 w-4" />
-                  Open Team & Seats
-                </Link>
-              </Button>
+              {!artistPortalUser && (
+                <Button asChild variant="outline" className="justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+                  <Link to="/enterprise/dashboard/team">
+                    <Users className="mr-2 h-4 w-4" />
+                    Open Team & Seats
+                  </Link>
+                </Button>
+              )}
+              {artistPortalUser && (
+                <Button asChild variant="outline" className="justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+                  <Link to="/music">
+                    <Disc className="mr-2 h-4 w-4" />
+                    Open Music
+                  </Link>
+                </Button>
+              )}
             </div>
           </PortalPanel>
         </div>
@@ -2782,6 +2896,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
   const contentBySection = {
     overview: overviewContent,
     catalog: catalogContent,
+    qc: qcContent,
     vevo: vevoContent,
     finance: financeContent,
     'oac-request': oacContent,

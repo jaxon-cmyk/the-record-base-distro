@@ -2,10 +2,12 @@ import "@/index.css";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { AuthProvider } from "./contexts/AuthContext";
+import { useAuth } from "./contexts/AuthContext";
 import { ProtectedRoute, AdminRoute, adminPanelRoles } from "./components/ProtectedRoute";
 import AgreementModal from "./components/AgreementModal";
 import { Toaster } from "./components/ui/sonner";
 import { publicAPI } from "./lib/api";
+import { isWhiteLabelArtistPortalUser } from "./lib/entitlements";
 
 // Public Pages
 const Home = lazy(() => import("./pages/Home"));
@@ -117,8 +119,6 @@ import TRBStoreDashboard from "./pages/TRBStoreDashboard";
 
 // Admin Pages
 const AdminQueue = lazy(() => import("./pages/admin/Queue"));
-const AdminSandboxUpload = lazy(() => import("./pages/admin/SandboxUpload"));
-const AdminSandboxExport = lazy(() => import("./pages/admin/SandboxExport"));
 const AdminRiskQueue = lazy(() => import("./pages/admin/RiskQueue"));
 const AdminReleases = lazy(() => import("./pages/admin/Releases"));
 import AdminBank from "./pages/admin/Bank";
@@ -278,9 +278,13 @@ function StoreRoute() {
 
 function HostGate({ children }) {
   const location = useLocation();
+  const { user, loading } = useAuth();
   const isAdminHost =
     typeof window !== 'undefined' &&
     window.location.hostname.toLowerCase().startsWith('admin.');
+  const isPortalHost =
+    typeof window !== 'undefined' &&
+    window.location.hostname.toLowerCase().startsWith('portal.');
   const isStoreHost =
     typeof window !== 'undefined' &&
     window.location.hostname.toLowerCase().startsWith('store.');
@@ -311,6 +315,41 @@ function HostGate({ children }) {
 
     if (!allowed) {
       return <Navigate to="/store" replace />;
+    }
+  }
+
+  if (isPortalHost && !loading && isWhiteLabelArtistPortalUser(user)) {
+    const allowedExact = new Set([
+      '/',
+      '/overview',
+      '/login',
+      '/signup',
+      '/forgot-password',
+      '/reset-password',
+      '/enterprise/access-denied',
+      '/enterprise/upload',
+      '/music',
+      '/content-id',
+      '/bank',
+      '/awards',
+      '/tools',
+      '/account',
+      '/account-standing',
+      '/artist-site',
+      '/support',
+      '/support/new',
+    ]);
+    const allowedPrefixes = [
+      '/music/',
+      '/support/articles/',
+      '/support/tickets/',
+      '/verification/',
+      '/award/',
+    ];
+    const path = location.pathname || '/';
+    const allowed = allowedExact.has(path) || allowedPrefixes.some((prefix) => path.startsWith(prefix));
+    if (!allowed) {
+      return <Navigate to="/overview" replace />;
     }
   }
 
@@ -596,6 +635,11 @@ function App() {
               <EnterpriseDashboard section="catalog" />
             </ProtectedRoute>
           } />
+          <Route path="/enterprise/qc" element={
+            <ProtectedRoute requiredAccess="enterprise_portal">
+              <EnterpriseDashboard section="qc" />
+            </ProtectedRoute>
+          } />
           <Route path="/video-network" element={
             <ProtectedRoute requiredAccess="enterprise_portal">
               <TRBVideoComingSoon />
@@ -685,6 +729,9 @@ function App() {
           <Route path="/enterprise/dashboard/catalog" element={
             <Navigate to="/catalog" replace />
           } />
+          <Route path="/enterprise/dashboard/qc" element={
+            <Navigate to="/enterprise/qc" replace />
+          } />
           <Route path="/enterprise/dashboard/vevo" element={
             <Navigate to="/video-network" replace />
           } />
@@ -767,21 +814,6 @@ function App() {
           <Route path="/admin/queue" element={
             <AdminRoute requiredRoles={adminPanelRoles.queue}>
               <AdminQueue />
-            </AdminRoute>
-          } />
-          <Route path="/admin/sandbox-test-queue" element={
-            <AdminRoute requiredRoles={adminPanelRoles.queue}>
-              <AdminQueue sandboxMode />
-            </AdminRoute>
-          } />
-          <Route path="/admin/sandbox-upload" element={
-            <AdminRoute requiredRoles={adminPanelRoles.queue}>
-              <AdminSandboxUpload />
-            </AdminRoute>
-          } />
-          <Route path="/admin/sandbox-export" element={
-            <AdminRoute requiredRoles={adminPanelRoles.queue}>
-              <AdminSandboxExport />
             </AdminRoute>
           } />
           <Route path="/admin/risk-queue" element={

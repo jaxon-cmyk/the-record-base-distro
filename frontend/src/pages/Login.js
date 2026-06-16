@@ -8,7 +8,7 @@ import { Music, Loader2, Eye, EyeOff } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { getAdminLandingPath, hasAdminHostAccess } from '../components/ProtectedRoute';
-import { hasEnterprisePortalAccess } from '../lib/entitlements';
+import { hasEnterprisePortalAccess, isPortalSuperAdmin } from '../lib/entitlements';
 import { publicAPI } from '../lib/api';
 
 const SIGNUP_KYC_ATTEMPT_KEY = 'trb_signup_kyc_attempt';
@@ -58,6 +58,7 @@ export default function Login() {
   }, [hostname, isPortalHost]);
 
   const isAllowedForCustomPortal = (nextUser) => {
+    if (isPortalSuperAdmin(nextUser)) return true;
     if (!customPortalSite) return hasEnterprisePortalAccess(nextUser);
     const siteTeamId = String(customPortalSite.owner_team_id || '').trim();
     const siteOwnerId = String(customPortalSite.owner_user_id || '').trim();

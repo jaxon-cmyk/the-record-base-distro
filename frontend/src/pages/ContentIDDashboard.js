@@ -18,7 +18,7 @@ const approvedContentIdStatuses = ['CONTENT_ID_ACCEPTED', 'SOURCEAUDIO_SUBMITTED
 const getContentIdStatusLabel = (status) => ({
   CLEARING: 'Application pending',
   CONTENT_ID_ACCEPTED: 'Dashboard unlocked',
-  SOURCEAUDIO_SUBMITTED: 'Submitted to The Record Base',
+  SOURCEAUDIO_SUBMITTED: 'Submitted',
   REJECTED: 'Rejected',
 }[status] || status || 'Pending');
 
@@ -32,7 +32,7 @@ const getContentIdStatusClass = (status) => ({
 const contentIdStages = [
   { key: 'submitted', label: 'Submitted' },
   { key: 'audio_scanned', label: 'Audio Scanned' },
-  { key: 'admin_review', label: 'Admin Review' },
+  { key: 'admin_review', label: 'Review' },
   { key: 'sent', label: 'Sent To Content ID' },
 ];
 
@@ -719,7 +719,7 @@ export default function ContentIDDashboard() {
                       </p>
                       {Array.isArray(item.sourceaudio_import_uploads) && item.sourceaudio_import_uploads.length > 0 && (
                         <p className="mt-1 text-sm text-gray-400">
-                          {item.sourceaudio_import_uploads.length} track{item.sourceaudio_import_uploads.length === 1 ? '' : 's'} submitted to The Record Base
+                          {item.sourceaudio_import_uploads.length} track{item.sourceaudio_import_uploads.length === 1 ? '' : 's'} submitted for review
                         </p>
                       )}
                       <AcrCloudSummary item={item} />
@@ -1224,7 +1224,7 @@ export default function ContentIDDashboard() {
                   <p>Pick the exact song you want reviewed for Content ID.</p>
                   <p>You must own 100% of the master and composition rights.</p>
                   <p>Do not submit songs with uncleared samples, leased beats that prohibit Content ID, remixes, covers, or third-party loops.</p>
-                  <p>The application goes to the admin Content ID acceptance queue before anything is submitted to SourceAudio.</p>
+                  <p>The application goes to the Content ID review queue before anything is submitted to SourceAudio.</p>
                 </div>
                 {visibleApplications.length > 0 && !hasDashboardAccess && (
                   <div className="mt-6 rounded-lg border border-white/10 bg-black/20 p-4">

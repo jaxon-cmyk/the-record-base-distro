@@ -538,12 +538,14 @@ def test_enterprise_access_portals_alias_and_team_access_payload_are_exposed():
         team_access_enabled=True,
         custom_portal_domain="portal.mennengarecords.com",
         website_url="https://mennengarecords.com",
+        white_label_signups_enabled=False,
         staff=[server.LabelSiteStaffEntry(name="QC Lead", title="A&R")],
         artists=[server.LabelSiteArtistEntry(name="Mennenga Artist", public_slug="mennenga-artist")],
     )
     assert payload.model_dump()["team_access_enabled"] is True
     assert payload.model_dump()["custom_portal_domain"] == "portal.mennengarecords.com"
     assert payload.model_dump()["website_url"] == "https://mennengarecords.com"
+    assert payload.model_dump()["white_label_signups_enabled"] is False
     assert payload.model_dump()["staff"][0]["name"] == "QC Lead"
     assert payload.model_dump()["artists"][0]["public_slug"] == "mennenga-artist"
 
@@ -553,6 +555,45 @@ def test_white_label_target_host_cannot_be_saved_as_client_portal():
         server.normalize_custom_portal_domain("wl.therecordbase.com")
 
     assert exc.value.status_code == 400
+
+
+def test_jaxon_email_has_global_enterprise_portal_access():
+    user = {
+        "_id": "jaxon-1",
+        "email": "Jaxon@TheRecordBase.com",
+        "role": "artist",
+        "plan": "artist",
+        "enterprise_portal_enabled": False,
+        "enterprise_access_enabled": False,
+        "enterprise_partner": False,
+    }
+
+    assert server.is_portal_super_admin(user) is True
+    assert server.has_enterprise_portal_access(user) is True
+    assert server.user_has_explicit_enterprise_access(user) is True
+
+
+def test_white_label_artist_portal_user_stays_artist_scoped():
+    user = {
+        "_id": "artist-user-1",
+        "email": "artist@mennengarecords.com",
+        "role": "artist",
+        "team_id": "label-owner-1",
+        "team_access_enabled": True,
+        "enterprise_portal_enabled": True,
+        "enterprise_access_enabled": True,
+        "white_label_signup": True,
+        "white_label_owner_key": "label-owner-1",
+        "white_label_portal_domain": "portal.mennengarecords.com",
+    }
+
+    assert server.is_white_label_artist_portal_user(user) is True
+    assert server.has_enterprise_portal_access(user) is True
+    assert server.has_team_access(user) is False
+    assert server.has_artist_roster_access(user) is False
+    assert server.has_branding_access(user) is False
+    assert server.get_artist_profile_scope_query(user) == {"owner_user_id": "artist-user-1"}
+    assert server.get_release_scope_query(user) == {"user_id": "artist-user-1"}
 
 
 def test_team_enterprise_grant_detects_enterprise_owner(monkeypatch):
@@ -2000,6 +2041,11 @@ def test_partner_plan_uses_all_store_distribution():
 
     assert plan_rules["distribution_target"] == "all_stores"
     assert server.normalize_delivery_store_selection(plan_rules, "all_stores", []) == {
+        "delivery_store_mode": "all_stores",
+        "selected_delivery_stores": [],
+        "limited_distribution_stores": [],
+    }
+    assert server.normalize_delivery_store_selection(plan_rules, "limited", server.LIMITED_DISTRIBUTION_STORES) == {
         "delivery_store_mode": "all_stores",
         "selected_delivery_stores": [],
         "limited_distribution_stores": [],
@@ -5627,6 +5673,7 @@ def test_serialize_label_site_builds_public_url_and_orders_entries():
         "slug": "holyhouserecords",
         "label_name": "Holy House Records",
         "active": True,
+        "white_label_signups_enabled": False,
         "owner_user_id": server.ObjectId("507f1f77bcf86cd799439014"),
         "owner_team_id": server.ObjectId("507f1f77bcf86cd799439015"),
         "staff": [
@@ -5644,6 +5691,7 @@ def test_serialize_label_site_builds_public_url_and_orders_entries():
     assert serialized["public_url"].endswith("/holyhouserecords")
     assert serialized["owner_user_id"] == "507f1f77bcf86cd799439014"
     assert serialized["owner_team_id"] == "507f1f77bcf86cd799439015"
+    assert serialized["white_label_signups_enabled"] is False
     assert [item["name"] for item in serialized["staff"]] == ["Alex", "Jordan"]
     assert [item["name"] for item in serialized["artists"]] == ["Skyline", "Night Bloom"]
 

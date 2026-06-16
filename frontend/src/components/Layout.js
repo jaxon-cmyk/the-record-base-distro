@@ -1,6 +1,6 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
-import { adminAPI, authAPI, labelSiteAPI, notificationsAPI, paymentsAPI } from '../lib/api';
+import { adminAPI, authAPI, labelSiteAPI, notificationsAPI, paymentsAPI, publicAPI } from '../lib/api';
 import { adminPanelRoles, getAdminLandingPath, getAdminHomeLabel } from './ProtectedRoute';
 import { Badge } from './ui/badge';
 import { 
@@ -31,7 +31,7 @@ import {
 import { AnnouncementBanner } from './AnnouncementBanner';
 import TrialOfferBanner from './TrialOfferBanner';
 import { SiteFooter } from './SiteFooter';
-import { getEffectivePlan, hasArtistRosterAccess as canAccessRoster, hasEnterprisePortalAccess, hasTeamAccess } from '../lib/entitlements';
+import { getEffectivePlan, hasArtistRosterAccess as canAccessRoster, hasEnterprisePortalAccess, hasTeamAccess, isWhiteLabelArtistPortalUser } from '../lib/entitlements';
 import { getBackendBaseUrl } from '../lib/backendUrl';
 import { toast } from './ui/sonner';
 import { SUPPORT_CENTER_URL } from '../lib/support';
@@ -162,9 +162,12 @@ export function Layout({ children }) {
   const [startingTrial, setStartingTrial] = useState(false);
   const [enterpriseBrandProfile, setEnterpriseBrandProfile] = useState(null);
   const [stoppingImpersonation, setStoppingImpersonation] = useState(false);
-  const isAdminHost = typeof window !== 'undefined' && window.location.hostname.toLowerCase().startsWith('admin.');
+  const hostname = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+  const isAdminHost = hostname.startsWith('admin.');
+  const isPortalHost = hostname.startsWith('portal.');
   const notificationsUserKey = user ? String(user._id || user.id || user.email || '') : '';
   const isEnterpriseAccount = !isAdminHost && hasEnterprisePortalAccess(user);
+  const artistPortalUser = isPortalHost && isWhiteLabelArtistPortalUser(user);
 
   const isAdmin = user && ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
   const visibleAdminNavItems = adminNavItems.filter((item) => item.roles.includes(user?.role));
@@ -184,7 +187,8 @@ export function Layout({ children }) {
         ? 'label'
         : (displayPlan || '').toLowerCase();
   const accountManagerEligible = Boolean(
-    user?.account_manager_eligible
+    !artistPortalUser
+    && user?.account_manager_eligible
     && (
       ['label', 'enterprise', 'partner'].includes((displayPlan || '').toLowerCase())
       || Boolean(user?.team_id)
@@ -207,7 +211,11 @@ export function Layout({ children }) {
     }
 
     let active = true;
-    labelSiteAPI.getMine()
+    const brandRequest = isPortalHost && hostname
+      ? publicAPI.getLabelSiteByHost(hostname)
+      : labelSiteAPI.getMine();
+
+    brandRequest
       .then(({ data }) => {
         if (active) setEnterpriseBrandProfile(data || null);
       })
@@ -218,7 +226,7 @@ export function Layout({ children }) {
     return () => {
       active = false;
     };
-  }, [isEnterpriseAccount, user?.id, user?.label_name, user?.team_id]);
+  }, [hostname, isEnterpriseAccount, isPortalHost, user?.id, user?.label_name, user?.team_id]);
 
   useEffect(() => {
     if (!isAdminHost || typeof document === 'undefined') return undefined;
@@ -404,13 +412,27 @@ export function Layout({ children }) {
       { path: '/enterprise/artists', label: 'Artists', icon: Users, requiresRoster: true },
       { path: '/support', label: 'Support', icon: HelpCircle, externalUrl: SUPPORT_CENTER_URL },
     ];
+    if (artistPortalUser) {
+      return [
+        { path: '/overview', label: 'Dashboard', icon: LayoutDashboard },
+        { path: '/enterprise/upload', label: 'Upload', icon: Upload },
+        { path: '/music', label: 'Music', icon: Music },
+        { path: '/content-id', label: 'Content ID', icon: Youtube },
+        { path: '/bank', label: 'Bank', icon: Wallet, requiresBank: true },
+        { path: '/awards', label: 'Awards', icon: Award },
+        { path: '/tools', label: 'Tools', icon: Wrench },
+        { path: '/support', label: 'Support', icon: HelpCircle, externalUrl: SUPPORT_CENTER_URL },
+      ];
+    }
     return isViewer
       ? baseItems.filter((item) => ['/dashboard', '/music', '/videos', '/bank'].includes(item.path))
       : baseItems;
   };
 
   const navItems = getNavItems();
-  const primaryNavPaths = new Set(['/dashboard', '/upload', '/music', '/videos', '/bank', '/awards']);
+  const primaryNavPaths = new Set(artistPortalUser
+    ? ['/overview', '/enterprise/upload', '/music', '/bank', '/awards']
+    : ['/dashboard', '/upload', '/music', '/videos', '/bank', '/awards']);
   const primaryNavItems = navItems.filter((item) => primaryNavPaths.has(item.path));
   const overflowNavItems = navItems.filter((item) => !primaryNavPaths.has(item.path));
   const overflowNavActive = overflowNavItems.some((item) => location.pathname === item.path);
