@@ -385,7 +385,7 @@ export default function PublicArtistProfilePage() {
                                     Smart Link
                                   </a>
                                 )}
-                                {release.pre_save_url && (
+                                {release.external_pre_save_url && release.pre_save_url && (
                                   <a href={release.pre_save_url} target="_blank" rel="noreferrer" className="rounded-full border border-white/20 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/10">
                                     Pre-Save
                                   </a>

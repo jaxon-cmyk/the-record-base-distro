@@ -1878,19 +1878,22 @@ def test_admin_presave_link_save_notifies_release_owner_once(monkeypatch):
     monkeypatch.setattr(server, "require_admin_panel_access", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(server, "send_notification_email", fake_send_email)
 
-    payload = server.AdminPreSaveLinkUpdate(spotify_release_url="https://open.spotify.com/album/spotify-album-1")
+    presave_url = "https://therecordbase.ffm.to/demonshavenoholdonme"
+    payload = server.AdminPreSaveLinkUpdate(external_pre_save_url=presave_url)
     first_result = asyncio.run(server.update_admin_presave_links("release-owner-presave", payload, SimpleNamespace()))
     second_result = asyncio.run(server.update_admin_presave_links("release-owner-presave", payload, SimpleNamespace()))
 
-    assert first_result["spotify_release_url"] == "https://open.spotify.com/album/spotify-album-1"
-    assert second_result["spotify_release_url"] == "https://open.spotify.com/album/spotify-album-1"
+    assert first_result["external_pre_save_url"] == presave_url
+    assert first_result["pre_save_url"] == presave_url
+    assert second_result["external_pre_save_url"] == presave_url
     assert len(sent_messages) == 1
     assert sent_messages[0]["to_email"] == "owner@example.com"
     assert "Your pre-save link is available now" in sent_messages[0]["html"]
-    assert "/pre-save/owner-presave-ready" in sent_messages[0]["html"]
+    assert presave_url in sent_messages[0]["html"]
     updated_release = fake_db.releases.docs[0]
     assert updated_release["owner_presave_link_email_status"] == "sent"
-    assert updated_release["owner_presave_link_email_url"] == "https://open.spotify.com/album/spotify-album-1"
+    assert updated_release["external_pre_save_url"] == presave_url
+    assert updated_release["owner_presave_link_email_url"] == presave_url
 
 
 def test_admin_ai_summary_route_exposes_get_and_post():

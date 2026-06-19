@@ -311,8 +311,8 @@ export default function ReleaseCommandCenter() {
                 <div className="space-y-3">
                   {[
                     ['Smart Link', release.smart_link_url],
-                    ['Pre-Save', release.pre_save_url],
-                  ].map(([label, value]) => (
+                    ['Pre-Save', release.external_pre_save_url ? release.pre_save_url : null],
+                  ].filter(([, value]) => value).map(([label, value]) => (
                     <div key={label} className="rounded-lg border border-white/10 bg-surface-elevated px-4 py-3 flex items-center justify-between gap-3">
                       <div className="min-w-0">
                         <p className="text-xs text-gray-500 mb-1">{label}</p>

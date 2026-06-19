@@ -51,9 +51,13 @@ function normalizeMatchText(value) {
   return String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
-function extractSpotifyAlbumUrl(value) {
-  const match = String(value || '').match(/https?:\/\/open\.spotify\.com\/album\/[^\s,;]+/i);
+function extractExternalUrl(value) {
+  const match = String(value || '').match(/https?:\/\/[^\s,;]+/i);
   return match ? match[0].replace(/[)\].,;]+$/, '') : '';
+}
+
+function getSavedPresaveUrl(release) {
+  return (release?.external_pre_save_url || '').trim();
 }
 
 function getReleaseIdentifiers(release) {
@@ -90,7 +94,7 @@ export default function AdminPresaves() {
       const nextItems = data?.items || [];
       setItems(nextItems);
       setSummary(data?.summary || {});
-      setDrafts(Object.fromEntries(nextItems.map((item) => [item.id, item.spotify_release_url || ''])));
+      setDrafts(Object.fromEntries(nextItems.map((item) => [item.id, getSavedPresaveUrl(item)])));
     } catch (err) {
       setError(err.response?.data?.detail || 'Could not load presaves.');
     } finally {
@@ -105,9 +109,10 @@ export default function AdminPresaves() {
   const filteredItems = useMemo(() => {
     const needle = search.trim().toLowerCase();
     return items.filter((item) => {
+      const savedPresaveUrl = getSavedPresaveUrl(item);
       if (filter === 'open' && !item.pre_save_eligible) return false;
-      if (filter === 'missing' && item.spotify_release_url) return false;
-      if (filter === 'linked' && !item.spotify_release_url) return false;
+      if (filter === 'missing' && savedPresaveUrl) return false;
+      if (filter === 'linked' && !savedPresaveUrl) return false;
       if (!needle) return true;
       return [
         item.title,
@@ -122,23 +127,23 @@ export default function AdminPresaves() {
 
   const saveRelease = async (release) => {
     setSavingId(release.id);
-    const hadSpotifyLink = Boolean((release.spotify_release_url || '').trim());
+    const hadPresaveLink = Boolean(getSavedPresaveUrl(release));
     try {
       const { data } = await adminAPI.updatePresaveLinks(release.id, {
-        spotify_release_url: drafts[release.id] || '',
+        external_pre_save_url: drafts[release.id] || '',
       });
-      const hasSpotifyLink = Boolean((data.spotify_release_url || '').trim());
+      const hasPresaveLink = Boolean(getSavedPresaveUrl(data));
       setItems((current) => current.map((item) => (item.id === release.id ? { ...item, ...data } : item)));
-      setDrafts((current) => ({ ...current, [release.id]: data.spotify_release_url || '' }));
-      if (hadSpotifyLink !== hasSpotifyLink) {
+      setDrafts((current) => ({ ...current, [release.id]: getSavedPresaveUrl(data) }));
+      if (hadPresaveLink !== hasPresaveLink) {
         setSummary((current) => ({
           ...current,
-          spotify_links: Math.max(0, Number(current.spotify_links || 0) + (hasSpotifyLink ? 1 : -1)),
+          presave_links: Math.max(0, Number(current.presave_links || 0) + (hasPresaveLink ? 1 : -1)),
         }));
       }
-      toast.success('Spotify link saved.');
+      toast.success('Pre-save link saved.');
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Could not save the Spotify link.');
+      toast.error(err.response?.data?.detail || 'Could not save the pre-save link.');
     } finally {
       setSavingId('');
     }
@@ -192,9 +197,9 @@ export default function AdminPresaves() {
   };
 
   const autoFindSpotifyLinks = async () => {
-    const targets = filteredItems.filter((item) => item.pre_save_eligible && !item.spotify_release_url && !(drafts[item.id] || '').trim());
+    const targets = filteredItems.filter((item) => item.pre_save_eligible && !item.spotify_release_url);
     if (!targets.length) {
-      toast.success('No songs need Spotify links in this view.');
+      toast.success('No songs need Spotify helper links in this view.');
       return;
     }
 
@@ -232,7 +237,7 @@ export default function AdminPresaves() {
     const availableItems = filteredItems.filter((item) => !usedReleaseIds.has(item.id));
 
     if (!descriptor) {
-      const missingTargets = availableItems.filter((item) => !item.spotify_release_url && !(drafts[item.id] || '').trim());
+      const missingTargets = availableItems.filter((item) => !getSavedPresaveUrl(item) && !(drafts[item.id] || '').trim());
       const target = missingTargets[urlOnlyIndexRef.current];
       urlOnlyIndexRef.current += 1;
       return target ? { release: target } : { error: 'No missing release left in the current filtered list for this URL-only row.' };
@@ -263,18 +268,18 @@ export default function AdminPresaves() {
     const rows = bulkImportText
       .split('\n')
       .map((line, index) => {
-        const spotifyUrl = extractSpotifyAlbumUrl(line);
+        const presaveUrl = extractExternalUrl(line);
         return {
           lineNumber: index + 1,
           raw: line.trim(),
-          spotifyUrl,
-          descriptor: spotifyUrl ? line.replace(spotifyUrl, '').replace(/[,\t|]+/g, ' ').trim() : line.trim(),
+          presaveUrl,
+          descriptor: presaveUrl ? line.replace(presaveUrl, '').replace(/[,\t|]+/g, ' ').trim() : line.trim(),
         };
       })
       .filter((row) => row.raw);
 
     if (!rows.length) {
-      toast.error('Paste at least one Spotify album link to import.');
+      toast.error('Paste at least one pre-save URL to import.');
       return;
     }
 
@@ -285,8 +290,8 @@ export default function AdminPresaves() {
     const failures = [];
 
     rows.forEach((row) => {
-      if (!row.spotifyUrl) {
-        failures.push({ ...row, reason: 'No Spotify album URL found.' });
+      if (!row.presaveUrl) {
+        failures.push({ ...row, reason: 'No URL found.' });
         return;
       }
       const match = matchBulkImportRow(row, usedReleaseIds, urlOnlyIndexRef);
@@ -302,11 +307,11 @@ export default function AdminPresaves() {
     for (const row of matchedRows) {
       try {
         const { data } = await adminAPI.updatePresaveLinks(row.release.id, {
-          spotify_release_url: row.spotifyUrl,
+          external_pre_save_url: row.presaveUrl,
         });
         saved.push({ ...row, release: data || row.release });
         setItems((current) => current.map((item) => (item.id === row.release.id ? { ...item, ...data } : item)));
-        setDrafts((current) => ({ ...current, [row.release.id]: data?.spotify_release_url || row.spotifyUrl }));
+        setDrafts((current) => ({ ...current, [row.release.id]: getSavedPresaveUrl(data) || row.presaveUrl }));
       } catch (err) {
         failures.push({ ...row, reason: err.response?.data?.detail || 'Could not save this link.' });
       }
@@ -343,7 +348,7 @@ export default function AdminPresaves() {
             <p className="text-sm uppercase tracking-[0.22em] text-[#66a8ff]">Admin</p>
             <h1 className="mt-2 font-unbounded text-3xl font-black text-white">Presaves</h1>
             <p className="mt-3 max-w-2xl text-sm leading-7 text-gray-400">
-              Manage every pre-save campaign and paste the Spotify release links as they become available.
+              Manage every pre-save campaign and paste the external FFM links as they become available.
             </p>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
@@ -374,7 +379,7 @@ export default function AdminPresaves() {
             { label: 'Open Campaigns', value: summary.open_campaigns || 0, icon: CalendarClock },
             { label: 'Total Releases', value: summary.total_releases || 0, icon: Music2 },
             { label: 'Pre-saves', value: summary.total_signups || 0, icon: Users },
-            { label: 'Spotify Links', value: summary.spotify_links || 0, icon: CheckCircle2 },
+            { label: 'External Links', value: summary.presave_links || 0, icon: CheckCircle2 },
           ].map((stat) => {
             const Icon = stat.icon;
             return (
@@ -393,9 +398,9 @@ export default function AdminPresaves() {
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div>
               <p className="text-xs uppercase tracking-[0.2em] text-[#9cc7ff]">Import pre-save links</p>
-              <h2 className="mt-2 font-unbounded text-xl text-white">Paste Spotify album links in bulk</h2>
+              <h2 className="mt-2 font-unbounded text-xl text-white">Paste external pre-save links in bulk</h2>
               <p className="mt-2 max-w-3xl text-sm leading-6 text-gray-300">
-                Use one line per release. Include a release ID, UPC, ISRC, or title next to each Spotify album link. If you paste only links, they attach top-to-bottom to the currently filtered missing releases.
+                Use one line per release. Include a release ID, UPC, ISRC, or title next to each FFM/pre-save URL. If you paste only links, they attach top-to-bottom to the currently filtered missing releases.
               </p>
             </div>
             <Button
@@ -411,7 +416,7 @@ export default function AdminPresaves() {
           <Textarea
             value={bulkImportText}
             onChange={(event) => setBulkImportText(event.target.value)}
-            placeholder={'TRB123456789012 https://open.spotify.com/album/...\nRelease Title https://open.spotify.com/album/...'}
+            placeholder={'TRB123456789012 https://therecordbase.ffm.to/demonshavenoholdonme\nRelease Title https://therecordbase.ffm.to/...'}
             className="mt-4 min-h-[120px] border-white/10 bg-black/30 font-mono text-sm text-white placeholder:text-gray-600"
           />
           {bulkImportResult && (
@@ -462,7 +467,7 @@ export default function AdminPresaves() {
             <div className="flex flex-wrap gap-2">
               {[
                 ['open', 'Open'],
-                ['missing', 'Needs Spotify'],
+                ['missing', 'Needs Link'],
                 ['linked', 'Linked'],
                 ['all', 'All'],
               ].map(([key, label]) => (
@@ -591,7 +596,7 @@ export default function AdminPresaves() {
                           <span className="rounded-xl border border-white/10 bg-black/20 px-3 py-2">
                             {Number(release.pre_save_count || 0).toLocaleString()} pre-save{Number(release.pre_save_count || 0) === 1 ? '' : 's'}
                           </span>
-                          {release.pre_save_url && (
+                          {release.external_pre_save_url && release.pre_save_url && (
                             <Button
                               type="button"
                               size="sm"
@@ -610,7 +615,7 @@ export default function AdminPresaves() {
                         <Input
                           value={draftValue}
                           onChange={(event) => setDrafts((current) => ({ ...current, [release.id]: event.target.value }))}
-                          placeholder="Paste Spotify release link"
+                          placeholder="Paste external pre-save URL"
                           className="border-white/10 bg-black/30 text-white"
                         />
                         <Button
@@ -619,7 +624,7 @@ export default function AdminPresaves() {
                             const data = await autoFindOneRelease(release);
                             if (data) setAutoFindResult(data);
                           }}
-                          disabled={autoFinding || autoFindingId === release.id || Boolean(draftValue) || !release.pre_save_eligible}
+                          disabled={autoFinding || autoFindingId === release.id || !release.pre_save_eligible}
                           variant="outline"
                           className="border-white/10 bg-white/5 text-white hover:bg-white/10"
                         >

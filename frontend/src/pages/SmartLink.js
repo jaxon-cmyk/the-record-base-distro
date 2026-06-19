@@ -149,7 +149,7 @@ export default function SmartLinkPage() {
                 {isPlaying ? 'Pause' : 'Listen Now'}
               </Button>
             )}
-            {release.pre_save_eligible && release.pre_save_url && (
+            {release.pre_save_eligible && release.external_pre_save_url && release.pre_save_url && (
               <a href={release.pre_save_url} rel="noreferrer">
                 <Button className="text-white" style={{ backgroundColor: accentColor }}>
                   <Mail className="w-4 h-4 mr-2" />

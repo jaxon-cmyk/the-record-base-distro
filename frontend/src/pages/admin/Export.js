@@ -444,7 +444,7 @@ export default function AdminExport() {
     const artists = extractArtistsForDisplay(selectedRelease);
     const releaseUrls = [
       selectedRelease.smart_link_url,
-      selectedRelease.pre_save_url,
+      selectedRelease.external_pre_save_url ? selectedRelease.pre_save_url : null,
       selectedRelease.spotify_release_url,
       selectedRelease.apple_music_url,
     ].filter(Boolean);

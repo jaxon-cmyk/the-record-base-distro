@@ -2738,13 +2738,25 @@ async def build_release_slug(title: str, primary_artists: Optional[List[str]], r
     return await ensure_unique_release_slug(f"{artist_part}-{title_part}", release_id=release_id)
 
 
+def get_external_pre_save_url(release: dict) -> Optional[str]:
+    for key in ("external_pre_save_url", "pre_save_external_url", "presave_external_url", "presave_link_url"):
+        url = (release.get(key) or "").strip()
+        if url and is_supported_external_url(url):
+            return url
+    stored_url = (release.get("pre_save_url") or "").strip()
+    if stored_url and is_supported_external_url(stored_url) and "/pre-save/" not in stored_url:
+        return stored_url
+    return None
+
+
 def build_release_urls(release: dict) -> dict:
     release_ref = release.get("promo_slug") or release.get("id")
     release_id = (release.get("id") or "").strip()
     is_video_release = (release.get("distribution_mode") or "music").strip().lower() == "video"
+    external_pre_save_url = get_external_pre_save_url(release)
     return {
         "smart_link_url": f"{FRONTEND_URL}/s/{release_ref}",
-        "pre_save_url": f"{FRONTEND_URL}/pre-save/{release_ref}",
+        "pre_save_url": external_pre_save_url or f"{FRONTEND_URL}/pre-save/{release_ref}",
         "video_preview_url": f"{PUBLIC_API_BASE_URL}/api/releases/{release_id}/video-preview" if is_video_release and release_id and release.get("video_path") else None,
     }
 
@@ -6992,11 +7004,11 @@ async def send_owner_presave_link_available_email(to_email: str, release: dict) 
 
 
 async def notify_release_owner_presave_link_available(release: dict) -> bool:
-    spotify_url = (release.get("spotify_release_url") or "").strip()
+    external_pre_save_url = get_external_pre_save_url(release)
     release_id = release.get("id")
-    if not release_id or not spotify_url:
+    if not release_id or not external_pre_save_url:
         return False
-    if (release.get("owner_presave_link_email_url") or "").strip() == spotify_url:
+    if (release.get("owner_presave_link_email_url") or "").strip() == external_pre_save_url:
         return False
 
     owner = await get_release_owner(release)
@@ -7024,7 +7036,7 @@ async def notify_release_owner_presave_link_available(release: dict) -> bool:
         {"$set": {
             "owner_presave_link_email_status": "sent",
             "owner_presave_link_email_sent_at": now,
-            "owner_presave_link_email_url": spotify_url,
+            "owner_presave_link_email_url": external_pre_save_url,
             "owner_presave_link_email_to": to_email,
         }},
     )
@@ -7346,6 +7358,7 @@ def build_release_campaign_kit(release: dict) -> dict:
     artists = ", ".join(extract_artist_names(release)) or "This artist"
     release_title = release.get("title") or "Untitled Release"
     urls = build_release_urls(release)
+    external_pre_save_url = get_external_pre_save_url(release)
     headline = (release.get("marketing_settings") or {}).get("headline") or f"{release_title} by {artists}"
     fan_message = (release.get("marketing_settings") or {}).get("fan_message") or f"Stream {release_title} and share it with someone who needs it."
     return {
@@ -7362,7 +7375,7 @@ def build_release_campaign_kit(release: dict) -> dict:
             "Share assets with collaborators and managers.",
         ],
         "smart_link_url": urls["smart_link_url"],
-        "pre_save_url": urls["pre_save_url"],
+        "pre_save_url": external_pre_save_url,
     }
 
 
@@ -21595,6 +21608,8 @@ class SpotifyPreSaveStartCreate(BaseModel):
 
 
 class AdminPreSaveLinkUpdate(BaseModel):
+    external_pre_save_url: Optional[str] = Field(default=None, max_length=1000)
+    pre_save_url: Optional[str] = Field(default=None, max_length=1000)
     spotify_release_url: Optional[str] = Field(default=None, max_length=1000)
 
 
@@ -21907,6 +21922,7 @@ class PublicReleaseLinkResponse(BaseModel):
     is_live: bool = False
     smart_link_url: Optional[str] = None
     pre_save_url: Optional[str] = None
+    external_pre_save_url: Optional[str] = None
     promo_slug: Optional[str] = None
     platform_links: dict = {}
     marketing_settings: Optional[dict] = None
@@ -21933,6 +21949,7 @@ def serialize_release(release: dict) -> dict:
         for index, track in enumerate(serialized.get("tracks") or [])
     ]
     serialized.update(build_release_urls(serialized))
+    serialized["external_pre_save_url"] = get_external_pre_save_url(serialized)
     serialized["download_audio_url"] = build_release_audio_url(serialized.get("id")) if serialized.get("audio_path") else None
     serialized["download_artwork_url"] = build_public_upload_url(serialized.get("artwork_path"))
     serialized["download_video_url"] = build_release_video_url(serialized.get("id")) if serialized.get("video_path") else None
@@ -39225,6 +39242,7 @@ async def serialize_admin_presave_release(release: dict, owner_map: dict, counts
     serialized["pre_save_signup_count"] = serialized["pre_save_count"]
     serialized["owner"] = owner_map.get(str(release.get("user_id") or ""))
     serialized["pre_save_eligible"] = serialize_public_release(release).get("pre_save_eligible", False)
+    serialized["external_pre_save_url"] = get_external_pre_save_url(release)
     return serialized
 
 
@@ -39277,6 +39295,7 @@ async def get_admin_presaves(request: Request):
             "open_campaigns": sum(1 for item in items if item.get("pre_save_eligible")),
             "total_signups": sum(int(item.get("pre_save_count") or 0) for item in items),
             "spotify_links": sum(1 for item in items if (item.get("spotify_release_url") or "").strip()),
+            "presave_links": sum(1 for item in items if (item.get("external_pre_save_url") or "").strip()),
         },
     }
 
@@ -39450,26 +39469,32 @@ async def update_admin_presave_links(release_id: str, payload: AdminPreSaveLinkU
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
 
+    external_pre_save_url = (payload.external_pre_save_url or payload.pre_save_url or "").strip()
     spotify_url = (payload.spotify_release_url or "").strip()
+    if external_pre_save_url and not is_supported_external_url(external_pre_save_url):
+        raise HTTPException(status_code=422, detail="Pre-save link must be a valid URL")
     if spotify_url and not is_supported_external_url(spotify_url):
         raise HTTPException(status_code=422, detail="Spotify release link must be a valid URL")
     if spotify_url and not is_spotify_album_url(spotify_url):
         raise HTTPException(status_code=422, detail="Spotify pre-save link must be a Spotify album URL")
 
     now = datetime.now(timezone.utc).isoformat()
-    previous_spotify_url = (release.get("spotify_release_url") or "").strip()
+    previous_pre_save_url = get_external_pre_save_url(release) or ""
+    update_fields = {
+        "external_pre_save_url": external_pre_save_url or None,
+        "updated_at": now,
+        "presave_links_updated_at": now,
+        "presave_links_updated_by": str(user.get("_id") or user.get("email") or ""),
+    }
+    if payload.spotify_release_url is not None:
+        update_fields["spotify_release_url"] = spotify_url or None
     await db.releases.update_one(
         {"id": release_id},
-        {"$set": {
-            "spotify_release_url": spotify_url or None,
-            "updated_at": now,
-            "presave_links_updated_at": now,
-            "presave_links_updated_by": str(user.get("_id") or user.get("email") or ""),
-        }},
+        {"$set": update_fields},
     )
     updated = await db.releases.find_one({"id": release_id}, {"_id": 0})
-    if spotify_url and spotify_url != previous_spotify_url:
-        await notify_release_owner_presave_link_available(updated or {**release, "spotify_release_url": spotify_url})
+    if external_pre_save_url and external_pre_save_url != previous_pre_save_url:
+        await notify_release_owner_presave_link_available(updated or {**release, "external_pre_save_url": external_pre_save_url})
         updated = await db.releases.find_one({"id": release_id}, {"_id": 0})
     counts = {}
     if getattr(db, "pre_save_signups", None) is not None:

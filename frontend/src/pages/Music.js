@@ -958,7 +958,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                         </a>
                       )}
 
-                      {release.pre_save_url && release.spotify_release_url && (
+                      {release.pre_save_url && release.external_pre_save_url && (
                         <a href={release.pre_save_url} target="_blank" rel="noreferrer">
                           <Button
                             size="sm"

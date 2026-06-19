@@ -563,8 +563,8 @@ export default function Tools() {
                       <div className="space-y-3">
                         {[
                           ['Smart Link', selectedPromoRelease.smart_link_url],
-                          ['Pre-save Link', selectedPromoRelease.pre_save_url],
-                        ].map(([label, value]) => (
+                          ['Pre-save Link', selectedPromoRelease.external_pre_save_url ? selectedPromoRelease.pre_save_url : null],
+                        ].filter(([, value]) => value).map(([label, value]) => (
                           <div key={label} className="rounded-lg border border-white/10 bg-surface px-3 py-3">
                             <p className="text-xs text-gray-500 mb-1">{label}</p>
                             <p className="text-sm text-white break-all">{value}</p>
