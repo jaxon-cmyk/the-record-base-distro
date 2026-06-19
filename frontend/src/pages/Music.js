@@ -958,14 +958,15 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                         </a>
                       )}
 
-                      {release.pre_save_url && release.release_date && new Date(release.release_date) > new Date() && (
+                      {release.pre_save_url && release.spotify_release_url && (
                         <a href={release.pre_save_url} target="_blank" rel="noreferrer">
                           <Button
                             size="sm"
-                            variant="ghost"
-                            className="text-gray-400 hover:text-emerald-300 hover:bg-emerald-500/10"
+                            variant="outline"
+                            className="border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-200"
                           >
-                            <Link2 className="w-4 h-4" />
+                            <Link2 className="w-4 h-4 mr-2" />
+                            Pre-save link ready
                           </Button>
                         </a>
                       )}

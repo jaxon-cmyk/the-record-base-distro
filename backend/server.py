@@ -6941,6 +6941,96 @@ async def send_spotify_presave_link_email(to_email: str, release: dict) -> None:
     await send_notification_email(to_email, subject, html)
 
 
+async def send_owner_presave_link_available_email(to_email: str, release: dict) -> None:
+    if not to_email:
+        return
+
+    release_title = release.get("title", "Your release")
+    artist_names = ", ".join(extract_artist_names(release)) or "your artist profile"
+    release_urls = build_release_urls(release)
+    pre_save_url = release_urls.get("pre_save_url") or f"{FRONTEND_URL}/pre-save/{release.get('promo_slug') or release.get('id')}"
+    spotify_url = (release.get("spotify_release_url") or "").strip()
+    safe_title = escape(release_title)
+    safe_artists = escape(artist_names)
+    safe_pre_save_url = escape(pre_save_url)
+    safe_spotify_url = escape(spotify_url)
+    subject = f"Your pre-save link is available now: {release_title}"
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <div style="text-align: center; margin-bottom: 24px;">
+            <div style="display: inline-block; background: #0070f3; width: 40px; height: 40px; border-radius: 8px; line-height: 40px; color: white; font-weight: bold; font-size: 20px;">P</div>
+        </div>
+        <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 20px;">
+            Your pre-save link is available now
+        </h2>
+        <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
+            <strong>{safe_title}</strong> by {safe_artists} now has a pre-save page ready to share.
+        </p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 16px;">
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 8px 0;">Share this pre-save link</p>
+            <p style="margin: 0;">
+                <a href="{safe_pre_save_url}" style="color: #60a5fa; font-size: 14px; word-break: break-all;">{safe_pre_save_url}</a>
+            </p>
+        </div>
+        {f'''
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 24px;">
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 8px 0;">Spotify release link</p>
+            <p style="margin: 0;">
+                <a href="{safe_spotify_url}" style="color: #60a5fa; font-size: 14px; word-break: break-all;">{safe_spotify_url}</a>
+            </p>
+        </div>
+        ''' if spotify_url else ''}
+        <p style="color: #ffffff; text-align: center; font-size: 14px; margin: 0 0 12px 0;">
+            You can also find this next to the release in your Music portal.
+        </p>
+        <p style="color: #9ca3af; text-align: center; font-size: 13px; margin: 0;">
+            Share it with fans before release day so they can save the music early.
+        </p>
+    </div>
+    """
+    await send_notification_email(to_email, subject, html)
+
+
+async def notify_release_owner_presave_link_available(release: dict) -> bool:
+    spotify_url = (release.get("spotify_release_url") or "").strip()
+    release_id = release.get("id")
+    if not release_id or not spotify_url:
+        return False
+    if (release.get("owner_presave_link_email_url") or "").strip() == spotify_url:
+        return False
+
+    owner = await get_release_owner(release)
+    to_email = (owner or {}).get("email") or release.get("user_email")
+    if not to_email:
+        return False
+
+    now = datetime.now(timezone.utc).isoformat()
+    try:
+        await send_owner_presave_link_available_email(to_email, release)
+    except Exception as exc:
+        logger.error("Failed to notify release owner about pre-save link for %s: %s", release_id, exc)
+        await db.releases.update_one(
+            {"id": release_id},
+            {"$set": {
+                "owner_presave_link_email_status": "failed",
+                "owner_presave_link_email_error": str(exc),
+                "owner_presave_link_email_attempted_at": now,
+            }},
+        )
+        return False
+
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {
+            "owner_presave_link_email_status": "sent",
+            "owner_presave_link_email_sent_at": now,
+            "owner_presave_link_email_url": spotify_url,
+            "owner_presave_link_email_to": to_email,
+        }},
+    )
+    return True
+
+
 async def send_release_live_email(to_email: str, release: dict) -> None:
     if not to_email:
         return
@@ -39268,6 +39358,11 @@ async def auto_find_admin_presave_spotify_links(payload: AdminPreSaveSpotifyAuto
                         "presave_spotify_auto_found_match": _json_safe_value(acrcloud_match),
                     }},
                 )
+                await notify_release_owner_presave_link_available({
+                    **release,
+                    "spotify_release_url": spotify_url,
+                    "presave_links_updated_at": now,
+                })
                 found_count += 1
                 results.append({
                     **base_result,
@@ -39317,6 +39412,11 @@ async def auto_find_admin_presave_spotify_links(payload: AdminPreSaveSpotifyAuto
                 "presave_spotify_auto_found_album": _json_safe_value(album),
             }},
         )
+        await notify_release_owner_presave_link_available({
+            **release,
+            "spotify_release_url": spotify_url,
+            "presave_links_updated_at": now,
+        })
         found_count += 1
         results.append({
             **base_result,
@@ -39357,6 +39457,7 @@ async def update_admin_presave_links(release_id: str, payload: AdminPreSaveLinkU
         raise HTTPException(status_code=422, detail="Spotify pre-save link must be a Spotify album URL")
 
     now = datetime.now(timezone.utc).isoformat()
+    previous_spotify_url = (release.get("spotify_release_url") or "").strip()
     await db.releases.update_one(
         {"id": release_id},
         {"$set": {
@@ -39367,6 +39468,9 @@ async def update_admin_presave_links(release_id: str, payload: AdminPreSaveLinkU
         }},
     )
     updated = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if spotify_url and spotify_url != previous_spotify_url:
+        await notify_release_owner_presave_link_available(updated or {**release, "spotify_release_url": spotify_url})
+        updated = await db.releases.find_one({"id": release_id}, {"_id": 0})
     counts = {}
     if getattr(db, "pre_save_signups", None) is not None:
         counts[release_id] = await db.pre_save_signups.count_documents({"release_id": release_id})

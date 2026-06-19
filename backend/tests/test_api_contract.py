@@ -1838,6 +1838,61 @@ def test_spotify_pre_save_callback_sends_link_email_once(monkeypatch):
     assert stored_signup["spotify_presave_link_url"].endswith("/pre-save/release-spotify-presave-slug")
 
 
+def test_admin_presave_link_save_notifies_release_owner_once(monkeypatch):
+    class UpdateableCollection(FakeCollection):
+        async def update_one(self, query, update):
+            for doc in self.docs:
+                if self._matches(query, doc):
+                    doc.update(update.get("$set", {}))
+                    return SimpleNamespace(matched_count=1, modified_count=1)
+            return SimpleNamespace(matched_count=0, modified_count=0)
+
+        async def count_documents(self, query):
+            return sum(1 for doc in self.docs if self._matches(query, doc))
+
+    release = {
+        "id": "release-owner-presave",
+        "promo_slug": "owner-presave-ready",
+        "status": "approved",
+        "title": "Owner Presave Release",
+        "primary_artists": ["Test Artist"],
+        "release_date": "2026-12-31",
+        "user_id": "owner-1",
+    }
+    owner = {"_id": "owner-1", "email": "owner@example.com", "name": "Owner One"}
+    fake_db = SimpleNamespace(
+        releases=UpdateableCollection([release]),
+        users=UpdateableCollection([owner]),
+        pre_save_signups=UpdateableCollection([]),
+    )
+    sent_messages = []
+
+    async def fake_current_user(_request):
+        return {"_id": "admin-1", "role": "admin", "email": "admin@example.com", "name": "Admin"}
+
+    async def fake_send_email(to_email, subject, html):
+        sent_messages.append({"to_email": to_email, "subject": subject, "html": html})
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "send_notification_email", fake_send_email)
+
+    payload = server.AdminPreSaveLinkUpdate(spotify_release_url="https://open.spotify.com/album/spotify-album-1")
+    first_result = asyncio.run(server.update_admin_presave_links("release-owner-presave", payload, SimpleNamespace()))
+    second_result = asyncio.run(server.update_admin_presave_links("release-owner-presave", payload, SimpleNamespace()))
+
+    assert first_result["spotify_release_url"] == "https://open.spotify.com/album/spotify-album-1"
+    assert second_result["spotify_release_url"] == "https://open.spotify.com/album/spotify-album-1"
+    assert len(sent_messages) == 1
+    assert sent_messages[0]["to_email"] == "owner@example.com"
+    assert "Your pre-save link is available now" in sent_messages[0]["html"]
+    assert "/pre-save/owner-presave-ready" in sent_messages[0]["html"]
+    updated_release = fake_db.releases.docs[0]
+    assert updated_release["owner_presave_link_email_status"] == "sent"
+    assert updated_release["owner_presave_link_email_url"] == "https://open.spotify.com/album/spotify-album-1"
+
+
 def test_admin_ai_summary_route_exposes_get_and_post():
     spec = server.app.openapi()
     ai_summary = spec.get("paths", {}).get("/api/admin/releases/{release_id}/ai-summary")

@@ -3,8 +3,9 @@ import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
+import { Textarea } from '../../components/ui/textarea';
 import { toast } from '../../components/ui/sonner';
-import { CalendarClock, CheckCircle2, Copy, ExternalLink, Loader2, Music2, RefreshCw, Save, Search, Sparkles, Users } from 'lucide-react';
+import { CalendarClock, CheckCircle2, Copy, ExternalLink, FileInput, Loader2, Music2, RefreshCw, Save, Search, Sparkles, Users } from 'lucide-react';
 
 const statusLabels = {
   draft: 'Draft',
@@ -46,6 +47,24 @@ function getOwnerText(release) {
   return owner.label_name || owner.artist_name || owner.name || owner.email || 'Unknown account';
 }
 
+function normalizeMatchText(value) {
+  return String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function extractSpotifyAlbumUrl(value) {
+  const match = String(value || '').match(/https?:\/\/open\.spotify\.com\/album\/[^\s,;]+/i);
+  return match ? match[0].replace(/[)\].,;]+$/, '') : '';
+}
+
+function getReleaseIdentifiers(release) {
+  return [
+    release.id,
+    release.promo_slug,
+    release.upc,
+    release.isrc,
+  ].map((value) => String(value || '').trim().toLowerCase()).filter(Boolean);
+}
+
 export default function AdminPresaves() {
   const [items, setItems] = useState([]);
   const [summary, setSummary] = useState({});
@@ -59,6 +78,9 @@ export default function AdminPresaves() {
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('open');
+  const [bulkImportText, setBulkImportText] = useState('');
+  const [bulkImporting, setBulkImporting] = useState(false);
+  const [bulkImportResult, setBulkImportResult] = useState(null);
 
   const loadPresaves = async () => {
     setLoading(true);
@@ -205,6 +227,105 @@ export default function AdminPresaves() {
     setAutoFindProgress(null);
   };
 
+  const matchBulkImportRow = (row, usedReleaseIds, urlOnlyIndexRef) => {
+    const descriptor = row.descriptor.trim();
+    const availableItems = filteredItems.filter((item) => !usedReleaseIds.has(item.id));
+
+    if (!descriptor) {
+      const missingTargets = availableItems.filter((item) => !item.spotify_release_url && !(drafts[item.id] || '').trim());
+      const target = missingTargets[urlOnlyIndexRef.current];
+      urlOnlyIndexRef.current += 1;
+      return target ? { release: target } : { error: 'No missing release left in the current filtered list for this URL-only row.' };
+    }
+
+    const descriptorLower = descriptor.toLowerCase();
+    const descriptorNormalized = normalizeMatchText(descriptor);
+    let matches = availableItems.filter((item) => (
+      getReleaseIdentifiers(item).some((identifier) => descriptorLower.includes(identifier))
+    ));
+
+    if (!matches.length) {
+      matches = availableItems.filter((item) => {
+        const title = normalizeMatchText(item.title);
+        const artist = normalizeMatchText(getArtistText(item));
+        return Boolean(title && descriptorNormalized.includes(title))
+          || Boolean(title && title.includes(descriptorNormalized))
+          || Boolean(artist && descriptorNormalized.includes(artist) && descriptorNormalized.includes(title));
+      });
+    }
+
+    if (matches.length === 1) return { release: matches[0] };
+    if (matches.length > 1) return { error: 'Matched more than one release. Add the UPC or release ID on this line.' };
+    return { error: 'No release matched. Include the release ID, UPC, ISRC, or exact title with the link.' };
+  };
+
+  const importBulkPresaveLinks = async () => {
+    const rows = bulkImportText
+      .split('\n')
+      .map((line, index) => {
+        const spotifyUrl = extractSpotifyAlbumUrl(line);
+        return {
+          lineNumber: index + 1,
+          raw: line.trim(),
+          spotifyUrl,
+          descriptor: spotifyUrl ? line.replace(spotifyUrl, '').replace(/[,\t|]+/g, ' ').trim() : line.trim(),
+        };
+      })
+      .filter((row) => row.raw);
+
+    if (!rows.length) {
+      toast.error('Paste at least one Spotify album link to import.');
+      return;
+    }
+
+    setBulkImporting(true);
+    const usedReleaseIds = new Set();
+    const urlOnlyIndexRef = { current: 0 };
+    const matchedRows = [];
+    const failures = [];
+
+    rows.forEach((row) => {
+      if (!row.spotifyUrl) {
+        failures.push({ ...row, reason: 'No Spotify album URL found.' });
+        return;
+      }
+      const match = matchBulkImportRow(row, usedReleaseIds, urlOnlyIndexRef);
+      if (match.error) {
+        failures.push({ ...row, reason: match.error });
+        return;
+      }
+      usedReleaseIds.add(match.release.id);
+      matchedRows.push({ ...row, release: match.release });
+    });
+
+    const saved = [];
+    for (const row of matchedRows) {
+      try {
+        const { data } = await adminAPI.updatePresaveLinks(row.release.id, {
+          spotify_release_url: row.spotifyUrl,
+        });
+        saved.push({ ...row, release: data || row.release });
+        setItems((current) => current.map((item) => (item.id === row.release.id ? { ...item, ...data } : item)));
+        setDrafts((current) => ({ ...current, [row.release.id]: data?.spotify_release_url || row.spotifyUrl }));
+      } catch (err) {
+        failures.push({ ...row, reason: err.response?.data?.detail || 'Could not save this link.' });
+      }
+    }
+
+    setBulkImportResult({ saved, failures });
+    if (saved.length) {
+      await loadPresaves();
+      toast.success(`Imported ${saved.length} pre-save link${saved.length === 1 ? '' : 's'}.`);
+    }
+    if (failures.length) {
+      toast.error(`${failures.length} line${failures.length === 1 ? '' : 's'} need review.`);
+    }
+    if (saved.length && !failures.length) {
+      setBulkImportText('');
+    }
+    setBulkImporting(false);
+  };
+
   const copyText = async (value, label) => {
     try {
       await navigator.clipboard.writeText(value);
@@ -266,6 +387,65 @@ export default function AdminPresaves() {
               </div>
             );
           })}
+        </div>
+
+        <div className="mb-6 rounded-2xl border border-[#0070f3]/20 bg-[#0070f3]/10 p-5">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+            <div>
+              <p className="text-xs uppercase tracking-[0.2em] text-[#9cc7ff]">Import pre-save links</p>
+              <h2 className="mt-2 font-unbounded text-xl text-white">Paste Spotify album links in bulk</h2>
+              <p className="mt-2 max-w-3xl text-sm leading-6 text-gray-300">
+                Use one line per release. Include a release ID, UPC, ISRC, or title next to each Spotify album link. If you paste only links, they attach top-to-bottom to the currently filtered missing releases.
+              </p>
+            </div>
+            <Button
+              type="button"
+              onClick={importBulkPresaveLinks}
+              disabled={bulkImporting || loading}
+              className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
+            >
+              {bulkImporting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileInput className="mr-2 h-4 w-4" />}
+              Import Links
+            </Button>
+          </div>
+          <Textarea
+            value={bulkImportText}
+            onChange={(event) => setBulkImportText(event.target.value)}
+            placeholder={'TRB123456789012 https://open.spotify.com/album/...\nRelease Title https://open.spotify.com/album/...'}
+            className="mt-4 min-h-[120px] border-white/10 bg-black/30 font-mono text-sm text-white placeholder:text-gray-600"
+          />
+          {bulkImportResult && (
+            <div className="mt-4 grid gap-3 lg:grid-cols-2">
+              <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-4">
+                <p className="text-sm font-semibold text-emerald-200">
+                  Imported {bulkImportResult.saved.length} link{bulkImportResult.saved.length === 1 ? '' : 's'}
+                </p>
+                {!!bulkImportResult.saved.length && (
+                  <div className="mt-3 max-h-36 space-y-2 overflow-auto text-xs text-emerald-100/80">
+                    {bulkImportResult.saved.map((row) => (
+                      <p key={`saved-${row.lineNumber}`} className="truncate">
+                        Line {row.lineNumber}: {row.release.title || row.release.id}
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 p-4">
+                <p className="text-sm font-semibold text-amber-200">
+                  Needs review: {bulkImportResult.failures.length}
+                </p>
+                {!!bulkImportResult.failures.length && (
+                  <div className="mt-3 max-h-36 space-y-2 overflow-auto text-xs text-amber-100/80">
+                    {bulkImportResult.failures.map((row) => (
+                      <p key={`failed-${row.lineNumber}`}>
+                        Line {row.lineNumber}: {row.reason}
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="mb-6 rounded-2xl border border-white/10 bg-surface p-4">
