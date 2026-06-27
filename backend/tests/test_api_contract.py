@@ -6436,8 +6436,17 @@ def test_tonegrid_payload_includes_created_by_from_release_owner():
     payload = server.build_tonegrid_release_payload(release)
 
     assert payload["created_by"] == "owner-user-1"
+    assert payload["created_by_id"] == "owner-user-1"
     assert payload["created_by_user_id"] == "owner-user-1"
+    assert payload["created_by_name"] == "owner-user-1"
+    assert payload["metadata"]["created_by"] == "owner-user-1"
+    assert payload["metadata"]["created_by_id"] == "owner-user-1"
+    assert payload["metadata"]["created_by_user_id"] == "owner-user-1"
+    assert payload["source"]["created_by"] == "owner-user-1"
+    assert payload["source"]["created_by_id"] == "owner-user-1"
+    assert payload["source"]["created_by_user_id"] == "owner-user-1"
     assert payload["metadata"]["trb"]["created_by"] == "owner-user-1"
+    assert payload["metadata"]["trb"]["created_by_id"] == "owner-user-1"
     assert payload["metadata"]["trb"]["created_by_user_id"] == "owner-user-1"
 
 

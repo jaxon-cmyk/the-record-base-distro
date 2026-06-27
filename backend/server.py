@@ -44409,12 +44409,15 @@ def tonegrid_supply_chain_payloads(release: dict, payload: Optional[ToneGridDeli
 
 def tonegrid_trb_metadata(release: dict) -> dict:
     created_by = tonegrid_created_by(release)
+    created_by_user_id = str(release.get("user_id") or release.get("owner_user_id") or created_by)
+    created_by_email = release.get("created_by_email") or release.get("owner_email") or release.get("user_email")
     return tonegrid_clean({
         "trb_release_id": release.get("id"),
         "trb_user_id": str(release.get("user_id") or ""),
         "created_by": created_by,
-        "created_by_user_id": str(release.get("user_id") or release.get("owner_user_id") or created_by),
-        "created_by_email": release.get("created_by_email") or release.get("owner_email") or release.get("user_email"),
+        "created_by_id": created_by_user_id,
+        "created_by_user_id": created_by_user_id,
+        "created_by_email": created_by_email,
         "assigned_artist_key": release.get("assigned_artist_key"),
         "assigned_artist_name": release.get("assigned_artist_name"),
         "distribution_mode": release.get("distribution_mode"),
@@ -44459,14 +44462,18 @@ def build_tonegrid_release_payload(release: dict) -> dict:
         raise HTTPException(status_code=400, detail="Distribution sandbox export requires at least one track")
     artwork_url = tonegrid_absolute_url(_ddex_artwork_url(release))
     created_by = tonegrid_created_by(release)
+    created_by_user_id = str(release.get("user_id") or release.get("owner_user_id") or created_by)
+    created_by_email = release.get("created_by_email") or release.get("owner_email") or release.get("user_email")
     payload = {
         "title": str(release.get("title") or "Untitled Release").strip(),
         "type": infer_tonegrid_release_type(release),
         "genre": str(release.get("genre") or "Pop").strip() or "Pop",
         "release_date": str(release.get("release_date") or "").strip(),
         "created_by": created_by,
-        "created_by_user_id": str(release.get("user_id") or release.get("owner_user_id") or created_by),
-        "created_by_email": release.get("created_by_email") or release.get("owner_email") or release.get("user_email"),
+        "created_by_id": created_by_user_id,
+        "created_by_user_id": created_by_user_id,
+        "created_by_name": created_by,
+        "created_by_email": created_by_email,
         "explicit_content": bool(release.get("is_explicit") or release.get("explicit")),
         "label_name": str(release.get("label_name") or release.get("sublabel_name") or "The Record Base").strip(),
         "parent_label_name": release.get("parent_label_name"),
@@ -44488,7 +44495,20 @@ def build_tonegrid_release_payload(release: dict) -> dict:
         "collaborator_splits": tonegrid_split_payload(release),
         "rights": tonegrid_rights_payload(release),
         "supply_chain": tonegrid_supply_chain_payloads(release),
-        "metadata": {"trb": tonegrid_trb_metadata(release)},
+        "source": {
+            "name": "The Record Base",
+            "created_by": created_by,
+            "created_by_id": created_by_user_id,
+            "created_by_user_id": created_by_user_id,
+            "created_by_email": created_by_email,
+        },
+        "metadata": {
+            "created_by": created_by,
+            "created_by_id": created_by_user_id,
+            "created_by_user_id": created_by_user_id,
+            "created_by_email": created_by_email,
+            "trb": tonegrid_trb_metadata(release),
+        },
     }
     upc = sanitize_export_code(release.get("upc") or "")
     if upc:
