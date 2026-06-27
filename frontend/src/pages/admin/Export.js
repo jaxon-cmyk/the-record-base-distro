@@ -200,7 +200,6 @@ export default function AdminExport() {
   const [rejectDialogRelease, setRejectDialogRelease] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
   const [tonegridSandboxStatus, setTonegridSandboxStatus] = useState(null);
-  const [tonegridDsp, setTonegridDsp] = useState('spotify');
   const [tonegridPanel, setTonegridPanel] = useState({ type: '', data: null });
 
   const loadPageData = async () => {
@@ -733,36 +732,12 @@ export default function AdminExport() {
     }
   };
 
-  const handleToneGridPayloadPreview = (release) => runToneGridAction(
-    release,
-    'payload',
-    () => adminAPI.previewToneGridPayload(release.id),
-    'Distribution payload preview loaded.',
-    'payload'
-  );
-
   const handleToneGridIngest = (release) => runToneGridAction(
     release,
     'ingest',
     () => adminAPI.ingestToneGridRelease(release.id),
     `${release.title} synced to the TRB distribution sandbox.`,
     'ingest'
-  );
-
-  const handleToneGridDdexPreview = (release) => runToneGridAction(
-    release,
-    'ddex-preview',
-    () => adminAPI.previewToneGridDdex(release.id, tonegridDsp),
-    `DDEX preview loaded for ${tonegridDsp}.`,
-    'ddex-preview'
-  );
-
-  const handleToneGridDdexValidate = (release) => runToneGridAction(
-    release,
-    'ddex-validate',
-    () => adminAPI.validateToneGridDdex(release.id, tonegridDsp),
-    `DDEX validation complete for ${tonegridDsp}.`,
-    'ddex-validate'
   );
 
   const handleToneGridDeliver = (release) => runToneGridAction(
@@ -792,33 +767,9 @@ export default function AdminExport() {
   const handleToneGridRedeliver = (release) => runToneGridAction(
     release,
     'redeliver',
-    () => adminAPI.redeliverToneGridRelease(release.id, { dsp_slug: tonegridDsp }),
+    () => adminAPI.redeliverToneGridRelease(release.id, {}),
     `${release.title} update re-delivery queued.`,
     'redeliver'
-  );
-
-  const handleToneGridPurgePreview = (release) => runToneGridAction(
-    release,
-    'purge-preview',
-    () => adminAPI.previewToneGridPurge(release.id, tonegridDsp),
-    `Takedown preview loaded for ${tonegridDsp}.`,
-    'purge-preview'
-  );
-
-  const handleToneGridPurgeValidate = (release) => runToneGridAction(
-    release,
-    'purge-validate',
-    () => adminAPI.validateToneGridPurge(release.id, tonegridDsp),
-    `Takedown validation complete for ${tonegridDsp}.`,
-    'purge-validate'
-  );
-
-  const handleToneGridPurge = (release) => runToneGridAction(
-    release,
-    'purge',
-    () => adminAPI.purgeToneGridRelease(release.id, { dsp_slug: tonegridDsp }),
-    `${release.title} sandbox takedown queued.`,
-    'purge'
   );
 
   const openRejectDialog = (release) => {
@@ -975,7 +926,7 @@ export default function AdminExport() {
                 {selectedIds.length > 0 ? `${selectedIds.length} selected` : 'Select releases to apply bulk actions'}
               </p>
               <p className="mt-1 text-xs text-gray-500">
-                Open a release to preview the distribution payload, send it to sandbox, validate DDEX, and deliver one by one.
+                Open a release to send it to ToneGrid, ship it to stores, and track delivery status.
               </p>
             </div>
             <span className="rounded-md border border-white/10 px-3 py-2 text-xs font-medium text-gray-400">
@@ -1310,7 +1261,7 @@ export default function AdminExport() {
                       <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-1">TRB Distribution Sandbox</p>
                       <p className="text-sm text-gray-300">
                         {tonegridSandboxStatus?.configured
-                          ? 'Sandbox export is configured. Send approved releases here before DDEX validation and delivery.'
+                          ? 'Sandbox export is configured. Send approved releases to ToneGrid, then ship them to stores.'
                           : 'Sandbox export is not configured yet. Ask ops to add the sandbox API key before sending.'}
                       </p>
                       <div className="mt-3 grid gap-2 text-xs text-gray-400 sm:grid-cols-2">
@@ -1336,31 +1287,9 @@ export default function AdminExport() {
                         </div>
                       )}
                     </div>
-                    <div className="min-w-[180px]">
-                      <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Preview DSP</p>
-                      <select
-                        value={tonegridDsp}
-                        onChange={(event) => setTonegridDsp(event.target.value)}
-                        className="h-10 w-full rounded-md border border-white/10 bg-black px-3 text-sm text-white"
-                      >
-                        <option value="spotify">Spotify</option>
-                        <option value="apple_music">Apple Music</option>
-                        <option value="youtube_music">YouTube Music</option>
-                      </select>
-                    </div>
                   </div>
 
                   <div className="mt-4 flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => handleToneGridPayloadPreview(selectedRelease)}
-                      disabled={selectedTonegridBusy}
-                      className="border-white/10 text-white hover:bg-white/5"
-                    >
-                      {actionLoading === `${selectedRelease.id}:tonegrid:payload` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Eye className="w-4 h-4 mr-2" />}
-                      Preview Payload
-                    </Button>
                     <Button
                       type="button"
                       onClick={() => handleToneGridIngest(selectedRelease)}
@@ -1368,7 +1297,7 @@ export default function AdminExport() {
                       className="bg-[#0070f3] hover:bg-[#005bd1] text-white"
                     >
                       {actionLoading === `${selectedRelease.id}:tonegrid:ingest` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
-                      {selectedRelease.tonegrid_release_uuid ? 'Sync to Sandbox' : 'Send to TRB Sandbox'}
+                      {selectedRelease.tonegrid_release_uuid ? 'Update ToneGrid' : 'Send to ToneGrid'}
                     </Button>
                     <Button
                       type="button"
@@ -1378,27 +1307,7 @@ export default function AdminExport() {
                       className="border-white/10 text-white hover:bg-white/5"
                     >
                       {actionLoading === `${selectedRelease.id}:tonegrid:sync` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <CheckCircle2 className="w-4 h-4 mr-2" />}
-                      Retry Sync
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => handleToneGridDdexPreview(selectedRelease)}
-                      disabled={selectedTonegridBusy || !selectedRelease.tonegrid_release_uuid}
-                      className="border-white/10 text-white hover:bg-white/5"
-                    >
-                      {actionLoading === `${selectedRelease.id}:tonegrid:ddex-preview` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Eye className="w-4 h-4 mr-2" />}
-                      Preview DDEX
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => handleToneGridDdexValidate(selectedRelease)}
-                      disabled={selectedTonegridBusy || !selectedRelease.tonegrid_release_uuid}
-                      className="border-white/10 text-white hover:bg-white/5"
-                    >
-                      {actionLoading === `${selectedRelease.id}:tonegrid:ddex-validate` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <CheckCircle2 className="w-4 h-4 mr-2" />}
-                      Validate DDEX
+                      Retry ToneGrid Sync
                     </Button>
                     <Button
                       type="button"
@@ -1417,7 +1326,7 @@ export default function AdminExport() {
                       className="bg-emerald-500 hover:bg-emerald-600 text-white"
                     >
                       {actionLoading === `${selectedRelease.id}:tonegrid:deliver` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
-                      Deliver from Sandbox
+                      Ship to Stores
                     </Button>
                     <Button
                       type="button"
@@ -1427,35 +1336,6 @@ export default function AdminExport() {
                     >
                       {actionLoading === `${selectedRelease.id}:tonegrid:redeliver` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
                       Re-deliver Update
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => handleToneGridPurgePreview(selectedRelease)}
-                      disabled={selectedTonegridBusy || !selectedRelease.tonegrid_release_uuid}
-                      className="border-red-500/20 text-red-200 hover:bg-red-500/10"
-                    >
-                      {actionLoading === `${selectedRelease.id}:tonegrid:purge-preview` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Eye className="w-4 h-4 mr-2" />}
-                      Preview Takedown
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => handleToneGridPurgeValidate(selectedRelease)}
-                      disabled={selectedTonegridBusy || !selectedRelease.tonegrid_release_uuid}
-                      className="border-red-500/20 text-red-200 hover:bg-red-500/10"
-                    >
-                      {actionLoading === `${selectedRelease.id}:tonegrid:purge-validate` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <CheckCircle2 className="w-4 h-4 mr-2" />}
-                      Validate Takedown
-                    </Button>
-                    <Button
-                      type="button"
-                      onClick={() => handleToneGridPurge(selectedRelease)}
-                      disabled={selectedTonegridBusy || !selectedRelease.tonegrid_release_uuid}
-                      className="bg-red-500 hover:bg-red-600 text-white"
-                    >
-                      {actionLoading === `${selectedRelease.id}:tonegrid:purge` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
-                      Queue Takedown
                     </Button>
                   </div>
 
