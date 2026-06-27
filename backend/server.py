@@ -44105,6 +44105,7 @@ def tonegrid_request(method: str, path: str, *, json_payload: Optional[dict] = N
         raise HTTPException(status_code=502, detail=f"Distribution sandbox request failed: {exc}") from exc
     if response.status_code >= 400:
         message = body.get("error") if isinstance(body, dict) else None
+        proxy_status = 400 if response.status_code < 500 else 502
         logger.warning(
             "ToneGrid %s %s returned %s: %s",
             method.upper(),
@@ -44113,7 +44114,7 @@ def tonegrid_request(method: str, path: str, *, json_payload: Optional[dict] = N
             body,
         )
         raise HTTPException(
-            status_code=502,
+            status_code=proxy_status,
             detail={
                 "message": message or "Distribution sandbox returned an error",
                 "status_code": response.status_code,
