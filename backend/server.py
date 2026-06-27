@@ -44101,9 +44101,17 @@ def tonegrid_request(method: str, path: str, *, json_payload: Optional[dict] = N
         except ValueError:
             body = {"raw": response.text}
     except requests.RequestException as exc:
+        logger.warning("ToneGrid %s %s request failed before response: %s", method.upper(), normalized_path, exc)
         raise HTTPException(status_code=502, detail=f"Distribution sandbox request failed: {exc}") from exc
     if response.status_code >= 400:
         message = body.get("error") if isinstance(body, dict) else None
+        logger.warning(
+            "ToneGrid %s %s returned %s: %s",
+            method.upper(),
+            normalized_path,
+            response.status_code,
+            body,
+        )
         raise HTTPException(
             status_code=502,
             detail={
