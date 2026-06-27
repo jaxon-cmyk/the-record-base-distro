@@ -21868,7 +21868,7 @@ class ToneGridDeliverRequest(BaseModel):
     dsp_slug: Optional[str] = None
     dsps: Optional[List[str]] = None
     scheduled_date: Optional[str] = None
-    use_ddex: Optional[bool] = True
+    use_ddex: Optional[bool] = False
 
 
 class ToneGridLifecycleRequest(BaseModel):
@@ -45396,7 +45396,7 @@ async def deliver_admin_release_tonegrid(release_id: str, payload: ToneGridDeliv
     now = datetime.now(timezone.utc).isoformat()
     if payload.use_ddex and dsps and len(dsps) == 1:
         delivery_path = f"/releases/{tonegrid_release_uuid}/ddex/deliver/{dsps[0]}"
-    elif payload.use_ddex:
+    elif payload.use_ddex and dsps:
         delivery_path = f"/releases/{tonegrid_release_uuid}/ddex/deliver"
     else:
         delivery_path = f"/releases/{tonegrid_release_uuid}/distribute"

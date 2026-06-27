@@ -5765,19 +5765,73 @@ def test_tonegrid_single_dsp_ddex_delivery_uses_path_slug(monkeypatch):
     monkeypatch.setattr(server, "require_admin_panel_access", lambda user, area: None)
     monkeypatch.setattr(server, "reclaim_release_audio_links", fake_reclaim_release_audio_links)
     monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+    monkeypatch.setattr(server, "tonegrid_active_ddex_dsp_slug", AsyncMock(return_value="applemusic"))
     monkeypatch.setattr(server, "ensure_release_in_store", AsyncMock(return_value={"synced": True}))
     monkeypatch.setattr(server, "log_activity_event", AsyncMock(return_value=None))
 
     asyncio.run(
         server.deliver_admin_release_tonegrid(
             "release-1",
-            server.ToneGridDeliverRequest(dsp_slug="apple_music"),
+            server.ToneGridDeliverRequest(dsp_slug="apple_music", use_ddex=True),
             SimpleNamespace(),
         )
     )
 
     assert calls[0]["method"] == "POST"
     assert calls[0]["path"] == "/releases/tg-release-1/ddex/deliver/applemusic"
+    assert calls[0]["json_payload"] is None
+
+
+def test_tonegrid_all_dsp_delivery_uses_distribution_api_even_when_ddex_flag_is_true(monkeypatch):
+    calls = []
+
+    class FakeReleases:
+        def __init__(self):
+            self.release = {
+                "id": "release-1",
+                "title": "Ready Release",
+                "status": "approved",
+                "moderation_status": "CLEARED",
+                "tonegrid_release_uuid": "tg-release-1",
+                "tracks": [{"track_number": 1, "title": "Track One", "audio_url": "https://example.com/audio.mp3"}],
+            }
+
+        async def find_one(self, query, projection=None):
+            return dict(self.release)
+
+        async def update_one(self, query, update):
+            self.release.update(update.get("$set", {}))
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases()))
+    monkeypatch.setattr(server, "TONEGRID_SANDBOX_DELIVERY_ENABLED", True)
+
+    async def fake_get_current_user(request):
+        return {"_id": "admin-1", "role": "owner"}
+
+    async def fake_reclaim_release_audio_links(release):
+        return release
+
+    def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
+        calls.append({"method": method, "path": path, "json_payload": json_payload, "idempotency_key": idempotency_key})
+        return {"status_code": 202, "body": {"success": True, "message": "Distribution queued."}, "headers": {}}
+
+    monkeypatch.setattr(server, "get_current_user", fake_get_current_user)
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda user, area: None)
+    monkeypatch.setattr(server, "reclaim_release_audio_links", fake_reclaim_release_audio_links)
+    monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+    monkeypatch.setattr(server, "ensure_release_in_store", AsyncMock(return_value={"synced": True}))
+    monkeypatch.setattr(server, "log_activity_event", AsyncMock(return_value=None))
+
+    asyncio.run(
+        server.deliver_admin_release_tonegrid(
+            "release-1",
+            server.ToneGridDeliverRequest(use_ddex=True),
+            SimpleNamespace(),
+        )
+    )
+
+    assert calls[0]["method"] == "POST"
+    assert calls[0]["path"] == "/releases/tg-release-1/distribute"
     assert calls[0]["json_payload"] is None
 
 

@@ -768,7 +768,7 @@ export default function AdminExport() {
   const handleToneGridDeliver = (release) => runToneGridAction(
     release,
     'deliver',
-    () => adminAPI.deliverToneGridRelease(release.id, { use_ddex: true }),
+    () => adminAPI.deliverToneGridRelease(release.id, { use_ddex: false }),
     `${release.title} queued for ToneGrid sandbox delivery.`,
     'deliver'
   );
