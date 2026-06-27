@@ -5329,7 +5329,7 @@ def _ddex_artwork_path(release: dict) -> Optional[str]:
     return None
 
 
-def build_ddex_readiness(release: dict) -> dict:
+def build_ddex_readiness(release: dict, *, require_upc: bool = True) -> dict:
     tracks = _ddex_tracks(release)
     missing_metadata: list[str] = []
     missing_assets: list[str] = []
@@ -5377,8 +5377,9 @@ def build_ddex_readiness(release: dict) -> dict:
         if not passed:
             missing_metadata.append(label)
 
-    add_check("codes", "upc", "UPC", bool(upc))
-    if not upc:
+    upc_passed = bool(upc) or not require_upc
+    add_check("codes", "upc", "UPC", upc_passed, "ToneGrid will assign the UPC" if not upc and not require_upc else "")
+    if not upc and require_upc:
         missing_codes.append("UPC")
 
     add_check("assets", "artwork", "Artwork file or URL", bool(artwork_path or artwork_url))
@@ -5436,6 +5437,7 @@ def build_ddex_readiness(release: dict) -> dict:
                 if sanitize_export_code(track.get("isrc") or (release.get("isrc") if len(tracks) == 1 else ""))
             ]),
             "moderation_status": moderation_status,
+            "upc_required": require_upc,
         },
     }
 
@@ -44523,7 +44525,7 @@ def tonegrid_release_is_ready_for_sync(release: dict) -> None:
         raise HTTPException(status_code=400, detail="Release edits must clear TRB review before sandbox sync")
     if (release.get("moderation_status") or "").upper() != "CLEARED":
         raise HTTPException(status_code=400, detail="Release moderation has not cleared yet")
-    readiness = build_ddex_readiness(release)
+    readiness = build_ddex_readiness(release, require_upc=False)
     if not readiness.get("package_eligible"):
         raise HTTPException(status_code=400, detail={"message": "Release is not ready for distribution sandbox export", "readiness": readiness})
 
@@ -44538,7 +44540,7 @@ def tonegrid_release_is_ready_for_catalog_transfer(release: dict) -> None:
         raise HTTPException(status_code=400, detail="Release edits must clear TRB review before ToneGrid transfer")
     if not _ddex_tracks(release):
         raise HTTPException(status_code=400, detail="ToneGrid transfer requires at least one track")
-    readiness = build_ddex_readiness(release)
+    readiness = build_ddex_readiness(release, require_upc=False)
     if not readiness.get("package_eligible"):
         raise HTTPException(status_code=400, detail={"message": "Release is missing export assets or metadata for ToneGrid transfer", "readiness": readiness})
 
