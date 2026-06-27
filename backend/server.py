@@ -44599,6 +44599,117 @@ def extract_tonegrid_job_id(response_payload: dict) -> Optional[str]:
     return str((data or {}).get("ingestion_job_id") or (body or {}).get("ingestion_job_id") or "").strip() or None
 
 
+def tonegrid_error_text(detail: Any) -> str:
+    if isinstance(detail, dict):
+        parts = [
+            detail.get("message"),
+            detail.get("error"),
+            detail.get("body", {}).get("error") if isinstance(detail.get("body"), dict) else None,
+            detail.get("body", {}).get("message") if isinstance(detail.get("body"), dict) else None,
+        ]
+        return " ".join(str(part or "") for part in parts).lower()
+    return str(detail or "").lower()
+
+
+def tonegrid_is_created_by_integrity_error(exc: HTTPException) -> bool:
+    error_text = tonegrid_error_text(getattr(exc, "detail", None))
+    return "created_by" in error_text and "cannot be null" in error_text
+
+
+def build_tonegrid_release_api_payload(release: dict, full_payload: dict) -> dict:
+    return tonegrid_clean({
+        "title": full_payload.get("title"),
+        "type": full_payload.get("type"),
+        "release_date": full_payload.get("release_date"),
+        "genre": full_payload.get("genre"),
+        "label": full_payload.get("label_name"),
+        "label_name": full_payload.get("label_name"),
+        "upc": full_payload.get("upc"),
+        "language": full_payload.get("language"),
+        "artwork_url": full_payload.get("artwork_url"),
+        "copyright_year": tonegrid_first_year(release.get("c_line"), release.get("p_line"), release.get("release_date"), release.get("original_release_date")),
+        "copyright_holder": release.get("copyright_holder") or release.get("label_name") or full_payload.get("label_name"),
+        "created_by": full_payload.get("created_by"),
+        "created_by_id": full_payload.get("created_by_id"),
+        "created_by_user_id": full_payload.get("created_by_user_id"),
+        "created_by_email": full_payload.get("created_by_email"),
+        "metadata": full_payload.get("metadata"),
+    })
+
+
+def build_tonegrid_track_api_payload(track_payload: dict) -> dict:
+    return tonegrid_clean({
+        "title": track_payload.get("title"),
+        "position": track_payload.get("position") or track_payload.get("track_number"),
+        "track_number": track_payload.get("track_number") or track_payload.get("position"),
+        "explicit": bool(track_payload.get("explicit")),
+        "isrc": track_payload.get("isrc"),
+        "language": track_payload.get("language"),
+        "duration_seconds": track_payload.get("duration_seconds"),
+        "audio_url": track_payload.get("audio_url"),
+        "primary_artists": track_payload.get("primary_artists"),
+        "featured_artists": track_payload.get("featured_artists"),
+        "metadata": track_payload.get("metadata"),
+    })
+
+
+async def tonegrid_create_release_via_catalog_api(release_id: str, release: dict, payload: dict, payload_hash: str) -> dict:
+    await tonegrid_save_sync_step(
+        release_id,
+        "ingest_or_update",
+        "running",
+        {"path": "/releases", "fallback": "ingestion_json_created_by_integrity_error"},
+    )
+    release_response = await asyncio.to_thread(
+        tonegrid_request,
+        "POST",
+        "/releases",
+        json_payload=build_tonegrid_release_api_payload(release, payload),
+        idempotency_key=f"trb.release.{release_id}.tonegrid.release-api.{payload_hash[:16]}",
+    )
+    tonegrid_release_uuid = extract_tonegrid_release_uuid(release_response)
+    if not tonegrid_release_uuid:
+        raise HTTPException(status_code=502, detail={"message": "ToneGrid release API did not return a release UUID", "response": release_response})
+
+    track_responses = []
+    for index, track_payload in enumerate(payload.get("tracks") or [], start=1):
+        track_response = await asyncio.to_thread(
+            tonegrid_request,
+            "POST",
+            f"/releases/{tonegrid_release_uuid}/tracks",
+            json_payload=build_tonegrid_track_api_payload(track_payload),
+            idempotency_key=f"trb.release.{release_id}.tonegrid.release-api.track.{index}.{payload_hash[:16]}",
+        )
+        body = track_response.get("body") if isinstance(track_response, dict) else {}
+        data = (body or {}).get("data") if isinstance(body, dict) else {}
+        track = (body or {}).get("track") or (data or {}).get("track") or data or body or {}
+        if isinstance(track, dict):
+            track_responses.append(track)
+
+    response_body = {
+        "success": True,
+        "message": "Release created via ToneGrid release API fallback.",
+        "data": {
+            "release": extract_tonegrid_release_object(release_response),
+            "tracks": track_responses,
+            "fallback": "release_api",
+            "original_ingestion_error": "ToneGrid /ingestion/json rejected created_by as null.",
+        },
+    }
+    return {
+        "status_code": release_response.get("status_code") or 201,
+        "body": response_body,
+        "headers": release_response.get("headers") or {},
+    }
+
+
+def extract_tonegrid_release_object(response_payload: dict) -> dict:
+    body = response_payload.get("body") if isinstance(response_payload, dict) else response_payload
+    data = (body or {}).get("data") if isinstance(body, dict) else {}
+    release = (data or {}).get("release") or (body or {}).get("release") or data or body or {}
+    return release if isinstance(release, dict) else {}
+
+
 async def get_tonegrid_admin_release(release_id: str, *, require_export_ready: bool = False) -> dict:
     release = await db.releases.find_one({"id": release_id}, {"_id": 0})
     if not release:
@@ -44914,20 +45025,71 @@ async def tonegrid_ingest_or_update_release(
             idempotency_key=idempotency_key,
         )
     except HTTPException as exc:
+        if (
+            request_method == "POST"
+            and request_path == "/ingestion/json"
+            and not existing_release_uuid
+            and tonegrid_is_created_by_integrity_error(exc)
+        ):
+            try:
+                logger.warning("ToneGrid ingestion JSON hit created_by integrity error; falling back to release API for %s", release_id)
+                response_payload = await tonegrid_create_release_via_catalog_api(release_id, release, payload, payload_hash)
+                request_path = "/releases"
+                request_method = "POST"
+            except HTTPException as fallback_exc:
+                await db.releases.update_one(
+                    {"id": release_id},
+                    {"$set": {
+                        "tonegrid_env": "sandbox",
+                        "tonegrid_status": "sync_failed",
+                        "tonegrid_last_error": {
+                            "message": "ToneGrid ingestion and release API fallback both failed",
+                            "ingestion_error": exc.detail,
+                            "fallback_error": fallback_exc.detail,
+                        },
+                        "tonegrid_last_request_payload": payload,
+                        "tonegrid_last_synced_payload_hash": payload_hash,
+                        "tonegrid_lifecycle_mode": mode,
+                        "tonegrid_sync_steps": tonegrid_sync_status_update(
+                            release.get("tonegrid_sync_steps") or {},
+                            "ingest_or_update",
+                            "failed",
+                            {"ingestion_error": exc.detail, "fallback_error": fallback_exc.detail},
+                        ),
+                        "updated_at": now,
+                    }},
+                )
+                raise fallback_exc
+        else:
+            await db.releases.update_one(
+                {"id": release_id},
+                {"$set": {
+                    "tonegrid_env": "sandbox",
+                    "tonegrid_status": "sync_failed",
+                    "tonegrid_last_error": exc.detail,
+                    "tonegrid_last_request_payload": payload,
+                    "tonegrid_last_synced_payload_hash": payload_hash,
+                    "tonegrid_lifecycle_mode": mode,
+                    "tonegrid_sync_steps": tonegrid_sync_status_update(release.get("tonegrid_sync_steps") or {}, "ingest_or_update", "failed", exc.detail),
+                    "updated_at": now,
+                }},
+            )
+            raise
+    if response_payload is None:
         await db.releases.update_one(
             {"id": release_id},
             {"$set": {
                 "tonegrid_env": "sandbox",
                 "tonegrid_status": "sync_failed",
-                "tonegrid_last_error": exc.detail,
+                "tonegrid_last_error": "ToneGrid sync did not return a response",
                 "tonegrid_last_request_payload": payload,
                 "tonegrid_last_synced_payload_hash": payload_hash,
                 "tonegrid_lifecycle_mode": mode,
-                "tonegrid_sync_steps": tonegrid_sync_status_update(release.get("tonegrid_sync_steps") or {}, "ingest_or_update", "failed", exc.detail),
+                "tonegrid_sync_steps": tonegrid_sync_status_update(release.get("tonegrid_sync_steps") or {}, "ingest_or_update", "failed", "ToneGrid sync did not return a response"),
                 "updated_at": now,
             }},
         )
-        raise
+        raise HTTPException(status_code=502, detail="ToneGrid sync did not return a response")
 
     tonegrid_release_uuid = extract_tonegrid_release_uuid(response_payload) or existing_release_uuid
     tonegrid_tracks = extract_tonegrid_tracks(response_payload)

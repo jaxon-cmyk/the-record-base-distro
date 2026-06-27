@@ -6461,6 +6461,70 @@ def test_tonegrid_created_by_falls_back_when_owner_is_missing():
     assert server.tonegrid_created_by({}) == "trb_system"
 
 
+def test_tonegrid_created_by_integrity_error_detection():
+    exc = server.HTTPException(
+        status_code=502,
+        detail={
+            "message": "Ingest failed: SQLSTATE[23000]: Integrity constraint violation: 1048 Column 'created_by' cannot be null",
+            "body": {
+                "success": False,
+                "error": "Ingest failed: SQLSTATE[23000]: Integrity constraint violation: 1048 Column 'created_by' cannot be null",
+            },
+        },
+    )
+
+    assert server.tonegrid_is_created_by_integrity_error(exc) is True
+
+
+def test_tonegrid_release_api_fallback_creates_release_and_tracks(monkeypatch):
+    calls = []
+
+    async def fake_save_sync_step(*args, **kwargs):
+        return None
+
+    def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
+        calls.append({"method": method, "path": path, "json_payload": json_payload, "idempotency_key": idempotency_key})
+        if path == "/releases":
+            return {"status_code": 201, "body": {"release": {"uuid": "tg-release-1", "title": json_payload["title"]}}, "headers": {}}
+        if path == "/releases/tg-release-1/tracks":
+            return {"status_code": 201, "body": {"track": {"uuid": "tg-track-1", "title": json_payload["title"]}}, "headers": {}}
+        raise AssertionError(f"unexpected path {path}")
+
+    release = {
+        "id": "release-1",
+        "title": "Fallback Release",
+        "genre": "Pop",
+        "release_date": "2026-07-01",
+        "label_name": "The Record Base",
+        "language": "en",
+        "user_id": "owner-user-1",
+        "primary_artists": ["Artist One"],
+        "tracks": [
+            {
+                "track_number": 1,
+                "title": "Track One",
+                "audio_url": "https://example.com/audio.mp3",
+            }
+        ],
+    }
+    payload = server.build_tonegrid_release_payload(release)
+    payload_hash = server.tonegrid_payload_hash(payload)
+
+    monkeypatch.setattr(server, "tonegrid_save_sync_step", fake_save_sync_step)
+    monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+
+    response = asyncio.run(server.tonegrid_create_release_via_catalog_api("release-1", release, payload, payload_hash))
+
+    assert response["body"]["data"]["release"]["uuid"] == "tg-release-1"
+    assert response["body"]["data"]["tracks"][0]["uuid"] == "tg-track-1"
+    assert calls[0]["path"] == "/releases"
+    assert calls[0]["json_payload"]["label"] == "The Record Base"
+    assert calls[0]["json_payload"]["created_by"] == "owner-user-1"
+    assert calls[1]["path"] == "/releases/tg-release-1/tracks"
+    assert calls[1]["json_payload"]["position"] == 1
+    assert calls[1]["json_payload"]["audio_url"] == "https://example.com/audio.mp3"
+
+
 def test_tonegrid_request_keeps_bearer_auth_on_ingest_errors(monkeypatch):
     calls = []
 
