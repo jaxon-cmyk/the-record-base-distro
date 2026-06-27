@@ -44117,20 +44117,15 @@ def tonegrid_headers(idempotency_key: Optional[str] = None, *, auth_header_overr
     headers = {
         "Accept": "application/json",
     }
-    auth_header = auth_header_override or TONEGRID_AUTH_HEADER or "Authorization"
     auth_value = _tonegrid_auth_value(TONEGRID_API_KEY, TONEGRID_AUTH_SCHEME)
     if auth_value:
-        headers[auth_header] = auth_value if auth_header.lower() == "authorization" else TONEGRID_API_KEY
+        headers["Authorization"] = auth_value
+        configured_header = (auth_header_override or TONEGRID_AUTH_HEADER or "Authorization").strip() or "Authorization"
+        if configured_header.lower() != "authorization":
+            headers[configured_header] = TONEGRID_API_KEY
     if idempotency_key:
         headers["Idempotency-Key"] = idempotency_key
     return headers
-
-
-def tonegrid_ingest_created_by_auth_error(status_code: int, body: Any) -> bool:
-    if status_code < 500 or not isinstance(body, dict):
-        return False
-    error_text = str(body.get("error") or body.get("message") or body.get("raw") or "").lower()
-    return "created_by" in error_text and "cannot be null" in error_text
 
 
 def tonegrid_request(method: str, path: str, *, json_payload: Optional[dict] = None, idempotency_key: Optional[str] = None) -> dict:
@@ -44146,20 +44141,6 @@ def tonegrid_request(method: str, path: str, *, json_payload: Optional[dict] = N
             body = response.json()
         except ValueError:
             body = {"raw": response.text}
-        if (
-            normalized_path == "/ingestion/json"
-            and (TONEGRID_AUTH_HEADER or "Authorization").lower() == "authorization"
-            and tonegrid_ingest_created_by_auth_error(response.status_code, body)
-        ):
-            retry_headers = tonegrid_headers(idempotency_key, auth_header_override="X-Api-Key")
-            if json_payload is not None:
-                retry_headers["Content-Type"] = "application/json"
-            logger.warning("ToneGrid %s %s returned created_by auth error; retrying with X-Api-Key auth header", method.upper(), normalized_path)
-            response = requests.request(method.upper(), url, json=json_payload, headers=retry_headers, timeout=45)
-            try:
-                body = response.json()
-            except ValueError:
-                body = {"raw": response.text}
     except requests.RequestException as exc:
         logger.warning("ToneGrid %s %s request failed before response: %s", method.upper(), normalized_path, exc)
         raise HTTPException(status_code=502, detail=f"Distribution sandbox request failed: {exc}") from exc

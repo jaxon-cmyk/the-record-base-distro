@@ -6409,9 +6409,9 @@ def test_tonegrid_headers_honor_configured_auth_header(monkeypatch):
 
     headers = server.tonegrid_headers("idem-123")
 
+    assert headers["Authorization"] == "Bearer sandbox-key-123"
     assert headers["X-Api-Key"] == "sandbox-key-123"
     assert headers["Idempotency-Key"] == "idem-123"
-    assert "Authorization" not in headers
 
 
 def test_tonegrid_payload_includes_created_by_from_release_owner():
@@ -6452,7 +6452,7 @@ def test_tonegrid_created_by_falls_back_when_owner_is_missing():
     assert server.tonegrid_created_by({}) == "trb_system"
 
 
-def test_tonegrid_request_retries_ingest_created_by_error_with_api_key_header(monkeypatch):
+def test_tonegrid_request_keeps_bearer_auth_on_ingest_errors(monkeypatch):
     calls = []
 
     class FakeResponse:
@@ -6467,9 +6467,7 @@ def test_tonegrid_request_retries_ingest_created_by_error_with_api_key_header(mo
 
     def fake_request(method, url, json=None, headers=None, timeout=None):
         calls.append({"method": method, "url": url, "headers": dict(headers or {}), "json": json, "timeout": timeout})
-        if len(calls) == 1:
-            return FakeResponse(500, {"success": False, "error": "Column 'created_by' cannot be null"})
-        return FakeResponse(200, {"success": True, "data": {"release": {"uuid": "tg-release-1"}}})
+        return FakeResponse(500, {"success": False, "error": "Column 'created_by' cannot be null"})
 
     monkeypatch.setattr(server, "TONEGRID_ENV", "sandbox")
     monkeypatch.setattr(server, "TONEGRID_API_BASE_URL", "https://api-sandbox.tonegrid.pro/api")
@@ -6478,10 +6476,10 @@ def test_tonegrid_request_retries_ingest_created_by_error_with_api_key_header(mo
     monkeypatch.setattr(server, "TONEGRID_AUTH_SCHEME", "Bearer")
     monkeypatch.setattr(server.requests, "request", fake_request)
 
-    response = server.tonegrid_request("POST", "/ingestion/json", json_payload={"title": "Retry Me"}, idempotency_key="idem-123")
+    with pytest.raises(server.HTTPException) as exc_info:
+        server.tonegrid_request("POST", "/ingestion/json", json_payload={"title": "Retry Me"}, idempotency_key="idem-123")
 
-    assert response["status_code"] == 200
-    assert len(calls) == 2
+    assert exc_info.value.status_code == 502
+    assert len(calls) == 1
     assert calls[0]["headers"]["Authorization"] == "Bearer sandbox-key-123"
-    assert calls[1]["headers"]["X-Api-Key"] == "sandbox-key-123"
-    assert calls[1]["headers"]["Idempotency-Key"] == "idem-123"
+    assert calls[0]["headers"]["Idempotency-Key"] == "idem-123"
