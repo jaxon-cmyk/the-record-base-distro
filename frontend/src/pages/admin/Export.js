@@ -768,8 +768,8 @@ export default function AdminExport() {
   const handleToneGridDeliver = (release) => runToneGridAction(
     release,
     'deliver',
-    () => adminAPI.deliverToneGridRelease(release.id, { dsp_slug: tonegridDsp, use_ddex: true }),
-    `${release.title} queued for sandbox delivery.`,
+    () => adminAPI.deliverToneGridRelease(release.id, { use_ddex: true }),
+    `${release.title} queued for ToneGrid sandbox delivery.`,
     'deliver'
   );
 
@@ -1337,7 +1337,7 @@ export default function AdminExport() {
                       )}
                     </div>
                     <div className="min-w-[180px]">
-                      <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">DDEX DSP</p>
+                      <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Preview DSP</p>
                       <select
                         value={tonegridDsp}
                         onChange={(event) => setTonegridDsp(event.target.value)}
