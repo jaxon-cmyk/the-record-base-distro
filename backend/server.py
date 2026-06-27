@@ -312,13 +312,49 @@ ODESLI_API_BASE_URL = (os.environ.get("ODESLI_API_BASE_URL") or "https://api.son
 ODESLI_USER_COUNTRY = (os.environ.get("ODESLI_USER_COUNTRY") or "US").strip().upper() or "US"
 ODESLI_API_KEY = (os.environ.get("ODESLI_API_KEY") or "").strip()
 
+def _tonegrid_env_var(name: str) -> str:
+    env = (os.environ.get("TONEGRID_ENV") or "sandbox").strip().lower() or "sandbox"
+    if env == "live":
+        return f"TONEGRID_LIVE_{name}"
+    return f"TONEGRID_SANDBOX_{name}"
+
+
+def _tonegrid_setting(name: str, default: str = "") -> str:
+    value = (
+        os.environ.get(f"TONEGRID_{name}")
+        or os.environ.get(_tonegrid_env_var(name))
+        or default
+    )
+    return str(value or "").strip()
+
+
+def _tonegrid_normalize_api_key(api_key: str) -> str:
+    normalized = str(api_key or "").strip()
+    if not normalized:
+        return ""
+    header_match = re.match(r"^(authorization|x-api-key|api-key)\s*:\s*(.+)$", normalized, re.IGNORECASE)
+    if header_match:
+        normalized = header_match.group(2).strip()
+    bearer_match = re.match(r"^bearer\s+(.+)$", normalized, re.IGNORECASE)
+    if bearer_match:
+        normalized = bearer_match.group(1).strip()
+    return normalized
+
+
+def _tonegrid_auth_value(api_key: str, scheme: str) -> str:
+    normalized = _tonegrid_normalize_api_key(api_key)
+    if not normalized:
+        return ""
+    normalized_scheme = str(scheme or "").strip()
+    return f"{normalized_scheme} {normalized}".strip() if normalized_scheme else normalized
+
+
 TONEGRID_ENV = (os.environ.get("TONEGRID_ENV") or "sandbox").strip().lower() or "sandbox"
-TONEGRID_API_BASE_URL = (
-    os.environ.get("TONEGRID_API_BASE_URL")
-    or "https://api-sandbox.tonegrid.pro/api"
-).strip().rstrip("/")
-TONEGRID_API_KEY = (os.environ.get("TONEGRID_API_KEY") or "").strip()
-TONEGRID_WEBHOOK_SECRET = (os.environ.get("TONEGRID_WEBHOOK_SECRET") or "").strip()
+TONEGRID_API_BASE_URL = _tonegrid_setting("API_BASE_URL", "https://api-sandbox.tonegrid.pro/api").rstrip("/")
+TONEGRID_API_KEY = _tonegrid_normalize_api_key(_tonegrid_setting("API_KEY"))
+TONEGRID_WEBHOOK_SECRET = _tonegrid_setting("WEBHOOK_SECRET")
+TONEGRID_AUTH_HEADER = (_tonegrid_setting("AUTH_HEADER", "Authorization") or "Authorization").strip()
+TONEGRID_AUTH_SCHEME = _tonegrid_setting("AUTH_SCHEME", "Bearer")
 TONEGRID_SANDBOX_DELIVERY_ENABLED = TONEGRID_ENV == "sandbox"
 TONEGRID_DSP_SLUG_MAP = {
     "spotify": "spotify",
@@ -44077,14 +44113,24 @@ def require_tonegrid_sandbox_configured() -> None:
         raise HTTPException(status_code=500, detail="Distribution sandbox API key is not configured")
 
 
-def tonegrid_headers(idempotency_key: Optional[str] = None) -> dict:
+def tonegrid_headers(idempotency_key: Optional[str] = None, *, auth_header_override: Optional[str] = None) -> dict:
     headers = {
-        "Authorization": f"Bearer {TONEGRID_API_KEY}",
         "Accept": "application/json",
     }
+    auth_header = auth_header_override or TONEGRID_AUTH_HEADER or "Authorization"
+    auth_value = _tonegrid_auth_value(TONEGRID_API_KEY, TONEGRID_AUTH_SCHEME)
+    if auth_value:
+        headers[auth_header] = auth_value if auth_header.lower() == "authorization" else TONEGRID_API_KEY
     if idempotency_key:
         headers["Idempotency-Key"] = idempotency_key
     return headers
+
+
+def tonegrid_ingest_created_by_auth_error(status_code: int, body: Any) -> bool:
+    if status_code < 500 or not isinstance(body, dict):
+        return False
+    error_text = str(body.get("error") or body.get("message") or body.get("raw") or "").lower()
+    return "created_by" in error_text and "cannot be null" in error_text
 
 
 def tonegrid_request(method: str, path: str, *, json_payload: Optional[dict] = None, idempotency_key: Optional[str] = None) -> dict:
@@ -44100,6 +44146,20 @@ def tonegrid_request(method: str, path: str, *, json_payload: Optional[dict] = N
             body = response.json()
         except ValueError:
             body = {"raw": response.text}
+        if (
+            normalized_path == "/ingestion/json"
+            and (TONEGRID_AUTH_HEADER or "Authorization").lower() == "authorization"
+            and tonegrid_ingest_created_by_auth_error(response.status_code, body)
+        ):
+            retry_headers = tonegrid_headers(idempotency_key, auth_header_override="X-Api-Key")
+            if json_payload is not None:
+                retry_headers["Content-Type"] = "application/json"
+            logger.warning("ToneGrid %s %s returned created_by auth error; retrying with X-Api-Key auth header", method.upper(), normalized_path)
+            response = requests.request(method.upper(), url, json=json_payload, headers=retry_headers, timeout=45)
+            try:
+                body = response.json()
+            except ValueError:
+                body = {"raw": response.text}
     except requests.RequestException as exc:
         logger.warning("ToneGrid %s %s request failed before response: %s", method.upper(), normalized_path, exc)
         raise HTTPException(status_code=502, detail=f"Distribution sandbox request failed: {exc}") from exc
@@ -44367,9 +44427,13 @@ def tonegrid_supply_chain_payloads(release: dict, payload: Optional[ToneGridDeli
 
 
 def tonegrid_trb_metadata(release: dict) -> dict:
+    created_by = tonegrid_created_by(release)
     return tonegrid_clean({
         "trb_release_id": release.get("id"),
         "trb_user_id": str(release.get("user_id") or ""),
+        "created_by": created_by,
+        "created_by_user_id": str(release.get("user_id") or release.get("owner_user_id") or created_by),
+        "created_by_email": release.get("created_by_email") or release.get("owner_email") or release.get("user_email"),
         "assigned_artist_key": release.get("assigned_artist_key"),
         "assigned_artist_name": release.get("assigned_artist_name"),
         "distribution_mode": release.get("distribution_mode"),
@@ -44388,17 +44452,40 @@ def tonegrid_trb_metadata(release: dict) -> dict:
     })
 
 
+def tonegrid_created_by(release: dict) -> str:
+    candidates = [
+        release.get("created_by"),
+        release.get("created_by_email"),
+        release.get("owner_email"),
+        release.get("user_email"),
+        release.get("user_id"),
+        release.get("owner_user_id"),
+        release.get("assigned_artist_name"),
+        release.get("label_name"),
+        "trb_system",
+    ]
+    for candidate in candidates:
+        value = str(candidate or "").strip()
+        if value:
+            return value
+    return "trb_system"
+
+
 def build_tonegrid_release_payload(release: dict) -> dict:
     release = dict(release or {})
     tracks = _ddex_tracks(release) or release.get("tracks") or []
     if not tracks:
         raise HTTPException(status_code=400, detail="Distribution sandbox export requires at least one track")
     artwork_url = tonegrid_absolute_url(_ddex_artwork_url(release))
+    created_by = tonegrid_created_by(release)
     payload = {
         "title": str(release.get("title") or "Untitled Release").strip(),
         "type": infer_tonegrid_release_type(release),
         "genre": str(release.get("genre") or "Pop").strip() or "Pop",
         "release_date": str(release.get("release_date") or "").strip(),
+        "created_by": created_by,
+        "created_by_user_id": str(release.get("user_id") or release.get("owner_user_id") or created_by),
+        "created_by_email": release.get("created_by_email") or release.get("owner_email") or release.get("user_email"),
         "explicit_content": bool(release.get("is_explicit") or release.get("explicit")),
         "label_name": str(release.get("label_name") or release.get("sublabel_name") or "The Record Base").strip(),
         "parent_label_name": release.get("parent_label_name"),

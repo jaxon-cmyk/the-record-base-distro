@@ -6381,3 +6381,107 @@ def test_release_update_is_split_only_rejects_metadata_changes():
     }
 
     assert server.release_update_is_split_only(update_dict, existing_release) is False
+
+
+def test_tonegrid_settings_fall_back_to_sandbox_specific_env(monkeypatch):
+    monkeypatch.setenv("TONEGRID_ENV", "sandbox")
+    monkeypatch.delenv("TONEGRID_API_KEY", raising=False)
+    monkeypatch.delenv("TONEGRID_API_BASE_URL", raising=False)
+    monkeypatch.delenv("TONEGRID_WEBHOOK_SECRET", raising=False)
+    monkeypatch.setenv("TONEGRID_SANDBOX_API_KEY", "sandbox-key-123")
+    monkeypatch.setenv("TONEGRID_SANDBOX_API_BASE_URL", "https://sandbox.example/api")
+    monkeypatch.setenv("TONEGRID_SANDBOX_WEBHOOK_SECRET", "sandbox-secret")
+
+    assert server._tonegrid_setting("API_KEY") == "sandbox-key-123"
+    assert server._tonegrid_setting("API_BASE_URL") == "https://sandbox.example/api"
+    assert server._tonegrid_setting("WEBHOOK_SECRET") == "sandbox-secret"
+
+
+def test_tonegrid_normalize_api_key_strips_wrappers():
+    assert server._tonegrid_normalize_api_key("Authorization: Bearer sandbox-key-123") == "sandbox-key-123"
+    assert server._tonegrid_normalize_api_key("X-Api-Key: sandbox-key-123") == "sandbox-key-123"
+
+
+def test_tonegrid_headers_honor_configured_auth_header(monkeypatch):
+    monkeypatch.setattr(server, "TONEGRID_API_KEY", "sandbox-key-123")
+    monkeypatch.setattr(server, "TONEGRID_AUTH_HEADER", "X-Api-Key")
+    monkeypatch.setattr(server, "TONEGRID_AUTH_SCHEME", "Bearer")
+
+    headers = server.tonegrid_headers("idem-123")
+
+    assert headers["X-Api-Key"] == "sandbox-key-123"
+    assert headers["Idempotency-Key"] == "idem-123"
+    assert "Authorization" not in headers
+
+
+def test_tonegrid_payload_includes_created_by_from_release_owner():
+    release = {
+        "id": "release-1",
+        "title": "Created By Release",
+        "genre": "Pop",
+        "release_date": "2026-07-01",
+        "label_name": "The Record Base",
+        "language": "en",
+        "user_id": "owner-user-1",
+        "primary_artists": ["Artist One"],
+        "tracks": [
+            {
+                "track_number": 1,
+                "title": "Track One",
+                "audio_url": "https://example.com/audio.mp3",
+            }
+        ],
+    }
+
+    payload = server.build_tonegrid_release_payload(release)
+
+    assert payload["created_by"] == "owner-user-1"
+    assert payload["created_by_user_id"] == "owner-user-1"
+    assert payload["metadata"]["trb"]["created_by"] == "owner-user-1"
+    assert payload["metadata"]["trb"]["created_by_user_id"] == "owner-user-1"
+
+
+def test_tonegrid_created_by_falls_back_when_owner_is_missing():
+    release = {
+        "assigned_artist_name": "Fallback Artist",
+        "label_name": "Fallback Label",
+    }
+
+    assert server.tonegrid_created_by(release) == "Fallback Artist"
+    assert server.tonegrid_created_by({"label_name": "Fallback Label"}) == "Fallback Label"
+    assert server.tonegrid_created_by({}) == "trb_system"
+
+
+def test_tonegrid_request_retries_ingest_created_by_error_with_api_key_header(monkeypatch):
+    calls = []
+
+    class FakeResponse:
+        def __init__(self, status_code, body):
+            self.status_code = status_code
+            self._body = body
+            self.headers = {}
+            self.text = ""
+
+        def json(self):
+            return self._body
+
+    def fake_request(method, url, json=None, headers=None, timeout=None):
+        calls.append({"method": method, "url": url, "headers": dict(headers or {}), "json": json, "timeout": timeout})
+        if len(calls) == 1:
+            return FakeResponse(500, {"success": False, "error": "Column 'created_by' cannot be null"})
+        return FakeResponse(200, {"success": True, "data": {"release": {"uuid": "tg-release-1"}}})
+
+    monkeypatch.setattr(server, "TONEGRID_ENV", "sandbox")
+    monkeypatch.setattr(server, "TONEGRID_API_BASE_URL", "https://api-sandbox.tonegrid.pro/api")
+    monkeypatch.setattr(server, "TONEGRID_API_KEY", "sandbox-key-123")
+    monkeypatch.setattr(server, "TONEGRID_AUTH_HEADER", "Authorization")
+    monkeypatch.setattr(server, "TONEGRID_AUTH_SCHEME", "Bearer")
+    monkeypatch.setattr(server.requests, "request", fake_request)
+
+    response = server.tonegrid_request("POST", "/ingestion/json", json_payload={"title": "Retry Me"}, idempotency_key="idem-123")
+
+    assert response["status_code"] == 200
+    assert len(calls) == 2
+    assert calls[0]["headers"]["Authorization"] == "Bearer sandbox-key-123"
+    assert calls[1]["headers"]["X-Api-Key"] == "sandbox-key-123"
+    assert calls[1]["headers"]["Idempotency-Key"] == "idem-123"

@@ -268,6 +268,25 @@ export default function AdminExport() {
     }
   };
 
+  const formatApiErrorMessage = (detail, fallback) => {
+    if (!detail) return fallback;
+    if (typeof detail === 'string') return detail;
+    if (typeof detail?.message === 'string' && detail.message.trim()) {
+      const upstreamBody = detail.body;
+      if (typeof upstreamBody === 'string' && upstreamBody.trim()) {
+        return `${detail.message}: ${upstreamBody}`;
+      }
+      if (Array.isArray(upstreamBody?.errors) && upstreamBody.errors.length > 0) {
+        return `${detail.message}: ${upstreamBody.errors.join(', ')}`;
+      }
+      if (typeof upstreamBody?.error === 'string' && upstreamBody.error.trim()) {
+        return `${detail.message}: ${upstreamBody.error}`;
+      }
+      return detail.message;
+    }
+    return fallback;
+  };
+
   const summarizeDistributionResult = (type, data) => {
     if (!data) return null;
     const release = data.release || {};
@@ -697,13 +716,17 @@ export default function AdminExport() {
     } catch (err) {
       console.error(`Distribution sandbox ${actionKey} failed:`, err);
       const detail = err.response?.data?.detail;
-      setErrorMessage(
-        typeof detail === 'string'
-          ? detail
-          : detail?.message || err.message || `Distribution sandbox ${actionKey} failed.`
-      );
+      const fallbackMessage = err.message || `Distribution sandbox ${actionKey} failed.`;
+      setErrorMessage(formatApiErrorMessage(detail, fallbackMessage));
       if (detail) {
-        setTonegridPanel({ type: 'error', data: summarizeDistributionResult('error', { detail, message: typeof detail === 'string' ? detail : detail?.message }) || detail });
+        setTonegridPanel({
+          type: 'error',
+          data: summarizeDistributionResult('error', {
+            detail,
+            message: formatApiErrorMessage(detail, fallbackMessage),
+            response: { body: typeof detail === 'object' ? detail.body : detail },
+          }) || detail,
+        });
       }
     } finally {
       setActionLoading('');
@@ -1076,6 +1099,9 @@ export default function AdminExport() {
               <DialogTitle className="text-white font-unbounded">
                 {selectedRelease?.title || 'Submission Data'}
               </DialogTitle>
+              <DialogDescription className="sr-only">
+                Review export metadata, download assets, and run ToneGrid sandbox actions for the selected release.
+              </DialogDescription>
             </DialogHeader>
 
             {selectedRelease && (
