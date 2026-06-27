@@ -44663,6 +44663,35 @@ async def tonegrid_active_ddex_dsp_slug(preferred_slug: str) -> Optional[str]:
     return active_dsps[0]
 
 
+async def tonegrid_request_with_active_dsp_fallback(method: str, release_uuid: str, path_template: str, dsp: str, *, json_payload: Optional[dict] = None, idempotency_key: Optional[str] = None) -> tuple[dict, str, str]:
+    dsp = str(dsp or "").strip()
+    try:
+        response = await asyncio.to_thread(
+            tonegrid_request,
+            method,
+            path_template.format(release_uuid=release_uuid, dsp=dsp),
+            json_payload=json_payload,
+            idempotency_key=idempotency_key,
+        )
+        return response, dsp, dsp
+    except HTTPException as exc:
+        if not tonegrid_is_dsp_inactive_error(exc):
+            raise
+        fallback_dsp = await tonegrid_active_ddex_dsp_slug(dsp)
+        if not fallback_dsp or fallback_dsp == dsp:
+            raise
+        response = await asyncio.to_thread(
+            tonegrid_request,
+            method,
+            path_template.format(release_uuid=release_uuid, dsp=fallback_dsp),
+            json_payload=json_payload,
+            idempotency_key=idempotency_key,
+        )
+        response["fallback_dsp"] = fallback_dsp
+        response["requested_dsp"] = dsp
+        return response, fallback_dsp, dsp
+
+
 def build_tonegrid_release_api_payload(release: dict, full_payload: dict) -> dict:
     return tonegrid_clean({
         "title": full_payload.get("title"),
@@ -45298,30 +45327,16 @@ async def preview_admin_release_tonegrid_ddex(release_id: str, dsp_slug: str, re
     if not tonegrid_release_uuid:
         raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before previewing DDEX")
     dsp = TONEGRID_DSP_SLUG_MAP.get(dsp_slug, dsp_slug)
-    preview_path = f"/releases/{tonegrid_release_uuid}/ddex/preview/{dsp}.xml"
-    try:
-        response_payload = await asyncio.to_thread(
-            tonegrid_request,
-            "GET",
-            preview_path,
-        )
-    except HTTPException as exc:
-        if not tonegrid_is_dsp_inactive_error(exc):
-            raise
-        fallback_dsp = await tonegrid_active_ddex_dsp_slug(dsp)
-        if not fallback_dsp or fallback_dsp == dsp:
-            raise
-        response_payload = await asyncio.to_thread(
-            tonegrid_request,
-            "GET",
-            f"/releases/{tonegrid_release_uuid}/ddex/preview/{fallback_dsp}.xml",
-        )
-        response_payload["fallback_dsp"] = fallback_dsp
-        response_payload["requested_dsp"] = dsp
+    response_payload, used_dsp, requested_dsp = await tonegrid_request_with_active_dsp_fallback(
+        "GET",
+        tonegrid_release_uuid,
+        "/releases/{release_uuid}/ddex/preview/{dsp}.xml",
+        dsp,
+    )
     return {
         "release": serialize_release(release),
-        "dsp": response_payload.get("fallback_dsp") or dsp,
-        "requested_dsp": response_payload.get("requested_dsp") or dsp,
+        "dsp": used_dsp,
+        "requested_dsp": requested_dsp,
         "response": response_payload,
         "data": response_payload.get("body"),
     }
@@ -45336,10 +45351,11 @@ async def validate_admin_release_tonegrid_ddex(release_id: str, dsp_slug: str, r
     if not tonegrid_release_uuid:
         raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before validating DDEX")
     dsp = TONEGRID_DSP_SLUG_MAP.get(dsp_slug, dsp_slug)
-    response_payload = await asyncio.to_thread(
-        tonegrid_request,
+    response_payload, used_dsp, requested_dsp = await tonegrid_request_with_active_dsp_fallback(
         "GET",
-        f"/releases/{tonegrid_release_uuid}/ddex/validate/{dsp}",
+        tonegrid_release_uuid,
+        "/releases/{release_uuid}/ddex/validate/{dsp}",
+        dsp,
     )
     validation_body = response_payload.get("body")
     await db.releases.update_one(
@@ -45347,12 +45363,12 @@ async def validate_admin_release_tonegrid_ddex(release_id: str, dsp_slug: str, r
         {"$set": {
             "tonegrid_last_validation": validation_body,
             "tonegrid_status": "ddex_validated",
-            "tonegrid_sync_steps": tonegrid_sync_status_update(release.get("tonegrid_sync_steps") or {}, "ddex_validation", "succeeded", {"dsp": dsp, "valid": (validation_body or {}).get("valid")}),
+            "tonegrid_sync_steps": tonegrid_sync_status_update(release.get("tonegrid_sync_steps") or {}, "ddex_validation", "succeeded", {"dsp": used_dsp, "requested_dsp": requested_dsp, "valid": (validation_body or {}).get("valid")}),
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }},
     )
     updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
-    return {"release": serialize_release(updated_release or release), "dsp": dsp, "response": response_payload, "data": validation_body}
+    return {"release": serialize_release(updated_release or release), "dsp": used_dsp, "requested_dsp": requested_dsp, "response": response_payload, "data": validation_body}
 
 
 @api_router.post("/admin/releases/{release_id}/tonegrid/deliver")
@@ -45368,6 +45384,11 @@ async def deliver_admin_release_tonegrid(release_id: str, payload: ToneGridDeliv
         raise HTTPException(status_code=403, detail="Distribution delivery is disabled outside sandbox")
 
     dsps = tonegrid_delivery_dsps_for_release(release, payload)
+    requested_dsps = list(dsps or [])
+    if payload.use_ddex and dsps and len(dsps) == 1:
+        active_dsp = await tonegrid_active_ddex_dsp_slug(dsps[0])
+        if active_dsp:
+            dsps = [active_dsp]
     body = {}
     if payload.scheduled_date:
         body["scheduled_date"] = payload.scheduled_date
@@ -45409,7 +45430,7 @@ async def deliver_admin_release_tonegrid(release_id: str, payload: ToneGridDeliv
         "tonegrid_delivery_statuses": response_payload.get("body"),
         "tonegrid_delivered_at": now,
         "tonegrid_last_error": None,
-        "tonegrid_sync_steps": tonegrid_sync_status_update(release.get("tonegrid_sync_steps") or {}, "delivery", "succeeded", {"dsps": dsps, "path": delivery_path}),
+        "tonegrid_sync_steps": tonegrid_sync_status_update(release.get("tonegrid_sync_steps") or {}, "delivery", "succeeded", {"dsps": dsps, "requested_dsps": requested_dsps, "path": delivery_path}),
         "updated_at": now,
     }
     await db.releases.update_one({"id": release_id}, {"$set": update_fields})
@@ -45420,7 +45441,7 @@ async def deliver_admin_release_tonegrid(release_id: str, payload: ToneGridDeliv
         message=f'Queued "{release.get("title", "Untitled Release")}" for distribution sandbox delivery.',
         actor=user,
         release=updated_release or {**release, **update_fields},
-        metadata={"tonegrid_release_uuid": tonegrid_release_uuid, "dsps": dsps, "path": delivery_path},
+        metadata={"tonegrid_release_uuid": tonegrid_release_uuid, "dsps": dsps, "requested_dsps": requested_dsps, "path": delivery_path},
     )
     return {
         "message": "Distribution sandbox delivery queued",

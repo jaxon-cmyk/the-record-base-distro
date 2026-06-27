@@ -6513,6 +6513,55 @@ def test_tonegrid_active_ddex_dsp_slug_uses_matrix_fallback(monkeypatch):
     assert calls[0]["path"] == "/supply-chain/dsps"
 
 
+def test_tonegrid_request_with_active_dsp_fallback_retries_inactive_dsp(monkeypatch):
+    calls = []
+
+    def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
+        calls.append({"method": method, "path": path})
+        if path == "/releases/tg-release-1/ddex/validate/spotify":
+            raise server.HTTPException(
+                status_code=400,
+                detail={"message": "DSP 'spotify' not found or inactive.", "body": {"error": "DSP 'spotify' not found or inactive."}},
+            )
+        if path == "/supply-chain/dsps":
+            return {
+                "status_code": 200,
+                "body": {
+                    "data": {
+                        "dsps": [
+                            {"slug": "spotify", "is_active": False, "delivery_method": "ddex_sftp_direct", "ddex_ern_version": "4.3"},
+                            {"slug": "applemusic", "is_active": True, "delivery_method": "ddex_sftp_direct", "ddex_ern_version": "4.3"},
+                        ]
+                    }
+                },
+                "headers": {},
+            }
+        if path == "/releases/tg-release-1/ddex/validate/applemusic":
+            return {"status_code": 200, "body": {"valid": True}, "headers": {}}
+        raise AssertionError(f"unexpected path {path}")
+
+    monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+
+    response, used_dsp, requested_dsp = asyncio.run(
+        server.tonegrid_request_with_active_dsp_fallback(
+            "GET",
+            "tg-release-1",
+            "/releases/{release_uuid}/ddex/validate/{dsp}",
+            "spotify",
+        )
+    )
+
+    assert response["body"]["valid"] is True
+    assert response["fallback_dsp"] == "applemusic"
+    assert used_dsp == "applemusic"
+    assert requested_dsp == "spotify"
+    assert [call["path"] for call in calls] == [
+        "/releases/tg-release-1/ddex/validate/spotify",
+        "/supply-chain/dsps",
+        "/releases/tg-release-1/ddex/validate/applemusic",
+    ]
+
+
 def test_tonegrid_release_api_fallback_creates_release_and_tracks(monkeypatch):
     calls = []
 
