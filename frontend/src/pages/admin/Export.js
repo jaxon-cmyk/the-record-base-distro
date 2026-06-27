@@ -732,44 +732,12 @@ export default function AdminExport() {
     }
   };
 
-  const handleToneGridIngest = (release) => runToneGridAction(
+  const handleSendToStores = (release) => runToneGridAction(
     release,
-    'ingest',
-    () => adminAPI.ingestToneGridRelease(release.id),
-    `${release.title} synced to the TRB distribution sandbox.`,
-    'ingest'
-  );
-
-  const handleToneGridDeliver = (release) => runToneGridAction(
-    release,
-    'deliver',
-    () => adminAPI.deliverToneGridRelease(release.id, { use_ddex: false }),
-    `${release.title} queued for ToneGrid sandbox delivery.`,
+    'send-to-stores',
+    () => adminAPI.sendToneGridReleaseToStores(release.id),
+    `${release.title} sent to stores.`,
     'deliver'
-  );
-
-  const handleToneGridSync = (release) => runToneGridAction(
-    release,
-    'sync',
-    () => adminAPI.syncToneGridRelease(release.id),
-    `${release.title} sandbox sync retried.`,
-    'sync'
-  );
-
-  const handleToneGridStatus = (release) => runToneGridAction(
-    release,
-    'status',
-    () => adminAPI.refreshToneGridDeliveryStatus(release.id),
-    `${release.title} delivery status refreshed.`,
-    'status'
-  );
-
-  const handleToneGridRedeliver = (release) => runToneGridAction(
-    release,
-    'redeliver',
-    () => adminAPI.redeliverToneGridRelease(release.id, {}),
-    `${release.title} update re-delivery queued.`,
-    'redeliver'
   );
 
   const openRejectDialog = (release) => {
@@ -1289,56 +1257,6 @@ export default function AdminExport() {
                     </div>
                   </div>
 
-                  <div className="mt-4 flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      onClick={() => handleToneGridIngest(selectedRelease)}
-                      disabled={selectedTonegridBusy || selectedRelease.moderation_status !== 'CLEARED' || selectedRelease.edit_pending_review || !tonegridSandboxStatus?.configured}
-                      className="bg-[#0070f3] hover:bg-[#005bd1] text-white"
-                    >
-                      {actionLoading === `${selectedRelease.id}:tonegrid:ingest` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
-                      {selectedRelease.tonegrid_release_uuid ? 'Update ToneGrid' : 'Send to ToneGrid'}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => handleToneGridSync(selectedRelease)}
-                      disabled={selectedTonegridBusy || selectedRelease.moderation_status !== 'CLEARED' || selectedRelease.edit_pending_review || !selectedRelease.tonegrid_release_uuid}
-                      className="border-white/10 text-white hover:bg-white/5"
-                    >
-                      {actionLoading === `${selectedRelease.id}:tonegrid:sync` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <CheckCircle2 className="w-4 h-4 mr-2" />}
-                      Retry ToneGrid Sync
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => handleToneGridStatus(selectedRelease)}
-                      disabled={selectedTonegridBusy || !selectedRelease.tonegrid_release_uuid}
-                      className="border-white/10 text-white hover:bg-white/5"
-                    >
-                      {actionLoading === `${selectedRelease.id}:tonegrid:status` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Eye className="w-4 h-4 mr-2" />}
-                      Refresh Status
-                    </Button>
-                    <Button
-                      type="button"
-                      onClick={() => handleToneGridDeliver(selectedRelease)}
-                      disabled={selectedTonegridBusy || selectedRelease.moderation_status !== 'CLEARED' || selectedRelease.edit_pending_review || !selectedRelease.tonegrid_release_uuid || selectedRelease.tonegrid_delivered_at}
-                      className="bg-emerald-500 hover:bg-emerald-600 text-white"
-                    >
-                      {actionLoading === `${selectedRelease.id}:tonegrid:deliver` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
-                      Ship to Stores
-                    </Button>
-                    <Button
-                      type="button"
-                      onClick={() => handleToneGridRedeliver(selectedRelease)}
-                      disabled={selectedTonegridBusy || selectedRelease.moderation_status !== 'CLEARED' || selectedRelease.edit_pending_review || !selectedRelease.tonegrid_release_uuid || !selectedRelease.tonegrid_delivered_at}
-                      className="bg-amber-500 hover:bg-amber-400 text-black"
-                    >
-                      {actionLoading === `${selectedRelease.id}:tonegrid:redeliver` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
-                      Re-deliver Update
-                    </Button>
-                  </div>
-
                   {tonegridPanel.data && (
                     <div className="mt-4 rounded-lg border border-white/10 bg-black/30 p-3">
                       <p className="mb-2 text-xs uppercase tracking-[0.2em] text-gray-500">
@@ -1356,7 +1274,7 @@ export default function AdminExport() {
                     type="button"
                     variant="outline"
                     onClick={() => openRejectDialog(selectedRelease)}
-                    disabled={actionLoading === selectedRelease.id}
+                    disabled={selectedTonegridBusy || actionLoading === selectedRelease.id}
                     className="border-red-500/20 text-red-300 hover:bg-red-500/10"
                   >
                     {actionLoading === selectedRelease.id ? (
@@ -1366,14 +1284,12 @@ export default function AdminExport() {
                   </Button>
                   <Button
                     type="button"
-                    variant="ghost"
-                    onClick={() => {
-                      setSelectedRelease(null);
-                      setTonegridPanel({ type: '', data: null });
-                    }}
-                    className="text-gray-300 hover:text-white"
+                    onClick={() => handleSendToStores(selectedRelease)}
+                    disabled={selectedTonegridBusy || selectedRelease.moderation_status !== 'CLEARED' || selectedRelease.edit_pending_review || !tonegridSandboxStatus?.configured || selectedRelease.tonegrid_delivered_at}
+                    className="bg-emerald-500 hover:bg-emerald-600 text-white"
                   >
-                    Close
+                    {actionLoading === `${selectedRelease.id}:tonegrid:send-to-stores` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
+                    Send to Stores
                   </Button>
                 </div>
                 {selectedRelease.moderation_status !== 'CLEARED' && (

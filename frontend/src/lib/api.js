@@ -768,6 +768,7 @@ export const adminAPI = {
   previewToneGridDdex: (id, dsp = 'spotify') => api.get(`/admin/releases/${id}/tonegrid/ddex-preview/${encodeURIComponent(dsp)}`),
   validateToneGridDdex: (id, dsp = 'spotify') => api.get(`/admin/releases/${id}/tonegrid/ddex-validate/${encodeURIComponent(dsp)}`),
   deliverToneGridRelease: (id, data = {}) => api.post(`/admin/releases/${id}/tonegrid/deliver`, data),
+  sendToneGridReleaseToStores: (id) => api.post(`/admin/releases/${id}/tonegrid/send-to-stores`),
   syncToneGridRelease: (id, data = {}) => api.post(`/admin/releases/${id}/tonegrid/sync`, data),
   refreshToneGridDeliveryStatus: (id) => api.get(`/admin/releases/${id}/tonegrid/delivery-status`),
   redeliverToneGridRelease: (id, data = {}) => api.post(`/admin/releases/${id}/tonegrid/redeliver`, data),

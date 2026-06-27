@@ -45451,6 +45451,23 @@ async def deliver_admin_release_tonegrid(release_id: str, payload: ToneGridDeliv
     }
 
 
+@api_router.post("/admin/releases/{release_id}/tonegrid/send-to-stores")
+async def send_admin_release_tonegrid_to_stores(release_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+    release = await get_tonegrid_admin_release(release_id)
+    tonegrid_release_is_ready_for_sync(release)
+
+    if not (release.get("tonegrid_release_uuid") or "").strip():
+        ingest_result = await tonegrid_ingest_or_update_release(release_id, release, user)
+        release = (ingest_result or {}).get("release") or await get_tonegrid_admin_release(release_id)
+
+    if release.get("tonegrid_delivered_at"):
+        raise HTTPException(status_code=400, detail="This release has already been sent to stores")
+
+    return await deliver_admin_release_tonegrid(release_id, ToneGridDeliverRequest(use_ddex=False), request)
+
+
 @api_router.post("/admin/releases/{release_id}/tonegrid/sync")
 async def sync_admin_release_tonegrid_lifecycle(release_id: str, payload: ToneGridLifecycleRequest, request: Request):
     user = await get_current_user(request)
