@@ -6476,6 +6476,43 @@ def test_tonegrid_created_by_integrity_error_detection():
     assert server.tonegrid_is_created_by_integrity_error(exc) is True
 
 
+def test_tonegrid_dsp_inactive_error_detection():
+    exc = server.HTTPException(
+        status_code=404,
+        detail={
+            "message": "DSP 'spotify' not found or inactive.",
+            "body": {"success": False, "error": "DSP 'spotify' not found or inactive."},
+        },
+    )
+
+    assert server.tonegrid_is_dsp_inactive_error(exc) is True
+
+
+def test_tonegrid_active_ddex_dsp_slug_uses_matrix_fallback(monkeypatch):
+    calls = []
+
+    def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
+        calls.append({"method": method, "path": path})
+        return {
+            "status_code": 200,
+            "body": {
+                "success": True,
+                "data": {
+                    "dsps": [
+                        {"slug": "spotify", "is_active": False, "delivery_method": "ddex_sftp_direct", "ddex_ern_version": "4.3"},
+                        {"slug": "applemusic", "is_active": True, "delivery_method": "ddex_sftp_direct", "ddex_ern_version": "4.3"},
+                    ]
+                },
+            },
+            "headers": {},
+        }
+
+    monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+
+    assert asyncio.run(server.tonegrid_active_ddex_dsp_slug("spotify")) == "applemusic"
+    assert calls[0]["path"] == "/supply-chain/dsps"
+
+
 def test_tonegrid_release_api_fallback_creates_release_and_tracks(monkeypatch):
     calls = []
 

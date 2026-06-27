@@ -44616,6 +44616,53 @@ def tonegrid_is_created_by_integrity_error(exc: HTTPException) -> bool:
     return "created_by" in error_text and "cannot be null" in error_text
 
 
+def tonegrid_is_dsp_inactive_error(exc: HTTPException) -> bool:
+    error_text = tonegrid_error_text(getattr(exc, "detail", None))
+    return "dsp" in error_text and ("not found" in error_text or "inactive" in error_text)
+
+
+def extract_tonegrid_dsp_list(response_payload: dict) -> list[dict]:
+    body = response_payload.get("body") if isinstance(response_payload, dict) else response_payload
+    data = (body or {}).get("data") if isinstance(body, dict) else {}
+    dsps = (data or {}).get("dsps") or (body or {}).get("dsps") or data or []
+    return dsps if isinstance(dsps, list) else []
+
+
+async def tonegrid_active_ddex_dsp_slug(preferred_slug: str) -> Optional[str]:
+    response = await asyncio.to_thread(tonegrid_request, "GET", "/supply-chain/dsps")
+    dsps = extract_tonegrid_dsp_list(response)
+    active_dsps = []
+    for dsp in dsps:
+        if not isinstance(dsp, dict):
+            continue
+        slug = str(dsp.get("slug") or "").strip()
+        if not slug:
+            continue
+        is_active = dsp.get("is_active")
+        delivery_method = str(dsp.get("delivery_method") or "").lower()
+        ern_version = str(dsp.get("ddex_ern_version") or "").strip()
+        if is_active is False:
+            continue
+        if "ddex" not in delivery_method and not ern_version:
+            continue
+        active_dsps.append(slug)
+    if not active_dsps:
+        return None
+    preferred_slug = str(preferred_slug or "").strip()
+    if preferred_slug in active_dsps:
+        return preferred_slug
+    aliases = {
+        "apple_music": "applemusic",
+        "apple": "applemusic",
+        "youtube": "youtubemusic",
+        "youtube_music": "youtubemusic",
+    }
+    preferred_alias = aliases.get(preferred_slug, preferred_slug)
+    if preferred_alias in active_dsps:
+        return preferred_alias
+    return active_dsps[0]
+
+
 def build_tonegrid_release_api_payload(release: dict, full_payload: dict) -> dict:
     return tonegrid_clean({
         "title": full_payload.get("title"),
@@ -45251,12 +45298,33 @@ async def preview_admin_release_tonegrid_ddex(release_id: str, dsp_slug: str, re
     if not tonegrid_release_uuid:
         raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before previewing DDEX")
     dsp = TONEGRID_DSP_SLUG_MAP.get(dsp_slug, dsp_slug)
-    response_payload = await asyncio.to_thread(
-        tonegrid_request,
-        "GET",
-        f"/releases/{tonegrid_release_uuid}/ddex/preview/{dsp}",
-    )
-    return {"release": serialize_release(release), "dsp": dsp, "response": response_payload, "data": response_payload.get("body")}
+    preview_path = f"/releases/{tonegrid_release_uuid}/ddex/preview/{dsp}.xml"
+    try:
+        response_payload = await asyncio.to_thread(
+            tonegrid_request,
+            "GET",
+            preview_path,
+        )
+    except HTTPException as exc:
+        if not tonegrid_is_dsp_inactive_error(exc):
+            raise
+        fallback_dsp = await tonegrid_active_ddex_dsp_slug(dsp)
+        if not fallback_dsp or fallback_dsp == dsp:
+            raise
+        response_payload = await asyncio.to_thread(
+            tonegrid_request,
+            "GET",
+            f"/releases/{tonegrid_release_uuid}/ddex/preview/{fallback_dsp}.xml",
+        )
+        response_payload["fallback_dsp"] = fallback_dsp
+        response_payload["requested_dsp"] = dsp
+    return {
+        "release": serialize_release(release),
+        "dsp": response_payload.get("fallback_dsp") or dsp,
+        "requested_dsp": response_payload.get("requested_dsp") or dsp,
+        "response": response_payload,
+        "data": response_payload.get("body"),
+    }
 
 
 @api_router.get("/admin/releases/{release_id}/tonegrid/ddex-validate/{dsp_slug}")
