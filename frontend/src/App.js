@@ -73,6 +73,7 @@ import FanCrmFeature from "./pages/features/FanCrmFeature";
 import LabelBrandingFeature from "./pages/features/LabelBrandingFeature";
 import BulkUploadFeature from "./pages/features/BulkUploadFeature";
 import SupportStatusFeature from "./pages/features/SupportStatusFeature";
+const B2BApp = lazy(() => import("./b2b/App"));
 
 // Onboarding
 import OnboardingPlan from "./pages/onboarding/Plan";
@@ -399,6 +400,9 @@ function RouteLoadingFallback() {
 function App() {
   const [maintenanceState, setMaintenanceState] = useState({ checked: false, enabled: false, message: '' });
   const [availableUpdate, setAvailableUpdate] = useState(null);
+  const isB2BHost =
+    typeof window !== 'undefined' &&
+    window.location.hostname.toLowerCase().startsWith('b2b.');
 
   useEffect(() => {
     let active = true;
@@ -463,6 +467,16 @@ function App() {
 
   if (maintenanceState.checked && maintenanceState.enabled) {
     return <Maintenance message={maintenanceState.message} />;
+  }
+
+  if (isB2BHost) {
+    return (
+      <BrowserRouter>
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <B2BApp />
+        </Suspense>
+      </BrowserRouter>
+    );
   }
 
   return (

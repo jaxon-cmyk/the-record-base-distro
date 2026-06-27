@@ -1,6 +1,7 @@
 import asyncio
 import csv
 import importlib
+import pytest
 import os
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -318,6 +319,221 @@ def test_admin_takedown_panel_includes_unexported_requested_releases(monkeypatch
 
     assert result[0]["id"] == "api-release"
     assert fake_releases.query == {"status": "takedown_requested"}
+
+
+def test_chat_members_list_excludes_base_platform_users_and_uses_b2b_accounts(monkeypatch):
+    class FakeCursor:
+        def __init__(self, docs):
+            self.docs = list(docs)
+
+        def sort(self, *_args, **_kwargs):
+            return self
+
+        async def to_list(self, _limit):
+            return list(self.docs)
+
+    class FakeCollection:
+        def __init__(self, docs):
+            self.docs = [dict(doc) for doc in docs]
+            self.updated = []
+
+        def find(self, query, *_args, **_kwargs):
+            if not query:
+                return FakeCursor(self.docs)
+            matches = []
+            for doc in self.docs:
+                ok = True
+                for key, value in query.items():
+                    if isinstance(value, dict) and "$in" in value:
+                        if doc.get(key) not in value["$in"]:
+                            ok = False
+                            break
+                    elif doc.get(key) != value:
+                        ok = False
+                        break
+                if ok:
+                    matches.append(doc)
+            return FakeCursor(matches)
+
+        async def update_one(self, query, update):
+            for doc in self.docs:
+                if all(doc.get(key) == value for key, value in query.items()):
+                    self.updated.append((query, update))
+                    if "$set" in update:
+                        doc.update(update["$set"])
+                    if "$unset" in update:
+                        for field in update["$unset"]:
+                            doc.pop(field, None)
+                    return SimpleNamespace(matched_count=1)
+            self.updated.append((query, update))
+            return SimpleNamespace(matched_count=0)
+
+    fake_b2b_users = FakeCollection([
+        {"_id": "b2b-1", "email": "owner@label.com", "name": "B2B Owner", "role": "tenant_super_admin", "tenant_id": "tenant-1"},
+    ])
+    fake_base_users = FakeCollection([
+        {"_id": "base-1", "email": "owner@example.com", "name": "Base Owner", "role": "admin"},
+    ])
+    fake_tenants = FakeCollection([
+        {"id": "tenant-1", "name": "Label One", "slug": "label-one"},
+    ])
+    fake_db = SimpleNamespace(users=fake_b2b_users, tenants=fake_tenants, chat_roles=FakeCollection([]))
+    fake_base_db = SimpleNamespace(users=fake_base_users)
+
+    monkeypatch.setattr(server.b2b_api, "db", fake_db)
+    monkeypatch.setattr(server.b2b_api, "base_db", fake_base_db)
+
+    result = asyncio.run(server.b2b_api.list_chat_users())
+
+    assert [user["id"] for user in result["users"]] == ["b2b-1"]
+    assert result["users"][0]["tenant_name"] == "Label One"
+    assert result["users"][0]["source"] == "b2b"
+    assert "_id" not in result["users"][0]
+
+    asyncio.run(server.b2b_api.assign_chat_role("b2b-1", server.b2b_api.AssignRoleReq(chat_role_id=None)))
+    assert fake_b2b_users.docs[0].get("chat_role_id") is None
+    assert fake_b2b_users.updated[0][0] == {"id": "b2b-1"}
+    assert fake_base_users.updated == []
+
+
+def test_announcement_channel_allows_only_selected_posting_roles(monkeypatch):
+    class FakeCursor:
+        def __init__(self, docs):
+            self.docs = list(docs)
+
+        def sort(self, *_args, **_kwargs):
+            return self
+
+        async def to_list(self, _limit):
+            return list(self.docs)
+
+    class FakeCollection:
+        def __init__(self, docs=None):
+            self.docs = [dict(doc) for doc in (docs or [])]
+            self.inserted = []
+
+        def find(self, query, *_args, **_kwargs):
+            return FakeCursor(self.docs)
+
+        async def find_one(self, query, *_args, **_kwargs):
+            for doc in self.docs:
+                if all(doc.get(key) == value for key, value in query.items()):
+                    return dict(doc)
+            return None
+
+        async def insert_one(self, doc):
+            self.inserted.append(dict(doc))
+
+    fake_channel = {
+        "id": "announcement-1",
+        "slug": "announcements",
+        "name": "# announcements",
+        "description": "Platform updates",
+        "type": "announcement",
+        "color": "#F59E0B",
+        "allowed_roles": ["tenant_admin"],
+        "allowed_chat_role_ids": [],
+    }
+    async def fake_find_one(*_args, **_kwargs):
+        return fake_channel
+
+    fake_db = SimpleNamespace(
+        chat_channels=SimpleNamespace(find_one=fake_find_one, find=lambda *_args, **_kwargs: FakeCursor([fake_channel])),
+        chat_messages=FakeCollection(),
+        chat_notifications=FakeCollection(),
+        chat_roles=FakeCollection(),
+        users=SimpleNamespace(find_one=lambda *_args, **_kwargs: None),
+    )
+
+    class FakeWsManager:
+        async def broadcast(self, *_args, **_kwargs):
+            return None
+
+    monkeypatch.setattr(server.b2b_api, "db", fake_db)
+    monkeypatch.setattr(server.b2b_api, "ws_manager", FakeWsManager())
+
+    with pytest.raises(server.HTTPException) as exc:
+        asyncio.run(server.b2b_api.post_message("announcement-1", server.b2b_api.ChatMessageCreateReq(body="Nope"), user={"id": "user-1", "name": "Artist", "role": "artist"}))
+    assert exc.value.status_code == 403
+
+    result = asyncio.run(server.b2b_api.post_message("announcement-1", server.b2b_api.ChatMessageCreateReq(body="Allowed"), user={"id": "user-2", "name": "Label Admin", "role": "tenant_admin"}))
+    assert result["message"]["body"] == "Allowed"
+
+
+
+def test_b2b_file_urls_and_fetch_use_b2b_namespace(monkeypatch):
+    captured = {}
+
+    class FakeCollection:
+        def find_one(self, query):
+            captured["query"] = query
+            return {
+                "id": "file-1",
+                "storage_path": "uploads/b2b/tenant-1/audio/file-1.mp3",
+                "original_filename": "song.mp3",
+                "content_type": "audio/mpeg",
+                "is_deleted": False,
+            }
+
+    class FakeDb:
+        b2b_files = FakeCollection()
+
+    class FakeClient:
+        def __init__(self, url):
+            captured["mongo_url"] = url
+
+        def __getitem__(self, name):
+            captured["db_name"] = name
+            return FakeDb()
+
+        def close(self):
+            captured["closed"] = True
+
+    monkeypatch.setenv("MONGO_URL", "mongodb://test")
+    monkeypatch.setenv("DB_NAME", "test_db")
+    monkeypatch.setattr(server.b2b_api, "get_object", lambda path: (b"audio", "audio/mpeg"))
+    monkeypatch.setattr("pymongo.MongoClient", FakeClient)
+
+    assert server.b2b_api._public_file_url("file-1").startswith("/api/b2b/files/file-1?sig=")
+    data, filename, content_type = server.b2b_api._fetch_local_file("file-1")
+
+    assert captured["db_name"] == "test_db"
+    assert captured["query"] == {"id": "file-1", "is_deleted": False}
+    assert captured["closed"] is True
+    assert data == b"audio"
+    assert filename == "song.mp3"
+    assert content_type == "audio/mpeg"
+
+
+def test_b2b_artist_invite_uses_b2b_frontend_url(monkeypatch):
+    captured_doc = {}
+    captured_email = {}
+
+    class FakeArtistInvites:
+        async def insert_one(self, doc):
+            captured_doc.update(doc)
+            return SimpleNamespace(inserted_id=doc["id"])
+
+    async def fake_send_b2b_resend_email(**kwargs):
+        captured_email.update(kwargs)
+        return {"id": "email-1"}
+
+    monkeypatch.setattr(server.b2b_api, "B2B_FRONTEND_URL", "https://b2b.therecordbase.com")
+    monkeypatch.setattr(server.b2b_api, "db", SimpleNamespace(artist_invites=FakeArtistInvites()))
+    monkeypatch.setattr(server.b2b_api, "send_b2b_resend_email", fake_send_b2b_resend_email)
+
+    result = asyncio.run(server.b2b_api.create_artist_invite(
+        server.b2b_api.ArtistInviteReq(
+            artist_email="artist@example.com",
+            artist_name="Example Artist",
+            stage_name="Example",
+        ),
+        user={"id": "owner-1", "tenant_id": "tenant-1", "role": "tenant_super_admin"},
+    ))
+
+    assert captured_doc["token"]
+    assert result["invite_link"] == f"https://b2b.therecordbase.com/invite/{captured_doc['token']}"
+    assert result["invite_link"] in captured_email["html"]
 
 
 def test_delete_takedown_release_hides_it_from_catalog(monkeypatch):

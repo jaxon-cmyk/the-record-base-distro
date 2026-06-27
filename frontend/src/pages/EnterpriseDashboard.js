@@ -815,7 +815,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
     }] : []),
     ...(!artistPortalUser && (['manager', 'label', 'enterprise'].includes(effectivePlan)) ? [{
       label: 'Owner Review',
-      value: stats?.owner_review_releases || 0,
+      value: ownerQcReleases.length,
       icon: ShieldCheck,
       color: 'text-orange-300',
       bgColor: 'bg-orange-500/20',
@@ -929,7 +929,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
     [releases],
   );
   const ownerQcReleases = useMemo(
-    () => releaseOptions.filter((release) => release.status === 'owner_review'),
+    () => releaseOptions.filter((release) => release.status === 'owner_review' && release.owner_approval_required),
     [releaseOptions],
   );
   const ownerQcPreviewReleases = useMemo(() => ownerQcReleases.slice(0, 4), [ownerQcReleases]);

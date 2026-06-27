@@ -112,6 +112,13 @@ client = AsyncIOMotorClient(
 )
 db = client[os.environ['DB_NAME']]
 
+try:
+    from backend import b2b_api
+except ImportError:
+    import b2b_api
+
+b2b_api.attach_db(db)
+
 # JWT Config
 JWT_ALGORITHM = "HS256"
 ACCESS_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("ACCESS_TOKEN_TTL_SECONDS", "3600") or 3600))
@@ -881,6 +888,8 @@ CHROMAPRINT_ENABLE_AUTO_RECONCILIATION = os.environ.get("CHROMAPRINT_ENABLE_AUTO
 CHROMAPRINT_RECONCILIATION_STARTUP_DELAY_SECONDS = max(30, int(os.environ.get("CHROMAPRINT_RECONCILIATION_STARTUP_DELAY_SECONDS", "300")))
 CHROMAPRINT_FPCALC_TIMEOUT_SECONDS = max(10, int(os.environ.get("CHROMAPRINT_FPCALC_TIMEOUT_SECONDS", "45")))
 CHROMAPRINT_RECONCILIATION_RUN_TIMEOUT_SECONDS = max(30, int(os.environ.get("CHROMAPRINT_RECONCILIATION_RUN_TIMEOUT_SECONDS", "180")))
+ACRCLOUD_QUEUE_POLL_INTERVAL_SECONDS = max(10, int(os.environ.get("ACRCLOUD_QUEUE_POLL_INTERVAL_SECONDS", "30") or 30))
+ADMIN_QUEUE_RESCAN_POLL_INTERVAL_SECONDS = max(10, int(os.environ.get("ADMIN_QUEUE_RESCAN_POLL_INTERVAL_SECONDS", "30") or 30))
 CHROMAPRINT_MAX_CONCURRENT_JOBS = 1
 CHROMAPRINT_MANUAL_SCAN_SECONDS = max(5, min(20, int(os.environ.get("CHROMAPRINT_MANUAL_SCAN_SECONDS", "20") or 20)))
 MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD = float(os.environ.get("MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD", "0.9") or 0.9)
@@ -12337,6 +12346,223 @@ async def _first_release_award_scan_loop() -> None:
         return
 
 
+async def _claim_next_content_id_acrcloud_case() -> Optional[dict]:
+    now = datetime.now(timezone.utc).isoformat()
+    claimed_case = await db.youtube_content_id_cases.find_one_and_update(
+        {
+            "type": "application",
+            "content_id_acrcloud_status": "queued",
+        },
+        {
+            "$set": {
+                "content_id_acrcloud_status": "scanning",
+                "content_id_acrcloud_reason": "ACRCloud scan is running.",
+                "content_id_acrcloud_scanned_at": now,
+                "updated_at": now,
+            }
+        },
+        sort=[("created_at", 1)],
+        projection={"_id": 0},
+        return_document=ReturnDocument.AFTER,
+    )
+    return claimed_case
+
+
+async def drain_content_id_acrcloud_queue(limit: int = 1) -> int:
+    processed = 0
+    for _ in range(max(1, limit)):
+        case_doc = await _claim_next_content_id_acrcloud_case()
+        if not case_doc:
+            break
+        try:
+            await run_content_id_application_acrcloud_scan(case_doc["id"])
+        except Exception as exc:
+            logger.exception("Queued ACRCloud scan failed for case %s: %s", case_doc.get("id"), exc)
+        processed += 1
+    return processed
+
+
+async def _acrcloud_queue_loop() -> None:
+    try:
+        while not _acrcloud_queue_stop.is_set():
+            try:
+                processed = await drain_content_id_acrcloud_queue(limit=1)
+                if processed:
+                    logger.info("Processed %s queued ACRCloud Content ID scan(s).", processed)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.exception("ACRCloud queue loop failed: %s", exc)
+
+            try:
+                await asyncio.wait_for(
+                    _acrcloud_queue_stop.wait(),
+                    timeout=ACRCLOUD_QUEUE_POLL_INTERVAL_SECONDS,
+                )
+            except asyncio.TimeoutError:
+                continue
+    except asyncio.CancelledError:
+        return
+
+
+def build_admin_queue_query(distribution_mode: Optional[str] = None, sandbox: bool = False) -> dict:
+    query = {"status": "pending"}
+    if sandbox:
+        query["toolost_sandbox_test"] = True
+    else:
+        query["toolost_sandbox_test"] = {"$ne": True}
+    normalized_distribution_mode = (distribution_mode or "").strip().lower()
+    if normalized_distribution_mode in {"music", "video"}:
+        query["distribution_mode"] = normalized_distribution_mode
+    return query
+
+
+async def get_admin_queue_releases_for_processing(
+    *,
+    distribution_mode: Optional[str] = None,
+    sandbox: bool = False,
+    limit: int = 250,
+) -> list[dict]:
+    query = build_admin_queue_query(distribution_mode=distribution_mode, sandbox=sandbox)
+    return await db.releases.find(query, {"_id": 0}).to_list(limit)
+
+
+def release_needs_admin_queue_acrcloud_backfill(release: dict) -> bool:
+    if not isinstance(release, dict):
+        return False
+    if is_video_distribution_release(release):
+        return False
+    if release.get("admin_queue_acrcloud_backfill_completed_at"):
+        return False
+    if (release.get("admin_queue_rescan_status") or "").strip().lower() in {"queued", "scanning"}:
+        return False
+    return bool(get_release_audio_targets(release))
+
+
+async def queue_admin_release_rescans(releases: list[dict], *, requested_by: str, reason: str) -> int:
+    release_ids = [str(release.get("id") or "").strip() for release in releases if str(release.get("id") or "").strip()]
+    if not release_ids:
+        return 0
+    now = datetime.now(timezone.utc).isoformat()
+    await db.releases.update_many(
+        {"id": {"$in": release_ids}},
+        {"$set": {
+            "admin_queue_rescan_status": "queued",
+            "admin_queue_rescan_requested_at": now,
+            "admin_queue_rescan_requested_by": requested_by,
+            "admin_queue_rescan_reason": reason,
+            "admin_queue_rescan_started_at": None,
+            "admin_queue_rescan_completed_at": None,
+            "admin_queue_rescan_error": None,
+            "updated_at": now,
+        }},
+    )
+    return len(release_ids)
+
+
+async def queue_single_admin_release_rescan(release_id: str, *, requested_by: str, reason: str) -> bool:
+    release_id = str(release_id or "").strip()
+    if not release_id:
+        return False
+    now = datetime.now(timezone.utc).isoformat()
+    result = await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {
+            "admin_queue_rescan_status": "queued",
+            "admin_queue_rescan_requested_at": now,
+            "admin_queue_rescan_requested_by": requested_by,
+            "admin_queue_rescan_reason": reason,
+            "admin_queue_rescan_started_at": None,
+            "admin_queue_rescan_completed_at": None,
+            "admin_queue_rescan_error": None,
+            "updated_at": now,
+        }},
+    )
+    return bool(getattr(result, "matched_count", 0))
+
+
+async def schedule_pending_admin_queue_acrcloud_backfill(limit: int = 250) -> int:
+    releases = await get_admin_queue_releases_for_processing(distribution_mode="music", sandbox=False, limit=limit)
+    pending_backfill = [release for release in releases if release_needs_admin_queue_acrcloud_backfill(release)]
+    count = await queue_admin_release_rescans(
+        pending_backfill,
+        requested_by="system",
+        reason="acrcloud_backfill",
+    )
+    if count:
+        logger.info("Queued %s pending admin release(s) for ACRCloud moderation backfill.", count)
+    return count
+
+
+async def _claim_next_admin_queue_rescan_release() -> Optional[dict]:
+    now = datetime.now(timezone.utc).isoformat()
+    claimed_release = await db.releases.find_one_and_update(
+        {"admin_queue_rescan_status": "queued"},
+        {"$set": {
+            "admin_queue_rescan_status": "scanning",
+            "admin_queue_rescan_started_at": now,
+            "updated_at": now,
+        }},
+        sort=[("admin_queue_rescan_requested_at", 1), ("created_at", 1)],
+        projection={"_id": 0},
+        return_document=ReturnDocument.AFTER,
+    )
+    return claimed_release
+
+
+async def drain_admin_queue_rescan_queue(limit: int = 1) -> int:
+    processed = 0
+    for _ in range(max(1, limit)):
+        release = await _claim_next_admin_queue_rescan_release()
+        if not release:
+            break
+        release_id = str(release.get("id") or "").strip()
+        if not release_id:
+            continue
+        completed_at = datetime.now(timezone.utc).isoformat()
+        update_doc = {
+            "admin_queue_rescan_status": "completed",
+            "admin_queue_rescan_completed_at": completed_at,
+            "admin_queue_rescan_error": None,
+            "updated_at": completed_at,
+        }
+        try:
+            await run_release_moderation_pipeline(release_id)
+        except Exception as exc:
+            logger.exception("Admin queue moderation rescan failed for %s: %s", release_id, exc)
+            update_doc["admin_queue_rescan_status"] = "failed"
+            update_doc["admin_queue_rescan_error"] = str(exc)
+        else:
+            if (release.get("admin_queue_rescan_reason") or "").strip().lower() == "acrcloud_backfill":
+                update_doc["admin_queue_acrcloud_backfill_completed_at"] = completed_at
+        await db.releases.update_one({"id": release_id}, {"$set": update_doc})
+        processed += 1
+    return processed
+
+
+async def _admin_queue_rescan_loop() -> None:
+    try:
+        while not _admin_queue_rescan_stop.is_set():
+            try:
+                processed = await drain_admin_queue_rescan_queue(limit=1)
+                if processed:
+                    logger.info("Processed %s queued admin moderation rescan(s).", processed)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.exception("Admin queue rescan loop failed: %s", exc)
+
+            try:
+                await asyncio.wait_for(
+                    _admin_queue_rescan_stop.wait(),
+                    timeout=ADMIN_QUEUE_RESCAN_POLL_INTERVAL_SECONDS,
+                )
+            except asyncio.TimeoutError:
+                continue
+    except asyncio.CancelledError:
+        return
+
+
 async def _find_internal_approved_catalog_match(release: dict, track_target: dict) -> Optional[dict]:
     catalog = _get_internal_approved_catalog_collection()
     track_title = (track_target.get("title") or "").strip()
@@ -20396,16 +20622,17 @@ async def run_content_id_application_acrcloud_scan(case_id: str) -> None:
     case_doc = await db.youtube_content_id_cases.find_one({"id": case_id, "type": "application"}, {"_id": 0})
     if not case_doc:
         return
-    now = datetime.now(timezone.utc).isoformat()
-    await db.youtube_content_id_cases.update_one(
-        {"id": case_id},
-        {"$set": {
-            "content_id_acrcloud_status": "scanning",
-            "content_id_acrcloud_reason": "ACRCloud scan is running.",
-            "content_id_acrcloud_scanned_at": now,
-            "updated_at": now,
-        }},
-    )
+    if (case_doc.get("content_id_acrcloud_status") or "").strip().lower() != "scanning":
+        now = datetime.now(timezone.utc).isoformat()
+        await db.youtube_content_id_cases.update_one(
+            {"id": case_id},
+            {"$set": {
+                "content_id_acrcloud_status": "scanning",
+                "content_id_acrcloud_reason": "ACRCloud scan is running.",
+                "content_id_acrcloud_scanned_at": now,
+                "updated_at": now,
+            }},
+        )
     release, _ = await _resolve_release_details_for_content_id(case_doc.get("release_id"))
     audio_path = _content_id_acrcloud_audio_path(case_doc, release)
     if not audio_path:
@@ -24169,6 +24396,10 @@ app = FastAPI(title="The Record Base API")
 api_router = APIRouter(prefix="/api")
 _catalog_reconciliation_task: Optional[asyncio.Task] = None
 _catalog_reconciliation_stop = asyncio.Event()
+_acrcloud_queue_task: Optional[asyncio.Task] = None
+_acrcloud_queue_stop = asyncio.Event()
+_admin_queue_rescan_task: Optional[asyncio.Task] = None
+_admin_queue_rescan_stop = asyncio.Event()
 _billing_trial_reminder_task: Optional[asyncio.Task] = None
 _billing_trial_reminder_stop = asyncio.Event()
 _first_release_award_scan_task: Optional[asyncio.Task] = None
@@ -32720,6 +32951,12 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
                 "updated_at": uploaded_at
             }}
         )
+        if not release.get("owner_approval_required"):
+            await queue_single_admin_release_rescan(
+                release_id,
+                requested_by=str(user.get("_id") or user.get("id") or "upload"),
+                reason="audio_reupload",
+            )
         if release.get("edit_baseline_snapshot"):
             await sync_release_edit_change_summary(release_id)
         task_id = await create_audio_processing_task(
@@ -39549,16 +39786,11 @@ async def get_admin_queue(
     user = await get_current_user(request)
     require_admin_panel_access(user, "queue")
 
-    query = {"status": "pending"}
-    if sandbox:
-        query["toolost_sandbox_test"] = True
-    else:
-        query["toolost_sandbox_test"] = {"$ne": True}
-    normalized_distribution_mode = (distribution_mode or "").strip().lower()
-    if normalized_distribution_mode in {"music", "video"}:
-        query["distribution_mode"] = normalized_distribution_mode
-
-    releases = await db.releases.find(query, {"_id": 0}).to_list(250)
+    releases = await get_admin_queue_releases_for_processing(
+        distribution_mode=distribution_mode,
+        sandbox=sandbox,
+        limit=250,
+    )
     for index, release in enumerate(releases):
         if not release.get("edit_baseline_snapshot"):
             continue
@@ -40479,6 +40711,34 @@ async def rescan_release_moderation(release_id: str, request: Request):
     if not updated_release:
         raise HTTPException(status_code=404, detail="Release not found")
     return serialize_release(updated_release)
+
+
+@api_router.post("/admin/queue/rescan-all")
+async def rescan_all_admin_queue_releases(
+    request: Request,
+    distribution_mode: Optional[str] = Query(None),
+    sandbox: bool = Query(False),
+):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "queue")
+
+    releases = await get_admin_queue_releases_for_processing(
+        distribution_mode=distribution_mode,
+        sandbox=sandbox,
+        limit=250,
+    )
+    queued = await queue_admin_release_rescans(
+        releases,
+        requested_by=str(user.get("_id") or user.get("email") or "admin"),
+        reason="admin_queue_bulk_rescan",
+    )
+    normalized_distribution_mode = (distribution_mode or "all").strip().lower() or "all"
+    return {
+        "message": f"Queued {queued} release(s) for moderation rescan.",
+        "queued": queued,
+        "distribution_mode": normalized_distribution_mode,
+        "sandbox": bool(sandbox),
+    }
 
 
 @api_router.post("/admin/releases/{release_id}/chromaprint-scan")
@@ -48974,6 +49234,7 @@ async def get_public_site_status():
 
 # Include router
 app.include_router(api_router)
+app.include_router(b2b_api.b2b_router)
 
 # CORS
 app.add_middleware(
@@ -49077,8 +49338,10 @@ async def seed_help_articles():
 
 @app.on_event("startup")
 async def startup():
-    global _catalog_reconciliation_task, _billing_trial_reminder_task, _first_release_award_scan_task
+    global _catalog_reconciliation_task, _acrcloud_queue_task, _admin_queue_rescan_task, _billing_trial_reminder_task, _first_release_award_scan_task
     _catalog_reconciliation_stop.clear()
+    _acrcloud_queue_stop.clear()
+    _admin_queue_rescan_stop.clear()
     _billing_trial_reminder_stop.clear()
     _first_release_award_scan_stop.clear()
     ensure_upload_dirs()
@@ -49093,11 +49356,17 @@ async def startup():
     )
     await seed_admin()
     await seed_help_articles()
+    await b2b_api.startup_b2b()
     if acquire_background_worker_lock():
         if CHROMAPRINT_ENABLE_AUTO_RECONCILIATION and (_catalog_reconciliation_task is None or _catalog_reconciliation_task.done()):
             _catalog_reconciliation_task = asyncio.create_task(_catalog_reconciliation_loop())
         elif not CHROMAPRINT_ENABLE_AUTO_RECONCILIATION:
             logger.info("Chromaprint auto reconciliation is disabled by configuration.")
+        if _acrcloud_queue_task is None or _acrcloud_queue_task.done():
+            _acrcloud_queue_task = asyncio.create_task(_acrcloud_queue_loop())
+        await schedule_pending_admin_queue_acrcloud_backfill()
+        if _admin_queue_rescan_task is None or _admin_queue_rescan_task.done():
+            _admin_queue_rescan_task = asyncio.create_task(_admin_queue_rescan_loop())
         if _billing_trial_reminder_task is None or _billing_trial_reminder_task.done():
             _billing_trial_reminder_task = asyncio.create_task(_billing_trial_reminder_loop())
         if _first_release_award_scan_task is None or _first_release_award_scan_task.done():
@@ -49106,8 +49375,10 @@ async def startup():
 
 @app.on_event("shutdown")
 async def shutdown():
-    global _catalog_reconciliation_task, _billing_trial_reminder_task, _first_release_award_scan_task
+    global _catalog_reconciliation_task, _acrcloud_queue_task, _admin_queue_rescan_task, _billing_trial_reminder_task, _first_release_award_scan_task
     _catalog_reconciliation_stop.set()
+    _acrcloud_queue_stop.set()
+    _admin_queue_rescan_stop.set()
     _billing_trial_reminder_stop.set()
     _first_release_award_scan_stop.set()
     if _catalog_reconciliation_task and not _catalog_reconciliation_task.done():
@@ -49117,6 +49388,20 @@ async def shutdown():
         except asyncio.CancelledError:
             pass
     _catalog_reconciliation_task = None
+    if _acrcloud_queue_task and not _acrcloud_queue_task.done():
+        _acrcloud_queue_task.cancel()
+        try:
+            await _acrcloud_queue_task
+        except asyncio.CancelledError:
+            pass
+    _acrcloud_queue_task = None
+    if _admin_queue_rescan_task and not _admin_queue_rescan_task.done():
+        _admin_queue_rescan_task.cancel()
+        try:
+            await _admin_queue_rescan_task
+        except asyncio.CancelledError:
+            pass
+    _admin_queue_rescan_task = None
     if _billing_trial_reminder_task and not _billing_trial_reminder_task.done():
         _billing_trial_reminder_task.cancel()
         try:
@@ -49132,4 +49417,5 @@ async def shutdown():
             pass
     _first_release_award_scan_task = None
     release_background_worker_lock()
+    await b2b_api.shutdown_b2b()
     client.close()

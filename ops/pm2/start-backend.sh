@@ -7,9 +7,30 @@ ENV_FILE="/etc/therecordbase/backend.env"
 
 cd "$REPO_ROOT"
 
-set -a
-source "$ENV_FILE"
-set +a
+load_env_file() {
+  local line key value
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$''}"
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    [[ "$line" != *=* ]] && continue
+
+    key="${line%%=*}"
+    value="${line#*=}"
+    key="${key//[[:space:]]/}"
+
+    [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+
+    if [[ "$value" =~ ^"(.*)"$ ]]; then
+      value="${BASH_REMATCH[1]}"
+    elif [[ "$value" =~ ^'(.*)'$ ]]; then
+      value="${BASH_REMATCH[1]}"
+    fi
+
+    export "$key=$value"
+  done < "$ENV_FILE"
+}
+
+load_env_file
 
 WEB_CONCURRENCY="${WEB_CONCURRENCY:-4}"
 BACKEND_HOST="${BACKEND_HOST:-127.0.0.1}"

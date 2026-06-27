@@ -21,7 +21,7 @@ function getDerivedPublicOrigin() {
     return getWindowLocationOrigin();
   }
 
-  const appSubdomains = ['admin.', 'portal.', 'support.', 'status.', 'store.'];
+  const appSubdomains = ['admin.', 'portal.', 'support.', 'status.', 'store.', 'b2b.'];
   const matchingSubdomain = appSubdomains.find((prefix) => lowerHost.startsWith(prefix));
   if (!matchingSubdomain) {
     return getWindowLocationOrigin();
@@ -35,7 +35,7 @@ function getDerivedPublicOrigin() {
 export function getBackendBaseUrl() {
   const appHost =
     typeof window !== 'undefined' &&
-    ['admin.', 'portal.', 'store.'].some((prefix) => window.location.hostname.toLowerCase().startsWith(prefix));
+    ['admin.', 'portal.', 'store.', 'b2b.'].some((prefix) => window.location.hostname.toLowerCase().startsWith(prefix));
   const adminBackendUrl = (process.env.REACT_APP_ADMIN_BACKEND_URL || '').trim().replace(/\/$/, '');
   const backendUrl = (process.env.REACT_APP_BACKEND_URL || '').trim().replace(/\/$/, '');
 

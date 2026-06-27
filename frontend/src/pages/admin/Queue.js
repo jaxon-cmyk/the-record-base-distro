@@ -237,6 +237,7 @@ export default function AdminQueue({ sandboxMode = false }) {
   const [rejectReason, setRejectReason] = useState('');
   const [rejectTrackIndex, setRejectTrackIndex] = useState(0);
   const [actionLoading, setActionLoading] = useState(false);
+  const [bulkRescanLoading, setBulkRescanLoading] = useState(false);
   const [vevoActionLoading, setVevoActionLoading] = useState('');
   const [queueDrafts, setQueueDrafts] = useState({});
   const [aiSummaryLoading, setAiSummaryLoading] = useState({});
@@ -424,6 +425,27 @@ export default function AdminQueue({ sandboxMode = false }) {
       console.error('Failed to run Chromaprint scan:', err);
     } finally {
       setActionLoading(false);
+    }
+  };
+
+  const handleRescanAllInQueue = async () => {
+    const queueLabel = sandboxMode ? 'sandbox queue' : isVideoQueue ? 'TRB video queue' : 'release queue';
+    if (!window.confirm(`Queue a moderation rescan for every item in the current ${queueLabel}?`)) return;
+    setBulkRescanLoading(true);
+    try {
+      await adminAPI.rescanAllQueueModeration(queueType, { sandbox: sandboxMode });
+      await loadQueue();
+    } catch (err) {
+      const status = err?.response?.status;
+      if (status === 404 && releases.length > 0) {
+        console.warn('Bulk moderation rescan endpoint is unavailable; falling back to per-release rescans.');
+        await Promise.allSettled(releases.map((release) => adminAPI.rescanReleaseModeration(release.id)));
+        await loadQueue();
+      } else {
+        console.error('Failed to queue a bulk moderation rescan:', err);
+      }
+    } finally {
+      setBulkRescanLoading(false);
     }
   };
 
@@ -877,7 +899,7 @@ export default function AdminQueue({ sandboxMode = false }) {
     <Layout>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {/* Header */}
-        <div className="mb-8">
+        <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-lg bg-[#0070f3]/20 flex items-center justify-center">
               <ClipboardList className="w-5 h-5 text-[#0070f3]" />
@@ -894,6 +916,22 @@ export default function AdminQueue({ sandboxMode = false }) {
                   : 'Review and approve pending releases'}
               </p>
             </div>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <Button
+              type="button"
+              onClick={handleRescanAllInQueue}
+              disabled={bulkRescanLoading || loading}
+              variant="outline"
+              className="border-white/10 text-white hover:bg-white/5"
+            >
+              {bulkRescanLoading ? (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              ) : (
+                <RefreshCw className="w-4 h-4 mr-2" />
+              )}
+              Rescan All In Queue
+            </Button>
           </div>
         </div>
 

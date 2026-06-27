@@ -730,6 +730,12 @@ export const adminAPI = {
   }),
   resubmitRelease: (id) => api.post(`/admin/releases/${id}/resubmit`),
   rescanReleaseModeration: (id) => api.post(`/admin/releases/${id}/rescan-moderation`),
+  rescanAllQueueModeration: (distributionMode, options = {}) => api.post('/admin/queue/rescan-all', null, {
+    params: {
+      ...(distributionMode ? { distribution_mode: distributionMode } : {}),
+      ...(options.sandbox ? { sandbox: true } : {}),
+    },
+  }),
   runReleaseChromaprintScan: (id) => api.post(`/admin/releases/${id}/chromaprint-scan`, null, { timeout: 120000 }),
   requestVerification: (id) => api.post(`/admin/releases/${id}/request-verification`),
   acceptVerification: (id) => api.post(`/admin/releases/${id}/accept-verification`),

@@ -47,22 +47,30 @@ class FakeReleasesCollection:
     def __init__(self, docs):
         self.docs = {doc["id"]: dict(doc) for doc in docs}
 
+    def _matches(self, doc, query):
+        for key, value in query.items():
+            if key == "$or":
+                if not any(self._matches(doc, clause) for clause in value):
+                    return False
+                continue
+
+            doc_value = doc.get(key)
+            if isinstance(value, dict):
+                if "$in" in value and doc_value not in value["$in"]:
+                    return False
+                if "$ne" in value and doc_value == value["$ne"]:
+                    return False
+                continue
+
+            if doc_value != value:
+                return False
+        return True
+
     async def find_one(self, query, projection=None):
-        doc = None
-        if "$or" in query:
-            for clause in query["$or"]:
-                if clause.get("id") and clause["id"] in self.docs:
-                    doc = self.docs[clause["id"]]
-                    break
-                if clause.get("promo_slug"):
-                    doc = next((item for item in self.docs.values() if item.get("promo_slug") == clause["promo_slug"]), None)
-                    if doc:
-                        break
-        else:
-            doc = self.docs.get(query.get("id"))
-        if not doc:
-            return None
-        return dict(doc)
+        for doc in self.docs.values():
+            if self._matches(doc, query):
+                return dict(doc)
+        return None
 
     async def insert_one(self, doc):
         self.docs[doc["id"]] = dict(doc)
@@ -72,7 +80,23 @@ class FakeReleasesCollection:
         doc = self.docs.get(query.get("id"))
         if not doc:
             return SimpleNamespace(matched_count=0, modified_count=0)
-        doc.update(update.get("$set", {}))
+        for key, value in update.get("$set", {}).items():
+            target = doc
+            parts = key.split(".")
+            for part in parts[:-1]:
+                if isinstance(target, list):
+                    target = target[int(part)]
+                    continue
+                next_target = target.get(part)
+                if next_target is None:
+                    next_target = {}
+                    target[part] = next_target
+                target = next_target
+            last = parts[-1]
+            if isinstance(target, list):
+                target[int(last)] = value
+            else:
+                target[last] = value
         self.docs[doc["id"]] = doc
         return SimpleNamespace(matched_count=1, modified_count=1)
 
@@ -84,6 +108,18 @@ class FakeReleasesCollection:
                 self.docs[release_id].update(update.get("$set", {}))
                 modified += 1
         return SimpleNamespace(modified_count=modified)
+
+    async def find_one_and_update(self, query, update, sort=None, projection=None, return_document=None):
+        candidates = [doc for doc in self.docs.values() if self._matches(doc, query)]
+        if not candidates:
+            return None
+        if sort:
+            for field, direction in reversed(sort):
+                candidates.sort(key=lambda item: item.get(field) or "", reverse=direction == -1)
+        doc = candidates[0]
+        doc.update(update.get("$set", {}))
+        self.docs[doc["id"]] = doc
+        return dict(doc)
 
     async def delete_one(self, query):
         existed = self.docs.pop(query.get("id"), None)
@@ -102,6 +138,40 @@ class FakeReleasesCollection:
 
 class FakeReleaseUploadsCollection(FakeReleasesCollection):
     pass
+
+
+class FakeContentIdCasesCollection:
+    def __init__(self, docs):
+        self.docs = {doc["id"]: dict(doc) for doc in docs}
+
+    async def find_one(self, query, projection=None):
+        for doc in self.docs.values():
+            if all(doc.get(key) == value for key, value in query.items()):
+                return dict(doc)
+        return None
+
+    async def update_one(self, query, update):
+        doc = self.docs.get(query.get("id"))
+        if not doc:
+            return SimpleNamespace(matched_count=0, modified_count=0)
+        doc.update(update.get("$set", {}))
+        self.docs[doc["id"]] = doc
+        return SimpleNamespace(matched_count=1, modified_count=1)
+
+    async def find_one_and_update(self, query, update, sort=None, projection=None, return_document=None):
+        candidates = []
+        for doc in self.docs.values():
+            if all(doc.get(key) == value for key, value in query.items()):
+                candidates.append(doc)
+        if not candidates:
+            return None
+        if sort:
+            for field, direction in reversed(sort):
+                candidates.sort(key=lambda item: item.get(field) or "", reverse=direction == -1)
+        doc = candidates[0]
+        doc.update(update.get("$set", {}))
+        self.docs[doc["id"]] = doc
+        return dict(doc)
 
 
 class FakeDB:
@@ -1690,7 +1760,7 @@ def test_upload_track_audio_streams_to_disk_and_queues_scan(monkeypatch, tmp_pat
 
     stream_call = {}
 
-    async def fake_stream_upload(file, path, *, max_bytes, chunk_size, size_error_detail):
+    async def fake_stream_upload(file, path, *, max_bytes, chunk_size, size_error_detail, extension=None, label=None):
         stream_call["filename"] = file.filename
         stream_call["path"] = path
         stream_call["max_bytes"] = max_bytes
@@ -1700,6 +1770,11 @@ def test_upload_track_audio_streams_to_disk_and_queues_scan(monkeypatch, tmp_pat
         return len(b"chunked-audio")
 
     monkeypatch.setattr(server, "stream_upload_file_to_path", fake_stream_upload)
+
+    async def fake_create_audio_processing_task(*_args, **_kwargs):
+        return "task-123"
+
+    monkeypatch.setattr(server, "create_audio_processing_task", fake_create_audio_processing_task)
 
     queued_tasks = []
 
@@ -1726,13 +1801,16 @@ def test_upload_track_audio_streams_to_disk_and_queues_scan(monkeypatch, tmp_pat
     assert stream_call["size_error_detail"] == "Audio file exceeds the 200MB upload limit"
     assert saved_release["tracks"][0]["audio_size_bytes"] == len(b"chunked-audio")
     assert saved_release["tracks"][0]["audio_path"] == str(target_path)
-    assert queued_tasks == [
-        (
-            server.process_release_audio_scan_background,
-            ("release-streamed-audio", str(target_path)),
-            {"track_number": 1},
-        )
-    ]
+    assert saved_release["admin_queue_rescan_status"] == "queued"
+    assert saved_release["admin_queue_rescan_reason"] == "audio_reupload"
+    assert saved_release["admin_queue_rescan_requested_by"] == "user-1"
+    assert saved_release["admin_queue_rescan_started_at"] is None
+    assert saved_release["admin_queue_rescan_completed_at"] is None
+    assert len(queued_tasks) == 1
+    queued_func, queued_args, queued_kwargs = queued_tasks[0]
+    assert queued_func is server.process_track_audio_task
+    assert queued_args[1:] == ("release-streamed-audio", str(target_path))
+    assert queued_kwargs == {"track_number": 1}
 
 
 def test_process_release_audio_scan_background_flags_invalid_audio(monkeypatch):
@@ -1759,6 +1837,153 @@ def test_process_release_audio_scan_background_flags_invalid_audio(monkeypatch):
     assert recorded["states"][0][0] == "release-bad-audio"
     assert recorded["states"][0][1] == "FLAGGED"
     assert "valid audio stream" in recorded["states"][0][2].lower()
+
+
+def test_drain_content_id_acrcloud_queue_claims_oldest_case(monkeypatch):
+    queued_cases = [
+        {
+            "id": "case-older",
+            "type": "application",
+            "content_id_acrcloud_status": "queued",
+            "created_at": "2026-06-20T10:00:00+00:00",
+        },
+        {
+            "id": "case-newer",
+            "type": "application",
+            "content_id_acrcloud_status": "queued",
+            "created_at": "2026-06-21T10:00:00+00:00",
+        },
+    ]
+    fake_cases = FakeContentIdCasesCollection(queued_cases)
+    monkeypatch.setattr(server, "db", SimpleNamespace(youtube_content_id_cases=fake_cases))
+
+    processed = []
+
+    async def fake_run(case_id):
+        processed.append(case_id)
+
+    monkeypatch.setattr(server, "run_content_id_application_acrcloud_scan", fake_run)
+
+    result = run(server.drain_content_id_acrcloud_queue(limit=1))
+
+    assert result == 1
+    assert processed == ["case-older"]
+    assert fake_cases.docs["case-older"]["content_id_acrcloud_status"] == "scanning"
+    assert fake_cases.docs["case-newer"]["content_id_acrcloud_status"] == "queued"
+
+
+def test_run_content_id_application_acrcloud_scan_preserves_claimed_scanning_state(monkeypatch):
+    case_id = "case-scanning"
+    fake_cases = FakeContentIdCasesCollection([
+        {
+            "id": case_id,
+            "type": "application",
+            "release_id": "release-1",
+            "content_id_acrcloud_status": "scanning",
+            "content_id_audio_path": "/tmp/audio.mp3",
+        }
+    ])
+    monkeypatch.setattr(server, "db", SimpleNamespace(youtube_content_id_cases=fake_cases))
+
+    async def fake_resolve(_release_id):
+        return None, None
+
+    async def fake_identify(_audio_path):
+        return {
+            "status": "matched",
+            "reason": "Matched.",
+            "confidence": 0.91,
+            "warnings": [],
+            "raw": {"matches": [{"title": "Example"}]},
+        }
+
+    monkeypatch.setattr(server, "_resolve_release_details_for_content_id", fake_resolve)
+    monkeypatch.setattr(server, "_content_id_acrcloud_audio_path", lambda *_args, **_kwargs: "/tmp/audio.mp3")
+    monkeypatch.setattr(server, "acrcloud_identify_audio", fake_identify)
+
+    result = run(server.run_content_id_application_acrcloud_scan(case_id))
+
+    assert result is None
+    stored = fake_cases.docs[case_id]
+    assert stored["content_id_acrcloud_status"] == "matched"
+    assert stored["content_id_acrcloud_reason"] == "Matched."
+    assert stored["content_id_acrcloud_confidence"] == 0.91
+    assert stored["content_id_acrcloud_matches"] == [{"title": "Example"}]
+
+
+def test_schedule_pending_admin_queue_acrcloud_backfill_queues_current_music_releases(monkeypatch):
+    fake_releases = FakeReleasesCollection([
+        {
+            "id": "release-needs-acr",
+            "status": "pending",
+            "distribution_mode": "music",
+            "audio_path": "/tmp/needs-acr.mp3",
+            "moderation_details": {"scan_decision": {"sources_checked": ["spotify"]}},
+        },
+        {
+            "id": "release-has-acr",
+            "status": "pending",
+            "distribution_mode": "music",
+            "audio_path": "/tmp/has-acr.mp3",
+            "moderation_details": {"scan_decision": {"sources_checked": ["spotify", "acrcloud"]}},
+        },
+        {
+            "id": "release-video",
+            "status": "pending",
+            "distribution_mode": "video",
+            "video_path": "/tmp/video.mp4",
+            "moderation_details": {"scan_decision": {"sources_checked": []}},
+        },
+    ])
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=fake_releases))
+
+    queued = run(server.schedule_pending_admin_queue_acrcloud_backfill())
+
+    assert queued == 2
+    assert fake_releases.docs["release-needs-acr"]["admin_queue_rescan_status"] == "queued"
+    assert fake_releases.docs["release-needs-acr"]["admin_queue_rescan_reason"] == "acrcloud_backfill"
+    assert fake_releases.docs["release-has-acr"]["admin_queue_rescan_status"] == "queued"
+    assert fake_releases.docs["release-has-acr"]["admin_queue_rescan_reason"] == "acrcloud_backfill"
+    assert fake_releases.docs["release-video"].get("admin_queue_rescan_status") is None
+
+
+def test_drain_admin_queue_rescan_queue_processes_oldest_release(monkeypatch):
+    fake_releases = FakeReleasesCollection([
+        {
+            "id": "release-first",
+            "status": "pending",
+            "distribution_mode": "music",
+            "audio_path": "/tmp/first.mp3",
+            "admin_queue_rescan_status": "queued",
+            "admin_queue_rescan_requested_at": "2026-06-24T10:00:00+00:00",
+            "admin_queue_rescan_reason": "acrcloud_backfill",
+        },
+        {
+            "id": "release-second",
+            "status": "pending",
+            "distribution_mode": "music",
+            "audio_path": "/tmp/second.mp3",
+            "admin_queue_rescan_status": "queued",
+            "admin_queue_rescan_requested_at": "2026-06-24T11:00:00+00:00",
+            "admin_queue_rescan_reason": "admin_queue_bulk_rescan",
+        },
+    ])
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=fake_releases))
+
+    processed_ids = []
+
+    async def fake_run(release_id):
+        processed_ids.append(release_id)
+
+    monkeypatch.setattr(server, "run_release_moderation_pipeline", fake_run)
+
+    processed = run(server.drain_admin_queue_rescan_queue(limit=1))
+
+    assert processed == 1
+    assert processed_ids == ["release-first"]
+    assert fake_releases.docs["release-first"]["admin_queue_rescan_status"] == "completed"
+    assert fake_releases.docs["release-first"].get("admin_queue_acrcloud_backfill_completed_at")
+    assert fake_releases.docs["release-second"]["admin_queue_rescan_status"] == "queued"
 
 
 def test_process_release_audio_scan_background_marks_scan_failure(monkeypatch):
