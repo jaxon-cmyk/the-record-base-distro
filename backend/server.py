@@ -5329,7 +5329,7 @@ def _ddex_artwork_path(release: dict) -> Optional[str]:
     return None
 
 
-def build_ddex_readiness(release: dict, *, require_upc: bool = True) -> dict:
+def build_ddex_readiness(release: dict, *, require_upc: bool = True, require_isrc: bool = True) -> dict:
     tracks = _ddex_tracks(release)
     missing_metadata: list[str] = []
     missing_assets: list[str] = []
@@ -5395,11 +5395,12 @@ def build_ddex_readiness(release: dict, *, require_upc: bool = True) -> dict:
         isrc_key = f"track_{track_number}_isrc"
         audio_key = f"track_{track_number}_audio"
         add_check("tracks", title_key, f"Track {track_number} title", bool(track_title))
-        add_check("codes", isrc_key, f"Track {track_number} ISRC", bool(track_isrc))
+        isrc_passed = bool(track_isrc) or not require_isrc
+        add_check("codes", isrc_key, f"Track {track_number} ISRC", isrc_passed, "ToneGrid will assign the ISRC" if not track_isrc and not require_isrc else "")
         add_check("assets", audio_key, f"Track {track_number} audio", track_has_audio)
         if not track_title:
             missing_metadata.append(f"Track {track_number} title")
-        if not track_isrc:
+        if not track_isrc and require_isrc:
             missing_codes.append(f"Track {track_number} ISRC")
         if not track_has_audio:
             missing_assets.append(f"Track {track_number} audio")
@@ -5438,6 +5439,7 @@ def build_ddex_readiness(release: dict, *, require_upc: bool = True) -> dict:
             ]),
             "moderation_status": moderation_status,
             "upc_required": require_upc,
+            "isrc_required": require_isrc,
         },
     }
 
@@ -44525,7 +44527,7 @@ def tonegrid_release_is_ready_for_sync(release: dict) -> None:
         raise HTTPException(status_code=400, detail="Release edits must clear TRB review before sandbox sync")
     if (release.get("moderation_status") or "").upper() != "CLEARED":
         raise HTTPException(status_code=400, detail="Release moderation has not cleared yet")
-    readiness = build_ddex_readiness(release, require_upc=False)
+    readiness = build_ddex_readiness(release, require_upc=False, require_isrc=False)
     if not readiness.get("package_eligible"):
         raise HTTPException(status_code=400, detail={"message": "Release is not ready for distribution sandbox export", "readiness": readiness})
 
@@ -44540,7 +44542,7 @@ def tonegrid_release_is_ready_for_catalog_transfer(release: dict) -> None:
         raise HTTPException(status_code=400, detail="Release edits must clear TRB review before ToneGrid transfer")
     if not _ddex_tracks(release):
         raise HTTPException(status_code=400, detail="ToneGrid transfer requires at least one track")
-    readiness = build_ddex_readiness(release, require_upc=False)
+    readiness = build_ddex_readiness(release, require_upc=False, require_isrc=False)
     if not readiness.get("package_eligible"):
         raise HTTPException(status_code=400, detail={"message": "Release is missing export assets or metadata for ToneGrid transfer", "readiness": readiness})
 

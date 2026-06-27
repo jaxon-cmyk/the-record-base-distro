@@ -910,10 +910,10 @@ def test_ddex_readiness_prioritizes_missing_assets_and_codes():
     assert "Track 1 ISRC" in readiness["missing_codes"]
 
 
-def test_tonegrid_readiness_allows_provider_assigned_upc():
+def test_tonegrid_readiness_allows_provider_assigned_codes():
     release = {
         "id": "release-no-upc",
-        "title": "Ready Without UPC",
+        "title": "Ready Without Codes",
         "primary_artists": ["TRB Artist"],
         "genre": "Christian",
         "language": "EN",
@@ -928,20 +928,23 @@ def test_tonegrid_readiness_allows_provider_assigned_upc():
             {
                 "track_number": 1,
                 "title": "Ready Song",
-                "isrc": "QZTB32668768",
                 "audio_url": "https://cdn.example.com/audio.wav",
             }
         ],
     }
 
-    readiness = server.build_ddex_readiness(release, require_upc=False)
+    readiness = server.build_ddex_readiness(release, require_upc=False, require_isrc=False)
 
     assert readiness["status"] == "ready"
     assert readiness["package_eligible"] is True
     assert "UPC" not in readiness["missing_codes"]
+    assert "Track 1 ISRC" not in readiness["missing_codes"]
     upc_check = next(item for item in readiness["checklist"] if item["key"] == "upc")
+    isrc_check = next(item for item in readiness["checklist"] if item["key"] == "track_1_isrc")
     assert upc_check["status"] == "pass"
+    assert isrc_check["status"] == "pass"
     assert readiness["summary"]["upc_required"] is False
+    assert readiness["summary"]["isrc_required"] is False
 
 
 def test_ddex_xml_generation_does_not_mutate_release_status():
