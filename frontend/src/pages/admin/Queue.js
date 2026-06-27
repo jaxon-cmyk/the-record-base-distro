@@ -785,7 +785,7 @@ export default function AdminQueue({ sandboxMode = false }) {
             </div>
             <p className="text-sm text-white mt-2">{scanDecision.reason || 'Audio verification completed.'}</p>
             <p className="text-xs text-gray-400 mt-1">
-              {typeof scanDecision.confidence === 'number' ? `Confidence ${scanDecision.confidence.toFixed(2)}` : 'Confidence unavailable'}
+              {typeof scanDecision.confidence === 'number' ? `Confidence score ${Math.max(0.1, Math.min(1, scanDecision.confidence)).toFixed(2)} / 1.00` : 'Confidence unavailable'}
               {Array.isArray(scanDecision.sources_checked) && scanDecision.sources_checked.length > 0 ? ` • Sources: ${scanDecision.sources_checked.join(', ')}` : ''}
             </p>
           </div>
@@ -1010,7 +1010,7 @@ export default function AdminQueue({ sandboxMode = false }) {
               const videoPreviewUrl = release.video_preview_url || release.download_video_url;
               const scanDecision = release?.moderation_details?.scan_decision;
               const hasVerificationReview = ['requested', 'responded'].includes((release.verification_status || '').toLowerCase());
-              const canOverrideApproval = hasVerificationReview || (release.moderation_status !== 'FLAGGED' && ['needs_review', 'provider_unavailable'].includes((scanDecision?.scan_status || '').toLowerCase()));
+              const canOverrideApproval = release.moderation_status !== 'CLEARED' || hasVerificationReview;
               const editChangeSummary = Array.isArray(release.edit_change_summary) ? release.edit_change_summary : [];
               const hasEditChangeSummary = editChangeSummary.length > 0;
               return (
@@ -1376,7 +1376,7 @@ export default function AdminQueue({ sandboxMode = false }) {
                   <div className="flex lg:flex-col gap-3">
                     <Button
                       onClick={() => handleApprove(release.id, canOverrideApproval)}
-                      disabled={actionLoading || (release.moderation_status !== 'CLEARED' && !canOverrideApproval)}
+                      disabled={actionLoading}
                       className="flex-1 lg:flex-none bg-emerald-500 hover:bg-emerald-600 text-white"
                       data-testid={`approve-${release.id}`}
                     >

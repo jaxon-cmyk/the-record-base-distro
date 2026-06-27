@@ -5,6 +5,7 @@ import pytest
 import os
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from fastapi import BackgroundTasks, Response
 
@@ -5013,6 +5014,63 @@ def test_run_metadata_match_check_passes_when_no_match(monkeypatch):
     assert result["warnings"] == []
 
 
+def test_run_metadata_match_check_treats_title_search_as_informational(monkeypatch):
+    monkeypatch.setattr(server, "spotify_is_configured", lambda: True)
+    monkeypatch.setattr(server, "apple_music_is_configured", lambda: False)
+
+    class FakeCatalog:
+        async def find_one(self, *args, **kwargs):
+            return None
+
+        def find(self, *args, **kwargs):
+            class _Cursor:
+                async def to_list(self, limit):
+                    return []
+
+            return _Cursor()
+
+    async def fake_none(*args, **kwargs):
+        return None
+
+    async def fake_spotify_search_track_by_title_artist(title, artist_text):
+        return {
+            "name": title,
+            "artist_text": artist_text,
+            "album_name": "Different Release",
+            "url": "https://open.spotify.com/track/title-only",
+        }
+
+    monkeypatch.setattr(server.db, "approved_release_catalog", FakeCatalog(), raising=False)
+    monkeypatch.setattr(server, "spotify_find_track_by_isrc", fake_none)
+    monkeypatch.setattr(server, "spotify_find_album_by_upc", fake_none)
+    monkeypatch.setattr(server, "spotify_search_track_by_title_artist", fake_spotify_search_track_by_title_artist)
+    monkeypatch.setattr(server, "apple_music_find_song_by_isrc", fake_none)
+    monkeypatch.setattr(server, "apple_music_find_album_by_upc", fake_none)
+    monkeypatch.setattr(server, "apple_music_search_song_by_title_artist", fake_none)
+
+    result = asyncio.run(
+        server.run_metadata_match_check(
+            {
+                "title": "Common Song Title",
+                "primary_artists": ["Independent Artist"],
+                "primary_artists_full": [{"name": "Independent Artist"}],
+            },
+            {
+                "track_number": 1,
+                "title": "Common Song Title",
+                "primary_artists": [{"name": "Independent Artist"}],
+                "featured_artists_full": [],
+            },
+        )
+    )
+
+    spotify_evidence = next(item for item in result["raw"]["sources_checked"] if item.get("provider") == "spotify" and item.get("status") == "possible_match")
+    assert result["passed"] is True
+    assert result["scan_status"] in {"auto_cleared", "needs_review"}
+    assert spotify_evidence["match_type"] == "title_artist_similarity"
+    assert 0.1 <= spotify_evidence["confidence"] <= 1.0
+
+
 def test_run_metadata_match_check_auto_clears_with_multiple_sources(monkeypatch):
     monkeypatch.setattr(server, "spotify_is_configured", lambda: True)
     monkeypatch.setattr(server, "apple_music_is_configured", lambda: True)
@@ -5432,7 +5490,7 @@ def test_approve_release_allows_force_override(monkeypatch):
                 "release-1": {
                     "id": "release-1",
                     "title": "Test Release",
-                    "moderation_status": "PENDING",
+                    "moderation_status": "FLAGGED",
                     "moderation_reason": "Needs manual review.",
                     "user_id": "user-1",
                 }
@@ -5476,6 +5534,214 @@ def test_approve_release_allows_force_override(monkeypatch):
     assert fake_releases.updated[0][1]["$set"]["status"] == "approved"
     assert fake_releases.updated[0][1]["$set"]["approval_override"] is True
     assert fake_releases.updated[0][1]["$push"]["moderation_history"]["approval_override"] is True
+
+
+def test_tonegrid_delivery_requires_cleared_edit_review(monkeypatch):
+    class FakeReleases:
+        async def find_one(self, query, projection=None):
+            return {
+                "id": query.get("id"),
+                "title": "Ready But Edited",
+                "status": "approved",
+                "moderation_status": "CLEARED",
+                "edit_pending_review": True,
+                "tonegrid_release_uuid": "tg-release-1",
+                "tracks": [{"track_number": 1, "title": "Track One", "audio_url": "https://example.com/audio.mp3"}],
+            }
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases()))
+
+    async def fake_get_current_user(request):
+        return {"_id": "admin-1", "role": "owner"}
+
+    async def fake_reclaim_release_audio_links(release):
+        return release
+
+    monkeypatch.setattr(server, "get_current_user", fake_get_current_user)
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda user, area: None)
+    monkeypatch.setattr(server, "reclaim_release_audio_links", fake_reclaim_release_audio_links)
+
+    with pytest.raises(server.HTTPException) as exc:
+        asyncio.run(
+            server.deliver_admin_release_tonegrid(
+                "release-1",
+                server.ToneGridDeliverRequest(dsp_slug="spotify"),
+                SimpleNamespace(),
+            )
+        )
+
+    assert exc.value.status_code == 400
+    assert "edits must clear TRB review" in exc.value.detail
+
+
+def test_tonegrid_webhook_takedown_events_do_not_complete_until_success():
+    queued = server.tonegrid_status_updates_from_event({
+        "type": "takedown_queued",
+        "data": {"release_uuid": "tg-release-1"},
+    })
+    completed = server.tonegrid_status_updates_from_event({
+        "type": "takedown_completed",
+        "data": {"release_uuid": "tg-release-1"},
+    })
+
+    assert queued["tonegrid_status"] == "takedown_queued"
+    assert queued["status"] == "takedown_requested"
+    assert "takedown_completed_at" not in queued
+    assert completed["tonegrid_status"] == "taken_down"
+    assert completed["status"] == "takedown_completed"
+    assert completed["takedown_completed_at"]
+
+
+def test_tonegrid_payload_uses_absolute_asset_urls(monkeypatch):
+    monkeypatch.setattr(server, "PUBLIC_API_BASE_URL", "https://therecordbase.com")
+    release = {
+        "id": "release-1",
+        "title": "Absolute Assets",
+        "genre": "Pop",
+        "release_date": "2026-07-01",
+        "label_name": "The Record Base",
+        "language": "en",
+        "primary_artists": ["Artist One"],
+        "artwork_url": "/uploads/artwork/release-1_artwork.jpg",
+        "tracks": [
+            {
+                "track_number": 1,
+                "title": "Track One",
+                "audio_url": "/api/releases/release-1/tracks/1/audio",
+            }
+        ],
+    }
+
+    payload = server.build_tonegrid_release_payload(release)
+
+    assert payload["artwork_url"] == "https://therecordbase.com/uploads/artwork/release-1_artwork.jpg"
+    assert payload["tracks"][0]["audio_url"] == "https://therecordbase.com/api/releases/release-1/tracks/1/audio"
+
+
+def test_tonegrid_payload_includes_imported_catalog_asset_urls():
+    release = {
+        "id": "release-1",
+        "title": "Imported Assets",
+        "genre": "Pop",
+        "release_date": "2026-07-01",
+        "label_name": "The Record Base",
+        "language": "en",
+        "primary_artists": ["Artist One"],
+        "artwork_external_url": "https://cdn.toolost.example/artwork.jpg",
+        "tracks": [
+            {
+                "track_number": 1,
+                "title": "Track One",
+                "audio_external_url": "https://cdn.toolost.example/audio.wav",
+                "isrc": "USRC12345678",
+            }
+        ],
+    }
+
+    payload = server.build_tonegrid_release_payload(release)
+
+    assert payload["artwork_url"] == "https://cdn.toolost.example/artwork.jpg"
+    assert payload["tracks"][0]["audio_url"] == "https://cdn.toolost.example/audio.wav"
+
+
+def test_tonegrid_catalog_transfer_requires_export_assets():
+    release = {
+        "id": "release-1",
+        "title": "Missing Audio",
+        "status": "distributed",
+        "moderation_status": "APPROVED",
+        "genre": "Pop",
+        "language": "en",
+        "release_date": "2026-07-01",
+        "label_name": "The Record Base",
+        "primary_artists": ["Artist One"],
+        "upc": "0123456789012",
+        "p_line": "P 2026 The Record Base",
+        "c_line": "C 2026 The Record Base",
+        "explicit": False,
+        "artwork_external_url": "https://cdn.toolost.example/artwork.jpg",
+        "tracks": [
+            {
+                "track_number": 1,
+                "title": "Track One",
+                "isrc": "USRC12345678",
+            }
+        ],
+    }
+
+    with pytest.raises(server.HTTPException) as exc:
+        server.tonegrid_release_is_ready_for_catalog_transfer(release)
+
+    assert exc.value.status_code == 400
+    assert "readiness" in exc.value.detail
+    assert "Track 1 audio" in exc.value.detail["readiness"]["missing_assets"]
+
+
+def test_tonegrid_store_slugs_use_canonical_api_values():
+    release = {
+        "delivery_store_mode": "manual",
+        "selected_delivery_stores": ["spotify", "apple_music", "youtube", "amazon_music"],
+    }
+
+    assert server.tonegrid_delivery_dsps_for_release(release) == [
+        "spotify",
+        "applemusic",
+        "youtubemusic",
+        "amazonmusic",
+    ]
+
+
+def test_tonegrid_single_dsp_ddex_delivery_uses_path_slug(monkeypatch):
+    calls = []
+
+    class FakeReleases:
+        def __init__(self):
+            self.release = {
+                "id": "release-1",
+                "title": "Ready Release",
+                "status": "approved",
+                "moderation_status": "CLEARED",
+                "tonegrid_release_uuid": "tg-release-1",
+                "tracks": [{"track_number": 1, "title": "Track One", "audio_url": "https://example.com/audio.mp3"}],
+            }
+
+        async def find_one(self, query, projection=None):
+            return dict(self.release)
+
+        async def update_one(self, query, update):
+            self.release.update(update.get("$set", {}))
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases()))
+    monkeypatch.setattr(server, "TONEGRID_SANDBOX_DELIVERY_ENABLED", True)
+
+    async def fake_get_current_user(request):
+        return {"_id": "admin-1", "role": "owner"}
+
+    async def fake_reclaim_release_audio_links(release):
+        return release
+
+    def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
+        calls.append({"method": method, "path": path, "json_payload": json_payload, "idempotency_key": idempotency_key})
+        return {"status_code": 202, "body": {"success": True, "data": {"queued": [{"dsp": "applemusic"}]}}, "headers": {}}
+
+    monkeypatch.setattr(server, "get_current_user", fake_get_current_user)
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda user, area: None)
+    monkeypatch.setattr(server, "reclaim_release_audio_links", fake_reclaim_release_audio_links)
+    monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+    monkeypatch.setattr(server, "ensure_release_in_store", AsyncMock(return_value={"synced": True}))
+    monkeypatch.setattr(server, "log_activity_event", AsyncMock(return_value=None))
+
+    asyncio.run(
+        server.deliver_admin_release_tonegrid(
+            "release-1",
+            server.ToneGridDeliverRequest(dsp_slug="apple_music"),
+            SimpleNamespace(),
+        )
+    )
+
+    assert calls[0]["method"] == "POST"
+    assert calls[0]["path"] == "/releases/tg-release-1/ddex/deliver/applemusic"
+    assert calls[0]["json_payload"] is None
 
 
 def test_marketing_broadcast_skips_banned_and_duplicate_emails(monkeypatch):

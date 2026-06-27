@@ -59,13 +59,21 @@ JWT_SECRET=<your jwt secret>
 FRONTEND_URL=https://therecordbase.com
 ADMIN_FRONTEND_URL=https://admin.therecordbase.com
 PUBLIC_API_BASE_URL=https://therecordbase.com
-CORS_ORIGINS=https://therecordbase.com,https://www.therecordbase.com,https://portal.therecordbase.com,https://admin.therecordbase.com
+B2B_FRONTEND_URL=https://b2b.therecordbase.com
+CORS_ORIGINS=https://therecordbase.com,https://www.therecordbase.com,https://portal.therecordbase.com,https://admin.therecordbase.com,https://b2b.therecordbase.com
 UPLOADS_DIR=/home/ubuntu/the-record-base-distro/uploads
 WEB_CONCURRENCY=4
 MONGO_MAX_POOL_SIZE=40
 MONGO_MIN_POOL_SIZE=2
 ADMIN_EMAIL=jaxon@therecordbase.com
 ADMIN_PASSWORD=<set a strong password>
+B2B_SUPER_ADMIN_EMAIL=owner@therecordbase.com
+B2B_SUPER_ADMIN_PASSWORD=<set a strong B2B owner password>
+B2B_DEMO_SEED_ENABLED=false
+# Only set these if B2B_DEMO_SEED_ENABLED=true in a non-production demo environment.
+B2B_DEMO_OWNER_PASSWORD=
+B2B_DEMO_ADMIN_PASSWORD=
+B2B_DEMO_ARTIST_PASSWORD=
 RESEND_API_KEY=<if used>
 SENDER_EMAIL=noreply@therecordbase.com
 STRIPE_API_KEY=<if used>
@@ -76,7 +84,28 @@ TOOLOST_SANDBOX_API_BASE_URL=https://api-sandbox.toolost.com/v1
 TOOLOST_SANDBOX_AUTHORIZE_URL=https://sandbox.toolost.com/oauth/authorize
 TOOLOST_SANDBOX_REGISTER_URL=https://sandbox.toolost.com/oauth/register
 TOOLOST_SANDBOX_TOKEN_URL=https://sandbox.toolost.com/oauth/token
+TONEGRID_ENV=sandbox
+TONEGRID_API_BASE_URL=https://api-sandbox.tonegrid.pro/api
+TONEGRID_API_KEY=<your ToneGrid sandbox API key>
+TONEGRID_WEBHOOK_SECRET=<your ToneGrid sandbox webhook signing secret>
+TONEGRID_SANDBOX_API_BASE_URL=https://api-sandbox.tonegrid.pro/api
+TONEGRID_SANDBOX_API_KEY=<your ToneGrid sandbox API key>
+TONEGRID_SANDBOX_WEBHOOK_SECRET=<your ToneGrid sandbox webhook signing secret>
+TONEGRID_LIVE_API_BASE_URL=https://api.tonegrid.pro
+TONEGRID_LIVE_API_KEY=<your ToneGrid live API key>
+TONEGRID_LIVE_WEBHOOK_SECRET=<your ToneGrid live webhook signing secret>
 ```
+
+Keep `TONEGRID_ENV=sandbox`, `TONEGRID_API_BASE_URL=https://api-sandbox.tonegrid.pro/api`, and `TONEGRID_API_KEY=<sandbox key>` while testing. Store the live key now, but do not point `TONEGRID_API_KEY` at the live key until production delivery is intentionally enabled in code and operations.
+
+In ToneGrid, create the sandbox webhook subscription with:
+
+```text
+URL: https://therecordbase.com/api/webhooks/tonegrid
+Events: ingestion.*, release.dsp.*.*
+```
+
+Save the returned sandbox webhook secret into `TONEGRID_WEBHOOK_SECRET` and `TONEGRID_SANDBOX_WEBHOOK_SECRET`.
 
 ### 4. Install and enable the persistent backend service
 

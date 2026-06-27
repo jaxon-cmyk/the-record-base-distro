@@ -35,8 +35,7 @@ export default function TenantArtists() {
   };
 
   const getB2BOrigin = () => {
-    if (window.location.hostname === "b2b.therecordbase.com") return window.location.origin;
-    return "https://b2b.therecordbase.com";
+    return window.location.origin;
   };
 
   const copy = (token) => {

@@ -623,6 +623,17 @@ export const toolsAPI = {
   getLyrics: () => api.get('/tools/lyrics'),
   submitLyrics: (data) => api.post('/tools/lyrics', data),
   getVault: () => api.get('/tools/vault'),
+  getAcrCloudScans: () => api.get('/tools/acrcloud-scans'),
+  createAcrCloudScan: (file, notes = '', onProgress) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (notes) formData.append('notes', notes);
+    return api.post('/tools/acrcloud-scans', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress: createUploadProgressHandler(onProgress),
+      timeout: 120000,
+    });
+  },
 };
 
 // Admin
@@ -750,6 +761,19 @@ export const adminAPI = {
   testTooLostSandboxMe: () => api.post('/admin/toolost/sandbox/test-me'),
   getTooLostSandboxExports: () => api.get('/admin/toolost/sandbox/exports'),
   exportTooLostSandboxRelease: (id) => api.post(`/admin/toolost/sandbox/releases/${id}/export`),
+  getToneGridSandboxStatus: () => api.get('/admin/tonegrid/sandbox/status'),
+  previewToneGridPayload: (id) => api.get(`/admin/releases/${id}/tonegrid/payload-preview`),
+  ingestToneGridRelease: (id) => api.post(`/admin/releases/${id}/tonegrid/ingest`),
+  transferToneGridRelease: (id) => api.post(`/admin/releases/${id}/tonegrid/transfer`),
+  previewToneGridDdex: (id, dsp = 'spotify') => api.get(`/admin/releases/${id}/tonegrid/ddex-preview/${encodeURIComponent(dsp)}`),
+  validateToneGridDdex: (id, dsp = 'spotify') => api.get(`/admin/releases/${id}/tonegrid/ddex-validate/${encodeURIComponent(dsp)}`),
+  deliverToneGridRelease: (id, data = {}) => api.post(`/admin/releases/${id}/tonegrid/deliver`, data),
+  syncToneGridRelease: (id, data = {}) => api.post(`/admin/releases/${id}/tonegrid/sync`, data),
+  refreshToneGridDeliveryStatus: (id) => api.get(`/admin/releases/${id}/tonegrid/delivery-status`),
+  redeliverToneGridRelease: (id, data = {}) => api.post(`/admin/releases/${id}/tonegrid/redeliver`, data),
+  previewToneGridPurge: (id, dsp = 'spotify') => api.get(`/admin/releases/${id}/tonegrid/purge-preview/${encodeURIComponent(dsp)}`),
+  validateToneGridPurge: (id, dsp = 'spotify') => api.get(`/admin/releases/${id}/tonegrid/purge-validate/${encodeURIComponent(dsp)}`),
+  purgeToneGridRelease: (id, data = {}) => api.post(`/admin/releases/${id}/tonegrid/purge`, data),
   markStoreRejected: (id, data) => api.post(`/admin/releases/${id}/mark-store-rejected`, data),
   markStoreAccepted: (id) => api.post(`/admin/releases/${id}/mark-store-accepted`),
   updateVevoChannel: (id, data) => api.patch(`/admin/vevo-channels/${id}`, data),

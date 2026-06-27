@@ -89,6 +89,11 @@ const canAdminResubmitRelease = (release) => (
   !release?.imported_from_catalog
   && ['draft', 'rejected', 'store_rejected', 'takedown_requested', 'takedown_completed'].includes(release?.status)
 );
+const canTransferReleaseToToneGrid = (release) => (
+  (release?.distribution_mode || 'music') === 'music'
+  && !release?.edit_pending_review
+  && ['approved', 'dummy_store_accepted', 'pending_distribution', 'distributed', 'live'].includes(release?.status)
+);
 
 const getGroupPlan = (group) => group?.owner?.plan || group?.owner?.subscription_plan || group?.owner?.current_plan || 'artist';
 const getCatalogPreviewKey = (item) => [
@@ -139,6 +144,7 @@ export default function AdminReleases() {
   const [sections, setSections] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [actionSuccess, setActionSuccess] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [actionLoadingId, setActionLoadingId] = useState('');
@@ -286,6 +292,33 @@ export default function AdminReleases() {
     } catch (err) {
       console.error('Failed to mark release as taken down:', err);
       setError(err.response?.data?.detail || 'Failed to mark the release as taken down.');
+    } finally {
+      setActionLoadingId('');
+    }
+  };
+
+  const handleTransferToToneGrid = async (release) => {
+    const verb = release.tonegrid_release_uuid ? 'Re-sync' : 'Transfer';
+    if (!window.confirm(`${verb} "${release.title}" to ToneGrid? This stages it in ToneGrid and does not remove it from Too Lost.`)) {
+      return;
+    }
+
+    setActionLoadingId(`${release.id}:tonegrid-transfer`);
+    setError('');
+    setActionSuccess('');
+    try {
+      const { data } = await adminAPI.transferToneGridRelease(release.id);
+      const tonegridId = data?.release?.tonegrid_release_uuid;
+      setActionSuccess(
+        tonegridId
+          ? `${release.title} synced to ToneGrid (${tonegridId}).`
+          : `${release.title} synced to ToneGrid.`
+      );
+      await loadLibrary();
+    } catch (err) {
+      console.error('Failed to transfer release to ToneGrid:', err);
+      const detail = err.response?.data?.detail;
+      setError(typeof detail === 'string' ? detail : detail?.message || 'Failed to transfer the release to ToneGrid.');
     } finally {
       setActionLoadingId('');
     }
@@ -872,6 +905,12 @@ export default function AdminReleases() {
           )}
         </div>
 
+        {actionSuccess && (
+          <div className="mb-6 rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+            {actionSuccess}
+          </div>
+        )}
+
         {loading ? (
           <div className="flex items-center justify-center py-24">
             <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
@@ -1087,6 +1126,32 @@ export default function AdminReleases() {
                                         Edit Release
                                       </Button>
                                     </Link>
+                                  )}
+                                  <Button
+                                    variant="outline"
+                                    onClick={() => handleTransferToToneGrid(release)}
+                                    disabled={!canTransferReleaseToToneGrid(release) || actionLoadingId === `${release.id}:tonegrid-transfer`}
+                                    title={
+                                      canTransferReleaseToToneGrid(release)
+                                        ? 'Stage or update this release in ToneGrid. This does not remove it from Too Lost.'
+                                        : 'Only approved, distributed, or live music releases with no pending edits can transfer to ToneGrid.'
+                                    }
+                                    className="w-full justify-start border-cyan-500/20 text-cyan-200 hover:bg-cyan-500/10 disabled:opacity-45"
+                                  >
+                                    {actionLoadingId === `${release.id}:tonegrid-transfer` ? (
+                                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                                    ) : (
+                                      <FileUp className="w-4 h-4 mr-2" />
+                                    )}
+                                    {release.tonegrid_release_uuid ? 'Re-sync ToneGrid' : 'Transfer to ToneGrid'}
+                                  </Button>
+                                  {(release.tonegrid_release_uuid || release.tonegrid_status) && (
+                                    <div className="rounded-md border border-cyan-500/15 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-100">
+                                      <p>Status: {release.tonegrid_status || 'synced'}</p>
+                                      {release.tonegrid_release_uuid && (
+                                        <p className="mt-1 break-all text-cyan-100/70">ToneGrid ID: {release.tonegrid_release_uuid}</p>
+                                      )}
+                                    </div>
                                   )}
                                   {release.status === 'distributed' && (
                                     <Button

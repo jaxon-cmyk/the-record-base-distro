@@ -312,6 +312,42 @@ ODESLI_API_BASE_URL = (os.environ.get("ODESLI_API_BASE_URL") or "https://api.son
 ODESLI_USER_COUNTRY = (os.environ.get("ODESLI_USER_COUNTRY") or "US").strip().upper() or "US"
 ODESLI_API_KEY = (os.environ.get("ODESLI_API_KEY") or "").strip()
 
+TONEGRID_ENV = (os.environ.get("TONEGRID_ENV") or "sandbox").strip().lower() or "sandbox"
+TONEGRID_API_BASE_URL = (
+    os.environ.get("TONEGRID_API_BASE_URL")
+    or "https://api-sandbox.tonegrid.pro/api"
+).strip().rstrip("/")
+TONEGRID_API_KEY = (os.environ.get("TONEGRID_API_KEY") or "").strip()
+TONEGRID_WEBHOOK_SECRET = (os.environ.get("TONEGRID_WEBHOOK_SECRET") or "").strip()
+TONEGRID_SANDBOX_DELIVERY_ENABLED = TONEGRID_ENV == "sandbox"
+TONEGRID_DSP_SLUG_MAP = {
+    "spotify": "spotify",
+    "apple": "applemusic",
+    "apple_music": "applemusic",
+    "applemusic": "applemusic",
+    "youtube": "youtubemusic",
+    "youtube_music": "youtubemusic",
+    "youtube_ugc": "youtubemusic",
+    "youtubemusic": "youtubemusic",
+    "amazon": "amazonmusic",
+    "amazon_music": "amazonmusic",
+    "amazonmusic": "amazonmusic",
+    "deezer": "deezer",
+    "tidal": "tidal",
+    "pandora": "pandora",
+    "soundcloud": "soundcloud",
+    "tiktok": "tiktok",
+    "instagram": "instagram",
+    "facebook": "facebook",
+    "snapchat": "snapchat",
+    "boomplay": "boomplay",
+    "audiomack": "audiomack",
+    "anghami": "anghami",
+    "jiosaavn": "jiosaavn",
+    "qobuz": "qobuz",
+    "napster": "napster",
+}
+
 
 def normalize_toolost_oauth_url(value: str, fallback: str, oauth_path: str) -> str:
     url = (value or fallback).strip() or fallback
@@ -2359,7 +2395,7 @@ def get_release_scope_query(user: dict) -> dict:
             return user_id_clauses[0]
         return {"$or": user_id_clauses}
     effective_team_id = get_effective_team_id(user)
-    if effective_team_id:
+    if effective_team_id and user.get("role") in {"label_owner", "label_manager"}:
         return {"$or": [*user_id_clauses, {"team_id": effective_team_id}]}
     if len(user_id_clauses) == 1:
         return user_id_clauses[0]
@@ -2433,8 +2469,12 @@ def can_access_release(user: dict, release: dict) -> bool:
         return True
     if resolved_user_id and resolved_release_user_id and resolved_user_id == resolved_release_user_id:
         return True
+    if is_white_label_artist_portal_user(user):
+        return False
     effective_team_id = get_effective_team_id(user)
     return bool(
+        user.get("role") in {"label_owner", "label_manager"}
+        and
         effective_team_id
         and release.get("team_id")
         and str(effective_team_id).strip() == str(release.get("team_id")).strip()
@@ -5236,7 +5276,7 @@ def _ddex_tracks(release: dict) -> list[dict]:
 
 
 def _ddex_track_audio_url(track: dict, release: dict) -> str:
-    existing = str(track.get("audio_url") or track.get("download_audio_url") or "").strip()
+    existing = str(track.get("audio_url") or track.get("download_audio_url") or track.get("audio_external_url") or "").strip()
     if existing:
         return existing
     resolved_track_path = resolve_track_audio_path(str(release.get("id") or ""), track)
@@ -9314,6 +9354,48 @@ def _build_metadata_match_result(
     }
 
 
+def _build_title_similarity_scan_result(
+    *,
+    provider: str,
+    title: str,
+    artist_text: str,
+    link: Optional[str] = None,
+    release_title: Optional[str] = None,
+    score: float = 0.8,
+    raw_query: Optional[dict] = None,
+    raw_match: Optional[dict] = None,
+) -> dict:
+    confidence = round(max(0.1, min(1.0, float(score or 0.8))), 2)
+    return {
+        "provider": provider,
+        "passed": True,
+        "status": "possible_match",
+        "available": True,
+        "reason": (
+            f'{provider[:1].upper()}{provider[1:]} title/artist similarity found: "{title}"'
+            f'{f" by {artist_text}" if artist_text else ""}. This is informational only because song titles and artist names can repeat.'
+        ),
+        "confidence": confidence,
+        "score": confidence,
+        "match_type": "title_artist_similarity",
+        "evidence_type": "metadata_similarity",
+        "link": link,
+        "raw": {
+            "provider": provider,
+            "query": raw_query or {},
+            "match": {
+                "title": title,
+                "artist_text": artist_text,
+                "release_title": release_title,
+                "link": link,
+                "score": confidence,
+                "match_type": "title_artist_similarity",
+                **(raw_match or {}),
+            },
+        },
+    }
+
+
 def _build_audio_source_scan_context(release: dict, track_target: dict) -> dict:
     release_title = (release.get("title") or "").strip()
     release_artists = extract_artist_names(release)
@@ -9597,9 +9679,24 @@ async def run_audio_source_scan(release: dict, track_target: dict, *, include_ac
         "provider": "internal approved catalog",
         "status": "passed",
         "available": True,
-        "reason": "No internal approved catalog match detected.",
+        "reason": "No internal approved catalog ISRC or UPC match detected.",
         "confidence": 0.6,
     })
+
+    internal_title_match = await _attempt(
+        "internal approved catalog",
+        _find_internal_approved_catalog_title_similarity(release, track_target),
+    )
+    if internal_title_match:
+        source_results.append(_build_title_similarity_scan_result(
+            provider="internal approved catalog",
+            title=internal_title_match.get("track_title") or context["track_title"],
+            artist_text=internal_title_match.get("artist_text") or context["release_artist_text"],
+            release_title=internal_title_match.get("release_title") or context["release_title"],
+            score=0.82,
+            raw_query={"title": context["track_title"], "artist_text": context["track_artist_text"]},
+            raw_match=internal_title_match,
+        ))
 
     if WEB_EVIDENCE_ENABLED:
         if context["track_title"]:
@@ -9725,9 +9822,8 @@ async def run_audio_source_scan(release: dict, track_target: dict, *, include_ac
             if mb_recording:
                 candidate_title = mb_recording.get("name") or context["track_title"]
                 candidate_artist_text = mb_recording.get("artist_text") or ""
-                result = _build_metadata_match_result(
+                source_results.append(_build_title_similarity_scan_result(
                     provider="musicbrainz",
-                    match_type="search",
                     title=candidate_title,
                     artist_text=candidate_artist_text,
                     link=mb_recording.get("url"),
@@ -9735,25 +9831,7 @@ async def run_audio_source_scan(release: dict, track_target: dict, *, include_ac
                     score=0.88,
                     raw_query={"title": context["track_title"], "artist_text": context["track_artist_text"]},
                     raw_match=mb_recording,
-                )
-                source_results.append({
-                    "provider": "musicbrainz",
-                    "passed": False,
-                    "status": "matched",
-                    "available": True,
-                    "reason": result["reason"],
-                    "confidence": 0.88,
-                    "match_type": "search",
-                    "evidence_type": result.get("evidence_type"),
-                    "raw": result["raw"],
-                    "link": mb_recording.get("url"),
-                })
-                return _finalize_audio_source_scan_result(
-                    source_results=source_results,
-                    provider_names=provider_names,
-                    provider_errors=provider_errors,
-                    query=query,
-                )
+                ))
             source_results.append({
                 "provider": "musicbrainz",
                 "status": "passed",
@@ -9766,9 +9844,8 @@ async def run_audio_source_scan(release: dict, track_target: dict, *, include_ac
             if mb_release:
                 candidate_title = mb_release.get("name") or context["release_title"] or context["track_title"]
                 candidate_artist_text = mb_release.get("artist_text") or context["release_artist_text"]
-                result = _build_metadata_match_result(
+                source_results.append(_build_title_similarity_scan_result(
                     provider="musicbrainz",
-                    match_type="search",
                     title=candidate_title,
                     artist_text=candidate_artist_text,
                     link=mb_release.get("url"),
@@ -9776,25 +9853,7 @@ async def run_audio_source_scan(release: dict, track_target: dict, *, include_ac
                     score=0.88,
                     raw_query={"title": context["release_title"], "artist_text": context["release_artist_text"]},
                     raw_match=mb_release,
-                )
-                source_results.append({
-                    "provider": "musicbrainz",
-                    "passed": False,
-                    "status": "matched",
-                    "available": True,
-                    "reason": result["reason"],
-                    "confidence": 0.88,
-                    "match_type": "search",
-                    "evidence_type": result.get("evidence_type"),
-                    "raw": result["raw"],
-                    "link": mb_release.get("url"),
-                })
-                return _finalize_audio_source_scan_result(
-                    source_results=source_results,
-                    provider_names=provider_names,
-                    provider_errors=provider_errors,
-                    query=query,
-                )
+                ))
             source_results.append({
                 "provider": "musicbrainz",
                 "status": "passed",
@@ -9990,9 +10049,8 @@ async def run_audio_source_scan(release: dict, track_target: dict, *, include_ac
                 if normalize_catalog_text(candidate_title) == normalize_catalog_text(context["track_title"]) and (
                     catalog_artist_overlap(candidate_artist_text, context["release_artists"]) or not context["release_artists"]
                 ):
-                    result = _build_metadata_match_result(
+                    source_results.append(_build_title_similarity_scan_result(
                         provider="spotify",
-                        match_type="search",
                         title=candidate_title,
                         artist_text=candidate_artist_text,
                         link=spotify_song.get("url"),
@@ -10000,25 +10058,7 @@ async def run_audio_source_scan(release: dict, track_target: dict, *, include_ac
                         score=0.9,
                         raw_query={"title": context["track_title"], "artist_text": context["track_artist_text"]},
                         raw_match=spotify_song,
-                    )
-                    source_results.append({
-                        "provider": "spotify",
-                        "passed": False,
-                        "status": "matched",
-                        "available": True,
-                        "reason": result["reason"],
-                        "confidence": 0.9,
-                        "match_type": "search",
-                        "evidence_type": result.get("evidence_type"),
-                        "raw": result["raw"],
-                        "link": spotify_song.get("url"),
-                    })
-                    return _finalize_audio_source_scan_result(
-                        source_results=source_results,
-                        provider_names=provider_names,
-                        provider_errors=provider_errors,
-                        query=query,
-                    )
+                    ))
             source_results.append({
                 "provider": "spotify",
                 "status": "passed",
@@ -10035,9 +10075,8 @@ async def run_audio_source_scan(release: dict, track_target: dict, *, include_ac
                 if normalize_catalog_text(candidate_title) == normalize_catalog_text(context["track_title"]) and (
                     catalog_artist_overlap(candidate_artist_text, context["release_artists"]) or not context["release_artists"]
                 ):
-                    result = _build_metadata_match_result(
+                    source_results.append(_build_title_similarity_scan_result(
                         provider="apple music",
-                        match_type="search",
                         title=candidate_title,
                         artist_text=candidate_artist_text,
                         link=apple_song.get("url"),
@@ -10045,25 +10084,7 @@ async def run_audio_source_scan(release: dict, track_target: dict, *, include_ac
                         score=0.9,
                         raw_query={"title": context["track_title"], "artist_text": context["track_artist_text"]},
                         raw_match=apple_song,
-                    )
-                    source_results.append({
-                        "provider": "apple music",
-                        "passed": False,
-                        "status": "matched",
-                        "available": True,
-                        "reason": result["reason"],
-                        "confidence": 0.9,
-                        "match_type": "search",
-                        "evidence_type": result.get("evidence_type"),
-                        "raw": result["raw"],
-                        "link": apple_song.get("url"),
-                    })
-                    return _finalize_audio_source_scan_result(
-                        source_results=source_results,
-                        provider_names=provider_names,
-                        provider_errors=provider_errors,
-                        query=query,
-                    )
+                    ))
             source_results.append({
                 "provider": "apple music",
                 "status": "passed",
@@ -12581,6 +12602,16 @@ async def _find_internal_approved_catalog_match(release: dict, track_target: dic
         match = await catalog.find_one({"status": "approved", "release_upc": release_upc, "track_number": track_target.get("track_number")}, {"_id": 0})
         if match:
             return match
+
+    return None
+
+
+async def _find_internal_approved_catalog_title_similarity(release: dict, track_target: dict) -> Optional[dict]:
+    catalog = _get_internal_approved_catalog_collection()
+    track_title = (track_target.get("title") or "").strip()
+    release_title = (release.get("title") or "").strip()
+    release_artists = extract_artist_names(release)
+    track_artist_text = _track_artist_text_for_release(track_target, release)
 
     if track_title:
         candidates = await catalog.find(
@@ -21793,6 +21824,19 @@ class MarkDistributedRequest(BaseModel):
     force: bool = False
 
 
+class ToneGridDeliverRequest(BaseModel):
+    dsp_slug: Optional[str] = None
+    dsps: Optional[List[str]] = None
+    scheduled_date: Optional[str] = None
+    use_ddex: Optional[bool] = True
+
+
+class ToneGridLifecycleRequest(BaseModel):
+    dsp_slug: Optional[str] = None
+    dsps: Optional[List[str]] = None
+    step: Optional[str] = None
+
+
 class RejectReleaseRequest(BaseModel):
     reason: Optional[str] = None
 
@@ -28808,6 +28852,8 @@ async def get_releases(
             query["status"] = status
     
     releases = await db.releases.find(add_release_catalog_visibility_filter(query), {"_id": 0}).sort("created_at", -1).to_list(limit)
+    if user.get("role") not in INTERNAL_ROLES:
+        releases = [release for release in releases if can_access_release(user, release)]
     releases = await attach_pre_save_counts(releases)
     return [serialize_release(release) for release in releases]
 
@@ -28836,6 +28882,7 @@ async def mobile_get_releases(
     if status:
         query = {"$and": [query, {"status": status}]} if any(key in query for key in ("$or", "$and")) else {**query, "status": status}
     releases = await db.releases.find(add_release_catalog_visibility_filter(query), {"_id": 0}).sort("created_at", -1).to_list(limit)
+    releases = [release for release in releases if can_access_release(user, release)]
     releases = await attach_pre_save_counts(releases)
     releases = [serialize_release(release) for release in releases]
     return {"releases": releases, "items": releases, "count": len(releases)}
@@ -38329,6 +38376,98 @@ def serialize_acrcloud_scan(scan: dict) -> dict:
     }
 
 
+async def create_acrcloud_scan_record(
+    *,
+    file: UploadFile,
+    notes: str,
+    user: dict,
+    source: str,
+    max_bytes: int = 200 * 1024 * 1024,
+) -> dict:
+    extension = validate_upload_file(
+        file,
+        allowed_extensions={"wav", "mp3", "flac", "m4a", "aiff", "aif"},
+        max_bytes=max_bytes,
+        label="Audio file",
+    )
+
+    scan_id = str(uuid.uuid4())
+    safe_stem = slugify_text(Path(file.filename or "audio").stem) or "audio"
+    path = ACRCLOUD_SCAN_UPLOAD_DIR / f"{scan_id}_{safe_stem}.{extension}"
+    temp_path = path.with_name(f"{path.name}.part")
+    bytes_written = 0
+    try:
+        bytes_written = await stream_upload_file_to_path(
+            file,
+            temp_path,
+            max_bytes=max_bytes,
+            chunk_size=UPLOAD_STREAM_CHUNK_SIZE_BYTES,
+            size_error_detail=f"Audio file exceeds the {max_bytes // (1024 * 1024)}MB upload limit",
+            extension=extension,
+            label="Audio file",
+        )
+        os.replace(temp_path, path)
+        result = await acrcloud_identify_audio(str(path))
+    finally:
+        remove_file_if_exists(temp_path)
+        remove_file_if_exists(path)
+
+    now = datetime.now(timezone.utc).isoformat()
+    scan_doc = {
+        "id": scan_id,
+        "filename": file.filename,
+        "size_bytes": bytes_written,
+        "notes": (notes or "").strip() or None,
+        "result": result,
+        "source": source,
+        "created_at": now,
+        "created_by_user_id": str(user.get("_id") or ""),
+        "created_by_name": user.get("name") or user.get("email") or "User",
+        "created_by_email": user.get("email"),
+    }
+    await db.acrcloud_scans.insert_one(scan_doc)
+    return scan_doc
+
+
+@api_router.get("/tools/acrcloud-scans")
+async def get_my_acrcloud_scans(request: Request):
+    user = await get_current_user(request)
+    user_id = str(user.get("_id") or "")
+    scans = await db.acrcloud_scans.find(
+        {"created_by_user_id": user_id},
+        {"_id": 0},
+    ).sort("created_at", -1).to_list(50)
+    return {
+        "configured": acrcloud_is_configured(),
+        "items": [serialize_acrcloud_scan(scan) for scan in scans],
+    }
+
+
+@api_router.post("/tools/acrcloud-scans")
+async def create_my_acrcloud_scan(
+    request: Request,
+    file: UploadFile = File(...),
+    notes: str = Form(""),
+):
+    user = await get_current_user(request)
+    scan_doc = await create_acrcloud_scan_record(
+        file=file,
+        notes=notes,
+        user=user,
+        source="portal",
+    )
+    await log_activity_event(
+        action="acrcloud_scan",
+        message=f"Ran an ACRCloud scan for {file.filename or 'audio upload'}.",
+        actor=user,
+        metadata={
+            "scan_id": scan_doc.get("id"),
+            "status": (scan_doc.get("result") or {}).get("status"),
+        },
+    )
+    return serialize_acrcloud_scan(scan_doc)
+
+
 @api_router.get("/admin/acrcloud-scans")
 async def get_admin_acrcloud_scans(request: Request):
     user = await get_current_user(request)
@@ -38460,52 +38599,17 @@ async def create_admin_acrcloud_scan(
     user = await get_current_user(request)
     require_admin_panel_access(user, "acrcloud")
 
-    extension = validate_upload_file(
-        file,
-        allowed_extensions={"wav", "mp3", "flac", "m4a", "aiff", "aif"},
-        max_bytes=200 * 1024 * 1024,
-        label="Audio file",
+    scan_doc = await create_acrcloud_scan_record(
+        file=file,
+        notes=notes,
+        user=user,
+        source="admin",
     )
-
-    scan_id = str(uuid.uuid4())
-    safe_stem = slugify_text(Path(file.filename or "audio").stem) or "audio"
-    path = ACRCLOUD_SCAN_UPLOAD_DIR / f"{scan_id}_{safe_stem}.{extension}"
-    temp_path = path.with_name(f"{path.name}.part")
-    bytes_written = 0
-    try:
-        bytes_written = await stream_upload_file_to_path(
-            file,
-            temp_path,
-            max_bytes=200 * 1024 * 1024,
-            chunk_size=UPLOAD_STREAM_CHUNK_SIZE_BYTES,
-            size_error_detail="Audio file exceeds the 200MB upload limit",
-            extension=extension,
-            label="Audio file",
-        )
-        os.replace(temp_path, path)
-        result = await acrcloud_identify_audio(str(path))
-    finally:
-        remove_file_if_exists(temp_path)
-        remove_file_if_exists(path)
-
-    now = datetime.now(timezone.utc).isoformat()
-    scan_doc = {
-        "id": scan_id,
-        "filename": file.filename,
-        "size_bytes": bytes_written,
-        "notes": (notes or "").strip() or None,
-        "result": result,
-        "created_at": now,
-        "created_by_user_id": str(user.get("_id") or ""),
-        "created_by_name": user.get("name") or user.get("email") or "Admin",
-        "created_by_email": user.get("email"),
-    }
-    await db.acrcloud_scans.insert_one(scan_doc)
     await log_audit_event(
         actor_user=user,
         action="ACRCLOUD_SCAN",
         subject=f"ACRCloud scan for {file.filename or 'audio upload'}",
-        note=result.get("reason") or result.get("status") or "Scan completed",
+        note=(scan_doc.get("result") or {}).get("reason") or (scan_doc.get("result") or {}).get("status") or "Scan completed",
         department="Security",
     )
     return serialize_acrcloud_scan(scan_doc)
@@ -40541,7 +40645,7 @@ async def approve_release(release_id: str, request: Request, force: bool = Query
         raise HTTPException(status_code=404, detail="Release not found")
     verification_status = (release.get("verification_status") or "").strip().lower()
     verification_override_allowed = verification_status in {"requested", "responded"}
-    if release.get("moderation_status") == "FLAGGED" and not (force and verification_override_allowed):
+    if release.get("moderation_status") == "FLAGGED" and not force:
         raise HTTPException(status_code=400, detail=release.get("moderation_reason") or "Release is flagged by moderation.")
     if release.get("moderation_status") != "CLEARED" and not force:
         raise HTTPException(status_code=400, detail="Release moderation has not cleared yet.")
@@ -43957,6 +44061,823 @@ async def unban_user(user_id: str, request: Request):
     )
     return {"message": "User unbanned"}
 
+# ToneGrid sandbox export bridge
+def tonegrid_is_sandbox() -> bool:
+    return TONEGRID_ENV == "sandbox" and "sandbox" in TONEGRID_API_BASE_URL.lower()
+
+
+def require_tonegrid_sandbox_configured() -> None:
+    if not tonegrid_is_sandbox():
+        raise HTTPException(status_code=403, detail="Production delivery is disabled. Configure the sandbox API URL.")
+    if not TONEGRID_API_KEY:
+        raise HTTPException(status_code=500, detail="Distribution sandbox API key is not configured")
+
+
+def tonegrid_headers(idempotency_key: Optional[str] = None) -> dict:
+    headers = {
+        "Authorization": f"Bearer {TONEGRID_API_KEY}",
+        "Accept": "application/json",
+    }
+    if idempotency_key:
+        headers["Idempotency-Key"] = idempotency_key
+    return headers
+
+
+def tonegrid_request(method: str, path: str, *, json_payload: Optional[dict] = None, idempotency_key: Optional[str] = None) -> dict:
+    require_tonegrid_sandbox_configured()
+    normalized_path = path if path.startswith("/") else f"/{path}"
+    url = f"{TONEGRID_API_BASE_URL}{normalized_path}"
+    headers = tonegrid_headers(idempotency_key)
+    if json_payload is not None:
+        headers["Content-Type"] = "application/json"
+    try:
+        response = requests.request(method.upper(), url, json=json_payload, headers=headers, timeout=45)
+        try:
+            body = response.json()
+        except ValueError:
+            body = {"raw": response.text}
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail=f"Distribution sandbox request failed: {exc}") from exc
+    if response.status_code >= 400:
+        message = body.get("error") if isinstance(body, dict) else None
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "message": message or "Distribution sandbox returned an error",
+                "status_code": response.status_code,
+                "body": body,
+            },
+        )
+    return {
+        "status_code": response.status_code,
+        "body": body,
+        "headers": {
+            "x_request_id": response.headers.get("X-Request-Id"),
+            "x_idempotent_replay": response.headers.get("X-ToneGrid-Idempotent-Replay"),
+            "x_rate_limit_remaining": response.headers.get("X-RateLimit-Remaining"),
+        },
+    }
+
+
+def tonegrid_clean(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            key: cleaned
+            for key, entry in value.items()
+            if (cleaned := tonegrid_clean(entry)) not in (None, "", [], {})
+        }
+    if isinstance(value, list):
+        return [cleaned for entry in value if (cleaned := tonegrid_clean(entry)) not in (None, "", [], {})]
+    return value
+
+
+def tonegrid_payload_hash(payload: dict) -> str:
+    raw = json.dumps(payload or {}, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def tonegrid_absolute_url(value: Any) -> str:
+    url = str(value or "").strip()
+    if not url:
+        return ""
+    if url.startswith("http://") or url.startswith("https://"):
+        return url
+    if url.startswith("/"):
+        return f"{PUBLIC_API_BASE_URL}{url}"
+    return url
+
+
+def tonegrid_first_year(*values: Any) -> Optional[int]:
+    for value in values:
+        match = re.search(r"(19|20)\d{2}", str(value or ""))
+        if match:
+            return int(match.group(0))
+    return None
+
+
+def tonegrid_artist_entries(entries: Any) -> list[dict]:
+    artists = []
+    seen = set()
+    for entry in entries or []:
+        if isinstance(entry, dict):
+            name = str(entry.get("name") or "").strip()
+            artist = {
+                "name": name,
+                "is_new_artist": bool(entry.get("isNewArtist") or entry.get("is_new_artist")),
+                "spotify_uri": entry.get("spotify_uri") or entry.get("spotifyUri") or entry.get("spotify"),
+                "apple_id": entry.get("apple_id") or entry.get("appleId") or entry.get("apple"),
+                "instagram": entry.get("instagram"),
+                "tiktok": entry.get("tiktok"),
+            }
+        else:
+            name = str(entry or "").strip()
+            artist = {"name": name}
+        key = name.lower()
+        if name and key not in seen:
+            seen.add(key)
+            artists.append(tonegrid_clean(artist))
+    return artists
+
+
+def tonegrid_artist_names(release: dict, track: Optional[dict] = None) -> list[str]:
+    names = []
+    source_lists = []
+    if track:
+        source_lists.extend([track.get("artists_full"), track.get("primary_artists_full"), track.get("artists"), track.get("primary_artists")])
+    source_lists.extend([release.get("primary_artists_full"), release.get("primary_artists")])
+    for source in source_lists:
+        for artist in tonegrid_artist_entries(source):
+            name = artist.get("name")
+            if name and name not in names:
+                names.append(name)
+    return names
+
+
+def tonegrid_featured_artist_names(release: dict, track: Optional[dict] = None) -> list[str]:
+    names = []
+    source_lists = []
+    if track:
+        source_lists.extend([track.get("featured_artists_full"), track.get("featured_artists")])
+    source_lists.extend([release.get("featured_artists_full"), release.get("featured_artists")])
+    for source in source_lists:
+        for artist in tonegrid_artist_entries(source):
+            name = artist.get("name")
+            if name and name not in names:
+                names.append(name)
+    return names
+
+
+def infer_tonegrid_release_type(release: dict) -> str:
+    track_count = len(_ddex_tracks(release))
+    if track_count <= 1:
+        return "single"
+    if track_count <= 6:
+        return "ep"
+    return "album"
+
+
+def parse_duration_seconds(value: Any) -> Optional[int]:
+    if value in (None, ""):
+        return None
+    try:
+        seconds = int(float(value))
+        return seconds if seconds > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def tonegrid_credit_payload(raw_credits: Optional[list[dict]]) -> list[dict]:
+    return [
+        tonegrid_clean({"name": credit.get("name"), "role": credit.get("role")})
+        for credit in normalize_credit_entries(raw_credits or [])
+    ]
+
+
+def tonegrid_split_payload(release: dict) -> list[dict]:
+    splits = []
+    owner_percent = get_owner_split_percent(release)
+    if owner_percent > 0:
+        splits.append({
+            "role": "owner",
+            "share_percent": owner_percent,
+            "status": COLLABORATOR_SPLIT_ACCEPTED,
+        })
+    for split in release.get("collaborator_splits") or []:
+        splits.append(tonegrid_clean({
+            "email": split.get("email"),
+            "share_percent": split.get("share_percent"),
+            "status": split.get("status"),
+            "role": split.get("role") or "collaborator",
+        }))
+    return splits
+
+
+def tonegrid_track_uuid(track: dict, release: dict, track_number: int) -> Optional[str]:
+    for key in ("tonegrid_track_uuid", "tonegrid_uuid", "uuid", "id"):
+        value = str(track.get(key) or "").strip()
+        if value:
+            return value
+    stored_tracks = release.get("tonegrid_tracks") or []
+    for stored in stored_tracks:
+        if not isinstance(stored, dict):
+            continue
+        stored_number = int(stored.get("track_number") or stored.get("position") or 0)
+        if stored_number and stored_number == track_number:
+            return str(stored.get("uuid") or stored.get("id") or "").strip() or None
+        stored_isrc = sanitize_export_code(stored.get("isrc"))
+        track_isrc = sanitize_export_code(track.get("isrc") or (release.get("isrc") if len(_ddex_tracks(release)) == 1 else ""))
+        if stored_isrc and track_isrc and stored_isrc == track_isrc:
+            return str(stored.get("uuid") or stored.get("id") or "").strip() or None
+    return None
+
+
+def tonegrid_track_payload(track: dict, release: dict) -> dict:
+    track_number = int(track.get("track_number") or track.get("position") or 1)
+    payload = {
+        "title": str(track.get("title") or f"Track {track_number}").strip(),
+        "track_number": track_number,
+        "position": track_number,
+        "explicit": bool(track.get("is_explicit") or track.get("explicit") or release.get("is_explicit") or release.get("explicit")),
+        "language": (track.get("language") or release.get("language") or "en").strip() or "en",
+        "genre": track.get("genre") or release.get("genre"),
+        "artists": tonegrid_artist_names(release, track),
+        "primary_artists": tonegrid_artist_entries(track.get("primary_artists_full") or track.get("primary_artists") or release.get("primary_artists_full") or release.get("primary_artists")),
+        "featured_artists": tonegrid_artist_entries(track.get("featured_artists_full") or track.get("featured_artists")),
+        "featured_artist_names": tonegrid_featured_artist_names(release, track),
+        "credits": tonegrid_credit_payload(track.get("credits") or release.get("credits") or []),
+        "songwriter_names": [str(name).strip() for name in (track.get("songwriter_names") or release.get("songwriter_names") or []) if str(name or "").strip()],
+        "lyrics_origin": track.get("lyrics_origin") or track.get("lyricsOrigin"),
+        "metadata": {
+            "trb": {
+                "audio_path": track.get("audio_path"),
+                "atmos_enabled": track.get("dolby_atmos_enabled"),
+                "atmos_isrc": sanitize_export_code(track.get("atmos_secondary_isrc") or ""),
+                "atmos_qc_status": track.get("atmos_qc_status"),
+            }
+        },
+    }
+    isrc = sanitize_export_code(track.get("isrc") or "")
+    if not isrc and len(_ddex_tracks(release)) == 1:
+        isrc = sanitize_export_code(release.get("isrc") or "")
+    if isrc:
+        payload["isrc"] = isrc
+    duration_seconds = parse_duration_seconds(track.get("duration_seconds") or track.get("duration"))
+    if duration_seconds:
+        payload["duration_seconds"] = duration_seconds
+    audio_url = tonegrid_absolute_url(_ddex_track_audio_url(track, release))
+    if audio_url:
+        payload["audio_url"] = audio_url
+    track_uuid = tonegrid_track_uuid(track, release, track_number)
+    if track_uuid:
+        payload["uuid"] = track_uuid
+    return tonegrid_clean(payload)
+
+
+def tonegrid_rights_payload(release: dict) -> dict:
+    ai_usage = str(release.get("ai_usage") or "none").strip().lower() or "none"
+    return tonegrid_clean({
+        "streaming": True,
+        "download": True,
+        "ugc": bool(release.get("social_media_sound_pack") or release.get("social_media_sound_pack_rights_confirmed")),
+        "sync": False,
+        "p_line": release.get("p_line"),
+        "c_line": release.get("c_line"),
+        "copyright_year": tonegrid_first_year(release.get("c_line"), release.get("p_line"), release.get("release_date"), release.get("original_release_date")),
+        "mech_license_held": bool(release.get("cover_song_license_requested") or release.get("agreement_document_url")),
+        "mech_license_provider": "TRB Review" if release.get("cover_song_license_requested") else None,
+        "sample_clearance_status": "cleared" if release.get("rights_certified") else "pending_review",
+        "ai_disclosure": ai_usage,
+        "metadata": {
+            "trb": {
+                "rights_certified": release.get("rights_certified"),
+                "rights_certified_at": release.get("rights_certified_at"),
+                "cover_song": release.get("is_cover_song"),
+                "license_document_url": release.get("agreement_document_url"),
+                "ai_tools": release.get("ai_tools"),
+                "ai_plans": release.get("ai_plans"),
+                "ai_generated_vocals": release.get("ai_generated_vocals"),
+                "ai_generated_instrumental": release.get("ai_generated_instrumental"),
+                "ai_track_count": release.get("ai_track_count"),
+            }
+        },
+    })
+
+
+def tonegrid_supply_chain_payloads(release: dict, payload: Optional[ToneGridDeliverRequest] = None) -> dict:
+    dsps = tonegrid_delivery_dsps_for_release(release, payload)
+    return {
+        "dsps": dsps,
+        "monetization": {"monetization_policy_codes": ["subscription_streaming", "ad_supported_streaming", "permanent_download", "ugc_monetization"]},
+        "pricing": {"pricing_tier_code": "front_line"},
+        "territories": {"territory_mode": "worldwide"},
+    }
+
+
+def tonegrid_trb_metadata(release: dict) -> dict:
+    return tonegrid_clean({
+        "trb_release_id": release.get("id"),
+        "trb_user_id": str(release.get("user_id") or ""),
+        "assigned_artist_key": release.get("assigned_artist_key"),
+        "assigned_artist_name": release.get("assigned_artist_name"),
+        "distribution_mode": release.get("distribution_mode"),
+        "delivery_store_mode": release.get("delivery_store_mode"),
+        "selected_delivery_stores": release.get("selected_delivery_stores"),
+        "limited_distribution_stores": release.get("limited_distribution_stores"),
+        "owner_approval_required": release.get("owner_approval_required"),
+        "edit_pending_review": release.get("edit_pending_review"),
+        "edit_revision_count": release.get("edit_revision_count"),
+        "edit_change_summary": release.get("edit_change_summary"),
+        "import_source": release.get("import_source"),
+        "internal_notes": release.get("internal_notes"),
+        "vevo_channel_action": release.get("vevo_channel_action"),
+        "vevo_channel_reference": release.get("vevo_channel_reference"),
+        "marketing_settings": release.get("marketing_settings"),
+    })
+
+
+def build_tonegrid_release_payload(release: dict) -> dict:
+    release = dict(release or {})
+    tracks = _ddex_tracks(release) or release.get("tracks") or []
+    if not tracks:
+        raise HTTPException(status_code=400, detail="Distribution sandbox export requires at least one track")
+    artwork_url = tonegrid_absolute_url(_ddex_artwork_url(release))
+    payload = {
+        "title": str(release.get("title") or "Untitled Release").strip(),
+        "type": infer_tonegrid_release_type(release),
+        "genre": str(release.get("genre") or "Pop").strip() or "Pop",
+        "release_date": str(release.get("release_date") or "").strip(),
+        "explicit_content": bool(release.get("is_explicit") or release.get("explicit")),
+        "label_name": str(release.get("label_name") or release.get("sublabel_name") or "The Record Base").strip(),
+        "parent_label_name": release.get("parent_label_name"),
+        "sublabel_name": release.get("sublabel_name"),
+        "language": str(release.get("language") or "en").strip() or "en",
+        "secondary_genre": release.get("secondary_genre"),
+        "release_time": release.get("release_time"),
+        "primary_artists": tonegrid_artist_entries(release.get("primary_artists_full") or release.get("primary_artists")),
+        "primary_artist_names": tonegrid_artist_names(release),
+        "featured_artists": tonegrid_artist_entries(release.get("featured_artists_full") or release.get("featured_artists")),
+        "featured_artist_names": tonegrid_featured_artist_names(release),
+        "producers": release.get("producers") or [],
+        "remixers": release.get("remixers") or [],
+        "spotify_uri": release.get("spotify_uri"),
+        "apple_uri": release.get("apple_uri"),
+        "tracks": [tonegrid_track_payload(track, release) for track in tracks],
+        "credits": tonegrid_credit_payload(release.get("credits") or []),
+        "songwriter_names": [str(name).strip() for name in (release.get("songwriter_names") or []) if str(name or "").strip()],
+        "collaborator_splits": tonegrid_split_payload(release),
+        "rights": tonegrid_rights_payload(release),
+        "supply_chain": tonegrid_supply_chain_payloads(release),
+        "metadata": {"trb": tonegrid_trb_metadata(release)},
+    }
+    upc = sanitize_export_code(release.get("upc") or "")
+    if upc:
+        payload["upc"] = upc
+    if release.get("p_line"):
+        payload["p_line"] = str(release.get("p_line")).strip()
+    if release.get("c_line"):
+        payload["c_line"] = str(release.get("c_line")).strip()
+    if artwork_url:
+        payload["artwork_url"] = artwork_url
+    if release.get("original_release_date"):
+        payload["original_release_date"] = release.get("original_release_date")
+    if release.get("original_upc"):
+        payload["original_upc"] = sanitize_export_code(release.get("original_upc"))
+    if release.get("original_isrc"):
+        payload["original_isrc"] = sanitize_export_code(release.get("original_isrc"))
+    if release.get("is_transfer"):
+        payload["is_transfer"] = True
+    return tonegrid_clean(payload)
+
+
+def build_tonegrid_mapping_preview(release: dict) -> dict:
+    payload = build_tonegrid_release_payload(release)
+    readiness = build_ddex_readiness(release)
+    missing = []
+    for key in ("missing_metadata", "missing_assets", "missing_codes", "blockers", "warnings"):
+        missing.extend(readiness.get(key) or [])
+    unsupported = []
+    if (release.get("distribution_mode") or "music").strip().lower() == "video":
+        unsupported.append("TRB Video delivery is not enabled for this sandbox music export path.")
+    for track in _ddex_tracks(release):
+        if track.get("dolby_atmos_enabled"):
+            unsupported.append(f"Track {track.get('track_number') or '?'} Dolby Atmos metadata is preserved as TRB-only until Atmos delivery is enabled.")
+    mapped = {
+        "core_payload": payload,
+        "rights": tonegrid_rights_payload(release),
+        "credits": {
+            "release_credits": payload.get("credits") or [],
+            "track_credits": [{"track_number": track.get("track_number"), "credits": track.get("credits"), "songwriter_names": track.get("songwriter_names")} for track in payload.get("tracks", [])],
+            "collaborator_splits": payload.get("collaborator_splits") or [],
+        },
+        "supply_chain": tonegrid_supply_chain_payloads(release),
+    }
+    return {
+        "mapped": mapped,
+        "missing": list(dict.fromkeys([str(item) for item in missing if item])),
+        "unsupported": list(dict.fromkeys(unsupported)),
+        "trb_only": tonegrid_trb_metadata(release),
+        "payload_hash": tonegrid_payload_hash(payload),
+        "readiness": readiness,
+    }
+
+
+def tonegrid_delivery_dsps_for_release(release: dict, payload: Optional[ToneGridDeliverRequest] = None) -> Optional[list[str]]:
+    requested = []
+    if payload:
+        requested.extend(payload.dsps or [])
+        if payload.dsp_slug:
+            requested.append(payload.dsp_slug)
+    if requested:
+        return list(dict.fromkeys(TONEGRID_DSP_SLUG_MAP.get(str(item).strip(), str(item).strip()) for item in requested if str(item or "").strip()))
+    mode = (release.get("delivery_store_mode") or "").strip().lower()
+    if mode == "manual":
+        stores = release.get("selected_delivery_stores") or []
+        return list(dict.fromkeys(TONEGRID_DSP_SLUG_MAP.get(store, store) for store in stores if TONEGRID_DSP_SLUG_MAP.get(store, store)))
+    if mode == "limited" or release.get("distribution_target") == "limited":
+        return list(dict.fromkeys(TONEGRID_DSP_SLUG_MAP.get(store, store) for store in LIMITED_DISTRIBUTION_STORES))
+    return None
+
+
+def extract_tonegrid_release_uuid(response_payload: dict) -> Optional[str]:
+    body = response_payload.get("body") if isinstance(response_payload, dict) else response_payload
+    data = (body or {}).get("data") if isinstance(body, dict) else {}
+    release = (data or {}).get("release") or (body or {}).get("release") or {}
+    return str(release.get("uuid") or release.get("id") or (data or {}).get("release_id") or "").strip() or None
+
+
+def extract_tonegrid_tracks(response_payload: dict) -> list[dict]:
+    body = response_payload.get("body") if isinstance(response_payload, dict) else response_payload
+    data = (body or {}).get("data") if isinstance(body, dict) else {}
+    tracks = (data or {}).get("tracks") or (body or {}).get("tracks") or []
+    return tracks if isinstance(tracks, list) else []
+
+
+def extract_tonegrid_job_id(response_payload: dict) -> Optional[str]:
+    body = response_payload.get("body") if isinstance(response_payload, dict) else response_payload
+    data = (body or {}).get("data") if isinstance(body, dict) else {}
+    return str((data or {}).get("ingestion_job_id") or (body or {}).get("ingestion_job_id") or "").strip() or None
+
+
+async def get_tonegrid_admin_release(release_id: str, *, require_export_ready: bool = False) -> dict:
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    release = await reclaim_release_audio_links(release)
+    if require_export_ready:
+        if release.get("status") != "approved":
+            raise HTTPException(status_code=400, detail="Only approved releases can be sent to the distribution sandbox")
+        if release.get("is_exported"):
+            raise HTTPException(status_code=400, detail="This release is already marked exported")
+        if (release.get("moderation_status") or "").upper() != "CLEARED":
+            raise HTTPException(status_code=400, detail="Release moderation has not cleared yet")
+        readiness = build_ddex_readiness(release)
+        if not readiness.get("package_eligible"):
+            raise HTTPException(status_code=400, detail={"message": "Release is not ready for distribution sandbox export", "readiness": readiness})
+    return release
+
+
+def tonegrid_release_is_ready_for_sync(release: dict) -> None:
+    if release.get("status") != "approved":
+        raise HTTPException(status_code=400, detail="Only approved releases can be sent to the distribution sandbox")
+    if release.get("edit_pending_review"):
+        raise HTTPException(status_code=400, detail="Release edits must clear TRB review before sandbox sync")
+    if (release.get("moderation_status") or "").upper() != "CLEARED":
+        raise HTTPException(status_code=400, detail="Release moderation has not cleared yet")
+    readiness = build_ddex_readiness(release)
+    if not readiness.get("package_eligible"):
+        raise HTTPException(status_code=400, detail={"message": "Release is not ready for distribution sandbox export", "readiness": readiness})
+
+
+def tonegrid_release_is_ready_for_catalog_transfer(release: dict) -> None:
+    status = (release.get("status") or "").strip().lower()
+    if status not in {"approved", "dummy_store_accepted", "pending_distribution", "distributed", "live"}:
+        raise HTTPException(status_code=400, detail="Only approved, distributed, or live releases can be transferred to ToneGrid")
+    if (release.get("distribution_mode") or "music").strip().lower() != "music":
+        raise HTTPException(status_code=400, detail="Only music releases can be transferred to ToneGrid")
+    if release.get("edit_pending_review"):
+        raise HTTPException(status_code=400, detail="Release edits must clear TRB review before ToneGrid transfer")
+    if not _ddex_tracks(release):
+        raise HTTPException(status_code=400, detail="ToneGrid transfer requires at least one track")
+    readiness = build_ddex_readiness(release)
+    if not readiness.get("package_eligible"):
+        raise HTTPException(status_code=400, detail={"message": "Release is missing export assets or metadata for ToneGrid transfer", "readiness": readiness})
+
+
+def tonegrid_lifecycle_mode(release: dict) -> str:
+    if not release.get("tonegrid_release_uuid"):
+        return "initial_ingest"
+    if release.get("tonegrid_delivered_at") or release.get("tonegrid_delivery_statuses") or release.get("status") in {"pending_distribution", "distributed", "live"}:
+        return "post_delivery_update"
+    return "pre_delivery_update"
+
+
+def tonegrid_sync_status_update(existing: Optional[dict], step: str, status: str, detail: Any = None) -> dict:
+    state = dict(existing or {})
+    state[step] = tonegrid_clean({
+        "status": status,
+        "detail": detail,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    })
+    return state
+
+
+async def tonegrid_save_sync_step(release_id: str, step: str, status: str, detail: Any = None) -> None:
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0, "tonegrid_sync_steps": 1})
+    current = (release or {}).get("tonegrid_sync_steps") or {}
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {
+            "tonegrid_sync_steps": tonegrid_sync_status_update(current, step, status, detail),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }},
+    )
+
+
+async def tonegrid_call_step(
+    release_id: str,
+    step: str,
+    method: str,
+    path: str,
+    *,
+    json_payload: Optional[dict] = None,
+    idempotency_key: Optional[str] = None,
+    optional: bool = False,
+) -> Optional[dict]:
+    await tonegrid_save_sync_step(release_id, step, "running")
+    try:
+        response = await asyncio.to_thread(
+            tonegrid_request,
+            method,
+            path,
+            json_payload=json_payload,
+            idempotency_key=idempotency_key,
+        )
+        await tonegrid_save_sync_step(release_id, step, "succeeded", {"status_code": response.get("status_code"), "headers": response.get("headers")})
+        return response
+    except HTTPException as exc:
+        await tonegrid_save_sync_step(release_id, step, "failed", exc.detail)
+        if optional:
+            return None
+        raise
+
+
+def tonegrid_track_uuid_map(release: dict) -> dict[int, str]:
+    mapped = {}
+    tracks = _ddex_tracks(release)
+    for index, track in enumerate(tracks, start=1):
+        track_number = int(track.get("track_number") or index)
+        uuid_value = tonegrid_track_uuid(track, release, track_number)
+        if uuid_value:
+            mapped[track_number] = uuid_value
+    return mapped
+
+
+async def tonegrid_sync_rights(release: dict, release_uuid: str, payload_hash: str) -> Optional[dict]:
+    return await tonegrid_call_step(
+        release["id"],
+        "rights",
+        "PUT",
+        f"/releases/{release_uuid}/rights",
+        json_payload=tonegrid_rights_payload(release),
+        idempotency_key=f"trb.release.{release['id']}.tonegrid.rights.{payload_hash[:16]}",
+        optional=True,
+    )
+
+
+async def tonegrid_sync_supply_chain(release: dict, release_uuid: str, payload_hash: str) -> dict:
+    supply = tonegrid_supply_chain_payloads(release)
+    responses = {}
+    responses["monetization"] = await tonegrid_call_step(
+        release["id"],
+        "supply_chain_monetization",
+        "PUT",
+        f"/supply-chain/releases/{release_uuid}/monetization",
+        json_payload=supply["monetization"],
+        idempotency_key=f"trb.release.{release['id']}.tonegrid.monetization.{payload_hash[:16]}",
+        optional=True,
+    )
+    responses["pricing"] = await tonegrid_call_step(
+        release["id"],
+        "supply_chain_pricing",
+        "PUT",
+        f"/supply-chain/releases/{release_uuid}/pricing-tier",
+        json_payload=supply["pricing"],
+        idempotency_key=f"trb.release.{release['id']}.tonegrid.pricing.{payload_hash[:16]}",
+        optional=True,
+    )
+    responses["territories"] = await tonegrid_call_step(
+        release["id"],
+        "supply_chain_territories",
+        "PUT",
+        f"/supply-chain/releases/{release_uuid}/territories",
+        json_payload=supply["territories"],
+        idempotency_key=f"trb.release.{release['id']}.tonegrid.territories.{payload_hash[:16]}",
+        optional=True,
+    )
+    effective_config = await tonegrid_call_step(release["id"], "effective_config", "GET", f"/supply-chain/releases/{release_uuid}/effective-config", optional=True)
+    delivery_plan = await tonegrid_call_step(release["id"], "delivery_plan", "GET", f"/supply-chain/releases/{release_uuid}/delivery-plan", optional=True)
+    return {
+        "responses": responses,
+        "effective_config": (effective_config or {}).get("body"),
+        "delivery_plan": (delivery_plan or {}).get("body"),
+    }
+
+
+async def tonegrid_sync_credits(release: dict, payload_hash: str) -> dict:
+    responses = {"writers": [], "track_writers": [], "collaborators": []}
+    track_uuid_by_number = tonegrid_track_uuid_map(release)
+    if not track_uuid_by_number:
+        await tonegrid_save_sync_step(release["id"], "credits", "skipped", "Track IDs are not available yet")
+        return responses
+
+    writer_uuid_by_name: dict[str, str] = {}
+    all_writer_names = []
+    for track in _ddex_tracks(release):
+        all_writer_names.extend([str(name).strip() for name in (track.get("songwriter_names") or release.get("songwriter_names") or []) if str(name or "").strip()])
+    for name in list(dict.fromkeys(all_writer_names)):
+        response = await tonegrid_call_step(
+            release["id"],
+            "credits_writers",
+            "POST",
+            "/writers",
+            json_payload={"name": name},
+            idempotency_key=f"trb.release.{release['id']}.tonegrid.writer.{hashlib.sha1(name.lower().encode('utf-8')).hexdigest()[:16]}",
+            optional=True,
+        )
+        body = (response or {}).get("body") or {}
+        writer = body.get("data") or body.get("writer") or body
+        writer_uuid = str((writer or {}).get("uuid") or (writer or {}).get("id") or "").strip()
+        if writer_uuid:
+            writer_uuid_by_name[name] = writer_uuid
+        responses["writers"].append(body)
+
+    for track in _ddex_tracks(release):
+        track_number = int(track.get("track_number") or track.get("position") or 1)
+        track_uuid = track_uuid_by_number.get(track_number)
+        if not track_uuid:
+            continue
+        writer_entries = []
+        writer_names = [str(name).strip() for name in (track.get("songwriter_names") or release.get("songwriter_names") or []) if str(name or "").strip()]
+        share = round(100 / len(writer_names), 4) if writer_names else 0
+        for name in writer_names:
+            writer_uuid = writer_uuid_by_name.get(name)
+            if writer_uuid:
+                writer_entries.append({"writer_uuid": writer_uuid, "role": "composer_lyricist", "composer_share_percent": share, "master_share_percent": 0})
+        if writer_entries:
+            responses["track_writers"].append(await tonegrid_call_step(
+                release["id"],
+                f"credits_track_{track_number}_writers",
+                "PUT",
+                f"/tracks/{track_uuid}/writers",
+                json_payload={"writers": writer_entries},
+                idempotency_key=f"trb.release.{release['id']}.tonegrid.track.{track_number}.writers.{payload_hash[:16]}",
+                optional=True,
+            ))
+
+        collaborator_entries = []
+        for credit in tonegrid_credit_payload(track.get("credits") or release.get("credits") or []):
+            collaborator_entries.append({"name": credit.get("name"), "role": str(credit.get("role") or "contributor").lower().replace(" ", "_")})
+        for split in release.get("collaborator_splits") or []:
+            if split.get("email"):
+                collaborator_entries.append({"email": split.get("email"), "role": "collaborator", "share_percent": split.get("share_percent")})
+        if collaborator_entries:
+            responses["collaborators"].append(await tonegrid_call_step(
+                release["id"],
+                f"credits_track_{track_number}_collaborators",
+                "PUT",
+                f"/tracks/{track_uuid}/collaborators",
+                json_payload={"collaborators": collaborator_entries},
+                idempotency_key=f"trb.release.{release['id']}.tonegrid.track.{track_number}.collaborators.{payload_hash[:16]}",
+                optional=True,
+            ))
+    await tonegrid_save_sync_step(release["id"], "credits", "succeeded", {"tracks": sorted(track_uuid_by_number.keys())})
+    return responses
+
+
+async def tonegrid_refresh_delivery_status(release: dict, release_uuid: Optional[str] = None) -> Optional[dict]:
+    release_uuid = release_uuid or (release.get("tonegrid_release_uuid") or "").strip()
+    if not release_uuid:
+        return None
+    response = await tonegrid_call_step(release["id"], "delivery_status", "GET", f"/releases/{release_uuid}/ddex/deliveries", optional=True)
+    return (response or {}).get("body")
+
+
+async def tonegrid_sync_companion_data(release: dict, release_uuid: str, payload: dict, mode: str) -> dict:
+    payload_hash = tonegrid_payload_hash(payload)
+    rights_response = await tonegrid_sync_rights(release, release_uuid, payload_hash)
+    supply_response = await tonegrid_sync_supply_chain(release, release_uuid, payload_hash)
+    latest_release = await db.releases.find_one({"id": release["id"]}, {"_id": 0}) or release
+    credits_response = await tonegrid_sync_credits(latest_release, payload_hash)
+    delivery_status = None
+    if mode == "post_delivery_update" or latest_release.get("tonegrid_delivered_at") or latest_release.get("tonegrid_delivery_statuses"):
+        delivery_status = await tonegrid_refresh_delivery_status(latest_release, release_uuid)
+    companion = {
+        "rights": (rights_response or {}).get("body"),
+        "supply_chain": supply_response,
+        "credits": credits_response,
+        "delivery_status": delivery_status,
+        "mode": mode,
+    }
+    await db.releases.update_one(
+        {"id": release["id"]},
+        {"$set": {
+            "tonegrid_status": "synced" if mode != "post_delivery_update" else "update_synced",
+            "tonegrid_last_synced_payload_hash": payload_hash,
+            "tonegrid_last_synced_edit_revision": int(release.get("edit_revision_count", 0) or 0),
+            "tonegrid_last_synced_change_summary": release.get("edit_change_summary") or [],
+            "tonegrid_effective_config": supply_response.get("effective_config"),
+            "tonegrid_delivery_plan": supply_response.get("delivery_plan"),
+            "tonegrid_delivery_statuses": delivery_status or release.get("tonegrid_delivery_statuses"),
+            "tonegrid_companion_sync": companion,
+            "tonegrid_last_error": None,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }},
+    )
+    return companion
+
+
+async def tonegrid_ingest_or_update_release(
+    release_id: str,
+    release: dict,
+    user: dict,
+    *,
+    allow_exported_initial: bool = False,
+    activity_action: str = "tonegrid_sandbox_ingested",
+    activity_message: Optional[str] = None,
+    transfer_source: Optional[str] = None,
+) -> dict:
+    if not release.get("tonegrid_release_uuid") and release.get("is_exported") and not allow_exported_initial:
+        raise HTTPException(status_code=400, detail="This release is already marked exported")
+    payload = build_tonegrid_release_payload(release)
+    payload_hash = tonegrid_payload_hash(payload)
+    mode = tonegrid_lifecycle_mode(release)
+    existing_release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
+    request_path = "/ingestion/json"
+    request_method = "POST"
+    idempotency_key = f"trb.release.{release_id}.tonegrid.ingest.{payload_hash[:16]}"
+    if existing_release_uuid and mode == "pre_delivery_update":
+        request_path = f"/releases/{existing_release_uuid}"
+        request_method = "PUT"
+        idempotency_key = f"trb.release.{release_id}.tonegrid.update.{payload_hash[:16]}"
+    elif existing_release_uuid and mode == "post_delivery_update":
+        request_path = f"/releases/{existing_release_uuid}"
+        request_method = "PUT"
+        idempotency_key = f"trb.release.{release_id}.tonegrid.update-live.{payload_hash[:16]}"
+    now = datetime.now(timezone.utc).isoformat()
+    try:
+        response_payload = await asyncio.to_thread(
+            tonegrid_request,
+            request_method,
+            request_path,
+            json_payload=payload,
+            idempotency_key=idempotency_key,
+        )
+    except HTTPException as exc:
+        await db.releases.update_one(
+            {"id": release_id},
+            {"$set": {
+                "tonegrid_env": "sandbox",
+                "tonegrid_status": "sync_failed",
+                "tonegrid_last_error": exc.detail,
+                "tonegrid_last_request_payload": payload,
+                "tonegrid_last_synced_payload_hash": payload_hash,
+                "tonegrid_lifecycle_mode": mode,
+                "tonegrid_sync_steps": tonegrid_sync_status_update(release.get("tonegrid_sync_steps") or {}, "ingest_or_update", "failed", exc.detail),
+                "updated_at": now,
+            }},
+        )
+        raise
+
+    tonegrid_release_uuid = extract_tonegrid_release_uuid(response_payload) or existing_release_uuid
+    tonegrid_tracks = extract_tonegrid_tracks(response_payload)
+    tonegrid_job_id = extract_tonegrid_job_id(response_payload)
+    update_fields = {
+        "tonegrid_env": "sandbox",
+        "tonegrid_status": "ingested" if mode == "initial_ingest" else "updated",
+        "tonegrid_release_uuid": tonegrid_release_uuid,
+        "tonegrid_ingestion_job_id": tonegrid_job_id or release.get("tonegrid_ingestion_job_id"),
+        "tonegrid_tracks": tonegrid_tracks or release.get("tonegrid_tracks") or [],
+        "tonegrid_last_error": None,
+        "tonegrid_last_request_payload": payload,
+        "tonegrid_ingest_response": response_payload,
+        "tonegrid_exported_at": now,
+        "tonegrid_lifecycle_mode": mode,
+        "tonegrid_last_synced_payload_hash": payload_hash,
+        "tonegrid_last_synced_edit_revision": int(release.get("edit_revision_count", 0) or 0),
+        "tonegrid_last_synced_change_summary": release.get("edit_change_summary") or [],
+        "tonegrid_sync_steps": tonegrid_sync_status_update(release.get("tonegrid_sync_steps") or {}, "ingest_or_update", "succeeded", {"method": request_method, "path": request_path}),
+        "updated_at": now,
+    }
+    if transfer_source:
+        update_fields.update({
+            "tonegrid_transfer_source": transfer_source,
+            "tonegrid_transfer_requested_at": now,
+            "tonegrid_transfer_requested_by": str(user.get("_id") or user.get("id") or ""),
+        })
+    await db.releases.update_one({"id": release_id}, {"$set": update_fields})
+    synced_release = await db.releases.find_one({"id": release_id}, {"_id": 0}) or {**release, **update_fields}
+    companion_sync = {}
+    if tonegrid_release_uuid:
+        companion_sync = await tonegrid_sync_companion_data(synced_release, tonegrid_release_uuid, payload, mode)
+    updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    await log_activity_event(
+        action=activity_action,
+        message=activity_message or f'Synced "{release.get("title", "Untitled Release")}" to the TRB distribution sandbox.',
+        actor=user,
+        release=updated_release or {**release, **update_fields},
+        metadata={"tonegrid_release_uuid": tonegrid_release_uuid, "tonegrid_ingestion_job_id": tonegrid_job_id, "mode": mode, "transfer_source": transfer_source},
+    )
+    return {
+        "message": activity_message or "Release synced to the TRB distribution sandbox",
+        "release": serialize_release(updated_release or {**release, **update_fields}),
+        "payload": payload,
+        "mapping": build_tonegrid_mapping_preview(updated_release or {**release, **update_fields}),
+        "response": response_payload,
+        "companion_sync": companion_sync,
+        "mode": mode,
+    }
+
+
 # CSV Export (Too Lost)
 @api_router.get("/admin/export/pending-count")
 async def export_pending_count(request: Request):
@@ -43999,6 +44920,491 @@ async def export_pending_releases(request: Request):
             }
         serialized.append(item)
     return serialized
+
+
+@api_router.get("/admin/tonegrid/sandbox/status")
+async def get_admin_tonegrid_sandbox_status(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+    return {
+        "env": TONEGRID_ENV,
+        "sandbox": tonegrid_is_sandbox(),
+        "configured": bool(TONEGRID_API_KEY and tonegrid_is_sandbox()),
+        "api_base_url": TONEGRID_API_BASE_URL,
+        "api_key_configured": bool(TONEGRID_API_KEY),
+        "webhook_secret_configured": bool(TONEGRID_WEBHOOK_SECRET),
+        "delivery_enabled": bool(TONEGRID_SANDBOX_DELIVERY_ENABLED and tonegrid_is_sandbox()),
+    }
+
+
+@api_router.get("/admin/releases/{release_id}/tonegrid/payload-preview")
+async def preview_admin_release_tonegrid_payload(release_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+    release = await get_tonegrid_admin_release(release_id)
+    mapping = build_tonegrid_mapping_preview(release)
+    return {
+        "release": serialize_release(release),
+        "payload": mapping["mapped"]["core_payload"],
+        "mapping": mapping,
+        "idempotency_key": f"trb.release.{release_id}.tonegrid.ingest",
+        "mode": tonegrid_lifecycle_mode(release),
+        "sandbox": True,
+    }
+
+
+@api_router.post("/admin/releases/{release_id}/tonegrid/ingest")
+async def ingest_admin_release_tonegrid(release_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+    release = await get_tonegrid_admin_release(release_id)
+    tonegrid_release_is_ready_for_sync(release)
+    return await tonegrid_ingest_or_update_release(release_id, release, user)
+
+
+@api_router.post("/admin/releases/{release_id}/tonegrid/transfer")
+async def transfer_admin_release_to_tonegrid(release_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "release_manager")
+    release = await get_tonegrid_admin_release(release_id)
+    tonegrid_release_is_ready_for_catalog_transfer(release)
+    return await tonegrid_ingest_or_update_release(
+        release_id,
+        release,
+        user,
+        allow_exported_initial=True,
+        activity_action="tonegrid_catalog_transfer_started",
+        activity_message=f'Transferred "{release.get("title", "Untitled Release")}" to ToneGrid.',
+        transfer_source="too_lost_catalog",
+    )
+
+
+@api_router.get("/admin/releases/{release_id}/tonegrid/ddex-preview/{dsp_slug}")
+async def preview_admin_release_tonegrid_ddex(release_id: str, dsp_slug: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+    release = await get_tonegrid_admin_release(release_id)
+    tonegrid_release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
+    if not tonegrid_release_uuid:
+        raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before previewing DDEX")
+    dsp = TONEGRID_DSP_SLUG_MAP.get(dsp_slug, dsp_slug)
+    response_payload = await asyncio.to_thread(
+        tonegrid_request,
+        "GET",
+        f"/releases/{tonegrid_release_uuid}/ddex/preview/{dsp}",
+    )
+    return {"release": serialize_release(release), "dsp": dsp, "response": response_payload, "data": response_payload.get("body")}
+
+
+@api_router.get("/admin/releases/{release_id}/tonegrid/ddex-validate/{dsp_slug}")
+async def validate_admin_release_tonegrid_ddex(release_id: str, dsp_slug: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+    release = await get_tonegrid_admin_release(release_id)
+    tonegrid_release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
+    if not tonegrid_release_uuid:
+        raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before validating DDEX")
+    dsp = TONEGRID_DSP_SLUG_MAP.get(dsp_slug, dsp_slug)
+    response_payload = await asyncio.to_thread(
+        tonegrid_request,
+        "GET",
+        f"/releases/{tonegrid_release_uuid}/ddex/validate/{dsp}",
+    )
+    validation_body = response_payload.get("body")
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {
+            "tonegrid_last_validation": validation_body,
+            "tonegrid_status": "ddex_validated",
+            "tonegrid_sync_steps": tonegrid_sync_status_update(release.get("tonegrid_sync_steps") or {}, "ddex_validation", "succeeded", {"dsp": dsp, "valid": (validation_body or {}).get("valid")}),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }},
+    )
+    updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    return {"release": serialize_release(updated_release or release), "dsp": dsp, "response": response_payload, "data": validation_body}
+
+
+@api_router.post("/admin/releases/{release_id}/tonegrid/deliver")
+async def deliver_admin_release_tonegrid(release_id: str, payload: ToneGridDeliverRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+    release = await get_tonegrid_admin_release(release_id)
+    tonegrid_release_is_ready_for_sync(release)
+    tonegrid_release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
+    if not tonegrid_release_uuid:
+        raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before delivery")
+    if not TONEGRID_SANDBOX_DELIVERY_ENABLED:
+        raise HTTPException(status_code=403, detail="Distribution delivery is disabled outside sandbox")
+
+    dsps = tonegrid_delivery_dsps_for_release(release, payload)
+    body = {}
+    if payload.scheduled_date:
+        body["scheduled_date"] = payload.scheduled_date
+    idempotency_key = f"trb.release.{release_id}.tonegrid.deliver"
+    now = datetime.now(timezone.utc).isoformat()
+    if payload.use_ddex and dsps and len(dsps) == 1:
+        delivery_path = f"/releases/{tonegrid_release_uuid}/ddex/deliver/{dsps[0]}"
+    elif payload.use_ddex:
+        delivery_path = f"/releases/{tonegrid_release_uuid}/ddex/deliver"
+    else:
+        delivery_path = f"/releases/{tonegrid_release_uuid}/distribute"
+        if dsps:
+            body["dsps"] = dsps
+    try:
+        response_payload = await asyncio.to_thread(
+            tonegrid_request,
+            "POST",
+            delivery_path,
+            json_payload=body or None,
+            idempotency_key=idempotency_key,
+        )
+    except HTTPException as exc:
+        await db.releases.update_one(
+            {"id": release_id},
+            {"$set": {
+                "tonegrid_status": "delivery_failed",
+                "tonegrid_last_error": exc.detail,
+                "updated_at": now,
+            }},
+        )
+        raise
+
+    update_fields = {
+        "status": "pending_distribution",
+        "edit_pending_review": False,
+        "is_exported": True,
+        "exported_at": release.get("exported_at") or now,
+        "tonegrid_status": "delivery_queued",
+        "tonegrid_delivery_statuses": response_payload.get("body"),
+        "tonegrid_delivered_at": now,
+        "tonegrid_last_error": None,
+        "tonegrid_sync_steps": tonegrid_sync_status_update(release.get("tonegrid_sync_steps") or {}, "delivery", "succeeded", {"dsps": dsps, "path": delivery_path}),
+        "updated_at": now,
+    }
+    await db.releases.update_one({"id": release_id}, {"$set": update_fields})
+    updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    store_sync = await ensure_release_in_store(updated_release or {**release, **update_fields}, source="tonegrid_sandbox_delivery_queued", actor=user)
+    await log_activity_event(
+        action="tonegrid_sandbox_delivery_queued",
+        message=f'Queued "{release.get("title", "Untitled Release")}" for distribution sandbox delivery.',
+        actor=user,
+        release=updated_release or {**release, **update_fields},
+        metadata={"tonegrid_release_uuid": tonegrid_release_uuid, "dsps": dsps, "path": delivery_path},
+    )
+    return {
+        "message": "Distribution sandbox delivery queued",
+        "release": serialize_release(updated_release or {**release, **update_fields}),
+        "response": response_payload,
+        "store_sync": store_sync,
+    }
+
+
+@api_router.post("/admin/releases/{release_id}/tonegrid/sync")
+async def sync_admin_release_tonegrid_lifecycle(release_id: str, payload: ToneGridLifecycleRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+    release = await get_tonegrid_admin_release(release_id)
+    tonegrid_release_is_ready_for_sync(release)
+    release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
+    if not release_uuid:
+        raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before retrying sync")
+    release_payload = build_tonegrid_release_payload(release)
+    companion_sync = await tonegrid_sync_companion_data(release, release_uuid, release_payload, tonegrid_lifecycle_mode(release))
+    updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    await log_activity_event(
+        action="tonegrid_sandbox_sync_retried",
+        message=f'Retried sandbox sync for "{release.get("title", "Untitled Release")}".',
+        actor=user,
+        release=updated_release or release,
+        metadata={"step": payload.step, "tonegrid_release_uuid": release_uuid},
+    )
+    return {
+        "message": "Sandbox sync retried",
+        "release": serialize_release(updated_release or release),
+        "companion_sync": companion_sync,
+        "mapping": build_tonegrid_mapping_preview(updated_release or release),
+    }
+
+
+@api_router.get("/admin/releases/{release_id}/tonegrid/delivery-status")
+async def get_admin_release_tonegrid_delivery_status(release_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+    release = await get_tonegrid_admin_release(release_id)
+    status_body = await tonegrid_refresh_delivery_status(release)
+    if status_body is not None:
+        await db.releases.update_one(
+            {"id": release_id},
+            {"$set": {
+                "tonegrid_delivery_statuses": status_body,
+                "tonegrid_last_status_refreshed_at": datetime.now(timezone.utc).isoformat(),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }},
+        )
+    updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0}) or release
+    return {"message": "Delivery status refreshed", "release": serialize_release(updated_release), "data": status_body}
+
+
+@api_router.post("/admin/releases/{release_id}/tonegrid/redeliver")
+async def redeliver_admin_release_tonegrid_update(release_id: str, payload: ToneGridLifecycleRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+    release = await get_tonegrid_admin_release(release_id)
+    tonegrid_release_is_ready_for_sync(release)
+    release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
+    if not release_uuid:
+        raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before re-delivering an update")
+    if not (release.get("tonegrid_delivered_at") or release.get("tonegrid_delivery_statuses")):
+        raise HTTPException(status_code=400, detail="Use normal sandbox delivery before re-delivering updates")
+    release_payload = build_tonegrid_release_payload(release)
+    companion_sync = await tonegrid_sync_companion_data(release, release_uuid, release_payload, "post_delivery_update")
+    dsps = tonegrid_delivery_dsps_for_release(release, ToneGridDeliverRequest(dsp_slug=payload.dsp_slug, dsps=payload.dsps))
+    body = {"dsps": dsps} if dsps else {}
+    idempotency_key = f"trb.release.{release_id}.tonegrid.redeliver.{tonegrid_payload_hash(release_payload)[:16]}"
+    response_payload = await tonegrid_call_step(
+        release_id,
+        "redelivery",
+        "POST",
+        f"/releases/{release_uuid}/ddex/redeliver",
+        json_payload=None,
+        idempotency_key=idempotency_key,
+    )
+    now = datetime.now(timezone.utc).isoformat()
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {
+            "status": "pending_distribution",
+            "edit_pending_review": False,
+            "is_exported": True,
+            "exported_at": release.get("exported_at") or now,
+            "tonegrid_status": "update_redelivery_queued",
+            "tonegrid_last_redelivery_response": response_payload,
+            "tonegrid_delivered_at": now,
+            "tonegrid_last_error": None,
+            "updated_at": now,
+        }},
+    )
+    updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0}) or release
+    store_sync = await ensure_release_in_store(updated_release, source="tonegrid_sandbox_update_redelivery_queued", actor=user)
+    await log_activity_event(
+        action="tonegrid_sandbox_update_redelivery_queued",
+        message=f'Queued update re-delivery for "{release.get("title", "Untitled Release")}".',
+        actor=user,
+        release=updated_release,
+        metadata={"tonegrid_release_uuid": release_uuid, "dsps": dsps},
+    )
+    return {
+        "message": "Update re-delivery queued",
+        "release": serialize_release(updated_release),
+        "response": response_payload,
+        "companion_sync": companion_sync,
+        "store_sync": store_sync,
+    }
+
+
+@api_router.get("/admin/releases/{release_id}/tonegrid/purge-preview/{dsp_slug}")
+async def preview_admin_release_tonegrid_purge(release_id: str, dsp_slug: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+    release = await get_tonegrid_admin_release(release_id)
+    release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
+    if not release_uuid:
+        raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before previewing takedown")
+    dsp = TONEGRID_DSP_SLUG_MAP.get(dsp_slug, dsp_slug)
+    response_payload = await tonegrid_call_step(release_id, "purge_preview", "GET", f"/releases/{release_uuid}/ddex/purge/preview/{dsp}", optional=True)
+    return {"release": serialize_release(release), "dsp": dsp, "response": response_payload, "data": (response_payload or {}).get("body")}
+
+
+@api_router.get("/admin/releases/{release_id}/tonegrid/purge-validate/{dsp_slug}")
+async def validate_admin_release_tonegrid_purge(release_id: str, dsp_slug: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+    release = await get_tonegrid_admin_release(release_id)
+    release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
+    if not release_uuid:
+        raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before validating takedown")
+    dsp = TONEGRID_DSP_SLUG_MAP.get(dsp_slug, dsp_slug)
+    response_payload = await tonegrid_call_step(release_id, "purge_validation", "GET", f"/releases/{release_uuid}/ddex/purge/validate/{dsp}", optional=True)
+    validation_body = (response_payload or {}).get("body")
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {
+            "tonegrid_last_purge_validation": validation_body,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }},
+    )
+    updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0}) or release
+    return {"release": serialize_release(updated_release), "dsp": dsp, "response": response_payload, "data": validation_body}
+
+
+@api_router.post("/admin/releases/{release_id}/tonegrid/purge")
+async def purge_admin_release_tonegrid(release_id: str, payload: ToneGridLifecycleRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+    release = await get_tonegrid_admin_release(release_id)
+    release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
+    if not release_uuid:
+        raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before queueing takedown")
+    dsp = TONEGRID_DSP_SLUG_MAP.get(payload.dsp_slug, payload.dsp_slug) if payload.dsp_slug else None
+    path = f"/releases/{release_uuid}/ddex/purge/{dsp}" if dsp else f"/releases/{release_uuid}/ddex/purge"
+    idempotency_key = f"trb.release.{release_id}.tonegrid.purge.{dsp or 'all'}"
+    response_payload = await tonegrid_call_step(release_id, "purge", "POST", path, json_payload=None, idempotency_key=idempotency_key)
+    now = datetime.now(timezone.utc).isoformat()
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {
+            "status": "takedown_requested",
+            "tonegrid_status": "takedown_queued",
+            "tonegrid_last_purge_response": response_payload,
+            "takedown_request_date": release.get("takedown_request_date") or now,
+            "updated_at": now,
+        }},
+    )
+    updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0}) or release
+    await log_activity_event(
+        action="tonegrid_sandbox_takedown_queued",
+        message=f'Queued sandbox takedown for "{release.get("title", "Untitled Release")}".',
+        actor=user,
+        release=updated_release,
+        metadata={"tonegrid_release_uuid": release_uuid, "dsp": dsp},
+    )
+    return {"message": "Sandbox takedown queued", "release": serialize_release(updated_release), "response": response_payload}
+
+
+def verify_tonegrid_webhook_signature(raw_body: bytes, signature_header: str) -> bool:
+    if not TONEGRID_WEBHOOK_SECRET:
+        return False
+    parts = {}
+    for item in (signature_header or "").split(","):
+        if "=" not in item:
+            continue
+        key, value = item.split("=", 1)
+        parts[key.strip()] = value.strip()
+    timestamp = parts.get("t")
+    expected = parts.get("v1")
+    if not timestamp or not expected:
+        return False
+    try:
+        timestamp_value = int(timestamp)
+    except ValueError:
+        return False
+    if abs(int(datetime.now(timezone.utc).timestamp()) - timestamp_value) > 300:
+        return False
+    signed_payload = timestamp.encode("utf-8") + b"." + raw_body
+    digest = hmac.new(TONEGRID_WEBHOOK_SECRET.encode("utf-8"), signed_payload, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(digest, expected)
+
+
+def tonegrid_event_text(event: dict) -> str:
+    return str(event.get("type") or event.get("event") or event.get("event_type") or "").strip()
+
+
+def tonegrid_event_release_uuid(event: dict) -> Optional[str]:
+    data = event.get("data") if isinstance(event.get("data"), dict) else {}
+    release = data.get("release") if isinstance(data.get("release"), dict) else {}
+    for value in (
+        data.get("release_uuid"),
+        data.get("release_id"),
+        release.get("uuid"),
+        event.get("release_uuid"),
+        event.get("release_id"),
+    ):
+        normalized = str(value or "").strip()
+        if normalized:
+            return normalized
+    return None
+
+
+def tonegrid_status_updates_from_event(event: dict) -> dict:
+    event_name = tonegrid_event_text(event).lower()
+    data = event.get("data") if isinstance(event.get("data"), dict) else {}
+    update_fields = {
+        "tonegrid_last_event": event,
+        "tonegrid_last_event_type": event_name,
+        "tonegrid_last_event_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if "ingestion" in event_name and "rejected" in event_name:
+        update_fields["tonegrid_status"] = "ingestion_rejected"
+        update_fields["tonegrid_last_error"] = data.get("error") or data.get("errors") or event
+    elif "ingestion" in event_name and ("accepted" in event_name or "received" in event_name):
+        update_fields["tonegrid_status"] = "ingestion_accepted"
+        update_fields["tonegrid_last_error"] = None
+    elif "failed" in event_name or "error" in event_name:
+        update_fields["tonegrid_status"] = "delivery_failed"
+        update_fields["tonegrid_last_error"] = data.get("error") or data.get("errors") or event
+    elif "taken_down" in event_name or ("takedown" in event_name and any(token in event_name for token in {"completed", "complete", "succeeded", "success"})):
+        update_fields.update({
+            "tonegrid_status": "taken_down",
+            "status": "takedown_completed",
+            "takedown_completed_at": datetime.now(timezone.utc).isoformat(),
+        })
+    elif "takedown" in event_name or "purge" in event_name:
+        update_fields.update({
+            "tonegrid_status": "takedown_queued" if "queued" in event_name else "takedown_processing",
+            "status": "takedown_requested",
+        })
+    elif "live" in event_name:
+        update_fields.update({
+            "tonegrid_status": "live",
+            "status": "live",
+            "live_at": datetime.now(timezone.utc).isoformat(),
+        })
+    elif "processing" in event_name:
+        update_fields["tonegrid_status"] = "processing"
+    elif "queued" in event_name:
+        update_fields["tonegrid_status"] = "delivery_queued"
+    if data:
+        update_fields["tonegrid_delivery_statuses"] = data
+    return update_fields
+
+
+@api_router.post("/webhooks/tonegrid")
+async def receive_tonegrid_webhook(request: Request):
+    raw_body = await request.body()
+    signature = request.headers.get("X-ToneGrid-Signature") or request.headers.get("x-tonegrid-signature") or ""
+    if not verify_tonegrid_webhook_signature(raw_body, signature):
+        raise HTTPException(status_code=401, detail="Invalid distribution webhook signature")
+    try:
+        event = json.loads(raw_body.decode("utf-8"))
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=400, detail="Invalid distribution webhook JSON") from exc
+    event_id = str(event.get("event_id") or event.get("id") or "").strip()
+    if not event_id:
+        event_id = hashlib.sha256(raw_body).hexdigest()
+    now = datetime.now(timezone.utc).isoformat()
+    existing = await db.tonegrid_webhook_events.find_one({"event_id": event_id}, {"_id": 0})
+    if existing:
+        return {"message": "Duplicate distribution webhook ignored", "event_id": event_id, "duplicate": True}
+
+    release_uuid = tonegrid_event_release_uuid(event)
+    event_doc = {
+        "id": str(uuid.uuid4()),
+        "event_id": event_id,
+        "event_type": tonegrid_event_text(event),
+        "tonegrid_release_uuid": release_uuid,
+        "payload": event,
+        "received_at": now,
+    }
+    await db.tonegrid_webhook_events.insert_one(event_doc)
+    updated_release = None
+    if release_uuid:
+        release = await db.releases.find_one({"tonegrid_release_uuid": release_uuid}, {"_id": 0})
+        if release:
+            update_fields = tonegrid_status_updates_from_event(event)
+            await db.releases.update_one({"id": release.get("id")}, {"$set": update_fields})
+            updated_release = await db.releases.find_one({"id": release.get("id")}, {"_id": 0})
+            if update_fields.get("status") in {"live", "takedown_completed"}:
+                try:
+                    await ensure_release_in_store(updated_release, source="tonegrid_webhook_status", actor=None)
+                except Exception as exc:
+                    logger.warning("Failed TRB Store sync from distribution webhook for %s: %s", release.get("id"), exc)
+    return {
+        "message": "Distribution webhook received",
+        "event_id": event_id,
+        "release_id": (updated_release or {}).get("id"),
+        "tonegrid_release_uuid": release_uuid,
+    }
 
 
 @api_router.get("/admin/ddex/releases")

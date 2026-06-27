@@ -90,6 +90,7 @@ import VevoChannelDashboard from "./pages/VevoChannelDashboard";
 const Bank = lazy(() => import("./pages/Bank"));
 import Billing from "./pages/Billing";
 const Tools = lazy(() => import("./pages/Tools"));
+const AcrCloudScanner = lazy(() => import("./pages/AcrCloudScanner"));
 const ContentIDDashboard = lazy(() => import("./pages/ContentIDDashboard"));
 import LabelTeam from "./pages/LabelTeam";
 const EnterpriseArtists = lazy(() => import("./pages/EnterpriseArtists"));
@@ -179,6 +180,7 @@ const NOINDEX_EXACT_PATHS = new Set([
   '/account-standing',
   '/awards',
   '/tools',
+  '/tools/acrcloud-scanner',
   '/content-id',
   '/fans',
   '/team',
@@ -704,6 +706,11 @@ function App() {
           <Route path="/tools" element={
             <ProtectedRoute>
               <Tools />
+            </ProtectedRoute>
+          } />
+          <Route path="/tools/acrcloud-scanner" element={
+            <ProtectedRoute>
+              <AcrCloudScanner />
             </ProtectedRoute>
           } />
           <Route path="/content-id" element={

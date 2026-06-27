@@ -49,6 +49,7 @@ TRB_API_BASE = os.environ.get("TRB_API_BASE", "")
 TRB_API_KEY = os.environ.get("TRB_API_KEY", "")
 B2B_ENABLE_PERIODIC_TRB_SYNC = os.environ.get("B2B_ENABLE_PERIODIC_TRB_SYNC", "").lower() in {"1", "true", "yes", "on"}
 B2B_FRONTEND_URL = os.environ.get("B2B_FRONTEND_URL", "https://b2b.therecordbase.com").rstrip("/")
+B2B_DEMO_SEED_ENABLED = os.environ.get("B2B_DEMO_SEED_ENABLED", "").lower() in {"1", "true", "yes", "on"}
 
 ROLES = {"super_admin", "admin", "tenant_super_admin", "tenant_admin", "artist"}
 ACTIVE_STATUS = "active"
@@ -97,6 +98,11 @@ def create_refresh_token(user_id: str) -> str:
 def set_auth_cookies(response: Response, access: str, refresh: str):
     response.set_cookie(B2B_ACCESS_COOKIE, access, httponly=True, secure=True, samesite="none", max_age=43200, path="/")
     response.set_cookie(B2B_REFRESH_COOKIE, refresh, httponly=True, secure=True, samesite="none", max_age=604800, path="/")
+
+
+def delete_auth_cookies(response: Response):
+    response.delete_cookie(B2B_ACCESS_COOKIE, path="/", secure=True, samesite="none")
+    response.delete_cookie(B2B_REFRESH_COOKIE, path="/", secure=True, samesite="none")
 
 
 def clear_user(u: dict) -> dict:
@@ -385,8 +391,7 @@ async def login(body: LoginReq, response: Response):
 
 @api.post("/auth/logout")
 async def logout(response: Response, _user=Depends(get_current_user)):
-    response.delete_cookie(B2B_ACCESS_COOKIE, path="/")
-    response.delete_cookie(B2B_REFRESH_COOKIE, path="/")
+    delete_auth_cookies(response)
     return {"ok": True}
 
 
@@ -2308,59 +2313,71 @@ async def seed():
 
     admin_email = os.environ.get("B2B_SUPER_ADMIN_EMAIL", "owner@therecordbase.com")
     admin_name = os.environ.get("B2B_SUPER_ADMIN_NAME", "The Record Base Owner")
-    admin_password = os.environ.get("B2B_SUPER_ADMIN_PASSWORD", "RecordBase2026!")
+    admin_password = os.environ.get("B2B_SUPER_ADMIN_PASSWORD", "").strip()
     existing = await db.users.find_one({"email": admin_email})
     if not existing:
-        await db.users.insert_one({
-            "id": str(uuid.uuid4()), "email": admin_email,
-            "name": admin_name, "role": "super_admin",
-            "tenant_id": None, "password_hash": hash_password(admin_password),
-            "status": "active", "created_at": now_iso(),
-        })
-        log.info(f"Seeded super_admin: {admin_email}")
+        if not admin_password:
+            log.warning("Skipping B2B super_admin seed because B2B_SUPER_ADMIN_PASSWORD is not configured.")
+        else:
+            await db.users.insert_one({
+                "id": str(uuid.uuid4()), "email": admin_email,
+                "name": admin_name, "role": "super_admin",
+                "tenant_id": None, "password_hash": hash_password(admin_password),
+                "status": "active", "created_at": now_iso(),
+            })
+            log.info(f"Seeded super_admin: {admin_email}")
     else:
         update_doc = {}
-        if not verify_password(admin_password, existing["password_hash"]):
+        if admin_password and not verify_password(admin_password, existing["password_hash"]):
             update_doc["password_hash"] = hash_password(admin_password)
         if existing.get("name") != admin_name:
             update_doc["name"] = admin_name
         if update_doc:
             await db.users.update_one({"email": admin_email}, {"$set": update_doc})
 
-    # Demo tenant + users
-    demo_tenant = await db.tenants.find_one({"slug": "northsound"})
-    if not demo_tenant:
-        tid = str(uuid.uuid4())
-        demo_tenant = {
-            "id": tid, "name": "NorthSound Records", "slug": "northsound",
-            "plan": "pro", "status": "active",
-            "branding": {"accent_color": "#F59E0B", "logo_url": None, "primary_domain": "northsound.demo"},
-            "created_at": now_iso(),
-        }
-        await db.tenants.insert_one(demo_tenant)
+    # Demo tenant + users stay opt-in so production does not create accounts
+    # with fixed credentials during startup.
+    if B2B_DEMO_SEED_ENABLED:
+        demo_owner_password = os.environ.get("B2B_DEMO_OWNER_PASSWORD", "").strip()
+        demo_admin_password = os.environ.get("B2B_DEMO_ADMIN_PASSWORD", "").strip()
+        demo_artist_password = os.environ.get("B2B_DEMO_ARTIST_PASSWORD", "").strip()
+        if not all([demo_owner_password, demo_admin_password, demo_artist_password]):
+            log.warning("Skipping B2B demo seed because demo passwords are not fully configured.")
+            return
 
-        # Seed demo tenant + users (artist, A&R, owner) — but NO demo releases.
-        # All releases come from the real TRB account via background sync.
-        owner_id = str(uuid.uuid4())
-        admin_id = str(uuid.uuid4())
-        artist_id = str(uuid.uuid4())
-        await db.users.insert_many([
-            {"id": owner_id, "email": "owner@northsound.demo", "name": "Sarah Bassey",
-             "role": "tenant_super_admin", "tenant_id": tid,
-             "password_hash": hash_password("Tenant2026!"), "status": "active", "created_at": now_iso()},
-            {"id": admin_id, "email": "ar@northsound.demo", "name": "Marcus A&R",
-             "role": "tenant_admin", "tenant_id": tid,
-             "password_hash": hash_password("Admin2026!"), "status": "active", "created_at": now_iso()},
-            {"id": artist_id, "email": "artist@northsound.demo", "name": "Ayra Nova",
-             "role": "artist", "tenant_id": tid,
-             "password_hash": hash_password("Artist2026!"), "status": "active", "created_at": now_iso()},
-        ])
-        await db.artists.insert_one({
-            "id": str(uuid.uuid4()), "tenant_id": tid, "user_id": artist_id,
-            "name": "Ayra Nova", "legal_name": "Ayra Nova",
-            "email": "artist@northsound.demo", "created_at": now_iso(),
-        })
-        log.info("Seeded demo tenant + users (no demo releases — TRB is the source of truth)")
+        demo_tenant = await db.tenants.find_one({"slug": "northsound"})
+        if not demo_tenant:
+            tid = str(uuid.uuid4())
+            demo_tenant = {
+                "id": tid, "name": "NorthSound Records", "slug": "northsound",
+                "plan": "pro", "status": "active",
+                "branding": {"accent_color": "#F59E0B", "logo_url": None, "primary_domain": "northsound.demo"},
+                "created_at": now_iso(),
+            }
+            await db.tenants.insert_one(demo_tenant)
+
+            # Seed demo tenant + users (artist, A&R, owner) — but NO demo releases.
+            # All releases come from the real TRB account via background sync.
+            owner_id = str(uuid.uuid4())
+            admin_id = str(uuid.uuid4())
+            artist_id = str(uuid.uuid4())
+            await db.users.insert_many([
+                {"id": owner_id, "email": "owner@northsound.demo", "name": "Sarah Bassey",
+                 "role": "tenant_super_admin", "tenant_id": tid,
+                 "password_hash": hash_password(demo_owner_password), "status": "active", "created_at": now_iso()},
+                {"id": admin_id, "email": "ar@northsound.demo", "name": "Marcus A&R",
+                 "role": "tenant_admin", "tenant_id": tid,
+                 "password_hash": hash_password(demo_admin_password), "status": "active", "created_at": now_iso()},
+                {"id": artist_id, "email": "artist@northsound.demo", "name": "Ayra Nova",
+                 "role": "artist", "tenant_id": tid,
+                 "password_hash": hash_password(demo_artist_password), "status": "active", "created_at": now_iso()},
+            ])
+            await db.artists.insert_one({
+                "id": str(uuid.uuid4()), "tenant_id": tid, "user_id": artist_id,
+                "name": "Ayra Nova", "legal_name": "Ayra Nova",
+                "email": "artist@northsound.demo", "created_at": now_iso(),
+            })
+            log.info("Seeded demo tenant + users (no demo releases — TRB is the source of truth)")
 
 
 

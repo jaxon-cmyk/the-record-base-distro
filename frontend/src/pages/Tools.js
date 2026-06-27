@@ -164,6 +164,14 @@ export default function Tools() {
   const selectedTheme = marketingThemePresets.find((theme) => theme.key === promoThemeKey) || marketingThemePresets[0];
   const websiteTools = [
     {
+      path: '/tools/acrcloud-scanner',
+      label: 'ACRCloud Scanner',
+      description: 'Run your own audio recognition scan and keep the results in your portal history.',
+      icon: FileSearch,
+      locked: false,
+      lockLabel: '',
+    },
+    {
       path: '/website',
       label: 'Website',
       description: 'Open the label website builder and manage your public website.',
@@ -349,13 +357,13 @@ export default function Tools() {
         <div className="mb-6 rounded-2xl border border-white/10 bg-[linear-gradient(135deg,rgba(0,112,243,0.12),rgba(255,255,255,0.03))] p-5">
           <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <p className="text-xs uppercase tracking-[0.25em] text-[#66a8ff]">Website Tools</p>
-              <h2 className="mt-1 font-unbounded text-lg text-white">Quickly launch your public sites</h2>
+              <p className="text-xs uppercase tracking-[0.25em] text-[#66a8ff]">Portal Tools</p>
+              <h2 className="mt-1 font-unbounded text-lg text-white">Scans, sites, and public tools</h2>
             </div>
-            <p className="text-sm text-gray-400">Jump straight to the website builders from the tools hub.</p>
+            <p className="text-sm text-gray-400">Jump straight to scanner and website tools from the hub.</p>
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid gap-4 md:grid-cols-3">
             {websiteTools.map((tool) => {
               const Icon = tool.icon;
               const content = (
