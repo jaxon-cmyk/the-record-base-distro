@@ -387,33 +387,33 @@ TONEGRID_DEFAULT_DSP_SLUGS = [
     "audiomack",
     "mdundo",
     "spotify",
-    "apple_music",
-    "amazon_music",
+    "applemusic",
+    "amazonmusic",
     "tidal",
     "deezer",
     "pandora",
     "napster",
-    "iheart_radio",
+    "iheartradio",
     "jiosaavn",
     "tiktok",
     "instagram",
     "snapchat",
     "facebook",
-    "youtube_music",
-    "youtube_content_id",
+    "youtubemusic",
+    "youtubecontentid",
     "vevo",
     "itunes",
-    "amazon_downloads",
+    "amazondownloads",
     "beatport",
     "7digital",
     "peloton",
-    "nike_run_club",
+    "nikerunclub",
     "anghami",
     "acrcloud",
     "pex",
-    "sound_exchange",
+    "soundexchange",
 ]
-TONEGRID_DSP_SLUG_MAP = {
+TONEGRID_DISTRIBUTION_DSP_SLUG_MAP = {
     "spotify": "spotify",
     "apple": "apple_music",
     "apple_music": "apple_music",
@@ -471,6 +471,85 @@ TONEGRID_DSP_SLUG_MAP = {
     "soundexchange": "sound_exchange",
     "sound_exchange": "sound_exchange",
 }
+TONEGRID_DDEX_DSP_SLUG_MAP = {
+    "spotify": "spotify",
+    "apple": "applemusic",
+    "apple_music": "applemusic",
+    "apple-music": "applemusic",
+    "apple music": "applemusic",
+    "applemusic": "applemusic",
+    "youtube": "youtubemusic",
+    "youtube_music": "youtubemusic",
+    "youtube-music": "youtubemusic",
+    "youtube music": "youtubemusic",
+    "youtube_ugc": "youtubemusic",
+    "youtubemusic": "youtubemusic",
+    "youtube_content_id": "youtubecontentid",
+    "youtube-content-id": "youtubecontentid",
+    "youtube content id": "youtubecontentid",
+    "youtubecontentid": "youtubecontentid",
+    "amazon": "amazonmusic",
+    "amazon_music": "amazonmusic",
+    "amazon-music": "amazonmusic",
+    "amazon music": "amazonmusic",
+    "amazonmusic": "amazonmusic",
+    "amazon_downloads": "amazondownloads",
+    "amazon-downloads": "amazondownloads",
+    "amazon downloads": "amazondownloads",
+    "amazon_music_downloads": "amazondownloads",
+    "amazon-music-downloads": "amazondownloads",
+    "amazon music downloads": "amazondownloads",
+    "amazondownloads": "amazondownloads",
+    "deezer": "deezer",
+    "tidal": "tidal",
+    "pandora": "pandora",
+    "soundcloud": "soundcloud",
+    "iheartradio": "iheartradio",
+    "iheart": "iheartradio",
+    "iheart_radio": "iheartradio",
+    "iheart-radio": "iheartradio",
+    "tiktok": "tiktok",
+    "tik_tok": "tiktok",
+    "tik-tok": "tiktok",
+    "instagram": "instagram",
+    "instagram_facebook": "instagram",
+    "instagram-facebook": "instagram",
+    "instagram_reels": "instagram",
+    "instagram-reels": "instagram",
+    "instagram / reels": "instagram",
+    "instagram / facebook": "instagram",
+    "facebook": "facebook",
+    "snapchat": "snapchat",
+    "boomplay": "boomplay",
+    "audiomack": "audiomack",
+    "mdundo": "mdundo",
+    "anghami": "anghami",
+    "jiosaavn": "jiosaavn",
+    "jio_saavn": "jiosaavn",
+    "jio-saavn": "jiosaavn",
+    "qobuz": "qobuz",
+    "napster": "napster",
+    "vevo": "vevo",
+    "itunes": "itunes",
+    "itunes_apple": "itunes",
+    "itunes-apple": "itunes",
+    "itunes / apple": "itunes",
+    "beatport": "beatport",
+    "7digital": "7digital",
+    "sevendigital": "7digital",
+    "peloton": "peloton",
+    "nike_run_club": "nikerunclub",
+    "nike-run-club": "nikerunclub",
+    "nike run club": "nikerunclub",
+    "nikerunclub": "nikerunclub",
+    "acrcloud": "acrcloud",
+    "acr_cloud": "acrcloud",
+    "acr-cloud": "acrcloud",
+    "pex": "pex",
+    "soundexchange": "soundexchange",
+    "sound_exchange": "soundexchange",
+    "sound-exchange": "soundexchange",
+}
 
 
 def tonegrid_normalize_dsp_slug(value: Any) -> str:
@@ -479,7 +558,22 @@ def tonegrid_normalize_dsp_slug(value: Any) -> str:
         return ""
     compact = re.sub(r"\s+", " ", raw.lower().replace("-", "_")).strip()
     underscored = compact.replace(" / ", "_").replace("/", "_").replace(" ", "_")
-    return TONEGRID_DSP_SLUG_MAP.get(compact) or TONEGRID_DSP_SLUG_MAP.get(underscored) or underscored
+    return TONEGRID_DISTRIBUTION_DSP_SLUG_MAP.get(compact) or TONEGRID_DISTRIBUTION_DSP_SLUG_MAP.get(underscored) or underscored
+
+
+def tonegrid_normalize_ddex_dsp_slug(value: Any) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    compact = re.sub(r"\s+", " ", raw.lower()).strip()
+    underscored = compact.replace(" / ", "_").replace("/", "_").replace(" ", "_").replace("-", "_")
+    hyphenated = underscored.replace("_", "-")
+    return (
+        TONEGRID_DDEX_DSP_SLUG_MAP.get(compact)
+        or TONEGRID_DDEX_DSP_SLUG_MAP.get(underscored)
+        or TONEGRID_DDEX_DSP_SLUG_MAP.get(hyphenated)
+        or underscored
+    )
 
 
 def normalize_toolost_oauth_url(value: str, fallback: str, oauth_path: str) -> str:
@@ -44675,13 +44769,13 @@ def tonegrid_delivery_dsps_for_release(release: dict, payload: Optional[ToneGrid
         if payload.dsp_slug:
             requested.append(payload.dsp_slug)
     if requested:
-        return list(dict.fromkeys(tonegrid_normalize_dsp_slug(item) for item in requested if tonegrid_normalize_dsp_slug(item)))
+        return list(dict.fromkeys(tonegrid_normalize_ddex_dsp_slug(item) for item in requested if tonegrid_normalize_ddex_dsp_slug(item)))
     mode = (release.get("delivery_store_mode") or "").strip().lower()
     if mode == "manual":
         stores = release.get("selected_delivery_stores") or []
-        return list(dict.fromkeys(tonegrid_normalize_dsp_slug(store) for store in stores if tonegrid_normalize_dsp_slug(store)))
+        return list(dict.fromkeys(tonegrid_normalize_ddex_dsp_slug(store) for store in stores if tonegrid_normalize_ddex_dsp_slug(store)))
     if mode == "limited" or release.get("distribution_target") == "limited":
-        return list(dict.fromkeys(tonegrid_normalize_dsp_slug(store) for store in LIMITED_DISTRIBUTION_STORES if tonegrid_normalize_dsp_slug(store)))
+        return list(dict.fromkeys(tonegrid_normalize_ddex_dsp_slug(store) for store in LIMITED_DISTRIBUTION_STORES if tonegrid_normalize_ddex_dsp_slug(store)))
     return None
 
 
@@ -44774,7 +44868,7 @@ def extract_tonegrid_dsp_list(response_payload: dict) -> list[dict]:
             return
         visited.add(object_id)
         if looks_like_dsp(value):
-            slug_key = tonegrid_normalize_dsp_slug(value.get("slug") or value.get("dsp_slug") or value.get("dspSlug") or value.get("name"))
+            slug_key = tonegrid_normalize_ddex_dsp_slug(value.get("slug") or value.get("dsp_slug") or value.get("dspSlug") or value.get("name"))
             if slug_key and slug_key not in seen_slugs:
                 found.append(value)
                 seen_slugs.add(slug_key)
@@ -44792,7 +44886,7 @@ def extract_tonegrid_dsp_list(response_payload: dict) -> list[dict]:
 
 
 def tonegrid_fallback_dsp_slugs() -> list[str]:
-    configured = [tonegrid_normalize_dsp_slug(slug) for slug in TONEGRID_FALLBACK_DSP_SLUGS]
+    configured = [tonegrid_normalize_ddex_dsp_slug(slug) for slug in TONEGRID_FALLBACK_DSP_SLUGS]
     defaults = TONEGRID_DEFAULT_DSP_SLUGS
     return list(dict.fromkeys([slug for slug in [*configured, *defaults] if slug]))
 
@@ -44814,7 +44908,7 @@ async def tonegrid_active_ddex_dsp_slug(preferred_slug: str) -> Optional[str]:
     active_dsps = tonegrid_active_ddex_dsp_slugs_from_list(dsps)
     if not active_dsps:
         return None
-    preferred_slug = tonegrid_normalize_dsp_slug(preferred_slug)
+    preferred_slug = tonegrid_normalize_ddex_dsp_slug(preferred_slug)
     if preferred_slug in active_dsps:
         return preferred_slug
     return active_dsps[0]
@@ -44825,7 +44919,7 @@ def tonegrid_active_ddex_dsp_slugs_from_list(dsps: list[dict]) -> list[str]:
     for dsp in dsps:
         if not isinstance(dsp, dict):
             continue
-        slug = tonegrid_normalize_dsp_slug(dsp.get("slug"))
+        slug = tonegrid_normalize_ddex_dsp_slug(dsp.get("slug"))
         if not slug:
             continue
         is_active = dsp.get("is_active")
@@ -44844,7 +44938,7 @@ def tonegrid_active_dsp_slugs_from_list(dsps: list[dict]) -> list[str]:
     for dsp in dsps:
         if not isinstance(dsp, dict):
             continue
-        slug = tonegrid_normalize_dsp_slug(dsp.get("slug"))
+        slug = tonegrid_normalize_ddex_dsp_slug(dsp.get("slug"))
         if not slug:
             continue
         status = str(dsp.get("status") or dsp.get("state") or "").strip().lower()
@@ -44887,7 +44981,7 @@ def tonegrid_delivery_plan_active_dsp_slugs_from_payload(response_payload: Any) 
             or ""
         ).strip()
         if slug:
-            slug = tonegrid_normalize_dsp_slug(slug)
+            slug = tonegrid_normalize_ddex_dsp_slug(slug)
             status = str(value.get("status") or value.get("state") or value.get("delivery_status") or "").strip().lower()
             error_text = str(value.get("error") or value.get("error_message") or value.get("reason") or "").strip().lower()
             if value.get("is_active") is False or value.get("active") is False or value.get("enabled") is False:
@@ -44929,7 +45023,7 @@ def tonegrid_delivery_plan_dsp_slugs_from_payload(response_payload: Any) -> list
             or ""
         ).strip()
         if slug:
-            candidates.append(tonegrid_normalize_dsp_slug(slug))
+            candidates.append(tonegrid_normalize_ddex_dsp_slug(slug))
         for key in ("delivery_plan", "deliveries", "dsps", "items", "plans"):
             nested = value.get(key)
             if nested is not None:
@@ -44960,7 +45054,7 @@ def tonegrid_delivery_plan_inactive_dsp_slugs_from_payload(response_payload: Any
             or ""
         ).strip()
         if slug:
-            slug = tonegrid_normalize_dsp_slug(slug)
+            slug = tonegrid_normalize_ddex_dsp_slug(slug)
             status = str(value.get("status") or value.get("state") or value.get("delivery_status") or "").strip().lower()
             error_text = str(value.get("error") or value.get("error_message") or value.get("reason") or "").strip().lower()
             if (
@@ -45303,7 +45397,7 @@ async def tonegrid_block_release_dsps(release_id: str, release_uuid: str, dsps: 
 
 
 async def tonegrid_attach_release_dsps(release_id: str, release_uuid: str, dsps: list[str], reason: str = "pre-delivery") -> dict:
-    dsp_slugs = list(dict.fromkeys([tonegrid_normalize_dsp_slug(item) for item in dsps if tonegrid_normalize_dsp_slug(item)]))
+    dsp_slugs = list(dict.fromkeys([tonegrid_normalize_ddex_dsp_slug(item) for item in dsps if tonegrid_normalize_ddex_dsp_slug(item)]))
     if not dsp_slugs:
         return {"attached": False, "dsps": [], "payload": {"dsps": []}, "response": None}
     skipped_dsps = []
@@ -45328,7 +45422,7 @@ async def tonegrid_attach_release_dsps(release_id: str, release_uuid: str, dsps:
         except HTTPException as exc:
             last_error = exc
             inactive_dsp = tonegrid_inactive_dsp_slug_from_error(exc.detail)
-            inactive_dsp = tonegrid_normalize_dsp_slug(inactive_dsp) if inactive_dsp else None
+            inactive_dsp = tonegrid_normalize_ddex_dsp_slug(inactive_dsp) if inactive_dsp else None
             if inactive_dsp and inactive_dsp in current_dsps:
                 skipped_dsps.append({"dsp": inactive_dsp, "reason": exc.detail})
                 current_dsps = [dsp for dsp in current_dsps if dsp != inactive_dsp]
@@ -45767,7 +45861,7 @@ async def preview_admin_release_tonegrid_ddex(release_id: str, dsp_slug: str, re
     tonegrid_release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
     if not tonegrid_release_uuid:
         raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before previewing DDEX")
-    dsp = tonegrid_normalize_dsp_slug(dsp_slug)
+    dsp = tonegrid_normalize_ddex_dsp_slug(dsp_slug)
     response_payload, used_dsp, requested_dsp = await tonegrid_request_with_active_dsp_fallback(
         "GET",
         tonegrid_release_uuid,
@@ -45791,7 +45885,7 @@ async def validate_admin_release_tonegrid_ddex(release_id: str, dsp_slug: str, r
     tonegrid_release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
     if not tonegrid_release_uuid:
         raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before validating DDEX")
-    dsp = tonegrid_normalize_dsp_slug(dsp_slug)
+    dsp = tonegrid_normalize_ddex_dsp_slug(dsp_slug)
     response_payload, used_dsp, requested_dsp = await tonegrid_request_with_active_dsp_fallback(
         "GET",
         tonegrid_release_uuid,
@@ -46110,7 +46204,7 @@ async def preview_admin_release_tonegrid_purge(release_id: str, dsp_slug: str, r
     release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
     if not release_uuid:
         raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before previewing takedown")
-    dsp = tonegrid_normalize_dsp_slug(dsp_slug)
+    dsp = tonegrid_normalize_ddex_dsp_slug(dsp_slug)
     response_payload = await tonegrid_call_step(release_id, "purge_preview", "GET", f"/releases/{release_uuid}/ddex/purge/preview/{dsp}", optional=True)
     return {"release": serialize_release(release), "dsp": dsp, "response": response_payload, "data": (response_payload or {}).get("body")}
 
@@ -46123,7 +46217,7 @@ async def validate_admin_release_tonegrid_purge(release_id: str, dsp_slug: str, 
     release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
     if not release_uuid:
         raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before validating takedown")
-    dsp = tonegrid_normalize_dsp_slug(dsp_slug)
+    dsp = tonegrid_normalize_ddex_dsp_slug(dsp_slug)
     response_payload = await tonegrid_call_step(release_id, "purge_validation", "GET", f"/releases/{release_uuid}/ddex/purge/validate/{dsp}", optional=True)
     validation_body = (response_payload or {}).get("body")
     await db.releases.update_one(
@@ -46145,7 +46239,7 @@ async def purge_admin_release_tonegrid(release_id: str, payload: ToneGridLifecyc
     release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
     if not release_uuid:
         raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before queueing takedown")
-    dsp = tonegrid_normalize_dsp_slug(payload.dsp_slug) if payload.dsp_slug else None
+    dsp = tonegrid_normalize_ddex_dsp_slug(payload.dsp_slug) if payload.dsp_slug else None
     path = f"/releases/{release_uuid}/ddex/purge/{dsp}" if dsp else f"/releases/{release_uuid}/ddex/purge"
     idempotency_key = f"trb.release.{release_id}.tonegrid.purge.{dsp or 'all'}"
     response_payload = await tonegrid_call_step(release_id, "purge", "POST", path, json_payload=None, idempotency_key=idempotency_key)
