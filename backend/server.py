@@ -45545,11 +45545,13 @@ async def send_admin_release_tonegrid_to_stores(release_id: str, request: Reques
     if release.get("tonegrid_delivered_at"):
         raise HTTPException(status_code=400, detail="This release has already been sent to stores")
 
-    active_dsps = await tonegrid_active_dsp_slugs()
-    if not active_dsps:
-        raise HTTPException(status_code=400, detail="ToneGrid has no active DSPs available for this sandbox release")
+    try:
+        active_dsps = await tonegrid_active_dsp_slugs()
+    except HTTPException as exc:
+        logger.warning("ToneGrid DSP matrix unavailable; falling back to all configured DSP delivery for %s: %s", release_id, exc.detail)
+        active_dsps = []
 
-    return await deliver_admin_release_tonegrid(release_id, ToneGridDeliverRequest(dsps=active_dsps, use_ddex=True), request)
+    return await deliver_admin_release_tonegrid(release_id, ToneGridDeliverRequest(dsps=active_dsps or None, use_ddex=True), request)
 
 
 @api_router.post("/admin/releases/{release_id}/tonegrid/sync")
