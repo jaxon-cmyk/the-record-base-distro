@@ -5993,10 +5993,11 @@ def test_tonegrid_send_to_stores_uses_existing_attached_dsps_when_matrix_is_empt
 
     assert [call["path"] for call in calls] == [
         "/supply-chain/dsps",
+        "/distribution/dsps",
         "/supply-chain/releases/tg-release-1/delivery-plan",
         "/releases/tg-release-1/ddex/deliver",
     ]
-    assert calls[2]["json_payload"] is None
+    assert calls[3]["json_payload"] is None
 
 
 def test_tonegrid_send_to_stores_blocks_inactive_plan_dsps_before_delivery(monkeypatch):
@@ -7073,6 +7074,52 @@ def test_tonegrid_dsp_list_extracts_items_shape_and_fallback_has_slugs():
     assert "apple_music" in server.tonegrid_fallback_dsp_slugs()
     assert "youtube_content_id" in server.tonegrid_fallback_dsp_slugs()
     assert len(server.tonegrid_fallback_dsp_slugs()) == 29
+
+
+def test_tonegrid_dsp_list_extracts_data_list_and_grouped_shapes():
+    data_list_response = {
+        "body": {
+            "data": [
+                {"slug": "spotify", "active": True},
+                {"slug": "apple_music", "active": True},
+            ]
+        }
+    }
+    grouped_response = {
+        "body": {
+            "data": {
+                "global_streaming": [
+                    {"slug": "spotify", "is_active": True},
+                    {"slug": "apple_music", "is_active": True},
+                ],
+                "social": {"items": [{"slug": "tiktok", "enabled": True}]},
+            }
+        }
+    }
+
+    assert [dsp["slug"] for dsp in server.extract_tonegrid_dsp_list(data_list_response)] == ["spotify", "apple_music"]
+    assert [dsp["slug"] for dsp in server.extract_tonegrid_dsp_list(grouped_response)] == ["spotify", "apple_music", "tiktok"]
+
+
+def test_tonegrid_active_dsp_slugs_falls_back_to_distribution_catalog(monkeypatch):
+    calls = []
+
+    def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
+        calls.append({"method": method, "path": path})
+        if path == "/supply-chain/dsps":
+            return {"status_code": 200, "body": {"data": {"dsps": []}}, "headers": {}}
+        if path == "/distribution/dsps":
+            return {
+                "status_code": 200,
+                "body": {"dsps": [{"slug": "spotify"}, {"slug": "apple_music"}]},
+                "headers": {},
+            }
+        raise AssertionError(f"unexpected path {path}")
+
+    monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+
+    assert asyncio.run(server.tonegrid_active_dsp_slugs()) == ["spotify", "apple_music"]
+    assert [call["path"] for call in calls] == ["/supply-chain/dsps", "/distribution/dsps"]
 
 
 def test_tonegrid_attach_release_dsps_only_sends_required_dsps_payload(monkeypatch):

@@ -44748,11 +44748,44 @@ def tonegrid_inactive_dsp_slug_from_error(detail: Any) -> Optional[str]:
 
 def extract_tonegrid_dsp_list(response_payload: dict) -> list[dict]:
     body = response_payload.get("body") if isinstance(response_payload, dict) else response_payload
-    data = (body or {}).get("data") if isinstance(body, dict) else {}
-    dsps = (data or {}).get("dsps") or (data or {}).get("items") or (body or {}).get("dsps") or (body or {}).get("items") or data or []
-    if isinstance(dsps, list):
-        return [item for item in dsps if isinstance(item, dict)]
-    return []
+    found = []
+    visited = set()
+    seen_slugs = set()
+
+    def looks_like_dsp(value: dict) -> bool:
+        return bool(value.get("slug") or value.get("dsp_slug") or value.get("dspSlug") or value.get("name"))
+
+    def collect(value: Any) -> None:
+        if isinstance(value, list):
+            object_id = id(value)
+            if object_id in visited:
+                return
+            visited.add(object_id)
+            for item in value:
+                collect(item)
+            return
+        if not isinstance(value, dict):
+            return
+        object_id = id(value)
+        if object_id in visited:
+            return
+        visited.add(object_id)
+        if looks_like_dsp(value):
+            slug_key = tonegrid_normalize_dsp_slug(value.get("slug") or value.get("dsp_slug") or value.get("dspSlug") or value.get("name"))
+            if slug_key and slug_key not in seen_slugs:
+                found.append(value)
+                seen_slugs.add(slug_key)
+            return
+        for key in ("data", "dsps", "items", "results", "partners", "global", "regional", "streaming", "social", "video", "download", "rights"):
+            nested = value.get(key)
+            if nested is not None:
+                collect(nested)
+        for nested in value.values():
+            if isinstance(nested, (list, dict)):
+                collect(nested)
+
+    collect(body)
+    return found
 
 
 def tonegrid_fallback_dsp_slugs() -> list[str]:
@@ -44761,8 +44794,19 @@ def tonegrid_fallback_dsp_slugs() -> list[str]:
     return list(dict.fromkeys([slug for slug in [*configured, *defaults] if slug]))
 
 
+async def tonegrid_dsp_catalog_response() -> dict:
+    try:
+        response = await asyncio.to_thread(tonegrid_request, "GET", "/supply-chain/dsps")
+        if extract_tonegrid_dsp_list(response):
+            return response
+        logger.warning("ToneGrid /supply-chain/dsps returned no DSP rows; trying /distribution/dsps")
+    except HTTPException as exc:
+        logger.warning("ToneGrid /supply-chain/dsps unavailable; trying /distribution/dsps: %s", exc.detail)
+    return await asyncio.to_thread(tonegrid_request, "GET", "/distribution/dsps")
+
+
 async def tonegrid_active_ddex_dsp_slug(preferred_slug: str) -> Optional[str]:
-    response = await asyncio.to_thread(tonegrid_request, "GET", "/supply-chain/dsps")
+    response = await tonegrid_dsp_catalog_response()
     dsps = extract_tonegrid_dsp_list(response)
     active_dsps = tonegrid_active_ddex_dsp_slugs_from_list(dsps)
     if not active_dsps:
@@ -44810,12 +44854,12 @@ def tonegrid_active_dsp_slugs_from_list(dsps: list[dict]) -> list[str]:
 
 
 async def tonegrid_active_ddex_dsp_slugs() -> list[str]:
-    response = await asyncio.to_thread(tonegrid_request, "GET", "/supply-chain/dsps")
+    response = await tonegrid_dsp_catalog_response()
     return tonegrid_active_ddex_dsp_slugs_from_list(extract_tonegrid_dsp_list(response))
 
 
 async def tonegrid_active_dsp_slugs() -> list[str]:
-    response = await asyncio.to_thread(tonegrid_request, "GET", "/supply-chain/dsps")
+    response = await tonegrid_dsp_catalog_response()
     return tonegrid_active_dsp_slugs_from_list(extract_tonegrid_dsp_list(response))
 
 
