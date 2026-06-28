@@ -7148,6 +7148,53 @@ def test_tonegrid_attach_release_dsps_returns_attempted_payload_on_validation(mo
         raise AssertionError("Expected ToneGrid validation error")
 
 
+def test_tonegrid_attach_release_dsps_skips_inactive_dsp_and_retries(monkeypatch):
+    calls = []
+
+    def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
+        calls.append({"method": method, "path": path, "json_payload": json_payload, "idempotency_key": idempotency_key})
+        if path == "/releases/tg-release-1/dsps" and "boomplay" in (json_payload or {}).get("dsps", []):
+            raise server.HTTPException(
+                status_code=422,
+                detail={
+                    "message": "Validation failed",
+                    "status_code": 422,
+                    "body": {
+                        "success": False,
+                        "error": "Validation failed",
+                        "errors": {"dsps": ["DSP 'boomplay' not found or inactive."]},
+                    },
+                },
+            )
+        if path == "/supply-chain/releases/tg-release-1/delivery-plan":
+            return {
+                "status_code": 200,
+                "body": {"data": {"delivery_plan": [{"dsp_slug": "apple_music"}, {"dsp_slug": "spotify"}]}},
+                "headers": {},
+            }
+        return {"status_code": 202, "body": {"success": True}, "headers": {}}
+
+    monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+
+    result = asyncio.run(
+        server.tonegrid_attach_release_dsps(
+            "release-1",
+            "tg-release-1",
+            ["boomplay", "apple_music", "spotify"],
+            "pre-delivery",
+        )
+    )
+
+    assert [call["json_payload"] for call in calls if call["path"] == "/releases/tg-release-1/dsps"] == [
+        {"dsps": ["boomplay", "apple_music", "spotify"]},
+        {"dsps": ["apple_music", "spotify"]},
+    ]
+    assert result["attached"] is True
+    assert result["dsps"] == ["apple_music", "spotify"]
+    assert result["requested_dsps"] == ["boomplay", "apple_music", "spotify"]
+    assert result["skipped_dsps"][0]["dsp"] == "boomplay"
+
+
 def test_tonegrid_delivery_plan_active_dsp_slugs_filters_inactive_and_blocked():
     payload = {
         "body": {

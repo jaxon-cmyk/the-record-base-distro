@@ -44703,15 +44703,23 @@ def extract_tonegrid_job_id(response_payload: dict) -> Optional[str]:
 
 
 def tonegrid_error_text(detail: Any) -> str:
-    if isinstance(detail, dict):
-        parts = [
-            detail.get("message"),
-            detail.get("error"),
-            detail.get("body", {}).get("error") if isinstance(detail.get("body"), dict) else None,
-            detail.get("body", {}).get("message") if isinstance(detail.get("body"), dict) else None,
-        ]
-        return " ".join(str(part or "") for part in parts).lower()
-    return str(detail or "").lower()
+    parts = []
+
+    def collect(value: Any) -> None:
+        if value is None:
+            return
+        if isinstance(value, dict):
+            for nested in value.values():
+                collect(nested)
+            return
+        if isinstance(value, list):
+            for nested in value:
+                collect(nested)
+            return
+        parts.append(str(value))
+
+    collect(detail)
+    return " ".join(parts).lower()
 
 
 def tonegrid_is_created_by_integrity_error(exc: HTTPException) -> bool:
@@ -45248,40 +45256,84 @@ async def tonegrid_block_release_dsps(release_id: str, release_uuid: str, dsps: 
 
 
 async def tonegrid_attach_release_dsps(release_id: str, release_uuid: str, dsps: list[str], reason: str = "pre-delivery") -> dict:
-    dsp_slugs = list(dict.fromkeys([str(item or "").strip() for item in dsps if str(item or "").strip()]))
+    dsp_slugs = list(dict.fromkeys([tonegrid_normalize_dsp_slug(item) for item in dsps if tonegrid_normalize_dsp_slug(item)]))
     if not dsp_slugs:
         return {"attached": False, "dsps": [], "payload": {"dsps": []}, "response": None}
-    payload = {"dsps": dsp_slugs}
-    payload_hash = tonegrid_payload_hash(payload)[:12]
-    try:
-        response = await tonegrid_call_step(
-            release_id,
-            "attach_dsps",
-            "POST",
-            f"/releases/{release_uuid}/dsps",
-            json_payload=payload,
-            idempotency_key=f"trb.release.{release_id}.tonegrid.attach-dsps.{reason}.{payload_hash}",
-            optional=False,
-        )
-    except HTTPException as exc:
-        raise HTTPException(
-            status_code=exc.status_code,
-            detail={
-                "message": "ToneGrid rejected DSP attachment",
-                "attempted_payload": payload,
-                "tonegrid_error": exc.detail,
-            },
-        )
-    body = (response or {}).get("body")
-    try:
-        attached_dsps = await tonegrid_release_delivery_plan_dsp_slugs(release_uuid)
-    except HTTPException as verify_exc:
-        logger.warning("ToneGrid attach verification failed for %s with payload %s: %s", release_id, payload, verify_exc.detail)
-        attached_dsps = []
-    attached_requested_dsps = [dsp for dsp in attached_dsps if dsp in set(dsp_slugs)]
-    if attached_requested_dsps:
-        return {"attached": True, "dsps": dsp_slugs, "attached_dsps": attached_requested_dsps, "payload": payload, "response": body}
-    return {"attached": False, "dsps": dsp_slugs, "payload": payload, "response": body}
+    skipped_dsps = []
+    attempted_payloads = []
+    current_dsps = list(dsp_slugs)
+    last_error = None
+
+    while current_dsps:
+        payload = {"dsps": current_dsps}
+        payload_hash = tonegrid_payload_hash(payload)[:12]
+        attempted_payloads.append(payload)
+        try:
+            response = await tonegrid_call_step(
+                release_id,
+                "attach_dsps",
+                "POST",
+                f"/releases/{release_uuid}/dsps",
+                json_payload=payload,
+                idempotency_key=f"trb.release.{release_id}.tonegrid.attach-dsps.{reason}.{payload_hash}",
+                optional=False,
+            )
+        except HTTPException as exc:
+            last_error = exc
+            inactive_dsp = tonegrid_inactive_dsp_slug_from_error(exc.detail)
+            inactive_dsp = tonegrid_normalize_dsp_slug(inactive_dsp) if inactive_dsp else None
+            if inactive_dsp and inactive_dsp in current_dsps:
+                skipped_dsps.append({"dsp": inactive_dsp, "reason": exc.detail})
+                current_dsps = [dsp for dsp in current_dsps if dsp != inactive_dsp]
+                logger.warning("ToneGrid rejected inactive DSP %s during attachment for %s; retrying remaining DSPs", inactive_dsp, release_id)
+                continue
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={
+                    "message": "ToneGrid rejected DSP attachment",
+                    "attempted_payload": payload,
+                    "attempted_payloads": attempted_payloads,
+                    "skipped_dsps": skipped_dsps,
+                    "tonegrid_error": exc.detail,
+                },
+            )
+        body = (response or {}).get("body")
+        try:
+            attached_dsps = await tonegrid_release_delivery_plan_dsp_slugs(release_uuid)
+        except HTTPException as verify_exc:
+            logger.warning("ToneGrid attach verification failed for %s with payload %s: %s", release_id, payload, verify_exc.detail)
+            attached_dsps = []
+        attached_requested_dsps = [dsp for dsp in attached_dsps if dsp in set(current_dsps)]
+        if attached_requested_dsps:
+            return {
+                "attached": True,
+                "dsps": current_dsps,
+                "requested_dsps": dsp_slugs,
+                "attached_dsps": attached_requested_dsps,
+                "skipped_dsps": skipped_dsps,
+                "payload": payload,
+                "attempted_payloads": attempted_payloads,
+                "response": body,
+            }
+        return {
+            "attached": False,
+            "dsps": current_dsps,
+            "requested_dsps": dsp_slugs,
+            "skipped_dsps": skipped_dsps,
+            "payload": payload,
+            "attempted_payloads": attempted_payloads,
+            "response": body,
+        }
+
+    raise HTTPException(
+        status_code=getattr(last_error, "status_code", 422) if last_error else 422,
+        detail={
+            "message": "ToneGrid rejected every DSP attachment candidate",
+            "attempted_payloads": attempted_payloads,
+            "skipped_dsps": skipped_dsps,
+            "tonegrid_error": getattr(last_error, "detail", None),
+        },
+    )
 
 
 async def tonegrid_attach_all_release_dsps(release_id: str, release_uuid: str, reason: str = "pre-delivery") -> dict:
