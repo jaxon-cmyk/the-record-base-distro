@@ -7091,6 +7091,63 @@ def test_tonegrid_dsp_list_extracts_items_shape_and_fallback_has_slugs():
     assert len(server.tonegrid_fallback_dsp_slugs()) == 29
 
 
+def test_tonegrid_attach_release_dsps_only_sends_required_dsps_payload(monkeypatch):
+    calls = []
+
+    def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
+        calls.append({"method": method, "path": path, "json_payload": json_payload, "idempotency_key": idempotency_key})
+        if path == "/supply-chain/releases/tg-release-1/delivery-plan":
+            return {
+                "status_code": 200,
+                "body": {"data": {"delivery_plan": [{"dsp_slug": "applemusic"}]}},
+                "headers": {},
+            }
+        return {"status_code": 202, "body": {"success": True}, "headers": {}}
+
+    monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+
+    result = asyncio.run(
+        server.tonegrid_attach_release_dsps(
+            "release-1",
+            "tg-release-1",
+            ["applemusic", "applemusic", " boomplay "],
+            "pre-delivery",
+        )
+    )
+
+    assert [call["path"] for call in calls] == [
+        "/releases/tg-release-1/dsps",
+        "/supply-chain/releases/tg-release-1/delivery-plan",
+    ]
+    assert calls[0]["json_payload"] == {"dsps": ["applemusic", "boomplay"]}
+    assert server.tonegrid_payload_hash(calls[0]["json_payload"])[:12] in calls[0]["idempotency_key"]
+    assert result["payload"] == {"dsps": ["applemusic", "boomplay"]}
+    assert result["attached"] is True
+
+
+def test_tonegrid_attach_release_dsps_returns_attempted_payload_on_validation(monkeypatch):
+    def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
+        raise server.HTTPException(
+            status_code=422,
+            detail={
+                "message": "Validation failed",
+                "status_code": 422,
+                "body": {"success": False, "errors": {"dsps": ["Provide dsps (array of slugs or ids)."]}},
+            },
+        )
+
+    monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+
+    try:
+        asyncio.run(server.tonegrid_attach_release_dsps("release-1", "tg-release-1", ["applemusic"], "pre-delivery"))
+    except server.HTTPException as exc:
+        assert exc.status_code == 422
+        assert exc.detail["attempted_payload"] == {"dsps": ["applemusic"]}
+        assert exc.detail["tonegrid_error"]["body"]["errors"]["dsps"] == ["Provide dsps (array of slugs or ids)."]
+    else:
+        raise AssertionError("Expected ToneGrid validation error")
+
+
 def test_tonegrid_delivery_plan_active_dsp_slugs_filters_inactive_and_blocked():
     payload = {
         "body": {
