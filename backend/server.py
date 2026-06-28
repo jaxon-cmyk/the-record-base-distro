@@ -44834,6 +44834,11 @@ def tonegrid_is_missing_attached_dsps_error(exc: HTTPException) -> bool:
     return "no dsps attached" in error_text or "not attached to this release" in error_text or "post /releases/:uuid/dsps" in error_text
 
 
+def tonegrid_is_release_not_found_error(exc: HTTPException) -> bool:
+    error_text = tonegrid_error_text(getattr(exc, "detail", None))
+    return "release not found" in error_text
+
+
 def tonegrid_inactive_dsp_slug_from_error(detail: Any) -> Optional[str]:
     text = tonegrid_error_text(detail)
     match = re.search(r"dsp\s+['\"]?([a-z0-9_-]+)['\"]?\s+(?:not found|is not found|not found or inactive)", text)
@@ -45758,20 +45763,23 @@ async def tonegrid_ingest_or_update_release(
     user: dict,
     *,
     allow_exported_initial: bool = False,
+    force_initial: bool = False,
     activity_action: str = "tonegrid_sandbox_ingested",
     activity_message: Optional[str] = None,
     transfer_source: Optional[str] = None,
 ) -> dict:
-    current_env_release_uuid = tonegrid_release_uuid_for_current_env(release)
+    current_env_release_uuid = "" if force_initial else tonegrid_release_uuid_for_current_env(release)
     if not current_env_release_uuid and release.get("is_exported") and not allow_exported_initial and tonegrid_release_matches_current_env(release):
         raise HTTPException(status_code=400, detail="This release is already marked exported")
     payload = build_tonegrid_release_payload(release)
     payload_hash = tonegrid_payload_hash(payload)
-    mode = tonegrid_lifecycle_mode(release)
+    mode = "initial_ingest" if force_initial else tonegrid_lifecycle_mode(release)
     existing_release_uuid = current_env_release_uuid
     request_path = "/ingestion/json"
     request_method = "POST"
     idempotency_key = f"trb.release.{release_id}.tonegrid.ingest.{payload_hash[:16]}"
+    if force_initial:
+        idempotency_key = f"trb.release.{release_id}.tonegrid.ingest.{TONEGRID_ENV}.{payload_hash[:16]}"
     if existing_release_uuid and mode == "pre_delivery_update":
         request_path = f"/releases/{existing_release_uuid}"
         request_method = "PUT"
@@ -46231,16 +46239,42 @@ async def send_admin_release_tonegrid_to_stores(release_id: str, request: Reques
     try:
         response_payload = await tonegrid_queue_ddex_all_store_delivery(release_id, release_uuid, reason="send-to-stores")
     except HTTPException as exc:
-        await db.releases.update_one(
-            {"id": release_id},
-            {"$set": {
-                "tonegrid_status": "delivery_failed",
-                "tonegrid_last_error": exc.detail,
-                "updated_at": now,
-            }},
-        )
-        raise
-
+        if tonegrid_is_release_not_found_error(exc):
+            try:
+                ingest_result = await tonegrid_ingest_or_update_release(
+                    release_id,
+                    release,
+                    user,
+                    allow_exported_initial=True,
+                    force_initial=True,
+                    activity_action="tonegrid_release_reingested_for_current_env",
+                    activity_message=f'Re-synced "{release.get("title", "Untitled Release")}" to ToneGrid {TONEGRID_ENV}.',
+                )
+                release = (ingest_result or {}).get("release") or await get_tonegrid_admin_release(release_id)
+                release_uuid = tonegrid_release_uuid_for_current_env(release)
+                if not release_uuid:
+                    raise HTTPException(status_code=400, detail=f"Release has not been synced to ToneGrid {TONEGRID_ENV}")
+                response_payload = await tonegrid_queue_ddex_all_store_delivery(release_id, release_uuid, reason="send-to-stores-reingested")
+            except HTTPException as retry_exc:
+                await db.releases.update_one(
+                    {"id": release_id},
+                    {"$set": {
+                        "tonegrid_status": "delivery_failed",
+                        "tonegrid_last_error": retry_exc.detail,
+                        "updated_at": now,
+                    }},
+                )
+                raise
+        else:
+            await db.releases.update_one(
+                {"id": release_id},
+                {"$set": {
+                    "tonegrid_status": "delivery_failed",
+                    "tonegrid_last_error": exc.detail,
+                    "updated_at": now,
+                }},
+            )
+            raise
     update_fields = {
         "status": "pending_distribution",
         "edit_pending_review": False,
