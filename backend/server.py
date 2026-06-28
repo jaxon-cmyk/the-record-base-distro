@@ -5065,14 +5065,16 @@ async def attempt_spotify_presaves_for_release(release: dict) -> dict:
     return {"configured": True, "album_found": True, "saved_count": saved_count, "album_url": album.get("url")}
 
 
-def build_public_upload_url(file_path: Optional[str]) -> str:
+def build_public_upload_url(file_path: Optional[str], *, allow_streaming_media: bool = False) -> str:
     if not file_path:
         return ""
 
     path_obj = Path(file_path)
-    if path_obj.parent.name in {"audio", "video"}:
+    if path_obj.parent.name in {"audio", "video"} and not allow_streaming_media:
         return ""
     if path_obj.parent.name in {"artwork"}:
+        normalized = f"{path_obj.parent.name}/{path_obj.name}"
+    elif allow_streaming_media and path_obj.parent.name in {"audio", "video"}:
         normalized = f"{path_obj.parent.name}/{path_obj.name}"
     else:
         normalized = file_path.replace("\\", "/").lstrip("/")
@@ -5429,7 +5431,24 @@ def build_export_audio_url(release: dict) -> str:
     release_key = str(release.get("id") or release.get("_id") or "").strip()
     if not release_key:
         return ""
+    audio_path = resolve_release_audio_path(release)
+    if audio_path:
+        return build_public_upload_url(audio_path, allow_streaming_media=True)
     return f"{PUBLIC_API_BASE_URL}{build_release_audio_url(release_key)}"
+
+
+def build_export_track_audio_url(release: dict, track: dict, track_number: int) -> str:
+    release_key = str(release.get("id") or release.get("_id") or "").strip()
+    if not release_key or not track_number:
+        return ""
+    track_path = resolve_track_audio_path(release_key, track)
+    if track_path:
+        return build_public_upload_url(track_path, allow_streaming_media=True)
+    if track_number == 1:
+        release_audio_path = resolve_release_audio_path(release)
+        if release_audio_path:
+            return build_public_upload_url(release_audio_path, allow_streaming_media=True)
+    return ""
 
 
 def build_export_artwork_url(release: dict) -> str:
@@ -5504,11 +5523,12 @@ def _ddex_tracks(release: dict) -> list[dict]:
 
 def _ddex_track_audio_url(track: dict, release: dict) -> str:
     existing = str(track.get("audio_url") or track.get("download_audio_url") or track.get("audio_external_url") or "").strip()
-    if existing:
+    if existing and not urlparse(existing).path.startswith("/api/releases/"):
         return existing
-    resolved_track_path = resolve_track_audio_path(str(release.get("id") or ""), track)
-    if resolved_track_path:
-        return build_public_upload_url(resolved_track_path)
+    track_number = int(track.get("track_number") or track.get("position") or 1)
+    export_track_url = build_export_track_audio_url(release, track, track_number)
+    if export_track_url:
+        return export_track_url
     tracks = release.get("tracks") or []
     if tracks and track == tracks[0] and resolve_release_audio_path(release):
         return build_export_audio_url(release)

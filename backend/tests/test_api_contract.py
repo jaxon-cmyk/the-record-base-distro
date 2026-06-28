@@ -1927,7 +1927,39 @@ def test_build_export_audio_url_uses_release_id_and_track_audio_when_release_aud
     }
 
     assert server.resolve_release_audio_path(release) == "/secure/audio/release-1-track-1.mp3"
-    assert server.build_export_audio_url(release) == "https://api.therecordbase.com/uploads/audio/release-1_audio.mp3"
+    assert server.build_export_audio_url(release) == "https://api.therecordbase.com/uploads/audio/release-1-track-1.mp3"
+
+
+def test_tonegrid_payload_uses_public_upload_audio_urls_for_local_tracks(monkeypatch, tmp_path):
+    audio_dir = tmp_path / "uploads" / "audio"
+    audio_dir.mkdir(parents=True)
+    track_one = audio_dir / "release-1_audio.wav"
+    track_two = audio_dir / "release-1_track_2.wav"
+    track_one.write_bytes(b"RIFF....WAVE")
+    track_two.write_bytes(b"RIFF....WAVE")
+
+    monkeypatch.setattr(server, "AUDIO_UPLOAD_DIR", audio_dir)
+    monkeypatch.setattr(server, "PUBLIC_API_BASE_URL", "https://api.therecordbase.com")
+
+    release = {
+        "id": "release-1",
+        "title": "Local Audio",
+        "genre": "Pop",
+        "release_date": "2026-07-01",
+        "label_name": "The Record Base",
+        "language": "en",
+        "primary_artists": ["Artist One"],
+        "artwork_url": "https://cdn.example.com/artwork.jpg",
+        "tracks": [
+            {"track_number": 1, "title": "One", "audio_url": "/api/releases/release-1/tracks/1/audio"},
+            {"track_number": 2, "title": "Two", "audio_url": "/api/releases/release-1/tracks/2/audio"},
+        ],
+    }
+
+    payload = server.build_tonegrid_release_payload(release)
+
+    assert payload["tracks"][0]["audio_url"] == "https://api.therecordbase.com/uploads/audio/release-1_audio.wav"
+    assert payload["tracks"][1]["audio_url"] == "https://api.therecordbase.com/uploads/audio/release-1_track_2.wav"
 
 
 def test_get_track_audio_file_path_preserves_first_track_extension():
