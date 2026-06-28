@@ -199,7 +199,7 @@ export default function AdminExport() {
   const [selectedIds, setSelectedIds] = useState([]);
   const [rejectDialogRelease, setRejectDialogRelease] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
-  const [tonegridSandboxStatus, setTonegridSandboxStatus] = useState(null);
+  const [tonegridStatus, setTonegridStatus] = useState(null);
   const [tonegridPanel, setTonegridPanel] = useState({ type: '', data: null });
 
   const loadPageData = async () => {
@@ -212,11 +212,11 @@ export default function AdminExport() {
       setPendingCount(countData.pending_count);
       setReleases(releasesData);
       try {
-        const { data: tonegridStatus } = await adminAPI.getToneGridSandboxStatus();
-        setTonegridSandboxStatus(tonegridStatus);
+        const { data: tonegridStatusData } = await adminAPI.getToneGridStatus();
+        setTonegridStatus(tonegridStatusData);
       } catch (statusErr) {
         console.warn('ToneGrid distribution status unavailable:', statusErr);
-        setTonegridSandboxStatus({ configured: false, error: statusErr.response?.data?.detail || statusErr.message });
+        setTonegridStatus({ configured: false, error: statusErr.response?.data?.detail || statusErr.message });
       }
       setSelectedIds((current) => current.filter((id) => releasesData.some((release) => release.id === id)));
       setFormState(
@@ -294,8 +294,8 @@ export default function AdminExport() {
     const baseSummary = {
       message: data.message,
       status: release.tonegrid_status || body?.status || body?.state,
-      sandbox_release_id: release.tonegrid_release_uuid || releaseBody.uuid || releaseBody.id || body?.release_id,
-      sandbox_job_id: release.tonegrid_ingestion_job_id || body?.data?.ingestion_job_id || body?.ingestion_job_id,
+      tonegrid_release_id: release.tonegrid_release_uuid || releaseBody.uuid || releaseBody.id || body?.release_id,
+      tonegrid_job_id: release.tonegrid_ingestion_job_id || body?.data?.ingestion_job_id || body?.ingestion_job_id,
       error: release.tonegrid_last_error || data.detail || body?.error || body?.errors,
     };
     const clean = (value) => Object.fromEntries(
@@ -303,7 +303,6 @@ export default function AdminExport() {
     );
     if (type === 'payload') {
       return clean({
-        sandbox: data.sandbox,
         mode: data.mode,
         release_title: data.payload?.title,
         release_type: data.payload?.type,
@@ -329,6 +328,18 @@ export default function AdminExport() {
       return clean({
         ...baseSummary,
         delivery: body?.data || body,
+      });
+    }
+    if (type === 'bulk-send') {
+      return clean({
+        message: data.message,
+        status: data.status,
+        queued_count: data.queued?.length || 0,
+        failed_count: data.failed?.length || 0,
+        skipped_count: data.skipped?.length || 0,
+        queued: data.queued,
+        failed: data.failed,
+        skipped: data.skipped,
       });
     }
     if (type === 'sync' || type === 'redeliver' || type === 'status' || type === 'purge-preview' || type === 'purge-validate' || type === 'purge') {
@@ -740,6 +751,32 @@ export default function AdminExport() {
     'deliver'
   );
 
+  const handleBulkSendToStores = async () => {
+    if (selectedIds.length === 0) return;
+    setActionLoading('bulk:tonegrid:send-to-stores');
+    setErrorMessage('');
+    setTonegridPanel({ type: '', data: null });
+    try {
+      const { data } = await adminAPI.bulkSendToneGridReleasesToStores(selectedIds);
+      (data.releases || []).forEach(updateReleaseInState);
+      setTonegridPanel({ type: 'bulk-send', data: summarizeDistributionResult('bulk-send', data) });
+      setSuccessMessage(data.message || `${data.queued?.length || 0} release${data.queued?.length === 1 ? '' : 's'} queued for stores.`);
+      setSelectedIds((current) => current.filter((id) => !(data.releases || []).some((release) => release.id === id)));
+      await loadPageData();
+      window.setTimeout(() => setSuccessMessage(''), 4000);
+    } catch (err) {
+      console.error('ToneGrid bulk send-to-stores failed:', err);
+      const detail = err.response?.data?.detail;
+      const fallbackMessage = err.message || 'ToneGrid bulk send failed.';
+      setErrorMessage(formatApiErrorMessage(detail, fallbackMessage));
+      if (detail) {
+        setTonegridPanel({ type: 'error', data: detail });
+      }
+    } finally {
+      setActionLoading('');
+    }
+  };
+
   const openRejectDialog = (release) => {
     setSelectedRelease(null);
     setRejectDialogRelease(release);
@@ -887,6 +924,17 @@ export default function AdminExport() {
           </div>
         )}
 
+        {tonegridPanel.data && ['bulk-send', 'error'].includes(tonegridPanel.type) && !selectedRelease && (
+          <div className="mb-6 rounded-xl border border-white/10 bg-surface-elevated p-4">
+            <p className="mb-2 text-xs uppercase tracking-[0.2em] text-gray-500">
+              Distribution {tonegridPanel.type.replace(/-/g, ' ')} result
+            </p>
+            <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs text-gray-200">
+              {formatJson(tonegridPanel.data)}
+            </pre>
+          </div>
+        )}
+
         {releases.length > 0 && (
           <div className="mb-4 flex items-center justify-between gap-4">
             <div>
@@ -894,12 +942,18 @@ export default function AdminExport() {
                 {selectedIds.length > 0 ? `${selectedIds.length} selected` : 'Select releases to apply bulk actions'}
               </p>
               <p className="mt-1 text-xs text-gray-500">
-                Open a release to send it to ToneGrid, ship it to stores, and track delivery status.
+                Select releases to bulk send, or open one to review details and track delivery status.
               </p>
             </div>
-            <span className="rounded-md border border-white/10 px-3 py-2 text-xs font-medium text-gray-400">
-              Sandbox sends are individual
-            </span>
+            <Button
+              type="button"
+              onClick={handleBulkSendToStores}
+              disabled={selectedIds.length === 0 || !tonegridStatus?.configured || actionLoading === 'bulk:tonegrid:send-to-stores'}
+              className="bg-emerald-500 hover:bg-emerald-600 text-white"
+            >
+              {actionLoading === 'bulk:tonegrid:send-to-stores' ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
+              Send Selected to Stores
+            </Button>
           </div>
         )}
 
@@ -1019,7 +1073,7 @@ export default function AdminExport() {
                 {selectedRelease?.title || 'Submission Data'}
               </DialogTitle>
               <DialogDescription className="sr-only">
-                Review export metadata, download assets, and run ToneGrid sandbox actions for the selected release.
+                Review export metadata, download assets, and run ToneGrid distribution actions for the selected release.
               </DialogDescription>
             </DialogHeader>
 
@@ -1228,13 +1282,13 @@ export default function AdminExport() {
                     <div>
                       <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-1">TRB Distribution</p>
                       <p className="text-sm text-gray-300">
-                        {tonegridSandboxStatus?.configured
-                          ? `${tonegridSandboxStatus?.env || 'sandbox'} export is configured. Send approved releases to ToneGrid, then ship them to stores.`
+                        {tonegridStatus?.configured
+                          ? `${tonegridStatus?.env || 'live'} distribution is configured. Send approved releases to ToneGrid, then ship them to stores.`
                           : 'ToneGrid export is not configured yet. Ask ops to add the API key before sending.'}
                       </p>
                       <div className="mt-3 grid gap-2 text-xs text-gray-400 sm:grid-cols-2">
                         <span>Status: <span className="text-white">{selectedRelease.tonegrid_status || 'not sent'}</span></span>
-                        <span>Env: <span className="text-white">{selectedRelease.tonegrid_env || tonegridSandboxStatus?.env || 'sandbox'}</span></span>
+                        <span>Env: <span className="text-white">{selectedRelease.tonegrid_env || tonegridStatus?.env || 'live'}</span></span>
                         <span>ToneGrid Release ID: <span className="text-white break-all">{selectedRelease.tonegrid_release_uuid || '—'}</span></span>
                         <span>ToneGrid Job ID: <span className="text-white break-all">{selectedRelease.tonegrid_ingestion_job_id || '—'}</span></span>
                       </div>
@@ -1285,7 +1339,7 @@ export default function AdminExport() {
                   <Button
                     type="button"
                     onClick={() => handleSendToStores(selectedRelease)}
-                    disabled={selectedTonegridBusy || selectedRelease.moderation_status !== 'CLEARED' || selectedRelease.edit_pending_review || !tonegridSandboxStatus?.configured || selectedRelease.tonegrid_delivered_at}
+                    disabled={selectedTonegridBusy || selectedRelease.moderation_status !== 'CLEARED' || selectedRelease.edit_pending_review || !tonegridStatus?.configured || selectedRelease.tonegrid_delivered_at}
                     className="bg-emerald-500 hover:bg-emerald-600 text-white"
                   >
                     {actionLoading === `${selectedRelease.id}:tonegrid:send-to-stores` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
@@ -1294,7 +1348,7 @@ export default function AdminExport() {
                 </div>
                 {selectedRelease.moderation_status !== 'CLEARED' && (
                   <p className="text-xs text-amber-200">
-                    This release is not fully cleared. Sandbox send is blocked until moderation clears.
+                    This release is not fully cleared. Store delivery is blocked until moderation clears.
                   </p>
                 )}
               </div>

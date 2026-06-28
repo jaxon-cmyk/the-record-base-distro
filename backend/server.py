@@ -22106,6 +22106,10 @@ class ToneGridLifecycleRequest(BaseModel):
     step: Optional[str] = None
 
 
+class ToneGridBulkReleaseRequest(BaseModel):
+    release_ids: List[str] = Field(default_factory=list)
+
+
 class RejectReleaseRequest(BaseModel):
     reason: Optional[str] = None
 
@@ -44859,7 +44863,7 @@ def build_tonegrid_mapping_preview(release: dict) -> dict:
         missing.extend(readiness.get(key) or [])
     unsupported = []
     if (release.get("distribution_mode") or "music").strip().lower() == "video":
-        unsupported.append("TRB Video delivery is not enabled for this sandbox music export path.")
+        unsupported.append("TRB Video delivery is not enabled for this ToneGrid music export path.")
     for track in _ddex_tracks(release):
         if track.get("dolby_atmos_enabled"):
             unsupported.append(f"Track {track.get('track_number') or '?'} Dolby Atmos metadata is preserved as TRB-only until Atmos delivery is enabled.")
@@ -45379,27 +45383,27 @@ async def get_tonegrid_admin_release(release_id: str, *, require_export_ready: b
     release = await reclaim_release_audio_links(release)
     if require_export_ready:
         if release.get("status") != "approved":
-            raise HTTPException(status_code=400, detail="Only approved releases can be sent to the distribution sandbox")
+            raise HTTPException(status_code=400, detail="Only approved releases can be sent to ToneGrid distribution")
         if release.get("is_exported"):
             raise HTTPException(status_code=400, detail="This release is already marked exported")
         if (release.get("moderation_status") or "").upper() != "CLEARED":
             raise HTTPException(status_code=400, detail="Release moderation has not cleared yet")
         readiness = build_ddex_readiness(release)
         if not readiness.get("package_eligible"):
-            raise HTTPException(status_code=400, detail={"message": "Release is not ready for distribution sandbox export", "readiness": readiness})
+            raise HTTPException(status_code=400, detail={"message": "Release is not ready for ToneGrid distribution", "readiness": readiness})
     return release
 
 
 def tonegrid_release_is_ready_for_sync(release: dict) -> None:
     if release.get("status") != "approved":
-        raise HTTPException(status_code=400, detail="Only approved releases can be sent to the distribution sandbox")
+        raise HTTPException(status_code=400, detail="Only approved releases can be sent to ToneGrid distribution")
     if release.get("edit_pending_review"):
-        raise HTTPException(status_code=400, detail="Release edits must clear TRB review before sandbox sync")
+        raise HTTPException(status_code=400, detail="Release edits must clear TRB review before ToneGrid sync")
     if (release.get("moderation_status") or "").upper() != "CLEARED":
         raise HTTPException(status_code=400, detail="Release moderation has not cleared yet")
     readiness = build_ddex_readiness(release, require_upc=False, require_isrc=False)
     if not readiness.get("package_eligible"):
-        raise HTTPException(status_code=400, detail={"message": "Release is not ready for distribution sandbox export", "readiness": readiness})
+        raise HTTPException(status_code=400, detail={"message": "Release is not ready for ToneGrid distribution", "readiness": readiness})
 
 
 def tonegrid_release_is_ready_for_catalog_transfer(release: dict) -> None:
@@ -45687,12 +45691,12 @@ async def tonegrid_attach_available_dsps_for_delivery(release_id: str, release_u
         raise HTTPException(
             status_code=400,
             detail={
-                "message": "ToneGrid returned zero active DSPs for this sandbox workspace",
+                "message": "ToneGrid returned zero active DSPs for this workspace",
                 "catalog_candidates": [],
                 "catalog_error": None,
                 "fallback_candidates": [],
                 "attempts": attempted,
-                "next_step": "Enable sandbox DSPs in ToneGrid or ask ToneGrid support to activate DSP delivery for this sandbox tenant.",
+                "next_step": "Enable DSPs in ToneGrid or ask ToneGrid support to activate DSP delivery for this workspace.",
             },
         )
 
@@ -46033,13 +46037,13 @@ async def tonegrid_ingest_or_update_release(
     updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
     await log_activity_event(
         action=activity_action,
-        message=activity_message or f'Synced "{release.get("title", "Untitled Release")}" to the TRB distribution sandbox.',
+        message=activity_message or f'Synced "{release.get("title", "Untitled Release")}" to ToneGrid distribution.',
         actor=user,
         release=updated_release or {**release, **update_fields},
         metadata={"tonegrid_release_uuid": tonegrid_release_uuid, "tonegrid_ingestion_job_id": tonegrid_job_id, "mode": mode, "transfer_source": transfer_source},
     )
     return {
-        "message": activity_message or "Release synced to the TRB distribution sandbox",
+        "message": activity_message or "Release synced to ToneGrid distribution",
         "release": serialize_release(updated_release or {**release, **update_fields}),
         "payload": payload,
         "mapping": build_tonegrid_mapping_preview(updated_release or {**release, **update_fields}),
@@ -46121,7 +46125,7 @@ async def preview_admin_release_tonegrid_payload(release_id: str, request: Reque
         "mapping": mapping,
         "idempotency_key": f"trb.release.{release_id}.tonegrid.ingest",
         "mode": tonegrid_lifecycle_mode(release),
-        "sandbox": True,
+        "distribution": True,
     }
 
 
@@ -46158,7 +46162,7 @@ async def preview_admin_release_tonegrid_ddex(release_id: str, dsp_slug: str, re
     release = await get_tonegrid_admin_release(release_id)
     tonegrid_release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
     if not tonegrid_release_uuid:
-        raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before previewing DDEX")
+        raise HTTPException(status_code=400, detail="Send this release to ToneGrid before previewing DDEX")
     dsp = tonegrid_normalize_ddex_dsp_slug(dsp_slug)
     response_payload, used_dsp, requested_dsp = await tonegrid_request_with_active_dsp_fallback(
         "GET",
@@ -46182,7 +46186,7 @@ async def validate_admin_release_tonegrid_ddex(release_id: str, dsp_slug: str, r
     release = await get_tonegrid_admin_release(release_id)
     tonegrid_release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
     if not tonegrid_release_uuid:
-        raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before validating DDEX")
+        raise HTTPException(status_code=400, detail="Send this release to ToneGrid before validating DDEX")
     dsp = tonegrid_normalize_ddex_dsp_slug(dsp_slug)
     response_payload, used_dsp, requested_dsp = await tonegrid_request_with_active_dsp_fallback(
         "GET",
@@ -46212,7 +46216,7 @@ async def deliver_admin_release_tonegrid(release_id: str, payload: ToneGridDeliv
     tonegrid_release_is_ready_for_sync(release)
     tonegrid_release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
     if not tonegrid_release_uuid:
-        raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before delivery")
+        raise HTTPException(status_code=400, detail="Send this release to ToneGrid before delivery")
     if not TONEGRID_DELIVERY_ENABLED:
         raise HTTPException(status_code=403, detail=f"ToneGrid {TONEGRID_ENV} delivery is disabled")
 
@@ -46350,10 +46354,7 @@ async def deliver_admin_release_tonegrid(release_id: str, payload: ToneGridDeliv
     }
 
 
-@api_router.post("/admin/releases/{release_id}/tonegrid/send-to-stores")
-async def send_admin_release_tonegrid_to_stores(release_id: str, request: Request):
-    user = await get_current_user(request)
-    require_admin_panel_access(user, "export")
+async def tonegrid_send_release_to_stores_for_admin(release_id: str, user: dict) -> dict:
     release = await get_tonegrid_admin_release(release_id)
     tonegrid_release_is_ready_for_sync(release)
 
@@ -46445,6 +46446,59 @@ async def send_admin_release_tonegrid_to_stores(release_id: str, request: Reques
     }
 
 
+@api_router.post("/admin/releases/{release_id}/tonegrid/send-to-stores")
+async def send_admin_release_tonegrid_to_stores(release_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+    return await tonegrid_send_release_to_stores_for_admin(release_id, user)
+
+
+@api_router.post("/admin/releases/tonegrid/bulk-send-to-stores")
+async def bulk_send_admin_releases_tonegrid_to_stores(payload: ToneGridBulkReleaseRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+    release_ids = list(dict.fromkeys([str(release_id or "").strip() for release_id in payload.release_ids or [] if str(release_id or "").strip()]))
+    if not release_ids:
+        raise HTTPException(status_code=400, detail="Select at least one release to send to stores")
+    if len(release_ids) > 100:
+        raise HTTPException(status_code=400, detail="Bulk send is limited to 100 releases at a time")
+
+    queued = []
+    failed = []
+    skipped = []
+    releases = []
+    for release_id in release_ids:
+        try:
+            result = await tonegrid_send_release_to_stores_for_admin(release_id, user)
+            queued.append({
+                "release_id": release_id,
+                "title": (result.get("release") or {}).get("title"),
+                "tonegrid_release_uuid": (result.get("release") or {}).get("tonegrid_release_uuid"),
+                "message": result.get("message"),
+            })
+            if result.get("release"):
+                releases.append(result["release"])
+        except HTTPException as exc:
+            message = exc.detail
+            if isinstance(message, dict):
+                message = message.get("message") or message.get("error") or message
+            target = skipped if exc.status_code == 400 and "already been sent" in str(message).lower() else failed
+            target.append({"release_id": release_id, "status_code": exc.status_code, "error": message})
+        except Exception as exc:
+            logger.exception("ToneGrid bulk send failed for release %s", release_id)
+            failed.append({"release_id": release_id, "status_code": 500, "error": str(exc)})
+
+    status = "completed" if queued and not failed else ("partial" if queued else "failed")
+    return {
+        "message": f"Bulk ToneGrid send complete: {len(queued)} queued, {len(failed)} failed, {len(skipped)} skipped",
+        "status": status,
+        "queued": queued,
+        "failed": failed,
+        "skipped": skipped,
+        "releases": releases,
+    }
+
+
 @api_router.post("/admin/releases/{release_id}/tonegrid/sync")
 async def sync_admin_release_tonegrid_lifecycle(release_id: str, payload: ToneGridLifecycleRequest, request: Request):
     user = await get_current_user(request)
@@ -46453,19 +46507,19 @@ async def sync_admin_release_tonegrid_lifecycle(release_id: str, payload: ToneGr
     tonegrid_release_is_ready_for_sync(release)
     release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
     if not release_uuid:
-        raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before retrying sync")
+        raise HTTPException(status_code=400, detail="Send this release to ToneGrid before retrying sync")
     release_payload = build_tonegrid_release_payload(release)
     companion_sync = await tonegrid_sync_companion_data(release, release_uuid, release_payload, tonegrid_lifecycle_mode(release))
     updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
     await log_activity_event(
-        action="tonegrid_sandbox_sync_retried",
-        message=f'Retried sandbox sync for "{release.get("title", "Untitled Release")}".',
+        action="tonegrid_sync_retried",
+        message=f'Retried ToneGrid sync for "{release.get("title", "Untitled Release")}".',
         actor=user,
         release=updated_release or release,
         metadata={"step": payload.step, "tonegrid_release_uuid": release_uuid},
     )
     return {
-        "message": "Sandbox sync retried",
+        "message": "ToneGrid sync retried",
         "release": serialize_release(updated_release or release),
         "companion_sync": companion_sync,
         "mapping": build_tonegrid_mapping_preview(updated_release or release),
@@ -46499,9 +46553,9 @@ async def redeliver_admin_release_tonegrid_update(release_id: str, payload: Tone
     tonegrid_release_is_ready_for_sync(release)
     release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
     if not release_uuid:
-        raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before re-delivering an update")
+        raise HTTPException(status_code=400, detail="Send this release to ToneGrid before re-delivering an update")
     if not (release.get("tonegrid_delivered_at") or release.get("tonegrid_delivery_statuses")):
-        raise HTTPException(status_code=400, detail="Use normal sandbox delivery before re-delivering updates")
+        raise HTTPException(status_code=400, detail="Use normal ToneGrid delivery before re-delivering updates")
     release_payload = build_tonegrid_release_payload(release)
     companion_sync = await tonegrid_sync_companion_data(release, release_uuid, release_payload, "post_delivery_update")
     dsps = tonegrid_delivery_dsps_for_release(release, ToneGridDeliverRequest(dsp_slug=payload.dsp_slug, dsps=payload.dsps))
@@ -46555,7 +46609,7 @@ async def preview_admin_release_tonegrid_purge(release_id: str, dsp_slug: str, r
     release = await get_tonegrid_admin_release(release_id)
     release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
     if not release_uuid:
-        raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before previewing takedown")
+        raise HTTPException(status_code=400, detail="Send this release to ToneGrid before previewing takedown")
     dsp = tonegrid_normalize_ddex_dsp_slug(dsp_slug)
     response_payload = await tonegrid_call_step(release_id, "purge_preview", "GET", f"/releases/{release_uuid}/ddex/purge/preview/{dsp}", optional=True)
     return {"release": serialize_release(release), "dsp": dsp, "response": response_payload, "data": (response_payload or {}).get("body")}
@@ -46568,7 +46622,7 @@ async def validate_admin_release_tonegrid_purge(release_id: str, dsp_slug: str, 
     release = await get_tonegrid_admin_release(release_id)
     release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
     if not release_uuid:
-        raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before validating takedown")
+        raise HTTPException(status_code=400, detail="Send this release to ToneGrid before validating takedown")
     dsp = tonegrid_normalize_ddex_dsp_slug(dsp_slug)
     response_payload = await tonegrid_call_step(release_id, "purge_validation", "GET", f"/releases/{release_uuid}/ddex/purge/validate/{dsp}", optional=True)
     validation_body = (response_payload or {}).get("body")
@@ -46590,7 +46644,7 @@ async def purge_admin_release_tonegrid(release_id: str, payload: ToneGridLifecyc
     release = await get_tonegrid_admin_release(release_id)
     release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
     if not release_uuid:
-        raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before queueing takedown")
+        raise HTTPException(status_code=400, detail="Send this release to ToneGrid before queueing takedown")
     dsp = tonegrid_normalize_ddex_dsp_slug(payload.dsp_slug) if payload.dsp_slug else None
     path = f"/releases/{release_uuid}/ddex/purge/{dsp}" if dsp else f"/releases/{release_uuid}/ddex/purge"
     idempotency_key = f"trb.release.{release_id}.tonegrid.purge.{dsp or 'all'}"
@@ -46608,13 +46662,13 @@ async def purge_admin_release_tonegrid(release_id: str, payload: ToneGridLifecyc
     )
     updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0}) or release
     await log_activity_event(
-        action="tonegrid_sandbox_takedown_queued",
-        message=f'Queued sandbox takedown for "{release.get("title", "Untitled Release")}".',
+        action="tonegrid_takedown_queued",
+        message=f'Queued ToneGrid takedown for "{release.get("title", "Untitled Release")}".',
         actor=user,
         release=updated_release,
         metadata={"tonegrid_release_uuid": release_uuid, "dsp": dsp},
     )
-    return {"message": "Sandbox takedown queued", "release": serialize_release(updated_release), "response": response_payload}
+    return {"message": "ToneGrid takedown queued", "release": serialize_release(updated_release), "response": response_payload}
 
 
 def verify_tonegrid_webhook_signature(raw_body: bytes, signature_header: str) -> bool:
