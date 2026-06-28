@@ -44631,21 +44631,7 @@ def extract_tonegrid_dsp_list(response_payload: dict) -> list[dict]:
 async def tonegrid_active_ddex_dsp_slug(preferred_slug: str) -> Optional[str]:
     response = await asyncio.to_thread(tonegrid_request, "GET", "/supply-chain/dsps")
     dsps = extract_tonegrid_dsp_list(response)
-    active_dsps = []
-    for dsp in dsps:
-        if not isinstance(dsp, dict):
-            continue
-        slug = str(dsp.get("slug") or "").strip()
-        if not slug:
-            continue
-        is_active = dsp.get("is_active")
-        delivery_method = str(dsp.get("delivery_method") or "").lower()
-        ern_version = str(dsp.get("ddex_ern_version") or "").strip()
-        if is_active is False:
-            continue
-        if "ddex" not in delivery_method and not ern_version:
-            continue
-        active_dsps.append(slug)
+    active_dsps = tonegrid_active_ddex_dsp_slugs_from_list(dsps)
     if not active_dsps:
         return None
     preferred_slug = str(preferred_slug or "").strip()
@@ -44661,6 +44647,30 @@ async def tonegrid_active_ddex_dsp_slug(preferred_slug: str) -> Optional[str]:
     if preferred_alias in active_dsps:
         return preferred_alias
     return active_dsps[0]
+
+
+def tonegrid_active_ddex_dsp_slugs_from_list(dsps: list[dict]) -> list[str]:
+    active_dsps = []
+    for dsp in dsps:
+        if not isinstance(dsp, dict):
+            continue
+        slug = str(dsp.get("slug") or "").strip()
+        if not slug:
+            continue
+        is_active = dsp.get("is_active")
+        delivery_method = str(dsp.get("delivery_method") or "").lower()
+        ern_version = str(dsp.get("ddex_ern_version") or "").strip()
+        if is_active is False:
+            continue
+        if "ddex" not in delivery_method and not ern_version:
+            continue
+        active_dsps.append(slug)
+    return list(dict.fromkeys(active_dsps))
+
+
+async def tonegrid_active_ddex_dsp_slugs() -> list[str]:
+    response = await asyncio.to_thread(tonegrid_request, "GET", "/supply-chain/dsps")
+    return tonegrid_active_ddex_dsp_slugs_from_list(extract_tonegrid_dsp_list(response))
 
 
 async def tonegrid_request_with_active_dsp_fallback(method: str, release_uuid: str, path_template: str, dsp: str, *, json_payload: Optional[dict] = None, idempotency_key: Optional[str] = None) -> tuple[dict, str, str]:
@@ -45465,7 +45475,11 @@ async def send_admin_release_tonegrid_to_stores(release_id: str, request: Reques
     if release.get("tonegrid_delivered_at"):
         raise HTTPException(status_code=400, detail="This release has already been sent to stores")
 
-    return await deliver_admin_release_tonegrid(release_id, ToneGridDeliverRequest(use_ddex=True), request)
+    active_dsps = await tonegrid_active_ddex_dsp_slugs()
+    if not active_dsps:
+        raise HTTPException(status_code=400, detail="ToneGrid has no active DDEX DSPs available for this sandbox release")
+
+    return await deliver_admin_release_tonegrid(release_id, ToneGridDeliverRequest(dsps=active_dsps, use_ddex=True), request)
 
 
 @api_router.post("/admin/releases/{release_id}/tonegrid/sync")
