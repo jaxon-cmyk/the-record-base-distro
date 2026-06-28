@@ -45884,7 +45884,13 @@ async def deliver_admin_release_tonegrid(release_id: str, payload: ToneGridDeliv
                     if active_dsps:
                         attach_response = await tonegrid_attach_release_dsps(release_id, tonegrid_release_uuid, active_dsps, "delivery-retry")
                     else:
-                        attach_response = await tonegrid_attach_all_release_dsps(release_id, tonegrid_release_uuid, "delivery-retry")
+                        raise HTTPException(
+                            status_code=400,
+                            detail={
+                                "message": "ToneGrid reported no DSPs attached, and no active DSPs were returned by the catalog",
+                                "tonegrid_error": exc.detail,
+                            },
+                        )
                     if not attach_response.get("attached"):
                         raise HTTPException(status_code=400, detail={"message": "ToneGrid did not attach DSPs before delivery retry", "attach": attach_response})
                     response_payload = await asyncio.to_thread(
@@ -45985,13 +45991,7 @@ async def send_admin_release_tonegrid_to_stores(release_id: str, request: Reques
         if not attach_response.get("attached"):
             raise HTTPException(status_code=400, detail={"message": "ToneGrid did not attach DSPs before delivery", "attach": attach_response})
     else:
-        attached_dsps = tonegrid_delivery_plan_dsp_slugs_from_payload(release.get("tonegrid_delivery_plan"))
-        try:
-            attached_dsps = list(dict.fromkeys([*attached_dsps, *(await tonegrid_release_delivery_plan_dsp_slugs(release_uuid))]))
-        except HTTPException as exc:
-            logger.warning("ToneGrid delivery plan attachment check unavailable for %s: %s", release_id, exc.detail)
-        if not attached_dsps:
-            raise HTTPException(status_code=400, detail="ToneGrid did not return active DSPs to attach before delivery")
+        logger.warning("ToneGrid returned no active DSPs to attach for %s; attempting all-store DDEX delivery without pre-attachment", release_id)
 
     return await deliver_admin_release_tonegrid(release_id, ToneGridDeliverRequest(use_ddex=True), request)
 
