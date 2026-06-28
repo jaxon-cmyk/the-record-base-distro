@@ -5735,6 +5735,57 @@ def test_tonegrid_payload_includes_imported_catalog_asset_urls():
     assert payload["tracks"][0]["audio_url"] == "https://cdn.toolost.example/audio.wav"
 
 
+def test_tonegrid_payload_includes_artist_links_credits_and_writers():
+    release = {
+        "id": "release-1",
+        "title": "People Metadata",
+        "genre": "Pop",
+        "release_date": "2026-07-01",
+        "label_name": "The Record Base",
+        "language": "en",
+        "spotify_uri": "https://open.spotify.com/artist/spotify-primary",
+        "apple_uri": "https://music.apple.com/us/artist/example/id123456789",
+        "primary_artists": ["Artist One"],
+        "primary_artists_full": [
+            {
+                "name": "Artist One",
+                "spotifyUri": "https://open.spotify.com/artist/spotify-primary",
+                "appleId": "https://music.apple.com/us/artist/example/id123456789",
+                "instagram": "artistone",
+            }
+        ],
+        "credits": [{"name": "Producer One", "roles": ["Producer"], "ipi": "12345", "publisher": "Pub Co"}],
+        "songwriter_names": ["Writer One"],
+        "tracks": [
+            {
+                "track_number": 1,
+                "title": "Track One",
+                "audio_url": "https://cdn.example.com/audio.wav",
+                "credits": [{"name": "Mixer One", "role": "Mix Engineer", "pro": "ASCAP"}],
+                "songwriter_names": ["Writer One", "Writer Two"],
+            }
+        ],
+    }
+
+    payload = server.build_tonegrid_release_payload(release)
+
+    artist = payload["primary_artists"][0]
+    assert artist["spotify_uri"] == "spotify:artist:spotify-primary"
+    assert artist["spotify_artist_id"] == "spotify-primary"
+    assert artist["spotify_url"] == "https://open.spotify.com/artist/spotify-primary"
+    assert artist["apple_id"] == "123456789"
+    assert artist["apple_music_url"] == "https://music.apple.com/artist/id123456789"
+    assert payload["credits"][0]["ipi"] == "12345"
+    assert payload["credits"][0]["publisher"] == "Pub Co"
+    assert payload["writers"] == [{"name": "Writer One", "role": "composer_lyricist"}]
+    assert payload["metadata"]["artist_profiles"]["primary_artists"][0]["spotify_artist_id"] == "spotify-primary"
+    assert payload["tracks"][0]["credits"][0]["pro"] == "ASCAP"
+    assert payload["tracks"][0]["writers"] == [
+        {"name": "Writer One", "role": "composer_lyricist"},
+        {"name": "Writer Two", "role": "composer_lyricist"},
+    ]
+
+
 def test_tonegrid_catalog_transfer_requires_export_assets():
     release = {
         "id": "release-1",
@@ -7290,11 +7341,16 @@ def test_tonegrid_payload_includes_created_by_from_release_owner():
         "language": "en",
         "user_id": "owner-user-1",
         "primary_artists": ["Artist One"],
+        "primary_artists_full": [{"name": "Artist One", "spotifyUri": "spotify:artist:spotify-primary"}],
+        "credits": [{"name": "Producer One", "role": "Producer"}],
+        "songwriter_names": ["Writer One"],
         "tracks": [
             {
                 "track_number": 1,
                 "title": "Track One",
                 "audio_url": "https://example.com/audio.mp3",
+                "credits": [{"name": "Mixer One", "role": "Mix Engineer"}],
+                "songwriter_names": ["Writer One"],
             }
         ],
     }
@@ -7673,9 +7729,15 @@ def test_tonegrid_release_api_fallback_creates_release_and_tracks(monkeypatch):
     assert calls[0]["path"] == "/releases"
     assert calls[0]["json_payload"]["label"] == "The Record Base"
     assert calls[0]["json_payload"]["created_by"] == "owner-user-1"
+    assert calls[0]["json_payload"]["primary_artists"][0]["spotify_uri"] == "spotify:artist:spotify-primary"
+    assert calls[0]["json_payload"]["credits"] == [{"name": "Producer One", "role": "Producer"}]
+    assert calls[0]["json_payload"]["writers"] == [{"name": "Writer One", "role": "composer_lyricist"}]
     assert calls[1]["path"] == "/releases/tg-release-1/tracks"
     assert calls[1]["json_payload"]["position"] == 1
     assert calls[1]["json_payload"]["audio_url"] == "https://example.com/audio.mp3"
+    assert calls[1]["json_payload"]["primary_artists"][0]["spotify_uri"] == "spotify:artist:spotify-primary"
+    assert calls[1]["json_payload"]["credits"] == [{"name": "Mixer One", "role": "Mix Engineer"}]
+    assert calls[1]["json_payload"]["writers"] == [{"name": "Writer One", "role": "composer_lyricist"}]
 
 
 def test_tonegrid_request_keeps_bearer_auth_on_ingest_errors(monkeypatch):
