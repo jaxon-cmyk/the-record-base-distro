@@ -44648,6 +44648,15 @@ def tonegrid_is_dsp_inactive_error(exc: HTTPException) -> bool:
     return "dsp" in error_text and ("not found" in error_text or "inactive" in error_text)
 
 
+def tonegrid_inactive_dsp_slug_from_error(detail: Any) -> Optional[str]:
+    text = tonegrid_error_text(detail)
+    match = re.search(r"dsp\s+['\"]?([a-z0-9_-]+)['\"]?\s+(?:not found|is not found|not found or inactive)", text)
+    if match:
+        return match.group(1)
+    match = re.search(r"dsp\s+['\"]?([a-z0-9_-]+)['\"]?.*inactive", text)
+    return match.group(1) if match else None
+
+
 def extract_tonegrid_dsp_list(response_payload: dict) -> list[dict]:
     body = response_payload.get("body") if isinstance(response_payload, dict) else response_payload
     data = (body or {}).get("data") if isinstance(body, dict) else {}
@@ -44763,9 +44772,55 @@ def tonegrid_delivery_plan_active_dsp_slugs_from_payload(response_payload: Any) 
     return list(dict.fromkeys(candidates))
 
 
+def tonegrid_delivery_plan_inactive_dsp_slugs_from_payload(response_payload: Any) -> list[str]:
+    body = response_payload.get("body") if isinstance(response_payload, dict) else response_payload
+    data = (body or {}).get("data") if isinstance(body, dict) else {}
+    candidates = []
+
+    def collect(value: Any) -> None:
+        if isinstance(value, list):
+            for item in value:
+                collect(item)
+            return
+        if not isinstance(value, dict):
+            return
+        dsp_value = value.get("dsp")
+        slug = str(
+            value.get("slug")
+            or value.get("dsp_slug")
+            or value.get("dspSlug")
+            or ((dsp_value or {}).get("slug") if isinstance(dsp_value, dict) else dsp_value)
+            or ""
+        ).strip()
+        if slug:
+            status = str(value.get("status") or value.get("state") or value.get("delivery_status") or "").strip().lower()
+            error_text = str(value.get("error") or value.get("error_message") or value.get("reason") or "").strip().lower()
+            if (
+                value.get("is_active") is False
+                or value.get("active") is False
+                or value.get("enabled") is False
+                or status in {"inactive", "disabled", "unavailable", "not_found", "not found"}
+                or "inactive" in error_text
+                or "not found" in error_text
+            ):
+                candidates.append(slug)
+        for key in ("delivery_plan", "deliveries", "dsps", "items", "plans"):
+            nested = value.get(key)
+            if nested is not None:
+                collect(nested)
+
+    collect(data or body)
+    return list(dict.fromkeys(candidates))
+
+
 async def tonegrid_release_delivery_plan_active_dsp_slugs(release_uuid: str) -> list[str]:
     response = await asyncio.to_thread(tonegrid_request, "GET", f"/supply-chain/releases/{release_uuid}/delivery-plan")
     return tonegrid_delivery_plan_active_dsp_slugs_from_payload(response)
+
+
+async def tonegrid_release_delivery_plan_inactive_dsp_slugs(release_uuid: str) -> list[str]:
+    response = await asyncio.to_thread(tonegrid_request, "GET", f"/supply-chain/releases/{release_uuid}/delivery-plan")
+    return tonegrid_delivery_plan_inactive_dsp_slugs_from_payload(response)
 
 
 async def tonegrid_request_with_active_dsp_fallback(method: str, release_uuid: str, path_template: str, dsp: str, *, json_payload: Optional[dict] = None, idempotency_key: Optional[str] = None) -> tuple[dict, str, str]:
@@ -45054,6 +45109,22 @@ async def tonegrid_sync_supply_chain(release: dict, release_uuid: str, payload_h
         "effective_config": (effective_config or {}).get("body"),
         "delivery_plan": (delivery_plan or {}).get("body"),
     }
+
+
+async def tonegrid_block_release_dsps(release_id: str, release_uuid: str, dsps: list[str], reason: str = "inactive") -> list[dict]:
+    blocked = []
+    for dsp in list(dict.fromkeys([str(item or "").strip() for item in dsps if str(item or "").strip()])):
+        response = await tonegrid_call_step(
+            release_id,
+            f"dsp_override_{dsp}",
+            "PUT",
+            f"/supply-chain/releases/{release_uuid}/dsps/{dsp}/overrides",
+            json_payload={"is_blocked": True},
+            idempotency_key=f"trb.release.{release_id}.tonegrid.block-dsp.{dsp}.{reason}",
+            optional=True,
+        )
+        blocked.append({"dsp": dsp, "response": (response or {}).get("body")})
+    return blocked
 
 
 async def tonegrid_sync_credits(release: dict, payload_hash: str) -> dict:
@@ -45541,13 +45612,28 @@ async def deliver_admin_release_tonegrid(release_id: str, payload: ToneGridDeliv
                 "headers": {},
             }
         else:
-            response_payload = await asyncio.to_thread(
-                tonegrid_request,
-                "POST",
-                delivery_path,
-                json_payload=body or None,
-                idempotency_key=idempotency_key,
-            )
+            try:
+                response_payload = await asyncio.to_thread(
+                    tonegrid_request,
+                    "POST",
+                    delivery_path,
+                    json_payload=body or None,
+                    idempotency_key=idempotency_key,
+                )
+            except HTTPException as exc:
+                inactive_dsp = tonegrid_inactive_dsp_slug_from_error(exc.detail) if payload.use_ddex and not dsps and tonegrid_is_dsp_inactive_error(exc) else None
+                if not inactive_dsp:
+                    raise
+                logger.warning("ToneGrid all-store delivery hit inactive DSP %s for release %s; blocking and retrying all-store delivery", inactive_dsp, release_id)
+                blocked_dsps = await tonegrid_block_release_dsps(release_id, tonegrid_release_uuid, [inactive_dsp], "delivery-retry")
+                response_payload = await asyncio.to_thread(
+                    tonegrid_request,
+                    "POST",
+                    delivery_path,
+                    json_payload=body or None,
+                    idempotency_key=f"{idempotency_key}.retry-blocked-{inactive_dsp}",
+                )
+                response_payload["blocked_inactive_dsps"] = blocked_dsps
     except HTTPException as exc:
         await db.releases.update_one(
             {"id": release_id},
@@ -45603,27 +45689,18 @@ async def send_admin_release_tonegrid_to_stores(release_id: str, request: Reques
     if release.get("tonegrid_delivered_at"):
         raise HTTPException(status_code=400, detail="This release has already been sent to stores")
 
-    active_dsps = []
     release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
+    inactive_dsps = []
     try:
-        active_dsps = await tonegrid_release_delivery_plan_active_dsp_slugs(release_uuid)
+        inactive_dsps.extend(await tonegrid_release_delivery_plan_inactive_dsp_slugs(release_uuid))
     except HTTPException as exc:
-        logger.warning("ToneGrid delivery plan unavailable for %s; checking DSP matrix: %s", release_id, exc.detail)
-    if not active_dsps:
-        active_dsps = tonegrid_delivery_plan_active_dsp_slugs_from_payload(release.get("tonegrid_delivery_plan"))
-    if not active_dsps:
-        try:
-            active_dsps = await tonegrid_active_dsp_slugs()
-        except HTTPException as exc:
-            logger.warning("ToneGrid DSP matrix unavailable for %s: %s", release_id, exc.detail)
+        logger.warning("ToneGrid delivery plan unavailable for %s; using all configured DSP delivery: %s", release_id, exc.detail)
+    inactive_dsps.extend(tonegrid_delivery_plan_inactive_dsp_slugs_from_payload(release.get("tonegrid_delivery_plan")))
+    inactive_dsps = list(dict.fromkeys(inactive_dsps))
+    if inactive_dsps:
+        await tonegrid_block_release_dsps(release_id, release_uuid, inactive_dsps, "pre-delivery")
 
-    if not active_dsps:
-        raise HTTPException(
-            status_code=400,
-            detail="ToneGrid did not return any active DSPs for this release. Refresh ToneGrid status or ask ToneGrid to activate/attach DSPs before sending.",
-        )
-
-    return await deliver_admin_release_tonegrid(release_id, ToneGridDeliverRequest(dsps=active_dsps, use_ddex=True), request)
+    return await deliver_admin_release_tonegrid(release_id, ToneGridDeliverRequest(use_ddex=True), request)
 
 
 @api_router.post("/admin/releases/{release_id}/tonegrid/sync")
