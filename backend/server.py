@@ -2431,7 +2431,7 @@ def get_release_scope_query(user: dict) -> dict:
             return user_id_clauses[0]
         return {"$or": user_id_clauses}
     effective_team_id = get_effective_team_id(user)
-    if effective_team_id and user.get("role") in {"label_owner", "label_manager"}:
+    if effective_team_id and is_label_team_member(user):
         return {"$or": [*user_id_clauses, {"team_id": effective_team_id}]}
     if len(user_id_clauses) == 1:
         return user_id_clauses[0]
@@ -2480,7 +2480,7 @@ def get_mobile_release_scope_query(user: dict) -> dict:
     if not user_id_clauses:
         return {"id": "__no_mobile_release_scope__"}
 
-    if role in {"label_owner", "label_manager"}:
+    if is_label_team_member(user) and not is_white_label_artist_portal_user(user):
         effective_team_id = get_effective_team_id(user)
         if effective_team_id:
             return {"$or": [*user_id_clauses, {"team_id": effective_team_id}]}
@@ -2509,7 +2509,7 @@ def can_access_release(user: dict, release: dict) -> bool:
         return False
     effective_team_id = get_effective_team_id(user)
     return bool(
-        user.get("role") in {"label_owner", "label_manager"}
+        is_label_team_member(user)
         and
         effective_team_id
         and release.get("team_id")
@@ -45396,7 +45396,7 @@ async def deliver_admin_release_tonegrid(release_id: str, payload: ToneGridDeliv
     now = datetime.now(timezone.utc).isoformat()
     if payload.use_ddex and dsps and len(dsps) == 1:
         delivery_path = f"/releases/{tonegrid_release_uuid}/ddex/deliver/{dsps[0]}"
-    elif payload.use_ddex and dsps:
+    elif payload.use_ddex:
         delivery_path = f"/releases/{tonegrid_release_uuid}/ddex/deliver"
     else:
         delivery_path = f"/releases/{tonegrid_release_uuid}/distribute"
@@ -45465,7 +45465,7 @@ async def send_admin_release_tonegrid_to_stores(release_id: str, request: Reques
     if release.get("tonegrid_delivered_at"):
         raise HTTPException(status_code=400, detail="This release has already been sent to stores")
 
-    return await deliver_admin_release_tonegrid(release_id, ToneGridDeliverRequest(use_ddex=False), request)
+    return await deliver_admin_release_tonegrid(release_id, ToneGridDeliverRequest(use_ddex=True), request)
 
 
 @api_router.post("/admin/releases/{release_id}/tonegrid/sync")

@@ -813,6 +813,28 @@ def test_white_label_artist_portal_user_stays_artist_scoped():
     assert server.get_release_scope_query(user) == {"user_id": "artist-user-1"}
 
 
+def test_label_team_artist_can_access_team_release_scope():
+    user = {
+        "_id": "artist-user-1",
+        "email": "artist@label.com",
+        "role": "artist",
+        "team_id": "team-1",
+    }
+    release = {
+        "id": "release-1",
+        "user_id": "other-user",
+        "team_id": "team-1",
+    }
+
+    assert server.get_release_scope_query(user) == {
+        "$or": [{"user_id": "artist-user-1"}, {"team_id": "team-1"}]
+    }
+    assert server.get_mobile_release_scope_query(user) == {
+        "$or": [{"user_id": "artist-user-1"}, {"team_id": "team-1"}]
+    }
+    assert server.can_access_release(user, release) is True
+
+
 def test_team_enterprise_grant_detects_enterprise_owner(monkeypatch):
     class FakeCursor:
         async def to_list(self, _limit):
@@ -5782,7 +5804,7 @@ def test_tonegrid_single_dsp_ddex_delivery_uses_path_slug(monkeypatch):
     assert calls[0]["json_payload"] is None
 
 
-def test_tonegrid_all_dsp_delivery_uses_distribution_api_even_when_ddex_flag_is_true(monkeypatch):
+def test_tonegrid_all_dsp_delivery_uses_all_dsp_delivery_route(monkeypatch):
     calls = []
 
     class FakeReleases:
@@ -5813,7 +5835,7 @@ def test_tonegrid_all_dsp_delivery_uses_distribution_api_even_when_ddex_flag_is_
 
     def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
         calls.append({"method": method, "path": path, "json_payload": json_payload, "idempotency_key": idempotency_key})
-        return {"status_code": 202, "body": {"success": True, "message": "Distribution queued."}, "headers": {}}
+        return {"status_code": 202, "body": {"success": True, "message": "Delivery queued."}, "headers": {}}
 
     monkeypatch.setattr(server, "get_current_user", fake_get_current_user)
     monkeypatch.setattr(server, "require_admin_panel_access", lambda user, area: None)
@@ -5831,7 +5853,7 @@ def test_tonegrid_all_dsp_delivery_uses_distribution_api_even_when_ddex_flag_is_
     )
 
     assert calls[0]["method"] == "POST"
-    assert calls[0]["path"] == "/releases/tg-release-1/distribute"
+    assert calls[0]["path"] == "/releases/tg-release-1/ddex/deliver"
     assert calls[0]["json_payload"] is None
 
 
