@@ -5884,7 +5884,7 @@ def test_tonegrid_send_to_stores_uses_active_sandbox_dsps(monkeypatch):
         return release
 
     async def fake_active_dsps():
-        return ["applemusic"]
+        return ["applemusic", "boomplay", "tiktok"]
 
     def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
         calls.append({"method": method, "path": path, "json_payload": json_payload, "idempotency_key": idempotency_key})
@@ -5895,7 +5895,7 @@ def test_tonegrid_send_to_stores_uses_active_sandbox_dsps(monkeypatch):
     monkeypatch.setattr(server, "get_current_user", fake_get_current_user)
     monkeypatch.setattr(server, "require_admin_panel_access", lambda user, area: None)
     monkeypatch.setattr(server, "reclaim_release_audio_links", fake_reclaim_release_audio_links)
-    monkeypatch.setattr(server, "tonegrid_active_ddex_dsp_slugs", fake_active_dsps)
+    monkeypatch.setattr(server, "tonegrid_active_dsp_slugs", fake_active_dsps)
     monkeypatch.setattr(server, "tonegrid_active_ddex_dsp_slug", AsyncMock(return_value="applemusic"))
     monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
     monkeypatch.setattr(server, "ensure_release_in_store", AsyncMock(return_value={"synced": True}))
@@ -5903,9 +5903,13 @@ def test_tonegrid_send_to_stores_uses_active_sandbox_dsps(monkeypatch):
 
     asyncio.run(server.send_admin_release_tonegrid_to_stores("release-1", SimpleNamespace()))
 
-    assert calls[0]["method"] == "POST"
-    assert calls[0]["path"] == "/releases/tg-release-1/ddex/deliver/applemusic"
-    assert calls[0]["json_payload"] is None
+    assert [call["method"] for call in calls] == ["POST", "POST", "POST"]
+    assert [call["path"] for call in calls] == [
+        "/releases/tg-release-1/ddex/deliver/applemusic",
+        "/releases/tg-release-1/ddex/deliver/boomplay",
+        "/releases/tg-release-1/ddex/deliver/tiktok",
+    ]
+    assert [call["json_payload"] for call in calls] == [None, None, None]
 
 
 def test_marketing_broadcast_skips_banned_and_duplicate_emails(monkeypatch):
@@ -6638,6 +6642,18 @@ def test_tonegrid_active_ddex_dsp_slug_uses_matrix_fallback(monkeypatch):
 
     assert asyncio.run(server.tonegrid_active_ddex_dsp_slug("spotify")) == "applemusic"
     assert calls[0]["path"] == "/supply-chain/dsps"
+
+
+def test_tonegrid_active_dsp_slugs_include_all_active_matrix_entries():
+    dsps = [
+        {"slug": "spotify", "is_active": False, "delivery_method": "ddex_sftp_direct", "ddex_ern_version": "4.3"},
+        {"slug": "applemusic", "is_active": True, "delivery_method": "ddex_sftp_direct", "ddex_ern_version": "4.3"},
+        {"slug": "boomplay", "is_active": True, "delivery_method": "partner_routed", "ddex_ern_version": ""},
+        {"slug": "tiktok", "is_active": True},
+        {"slug": "applemusic", "is_active": True, "delivery_method": "ddex_sftp_direct", "ddex_ern_version": "4.3"},
+    ]
+
+    assert server.tonegrid_active_dsp_slugs_from_list(dsps) == ["applemusic", "boomplay", "tiktok"]
 
 
 def test_tonegrid_request_with_active_dsp_fallback_retries_inactive_dsp(monkeypatch):

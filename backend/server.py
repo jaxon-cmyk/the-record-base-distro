@@ -44668,9 +44668,28 @@ def tonegrid_active_ddex_dsp_slugs_from_list(dsps: list[dict]) -> list[str]:
     return list(dict.fromkeys(active_dsps))
 
 
+def tonegrid_active_dsp_slugs_from_list(dsps: list[dict]) -> list[str]:
+    active_dsps = []
+    for dsp in dsps:
+        if not isinstance(dsp, dict):
+            continue
+        slug = str(dsp.get("slug") or "").strip()
+        if not slug:
+            continue
+        if dsp.get("is_active") is False:
+            continue
+        active_dsps.append(slug)
+    return list(dict.fromkeys(active_dsps))
+
+
 async def tonegrid_active_ddex_dsp_slugs() -> list[str]:
     response = await asyncio.to_thread(tonegrid_request, "GET", "/supply-chain/dsps")
     return tonegrid_active_ddex_dsp_slugs_from_list(extract_tonegrid_dsp_list(response))
+
+
+async def tonegrid_active_dsp_slugs() -> list[str]:
+    response = await asyncio.to_thread(tonegrid_request, "GET", "/supply-chain/dsps")
+    return tonegrid_active_dsp_slugs_from_list(extract_tonegrid_dsp_list(response))
 
 
 async def tonegrid_request_with_active_dsp_fallback(method: str, release_uuid: str, path_template: str, dsp: str, *, json_payload: Optional[dict] = None, idempotency_key: Optional[str] = None) -> tuple[dict, str, str]:
@@ -45406,6 +45425,8 @@ async def deliver_admin_release_tonegrid(release_id: str, payload: ToneGridDeliv
     now = datetime.now(timezone.utc).isoformat()
     if payload.use_ddex and dsps and len(dsps) == 1:
         delivery_path = f"/releases/{tonegrid_release_uuid}/ddex/deliver/{dsps[0]}"
+    elif payload.use_ddex and dsps and len(dsps) > 1:
+        delivery_path = f"/releases/{tonegrid_release_uuid}/ddex/deliver/*"
     elif payload.use_ddex:
         delivery_path = f"/releases/{tonegrid_release_uuid}/ddex/deliver"
     else:
@@ -45413,13 +45434,34 @@ async def deliver_admin_release_tonegrid(release_id: str, payload: ToneGridDeliv
         if dsps:
             body["dsps"] = dsps
     try:
-        response_payload = await asyncio.to_thread(
-            tonegrid_request,
-            "POST",
-            delivery_path,
-            json_payload=body or None,
-            idempotency_key=idempotency_key,
-        )
+        if payload.use_ddex and dsps and len(dsps) > 1:
+            queued_responses = []
+            for dsp in dsps:
+                dsp_response = await asyncio.to_thread(
+                    tonegrid_request,
+                    "POST",
+                    f"/releases/{tonegrid_release_uuid}/ddex/deliver/{dsp}",
+                    json_payload=body or None,
+                    idempotency_key=f"{idempotency_key}.{dsp}",
+                )
+                queued_responses.append({"dsp": dsp, "response": dsp_response})
+            response_payload = {
+                "status_code": 202,
+                "body": {
+                    "success": True,
+                    "message": f"{len(queued_responses)} active ToneGrid DSP(s) queued for delivery.",
+                    "data": {"queued": queued_responses},
+                },
+                "headers": {},
+            }
+        else:
+            response_payload = await asyncio.to_thread(
+                tonegrid_request,
+                "POST",
+                delivery_path,
+                json_payload=body or None,
+                idempotency_key=idempotency_key,
+            )
     except HTTPException as exc:
         await db.releases.update_one(
             {"id": release_id},
@@ -45475,9 +45517,9 @@ async def send_admin_release_tonegrid_to_stores(release_id: str, request: Reques
     if release.get("tonegrid_delivered_at"):
         raise HTTPException(status_code=400, detail="This release has already been sent to stores")
 
-    active_dsps = await tonegrid_active_ddex_dsp_slugs()
+    active_dsps = await tonegrid_active_dsp_slugs()
     if not active_dsps:
-        raise HTTPException(status_code=400, detail="ToneGrid has no active DDEX DSPs available for this sandbox release")
+        raise HTTPException(status_code=400, detail="ToneGrid has no active DSPs available for this sandbox release")
 
     return await deliver_admin_release_tonegrid(release_id, ToneGridDeliverRequest(dsps=active_dsps, use_ddex=True), request)
 
