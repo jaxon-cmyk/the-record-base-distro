@@ -45277,8 +45277,19 @@ def tonegrid_release_is_ready_for_catalog_transfer(release: dict) -> None:
         raise HTTPException(status_code=400, detail={"message": "Release is missing export assets or metadata for ToneGrid transfer", "readiness": readiness})
 
 
+def tonegrid_release_matches_current_env(release: dict) -> bool:
+    release_env = str(release.get("tonegrid_env") or "").strip().lower()
+    return not release_env or release_env == TONEGRID_ENV
+
+
+def tonegrid_release_uuid_for_current_env(release: dict) -> str:
+    if not tonegrid_release_matches_current_env(release):
+        return ""
+    return str(release.get("tonegrid_release_uuid") or "").strip()
+
+
 def tonegrid_lifecycle_mode(release: dict) -> str:
-    if not release.get("tonegrid_release_uuid"):
+    if not tonegrid_release_uuid_for_current_env(release):
         return "initial_ingest"
     if release.get("tonegrid_delivered_at") or release.get("tonegrid_delivery_statuses") or release.get("status") in {"pending_distribution", "distributed", "live"}:
         return "post_delivery_update"
@@ -45751,12 +45762,13 @@ async def tonegrid_ingest_or_update_release(
     activity_message: Optional[str] = None,
     transfer_source: Optional[str] = None,
 ) -> dict:
-    if not release.get("tonegrid_release_uuid") and release.get("is_exported") and not allow_exported_initial:
+    current_env_release_uuid = tonegrid_release_uuid_for_current_env(release)
+    if not current_env_release_uuid and release.get("is_exported") and not allow_exported_initial and tonegrid_release_matches_current_env(release):
         raise HTTPException(status_code=400, detail="This release is already marked exported")
     payload = build_tonegrid_release_payload(release)
     payload_hash = tonegrid_payload_hash(payload)
     mode = tonegrid_lifecycle_mode(release)
-    existing_release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
+    existing_release_uuid = current_env_release_uuid
     request_path = "/ingestion/json"
     request_method = "POST"
     idempotency_key = f"trb.release.{release_id}.tonegrid.ingest.{payload_hash[:16]}"
@@ -46202,14 +46214,16 @@ async def send_admin_release_tonegrid_to_stores(release_id: str, request: Reques
     release = await get_tonegrid_admin_release(release_id)
     tonegrid_release_is_ready_for_sync(release)
 
-    if not (release.get("tonegrid_release_uuid") or "").strip():
+    if not tonegrid_release_uuid_for_current_env(release):
         ingest_result = await tonegrid_ingest_or_update_release(release_id, release, user)
         release = (ingest_result or {}).get("release") or await get_tonegrid_admin_release(release_id)
 
-    if release.get("tonegrid_delivered_at"):
+    if release.get("tonegrid_delivered_at") and tonegrid_release_matches_current_env(release):
         raise HTTPException(status_code=400, detail="This release has already been sent to stores")
 
-    release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
+    release_uuid = tonegrid_release_uuid_for_current_env(release)
+    if not release_uuid:
+        raise HTTPException(status_code=400, detail=f"Release has not been synced to ToneGrid {TONEGRID_ENV}")
     if not TONEGRID_DELIVERY_ENABLED:
         raise HTTPException(status_code=403, detail=f"ToneGrid {TONEGRID_ENV} delivery is disabled")
 

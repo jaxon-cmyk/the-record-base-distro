@@ -5964,6 +5964,81 @@ def test_tonegrid_send_to_stores_attaches_available_dsps_before_ddex_delivery(mo
     assert calls[3]["json_payload"] is None
 
 
+def test_tonegrid_send_to_stores_reingests_when_release_uuid_is_from_other_env(monkeypatch):
+    calls = []
+
+    class FakeReleases:
+        def __init__(self):
+            self.release = {
+                "id": "release-1",
+                "title": "Ready Release",
+                "status": "approved",
+                "moderation_status": "CLEARED",
+                "tonegrid_env": "sandbox",
+                "tonegrid_release_uuid": "sandbox-release-1",
+                "tracks": [{"track_number": 1, "title": "Track One", "audio_url": "https://example.com/audio.mp3"}],
+            }
+
+        async def find_one(self, query, projection=None):
+            return dict(self.release)
+
+        async def update_one(self, query, update):
+            self.release.update(update.get("$set", {}))
+
+    fake_releases = FakeReleases()
+
+    async def fake_get_current_user(request):
+        return {"_id": "admin-1", "role": "owner"}
+
+    async def fake_reclaim_release_audio_links(release):
+        return release
+
+    async def fake_ingest(release_id, release, user):
+        assert release["tonegrid_release_uuid"] == "sandbox-release-1"
+        fake_releases.release.update({
+            "tonegrid_env": "live",
+            "tonegrid_release_uuid": "live-release-1",
+            "tonegrid_delivered_at": None,
+            "tonegrid_delivery_statuses": None,
+        })
+        return {"release": dict(fake_releases.release)}
+
+    def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
+        calls.append({"method": method, "path": path, "json_payload": json_payload, "idempotency_key": idempotency_key})
+        if path == "/supply-chain/dsps":
+            return {
+                "status_code": 200,
+                "body": {"data": {"dsps": [{"slug": "spotify", "is_active": True, "delivery_method": "ddex_ern"}]}},
+                "headers": {},
+            }
+        if path == "/supply-chain/releases/live-release-1/delivery-plan":
+            return {"status_code": 200, "body": {"data": {"delivery_plan": [{"dsp_slug": "spotify"}]}}, "headers": {}}
+        return {"status_code": 202, "body": {"success": True, "message": "Delivery queued."}, "headers": {}}
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=fake_releases))
+    monkeypatch.setattr(server, "TONEGRID_ENV", "live")
+    monkeypatch.setattr(server, "TONEGRID_DELIVERY_ENABLED", True)
+    monkeypatch.setattr(server, "get_current_user", fake_get_current_user)
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda user, area: None)
+    monkeypatch.setattr(server, "reclaim_release_audio_links", fake_reclaim_release_audio_links)
+    monkeypatch.setattr(server, "tonegrid_ingest_or_update_release", fake_ingest)
+    monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+    monkeypatch.setattr(server, "ensure_release_in_store", AsyncMock(return_value={"synced": True}))
+    monkeypatch.setattr(server, "log_activity_event", AsyncMock(return_value=None))
+
+    asyncio.run(server.send_admin_release_tonegrid_to_stores("release-1", SimpleNamespace()))
+
+    assert [call["path"] for call in calls] == [
+        "/supply-chain/dsps",
+        "/releases/live-release-1/dsps",
+        "/supply-chain/releases/live-release-1/delivery-plan",
+        "/releases/live-release-1/ddex/deliver",
+    ]
+    assert calls[1]["json_payload"] == {"dsps": ["spotify"]}
+    assert fake_releases.release["tonegrid_env"] == "live"
+    assert fake_releases.release["tonegrid_status"] == "delivery_queued"
+
+
 def test_tonegrid_send_to_stores_uses_fallback_dsps_when_catalog_is_unavailable(monkeypatch):
     calls = []
 
