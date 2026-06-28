@@ -6029,6 +6029,59 @@ def test_tonegrid_send_to_stores_uses_fallback_dsps_when_catalog_is_unavailable(
     assert calls[4]["json_payload"] is None
 
 
+def test_tonegrid_send_to_stores_stops_when_sandbox_catalog_has_no_active_dsps(monkeypatch):
+    calls = []
+
+    class FakeReleases:
+        def __init__(self):
+            self.release = {
+                "id": "release-1",
+                "title": "Ready Release",
+                "status": "approved",
+                "moderation_status": "CLEARED",
+                "tonegrid_release_uuid": "tg-release-1",
+                "tracks": [{"track_number": 1, "title": "Track One", "audio_url": "https://example.com/audio.mp3"}],
+            }
+
+        async def find_one(self, query, projection=None):
+            return dict(self.release)
+
+        async def update_one(self, query, update):
+            self.release.update(update.get("$set", {}))
+
+    async def fake_get_current_user(request):
+        return {"_id": "admin-1", "role": "owner"}
+
+    async def fake_reclaim_release_audio_links(release):
+        return release
+
+    def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
+        calls.append({"method": method, "path": path, "json_payload": json_payload, "idempotency_key": idempotency_key})
+        if path == "/supply-chain/dsps":
+            return {
+                "status_code": 200,
+                "body": {"success": True, "data": {"dsps": [], "summary": {"total_active": 0}}},
+                "headers": {},
+            }
+        raise AssertionError(f"unexpected ToneGrid path {path}")
+
+    fake_releases = FakeReleases()
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=fake_releases))
+    monkeypatch.setattr(server, "TONEGRID_DELIVERY_ENABLED", True)
+    monkeypatch.setattr(server, "get_current_user", fake_get_current_user)
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda user, area: None)
+    monkeypatch.setattr(server, "reclaim_release_audio_links", fake_reclaim_release_audio_links)
+    monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+
+    with pytest.raises(server.HTTPException) as exc:
+        asyncio.run(server.send_admin_release_tonegrid_to_stores("release-1", SimpleNamespace()))
+
+    assert [call["path"] for call in calls] == ["/supply-chain/dsps"]
+    assert exc.value.detail["message"] == "ToneGrid returned zero active DSPs for this sandbox workspace"
+    assert fake_releases.release["tonegrid_status"] == "delivery_failed"
+    assert fake_releases.release["tonegrid_last_error"]["next_step"].startswith("Enable sandbox DSPs")
+
+
 def test_tonegrid_send_to_stores_records_distribution_failure(monkeypatch):
     calls = []
 

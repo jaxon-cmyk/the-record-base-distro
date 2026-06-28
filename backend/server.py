@@ -45512,8 +45512,10 @@ async def tonegrid_attach_all_release_dsps(release_id: str, release_uuid: str, r
 async def tonegrid_attach_available_dsps_for_delivery(release_id: str, release_uuid: str, reason: str = "pre-delivery") -> dict:
     catalog_error = None
     catalog_candidates = []
+    catalog_available = False
     try:
         catalog_response = await tonegrid_dsp_catalog_response()
+        catalog_available = True
         catalog_candidates = tonegrid_active_dsp_attach_candidates_from_list(extract_tonegrid_dsp_list(catalog_response))
     except HTTPException as exc:
         catalog_error = exc.detail
@@ -45529,6 +45531,19 @@ async def tonegrid_attach_available_dsps_for_delivery(release_id: str, release_u
                 return result
         except HTTPException as exc:
             attempted.append({"source": "catalog", "candidates": catalog_candidates, "error": exc.detail})
+
+    if catalog_available and not catalog_candidates:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "message": "ToneGrid returned zero active DSPs for this sandbox workspace",
+                "catalog_candidates": [],
+                "catalog_error": None,
+                "fallback_candidates": [],
+                "attempts": attempted,
+                "next_step": "Enable sandbox DSPs in ToneGrid or ask ToneGrid support to activate DSP delivery for this sandbox tenant.",
+            },
+        )
 
     fallback_candidates = tonegrid_fallback_dsp_slugs()
     if fallback_candidates:
