@@ -45228,13 +45228,15 @@ async def tonegrid_sync_supply_chain(release: dict, release_uuid: str, payload_h
 async def tonegrid_block_release_dsps(release_id: str, release_uuid: str, dsps: list[str], reason: str = "inactive") -> list[dict]:
     blocked = []
     for dsp in list(dict.fromkeys([str(item or "").strip() for item in dsps if str(item or "").strip()])):
+        payload = {"is_blocked": True}
+        payload_hash = tonegrid_payload_hash(payload)[:12]
         response = await tonegrid_call_step(
             release_id,
             f"dsp_override_{dsp}",
             "PUT",
             f"/supply-chain/releases/{release_uuid}/dsps/{dsp}/overrides",
-            json_payload={"is_blocked": True},
-            idempotency_key=f"trb.release.{release_id}.tonegrid.block-dsp.{dsp}.{reason}",
+            json_payload=payload,
+            idempotency_key=f"trb.release.{release_id}.tonegrid.block-dsp.{dsp}.{reason}.{payload_hash}",
             optional=True,
         )
         blocked.append({"dsp": dsp, "response": (response or {}).get("body")})
@@ -45254,6 +45256,7 @@ async def tonegrid_attach_release_dsps(release_id: str, release_uuid: str, dsps:
     last_error = None
     responses = []
     for index, payload in enumerate(payloads, start=1):
+        payload_hash = tonegrid_payload_hash(payload)[:12]
         try:
             response = await tonegrid_call_step(
                 release_id,
@@ -45261,7 +45264,7 @@ async def tonegrid_attach_release_dsps(release_id: str, release_uuid: str, dsps:
                 "POST",
                 f"/releases/{release_uuid}/dsps",
                 json_payload=payload,
-                idempotency_key=f"trb.release.{release_id}.tonegrid.attach-dsps.{reason}.{index}",
+                idempotency_key=f"trb.release.{release_id}.tonegrid.attach-dsps.{reason}.{index}.{payload_hash}",
                 optional=False,
             )
             body = (response or {}).get("body")

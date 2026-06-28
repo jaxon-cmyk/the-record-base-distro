@@ -6009,6 +6009,7 @@ def test_tonegrid_send_to_stores_attaches_all_when_dsp_matrix_is_empty(monkeypat
         "/releases/tg-release-1/ddex/deliver",
     ]
     assert calls[1]["json_payload"] == {"dsps": server.tonegrid_fallback_dsp_slugs()}
+    assert server.tonegrid_payload_hash(calls[1]["json_payload"])[:12] in calls[1]["idempotency_key"]
     assert calls[3]["json_payload"] is None
 
 
