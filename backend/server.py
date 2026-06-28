@@ -312,20 +312,40 @@ ODESLI_API_BASE_URL = (os.environ.get("ODESLI_API_BASE_URL") or "https://api.son
 ODESLI_USER_COUNTRY = (os.environ.get("ODESLI_USER_COUNTRY") or "US").strip().upper() or "US"
 ODESLI_API_KEY = (os.environ.get("ODESLI_API_KEY") or "").strip()
 
-def _tonegrid_env_var(name: str) -> str:
+def _tonegrid_normalized_env() -> str:
     env = (os.environ.get("TONEGRID_ENV") or "sandbox").strip().lower() or "sandbox"
+    return env if env in {"sandbox", "demo", "live"} else "sandbox"
+
+
+def _tonegrid_env_var(name: str) -> str:
+    env = _tonegrid_normalized_env()
     if env == "live":
         return f"TONEGRID_LIVE_{name}"
+    if env == "demo":
+        return f"TONEGRID_DEMO_{name}"
     return f"TONEGRID_SANDBOX_{name}"
 
 
+def _tonegrid_default_api_base_url() -> str:
+    return "https://api.tonegrid.pro/api" if _tonegrid_normalized_env() == "live" else "https://api-sandbox.tonegrid.pro/api"
+
+
 def _tonegrid_setting(name: str, default: str = "") -> str:
+    demo_sandbox_fallback = os.environ.get(f"TONEGRID_SANDBOX_{name}") if _tonegrid_normalized_env() == "demo" else None
     value = (
-        os.environ.get(f"TONEGRID_{name}")
-        or os.environ.get(_tonegrid_env_var(name))
+        os.environ.get(_tonegrid_env_var(name))
+        or demo_sandbox_fallback
+        or os.environ.get(f"TONEGRID_{name}")
         or default
     )
     return str(value or "").strip()
+
+
+def _tonegrid_env_bool(name: str, default: bool = True) -> bool:
+    value = _tonegrid_setting(name)
+    if not value:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _tonegrid_normalize_api_key(api_key: str) -> str:
@@ -349,13 +369,14 @@ def _tonegrid_auth_value(api_key: str, scheme: str) -> str:
     return f"{normalized_scheme} {normalized}".strip() if normalized_scheme else normalized
 
 
-TONEGRID_ENV = (os.environ.get("TONEGRID_ENV") or "sandbox").strip().lower() or "sandbox"
-TONEGRID_API_BASE_URL = _tonegrid_setting("API_BASE_URL", "https://api-sandbox.tonegrid.pro/api").rstrip("/")
+TONEGRID_ENV = _tonegrid_normalized_env()
+TONEGRID_API_BASE_URL = _tonegrid_setting("API_BASE_URL", _tonegrid_default_api_base_url()).rstrip("/")
 TONEGRID_API_KEY = _tonegrid_normalize_api_key(_tonegrid_setting("API_KEY"))
 TONEGRID_WEBHOOK_SECRET = _tonegrid_setting("WEBHOOK_SECRET")
 TONEGRID_AUTH_HEADER = (_tonegrid_setting("AUTH_HEADER", "Authorization") or "Authorization").strip()
 TONEGRID_AUTH_SCHEME = _tonegrid_setting("AUTH_SCHEME", "Bearer")
-TONEGRID_SANDBOX_DELIVERY_ENABLED = TONEGRID_ENV == "sandbox"
+TONEGRID_DELIVERY_ENABLED = _tonegrid_env_bool("DELIVERY_ENABLED", True)
+TONEGRID_SANDBOX_DELIVERY_ENABLED = TONEGRID_DELIVERY_ENABLED
 TONEGRID_DSP_SLUG_MAP = {
     "spotify": "spotify",
     "apple": "applemusic",
@@ -44101,16 +44122,22 @@ async def unban_user(user_id: str, request: Request):
     )
     return {"message": "User unbanned"}
 
-# ToneGrid sandbox export bridge
+# ToneGrid export bridge
 def tonegrid_is_sandbox() -> bool:
-    return TONEGRID_ENV == "sandbox" and "sandbox" in TONEGRID_API_BASE_URL.lower()
+    return TONEGRID_ENV in {"sandbox", "demo"} and "sandbox" in TONEGRID_API_BASE_URL.lower()
 
 
-def require_tonegrid_sandbox_configured() -> None:
-    if not tonegrid_is_sandbox():
-        raise HTTPException(status_code=403, detail="Production delivery is disabled. Configure the sandbox API URL.")
+def tonegrid_is_live() -> bool:
+    return TONEGRID_ENV == "live" and "sandbox" not in TONEGRID_API_BASE_URL.lower()
+
+
+def require_tonegrid_configured() -> None:
+    if TONEGRID_ENV == "live" and "sandbox" in TONEGRID_API_BASE_URL.lower():
+        raise HTTPException(status_code=403, detail="ToneGrid live mode cannot use a sandbox API URL")
     if not TONEGRID_API_KEY:
-        raise HTTPException(status_code=500, detail="Distribution sandbox API key is not configured")
+        raise HTTPException(status_code=500, detail=f"ToneGrid {TONEGRID_ENV} API key is not configured")
+    if not TONEGRID_API_BASE_URL:
+        raise HTTPException(status_code=500, detail=f"ToneGrid {TONEGRID_ENV} API base URL is not configured")
 
 
 def tonegrid_headers(idempotency_key: Optional[str] = None, *, auth_header_override: Optional[str] = None) -> dict:
@@ -44129,7 +44156,7 @@ def tonegrid_headers(idempotency_key: Optional[str] = None, *, auth_header_overr
 
 
 def tonegrid_request(method: str, path: str, *, json_payload: Optional[dict] = None, idempotency_key: Optional[str] = None) -> dict:
-    require_tonegrid_sandbox_configured()
+    require_tonegrid_configured()
     normalized_path = path if path.startswith("/") else f"/{path}"
     url = f"{TONEGRID_API_BASE_URL}{normalized_path}"
     headers = tonegrid_headers(idempotency_key)
@@ -44143,7 +44170,7 @@ def tonegrid_request(method: str, path: str, *, json_payload: Optional[dict] = N
             body = {"raw": response.text}
     except requests.RequestException as exc:
         logger.warning("ToneGrid %s %s request failed before response: %s", method.upper(), normalized_path, exc)
-        raise HTTPException(status_code=502, detail=f"Distribution sandbox request failed: {exc}") from exc
+        raise HTTPException(status_code=502, detail=f"ToneGrid {TONEGRID_ENV} request failed: {exc}") from exc
     if response.status_code >= 400:
         message = body.get("error") if isinstance(body, dict) else None
         proxy_status = 400 if response.status_code < 500 else 502
@@ -44157,7 +44184,7 @@ def tonegrid_request(method: str, path: str, *, json_payload: Optional[dict] = N
         raise HTTPException(
             status_code=proxy_status,
             detail={
-                "message": message or "Distribution sandbox returned an error",
+                "message": message or f"ToneGrid {TONEGRID_ENV} returned an error",
                 "status_code": response.status_code,
                 "body": body,
             },
@@ -44459,7 +44486,7 @@ def build_tonegrid_release_payload(release: dict) -> dict:
     release = dict(release or {})
     tracks = _ddex_tracks(release) or release.get("tracks") or []
     if not tracks:
-        raise HTTPException(status_code=400, detail="Distribution sandbox export requires at least one track")
+        raise HTTPException(status_code=400, detail="ToneGrid export requires at least one track")
     artwork_url = tonegrid_absolute_url(_ddex_artwork_url(release))
     created_by = tonegrid_created_by(release)
     created_by_user_id = str(release.get("user_id") or release.get("owner_user_id") or created_by)
@@ -45145,7 +45172,7 @@ async def tonegrid_ingest_or_update_release(
                 await db.releases.update_one(
                     {"id": release_id},
                     {"$set": {
-                        "tonegrid_env": "sandbox",
+                        "tonegrid_env": TONEGRID_ENV,
                         "tonegrid_status": "sync_failed",
                         "tonegrid_last_error": {
                             "message": "ToneGrid ingestion and release API fallback both failed",
@@ -45169,7 +45196,7 @@ async def tonegrid_ingest_or_update_release(
             await db.releases.update_one(
                 {"id": release_id},
                 {"$set": {
-                    "tonegrid_env": "sandbox",
+                    "tonegrid_env": TONEGRID_ENV,
                     "tonegrid_status": "sync_failed",
                     "tonegrid_last_error": exc.detail,
                     "tonegrid_last_request_payload": payload,
@@ -45184,7 +45211,7 @@ async def tonegrid_ingest_or_update_release(
         await db.releases.update_one(
             {"id": release_id},
             {"$set": {
-                "tonegrid_env": "sandbox",
+                "tonegrid_env": TONEGRID_ENV,
                 "tonegrid_status": "sync_failed",
                 "tonegrid_last_error": "ToneGrid sync did not return a response",
                 "tonegrid_last_request_payload": payload,
@@ -45200,7 +45227,7 @@ async def tonegrid_ingest_or_update_release(
     tonegrid_tracks = extract_tonegrid_tracks(response_payload)
     tonegrid_job_id = extract_tonegrid_job_id(response_payload)
     update_fields = {
-        "tonegrid_env": "sandbox",
+        "tonegrid_env": TONEGRID_ENV,
         "tonegrid_status": "ingested" if mode == "initial_ingest" else "updated",
         "tonegrid_release_uuid": tonegrid_release_uuid,
         "tonegrid_ingestion_job_id": tonegrid_job_id or release.get("tonegrid_ingestion_job_id"),
@@ -45297,11 +45324,12 @@ async def get_admin_tonegrid_sandbox_status(request: Request):
     return {
         "env": TONEGRID_ENV,
         "sandbox": tonegrid_is_sandbox(),
-        "configured": bool(TONEGRID_API_KEY and tonegrid_is_sandbox()),
+        "live": tonegrid_is_live(),
+        "configured": bool(TONEGRID_API_KEY and TONEGRID_API_BASE_URL),
         "api_base_url": TONEGRID_API_BASE_URL,
         "api_key_configured": bool(TONEGRID_API_KEY),
         "webhook_secret_configured": bool(TONEGRID_WEBHOOK_SECRET),
-        "delivery_enabled": bool(TONEGRID_SANDBOX_DELIVERY_ENABLED and tonegrid_is_sandbox()),
+        "delivery_enabled": bool(TONEGRID_DELIVERY_ENABLED),
     }
 
 
@@ -45409,8 +45437,8 @@ async def deliver_admin_release_tonegrid(release_id: str, payload: ToneGridDeliv
     tonegrid_release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
     if not tonegrid_release_uuid:
         raise HTTPException(status_code=400, detail="Send this release to the distribution sandbox before delivery")
-    if not TONEGRID_SANDBOX_DELIVERY_ENABLED:
-        raise HTTPException(status_code=403, detail="Distribution delivery is disabled outside sandbox")
+    if not TONEGRID_DELIVERY_ENABLED:
+        raise HTTPException(status_code=403, detail=f"ToneGrid {TONEGRID_ENV} delivery is disabled")
 
     dsps = tonegrid_delivery_dsps_for_release(release, payload)
     requested_dsps = list(dsps or [])
@@ -45490,13 +45518,13 @@ async def deliver_admin_release_tonegrid(release_id: str, payload: ToneGridDeliv
     store_sync = await ensure_release_in_store(updated_release or {**release, **update_fields}, source="tonegrid_sandbox_delivery_queued", actor=user)
     await log_activity_event(
         action="tonegrid_sandbox_delivery_queued",
-        message=f'Queued "{release.get("title", "Untitled Release")}" for distribution sandbox delivery.',
+        message=f'Queued "{release.get("title", "Untitled Release")}" for ToneGrid {TONEGRID_ENV} delivery.',
         actor=user,
         release=updated_release or {**release, **update_fields},
         metadata={"tonegrid_release_uuid": tonegrid_release_uuid, "dsps": dsps, "requested_dsps": requested_dsps, "path": delivery_path},
     )
     return {
-        "message": "Distribution sandbox delivery queued",
+        "message": f"ToneGrid {TONEGRID_ENV} delivery queued",
         "release": serialize_release(updated_release or {**release, **update_fields}),
         "response": response_payload,
         "store_sync": store_sync,

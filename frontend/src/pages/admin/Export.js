@@ -215,7 +215,7 @@ export default function AdminExport() {
         const { data: tonegridStatus } = await adminAPI.getToneGridSandboxStatus();
         setTonegridSandboxStatus(tonegridStatus);
       } catch (statusErr) {
-        console.warn('Distribution sandbox status unavailable:', statusErr);
+        console.warn('ToneGrid distribution status unavailable:', statusErr);
         setTonegridSandboxStatus({ configured: false, error: statusErr.response?.data?.detail || statusErr.message });
       }
       setSelectedIds((current) => current.filter((id) => releasesData.some((release) => release.id === id)));
@@ -641,12 +641,12 @@ export default function AdminExport() {
           ['Artwork Path', selectedRelease.artwork_path],
           ['Exported', selectedRelease.is_exported ? 'YES' : 'NO'],
           ['Exported At', formatDateTime(selectedRelease.exported_at)],
-          ['Distribution Sandbox Status', selectedRelease.tonegrid_status],
-          ['Sandbox Release ID', selectedRelease.tonegrid_release_uuid],
-          ['Sandbox Job ID', selectedRelease.tonegrid_ingestion_job_id],
+          ['ToneGrid Status', selectedRelease.tonegrid_status],
+          ['ToneGrid Release ID', selectedRelease.tonegrid_release_uuid],
+          ['ToneGrid Job ID', selectedRelease.tonegrid_ingestion_job_id],
           ['Last Payload Hash', selectedRelease.tonegrid_last_synced_payload_hash],
           ['Last Synced Edit Revision', selectedRelease.tonegrid_last_synced_edit_revision],
-          ['Sandbox Last Error', selectedRelease.tonegrid_last_error ? formatJson(selectedRelease.tonegrid_last_error) : ''],
+          ['ToneGrid Last Error', selectedRelease.tonegrid_last_error ? formatJson(selectedRelease.tonegrid_last_error) : ''],
           ['Moderation Status', selectedRelease.moderation_status],
           ['Moderation Reason', selectedRelease.moderation_reason],
         ],
@@ -713,9 +713,9 @@ export default function AdminExport() {
       }
       window.setTimeout(() => setSuccessMessage(''), 3000);
     } catch (err) {
-      console.error(`Distribution sandbox ${actionKey} failed:`, err);
+      console.error(`ToneGrid distribution ${actionKey} failed:`, err);
       const detail = err.response?.data?.detail;
-      const fallbackMessage = err.message || `Distribution sandbox ${actionKey} failed.`;
+      const fallbackMessage = err.message || `ToneGrid distribution ${actionKey} failed.`;
       setErrorMessage(formatApiErrorMessage(detail, fallbackMessage));
       if (detail) {
         setTonegridPanel({
@@ -1226,17 +1226,17 @@ export default function AdminExport() {
                 <div className="rounded-xl border border-[#0070f3]/20 bg-[#0070f3]/5 p-4">
                   <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
                     <div>
-                      <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-1">TRB Distribution Sandbox</p>
+                      <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-1">TRB Distribution</p>
                       <p className="text-sm text-gray-300">
                         {tonegridSandboxStatus?.configured
-                          ? 'Sandbox export is configured. Send approved releases to ToneGrid, then ship them to stores.'
-                          : 'Sandbox export is not configured yet. Ask ops to add the sandbox API key before sending.'}
+                          ? `${tonegridSandboxStatus?.env || 'sandbox'} export is configured. Send approved releases to ToneGrid, then ship them to stores.`
+                          : 'ToneGrid export is not configured yet. Ask ops to add the API key before sending.'}
                       </p>
                       <div className="mt-3 grid gap-2 text-xs text-gray-400 sm:grid-cols-2">
                         <span>Status: <span className="text-white">{selectedRelease.tonegrid_status || 'not sent'}</span></span>
                         <span>Env: <span className="text-white">{selectedRelease.tonegrid_env || tonegridSandboxStatus?.env || 'sandbox'}</span></span>
-                        <span>Sandbox Release ID: <span className="text-white break-all">{selectedRelease.tonegrid_release_uuid || '—'}</span></span>
-                        <span>Sandbox Job ID: <span className="text-white break-all">{selectedRelease.tonegrid_ingestion_job_id || '—'}</span></span>
+                        <span>ToneGrid Release ID: <span className="text-white break-all">{selectedRelease.tonegrid_release_uuid || '—'}</span></span>
+                        <span>ToneGrid Job ID: <span className="text-white break-all">{selectedRelease.tonegrid_ingestion_job_id || '—'}</span></span>
                       </div>
                       {(selectedRelease.edit_pending_review || selectedRelease.edit_change_summary?.length > 0 || selectedRelease.tonegrid_release_uuid) && (
                         <div className="mt-3 rounded-lg border border-white/10 bg-black/20 p-3 text-xs text-gray-300">

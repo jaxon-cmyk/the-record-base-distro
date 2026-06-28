@@ -6528,6 +6528,35 @@ def test_tonegrid_settings_fall_back_to_sandbox_specific_env(monkeypatch):
     assert server._tonegrid_setting("WEBHOOK_SECRET") == "sandbox-secret"
 
 
+def test_tonegrid_settings_use_live_specific_env_and_live_default_url(monkeypatch):
+    monkeypatch.setenv("TONEGRID_ENV", "live")
+    monkeypatch.setenv("TONEGRID_API_KEY", "generic-key-should-not-win")
+    monkeypatch.delenv("TONEGRID_API_BASE_URL", raising=False)
+    monkeypatch.setenv("TONEGRID_LIVE_API_KEY", "live-key-123")
+
+    assert server._tonegrid_setting("API_KEY") == "live-key-123"
+    assert server._tonegrid_default_api_base_url() == "https://api.tonegrid.pro/api"
+
+
+def test_tonegrid_settings_support_demo_specific_env(monkeypatch):
+    monkeypatch.setenv("TONEGRID_ENV", "demo")
+    monkeypatch.delenv("TONEGRID_API_KEY", raising=False)
+    monkeypatch.setenv("TONEGRID_SANDBOX_API_KEY", "sandbox-demo-fallback")
+    monkeypatch.setenv("TONEGRID_DEMO_API_KEY", "demo-key-123")
+
+    assert server._tonegrid_setting("API_KEY") == "demo-key-123"
+    assert server._tonegrid_default_api_base_url() == "https://api-sandbox.tonegrid.pro/api"
+
+
+def test_tonegrid_demo_env_falls_back_to_sandbox_specific_env(monkeypatch):
+    monkeypatch.setenv("TONEGRID_ENV", "demo")
+    monkeypatch.delenv("TONEGRID_API_KEY", raising=False)
+    monkeypatch.delenv("TONEGRID_DEMO_API_KEY", raising=False)
+    monkeypatch.setenv("TONEGRID_SANDBOX_API_KEY", "sandbox-demo-fallback")
+
+    assert server._tonegrid_setting("API_KEY") == "sandbox-demo-fallback"
+
+
 def test_tonegrid_normalize_api_key_strips_wrappers():
     assert server._tonegrid_normalize_api_key("Authorization: Bearer sandbox-key-123") == "sandbox-key-123"
     assert server._tonegrid_normalize_api_key("X-Api-Key: sandbox-key-123") == "sandbox-key-123"
