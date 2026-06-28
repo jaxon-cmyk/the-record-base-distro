@@ -44950,6 +44950,25 @@ def tonegrid_active_dsp_slugs_from_list(dsps: list[dict]) -> list[str]:
     return list(dict.fromkeys(active_dsps))
 
 
+def tonegrid_active_dsp_attach_candidates_from_list(dsps: list[dict]) -> list[str]:
+    candidates = []
+    for dsp in dsps:
+        if not isinstance(dsp, dict):
+            continue
+        status = str(dsp.get("status") or dsp.get("state") or "").strip().lower()
+        if dsp.get("is_active") is False or dsp.get("active") is False or dsp.get("enabled") is False:
+            continue
+        if status in {"inactive", "disabled", "blocked", "unavailable", "not_found", "not found"}:
+            continue
+        slug = tonegrid_normalize_ddex_dsp_slug(dsp.get("slug") or dsp.get("dsp_slug") or dsp.get("dspSlug") or dsp.get("name"))
+        if slug:
+            candidates.append(slug)
+        dsp_id = str(dsp.get("id") or dsp.get("uuid") or "").strip()
+        if dsp_id and not slug:
+            candidates.append(dsp_id)
+    return list(dict.fromkeys([candidate for candidate in candidates if candidate]))
+
+
 async def tonegrid_active_ddex_dsp_slugs() -> list[str]:
     response = await tonegrid_dsp_catalog_response()
     return tonegrid_active_ddex_dsp_slugs_from_list(extract_tonegrid_dsp_list(response))
@@ -45439,22 +45458,26 @@ async def tonegrid_attach_release_dsps(release_id: str, release_uuid: str, dsps:
                 },
             )
         body = (response or {}).get("body")
+        verification_failed = False
         try:
             attached_dsps = await tonegrid_release_delivery_plan_dsp_slugs(release_uuid)
         except HTTPException as verify_exc:
             logger.warning("ToneGrid attach verification failed for %s with payload %s: %s", release_id, payload, verify_exc.detail)
+            verification_failed = True
             attached_dsps = []
         attached_requested_dsps = [dsp for dsp in attached_dsps if dsp in set(current_dsps)]
-        if attached_requested_dsps:
+        body_success = not isinstance(body, dict) or body.get("success") is not False
+        if attached_requested_dsps or (body_success and (verification_failed or not attached_dsps)):
             return {
                 "attached": True,
                 "dsps": current_dsps,
                 "requested_dsps": dsp_slugs,
-                "attached_dsps": attached_requested_dsps,
+                "attached_dsps": attached_requested_dsps or current_dsps,
                 "skipped_dsps": skipped_dsps,
                 "payload": payload,
                 "attempted_payloads": attempted_payloads,
                 "response": body,
+                "verified": bool(attached_requested_dsps),
             }
         return {
             "attached": False,
@@ -45464,6 +45487,7 @@ async def tonegrid_attach_release_dsps(release_id: str, release_uuid: str, dsps:
             "payload": payload,
             "attempted_payloads": attempted_payloads,
             "response": body,
+            "verified": False,
         }
 
     raise HTTPException(
@@ -45483,6 +45507,96 @@ async def tonegrid_attach_all_release_dsps(release_id: str, release_uuid: str, r
     result["all"] = True
     result["fallback"] = True
     return result
+
+
+async def tonegrid_attach_available_dsps_for_delivery(release_id: str, release_uuid: str, reason: str = "pre-delivery") -> dict:
+    catalog_error = None
+    catalog_candidates = []
+    try:
+        catalog_response = await tonegrid_dsp_catalog_response()
+        catalog_candidates = tonegrid_active_dsp_attach_candidates_from_list(extract_tonegrid_dsp_list(catalog_response))
+    except HTTPException as exc:
+        catalog_error = exc.detail
+
+    attempted = []
+    if catalog_candidates:
+        try:
+            result = await tonegrid_attach_release_dsps(release_id, release_uuid, catalog_candidates, reason)
+            result["catalog_candidates"] = catalog_candidates
+            result["catalog_error"] = catalog_error
+            attempted.append(result)
+            if result.get("attached"):
+                return result
+        except HTTPException as exc:
+            attempted.append({"source": "catalog", "candidates": catalog_candidates, "error": exc.detail})
+
+    fallback_candidates = tonegrid_fallback_dsp_slugs()
+    if fallback_candidates:
+        try:
+            result = await tonegrid_attach_release_dsps(release_id, release_uuid, fallback_candidates, f"{reason}-fallback")
+            result["catalog_candidates"] = catalog_candidates
+            result["catalog_error"] = catalog_error
+            result["fallback"] = True
+            attempted.append(result)
+            if result.get("attached"):
+                return result
+        except HTTPException as exc:
+            attempted.append({"source": "fallback", "candidates": fallback_candidates, "error": exc.detail})
+
+    raise HTTPException(
+        status_code=400,
+        detail={
+            "message": "ToneGrid did not attach any DSPs before delivery",
+            "catalog_candidates": catalog_candidates,
+            "catalog_error": catalog_error,
+            "fallback_candidates": fallback_candidates,
+            "attempts": attempted,
+        },
+    )
+
+
+async def tonegrid_queue_ddex_all_store_delivery(release_id: str, release_uuid: str, *, reason: str = "send-to-stores", scheduled_date: Optional[str] = None) -> dict:
+    body = {}
+    if scheduled_date:
+        body["scheduled_date"] = scheduled_date
+    attach_response = await tonegrid_attach_available_dsps_for_delivery(release_id, release_uuid, reason)
+    delivery_path = f"/releases/{release_uuid}/ddex/deliver"
+    idempotency_key = f"trb.release.{release_id}.tonegrid.deliver.all.{reason}"
+    try:
+        response_payload = await asyncio.to_thread(
+            tonegrid_request,
+            "POST",
+            delivery_path,
+            json_payload=body or None,
+            idempotency_key=idempotency_key,
+        )
+    except HTTPException as exc:
+        inactive_dsp = tonegrid_inactive_dsp_slug_from_error(exc.detail)
+        if inactive_dsp:
+            inactive_dsp = tonegrid_normalize_ddex_dsp_slug(inactive_dsp)
+            logger.warning("ToneGrid all-store delivery hit inactive DSP %s for release %s; blocking and retrying", inactive_dsp, release_id)
+            blocked_dsps = await tonegrid_block_release_dsps(release_id, release_uuid, [inactive_dsp], reason)
+            response_payload = await asyncio.to_thread(
+                tonegrid_request,
+                "POST",
+                delivery_path,
+                json_payload=body or None,
+                idempotency_key=f"{idempotency_key}.retry-blocked-{inactive_dsp}",
+            )
+            response_payload["blocked_inactive_dsps"] = blocked_dsps
+        elif tonegrid_is_missing_attached_dsps_error(exc):
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "message": "ToneGrid still reports no DSPs attached after TRB attached all available DSPs",
+                    "attach": attach_response,
+                    "tonegrid_error": exc.detail,
+                },
+            )
+        else:
+            raise
+    response_payload["attached_dsps"] = attach_response
+    return response_payload
 
 
 async def tonegrid_sync_credits(release: dict, payload_hash: str) -> dict:
@@ -45560,6 +45674,9 @@ async def tonegrid_refresh_delivery_status(release: dict, release_uuid: Optional
     release_uuid = release_uuid or (release.get("tonegrid_release_uuid") or "").strip()
     if not release_uuid:
         return None
+    response = await tonegrid_call_step(release["id"], "delivery_status", "GET", f"/releases/{release_uuid}/ddex/deliveries", optional=True)
+    if response is not None:
+        return (response or {}).get("body")
     await tonegrid_save_sync_step(release["id"], "delivery_status", "running", {"path": f"/releases/{release_uuid}/distribution"})
     try:
         response = await asyncio.to_thread(tonegrid_request, "GET", f"/releases/{release_uuid}/distribution")
@@ -45571,24 +45688,8 @@ async def tonegrid_refresh_delivery_status(release: dict, release_uuid: Optional
         )
         return (response or {}).get("body")
     except HTTPException as exc:
-        logger.warning("ToneGrid distribution status unavailable for %s; falling back to DDEX deliveries: %s", release.get("id"), exc.detail)
-    response = await tonegrid_call_step(release["id"], "delivery_status", "GET", f"/releases/{release_uuid}/ddex/deliveries", optional=True)
-    return (response or {}).get("body")
-
-
-async def tonegrid_distribute_release_to_all_stores(release_id: str, release_uuid: str, scheduled_date: Optional[str] = None) -> dict:
-    body = {}
-    if scheduled_date:
-        body["scheduled_date"] = scheduled_date
-    payload_hash = tonegrid_payload_hash(body or {"dsps": "all"})
-    return await tonegrid_call_step(
-        release_id,
-        "delivery",
-        "POST",
-        f"/releases/{release_uuid}/distribute",
-        json_payload=body or None,
-        idempotency_key=f"trb.release.{release_id}.tonegrid.distribute.all.{payload_hash[:16]}",
-    )
+        logger.warning("ToneGrid distribution status unavailable for %s: %s", release.get("id"), exc.detail)
+    return None
 
 
 async def tonegrid_sync_companion_data(release: dict, release_uuid: str, payload: dict, mode: str) -> dict:
@@ -46004,26 +46105,26 @@ async def deliver_admin_release_tonegrid(release_id: str, payload: ToneGridDeliv
             except HTTPException as exc:
                 inactive_dsp = tonegrid_inactive_dsp_slug_from_error(exc.detail) if not dsps and tonegrid_is_dsp_inactive_error(exc) else None
                 if not dsps and tonegrid_is_missing_attached_dsps_error(exc):
-                    active_dsps = await tonegrid_active_dsp_slugs()
-                    if active_dsps:
-                        attach_response = await tonegrid_attach_release_dsps(release_id, tonegrid_release_uuid, active_dsps, "delivery-retry")
-                    else:
-                        raise HTTPException(
-                            status_code=400,
-                            detail={
-                                "message": "ToneGrid reported no DSPs attached, and no active DSPs were returned by the catalog",
-                                "tonegrid_error": exc.detail,
-                            },
+                    attach_response = await tonegrid_attach_available_dsps_for_delivery(release_id, tonegrid_release_uuid, "delivery-retry")
+                    try:
+                        response_payload = await asyncio.to_thread(
+                            tonegrid_request,
+                            "POST",
+                            delivery_path,
+                            json_payload=body or None,
+                            idempotency_key=f"{idempotency_key}.retry-attached-dsps",
                         )
-                    if not attach_response.get("attached"):
-                        raise HTTPException(status_code=400, detail={"message": "ToneGrid did not attach DSPs before delivery retry", "attach": attach_response})
-                    response_payload = await asyncio.to_thread(
-                        tonegrid_request,
-                        "POST",
-                        delivery_path,
-                        json_payload=body or None,
-                        idempotency_key=f"{idempotency_key}.retry-attached-dsps",
-                    )
+                    except HTTPException as retry_exc:
+                        if tonegrid_is_missing_attached_dsps_error(retry_exc):
+                            raise HTTPException(
+                                status_code=400,
+                                detail={
+                                    "message": "ToneGrid still reports no DSPs attached after TRB attached all available DSPs",
+                                    "attach": attach_response,
+                                    "tonegrid_error": retry_exc.detail,
+                                },
+                            )
+                        raise
                     response_payload["attached_dsps"] = attach_response
                 elif not inactive_dsp:
                     raise
@@ -46099,7 +46200,7 @@ async def send_admin_release_tonegrid_to_stores(release_id: str, request: Reques
 
     now = datetime.now(timezone.utc).isoformat()
     try:
-        response_payload = await tonegrid_distribute_release_to_all_stores(release_id, release_uuid)
+        response_payload = await tonegrid_queue_ddex_all_store_delivery(release_id, release_uuid, reason="send-to-stores")
     except HTTPException as exc:
         await db.releases.update_one(
             {"id": release_id},
@@ -46124,7 +46225,7 @@ async def send_admin_release_tonegrid_to_stores(release_id: str, request: Reques
             release.get("tonegrid_sync_steps") or {},
             "delivery",
             "succeeded",
-            {"dsps": "all", "path": f"/releases/{release_uuid}/distribute"},
+            {"dsps": "all", "path": f"/releases/{release_uuid}/ddex/deliver"},
         ),
         "updated_at": now,
     }
@@ -46136,7 +46237,7 @@ async def send_admin_release_tonegrid_to_stores(release_id: str, request: Reques
         message=f'Queued "{release.get("title", "Untitled Release")}" for ToneGrid {TONEGRID_ENV} all-store distribution.',
         actor=user,
         release=updated_release or {**release, **update_fields},
-        metadata={"tonegrid_release_uuid": release_uuid, "dsps": "all", "path": f"/releases/{release_uuid}/distribute"},
+        metadata={"tonegrid_release_uuid": release_uuid, "dsps": "all", "path": f"/releases/{release_uuid}/ddex/deliver"},
     )
     return {
         "message": f"ToneGrid {TONEGRID_ENV} all-store distribution queued",

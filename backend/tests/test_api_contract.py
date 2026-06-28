@@ -5883,7 +5883,7 @@ def test_tonegrid_all_dsp_delivery_uses_all_dsp_delivery_route(monkeypatch):
     assert calls[0]["json_payload"] is None
 
 
-def test_tonegrid_send_to_stores_uses_distribution_api_for_all_stores(monkeypatch):
+def test_tonegrid_send_to_stores_attaches_available_dsps_before_ddex_delivery(monkeypatch):
     calls = []
 
     class FakeReleases:
@@ -5921,7 +5921,26 @@ def test_tonegrid_send_to_stores_uses_distribution_api_for_all_stores(monkeypatc
 
     def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
         calls.append({"method": method, "path": path, "json_payload": json_payload, "idempotency_key": idempotency_key})
-        assert path == "/releases/tg-release-1/distribute"
+        if path == "/supply-chain/dsps":
+            return {
+                "status_code": 200,
+                "body": {
+                    "data": {
+                        "dsps": [
+                            {"slug": "spotify", "is_active": True, "delivery_method": "ddex_ern"},
+                            {"slug": "applemusic", "is_active": True, "delivery_method": "ddex_ern"},
+                            {"slug": "boomplay", "is_active": False, "delivery_method": "ddex_ern"},
+                        ]
+                    }
+                },
+                "headers": {},
+            }
+        if path == "/supply-chain/releases/tg-release-1/delivery-plan":
+            return {
+                "status_code": 200,
+                "body": {"data": {"delivery_plan": [{"dsp_slug": "spotify"}, {"dsp_slug": "applemusic"}]}},
+                "headers": {},
+            }
         return {"status_code": 202, "body": {"success": True, "message": "Delivery queued."}, "headers": {}}
 
     monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases()))
@@ -5935,13 +5954,17 @@ def test_tonegrid_send_to_stores_uses_distribution_api_for_all_stores(monkeypatc
 
     asyncio.run(server.send_admin_release_tonegrid_to_stores("release-1", SimpleNamespace()))
 
-    assert [call["path"] for call in calls] == ["/releases/tg-release-1/distribute"]
-    assert calls[0]["method"] == "POST"
-    assert calls[0]["json_payload"] is None
-    assert ".tonegrid.distribute.all." in calls[0]["idempotency_key"]
+    assert [call["path"] for call in calls] == [
+        "/supply-chain/dsps",
+        "/releases/tg-release-1/dsps",
+        "/supply-chain/releases/tg-release-1/delivery-plan",
+        "/releases/tg-release-1/ddex/deliver",
+    ]
+    assert calls[1]["json_payload"] == {"dsps": ["spotify", "applemusic"]}
+    assert calls[3]["json_payload"] is None
 
 
-def test_tonegrid_send_to_stores_does_not_require_dsp_catalog(monkeypatch):
+def test_tonegrid_send_to_stores_uses_fallback_dsps_when_catalog_is_unavailable(monkeypatch):
     calls = []
 
     class FakeReleases:
@@ -5969,7 +5992,17 @@ def test_tonegrid_send_to_stores_does_not_require_dsp_catalog(monkeypatch):
 
     def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
         calls.append({"method": method, "path": path, "json_payload": json_payload, "idempotency_key": idempotency_key})
-        assert path == "/releases/tg-release-1/distribute"
+        if path in {"/supply-chain/dsps", "/distribution/dsps"}:
+            raise server.HTTPException(
+                status_code=404,
+                detail={"message": "Endpoint not found.", "body": {"error": "Endpoint not found."}},
+            )
+        if path == "/supply-chain/releases/tg-release-1/delivery-plan":
+            return {
+                "status_code": 200,
+                "body": {"data": {"delivery_plan": [{"dsp_slug": "spotify"}, {"dsp_slug": "applemusic"}]}},
+                "headers": {},
+            }
         return {"status_code": 202, "body": {"success": True, "message": "Delivery queued."}, "headers": {}}
 
     monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases()))
@@ -5978,13 +6011,22 @@ def test_tonegrid_send_to_stores_does_not_require_dsp_catalog(monkeypatch):
     monkeypatch.setattr(server, "require_admin_panel_access", lambda user, area: None)
     monkeypatch.setattr(server, "reclaim_release_audio_links", fake_reclaim_release_audio_links)
     monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+    monkeypatch.setattr(server, "TONEGRID_FALLBACK_DSP_SLUGS", [])
+    monkeypatch.setattr(server, "TONEGRID_DEFAULT_DSP_SLUGS", ["spotify", "applemusic"])
     monkeypatch.setattr(server, "ensure_release_in_store", AsyncMock(return_value={"synced": True}))
     monkeypatch.setattr(server, "log_activity_event", AsyncMock(return_value=None))
 
     asyncio.run(server.send_admin_release_tonegrid_to_stores("release-1", SimpleNamespace()))
 
-    assert [call["path"] for call in calls] == ["/releases/tg-release-1/distribute"]
-    assert calls[0]["json_payload"] is None
+    assert [call["path"] for call in calls] == [
+        "/supply-chain/dsps",
+        "/distribution/dsps",
+        "/releases/tg-release-1/dsps",
+        "/supply-chain/releases/tg-release-1/delivery-plan",
+        "/releases/tg-release-1/ddex/deliver",
+    ]
+    assert calls[2]["json_payload"] == {"dsps": ["spotify", "applemusic"]}
+    assert calls[4]["json_payload"] is None
 
 
 def test_tonegrid_send_to_stores_records_distribution_failure(monkeypatch):
@@ -6015,15 +6057,24 @@ def test_tonegrid_send_to_stores_records_distribution_failure(monkeypatch):
 
     def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
         calls.append({"method": method, "path": path, "json_payload": json_payload, "idempotency_key": idempotency_key})
-        assert path == "/releases/tg-release-1/distribute"
-        raise server.HTTPException(
-            status_code=422,
-            detail={
-                "message": "Release is not approved.",
-                "status_code": 422,
-                "body": {"success": False, "error": "Release is not approved."},
-            },
-        )
+        if path == "/supply-chain/dsps":
+            return {
+                "status_code": 200,
+                "body": {"data": {"dsps": [{"slug": "spotify", "is_active": True, "delivery_method": "ddex_ern"}]}},
+                "headers": {},
+            }
+        if path == "/supply-chain/releases/tg-release-1/delivery-plan":
+            return {"status_code": 200, "body": {"data": {"delivery_plan": [{"dsp_slug": "spotify"}]}}, "headers": {}}
+        if path == "/releases/tg-release-1/ddex/deliver":
+            raise server.HTTPException(
+                status_code=422,
+                detail={
+                    "message": "No DSPs attached to this release. Add DSPs via POST /releases/:uuid/dsps first.",
+                    "status_code": 422,
+                    "body": {"success": False, "error": "No DSPs attached to this release. Add DSPs via POST /releases/:uuid/dsps first."},
+                },
+            )
+        return {"status_code": 202, "body": {"success": True}, "headers": {}}
 
     fake_releases = FakeReleases()
     monkeypatch.setattr(server, "db", SimpleNamespace(releases=fake_releases))
@@ -6038,9 +6089,14 @@ def test_tonegrid_send_to_stores_records_distribution_failure(monkeypatch):
     with pytest.raises(server.HTTPException):
         asyncio.run(server.send_admin_release_tonegrid_to_stores("release-1", SimpleNamespace()))
 
-    assert [call["path"] for call in calls] == ["/releases/tg-release-1/distribute"]
+    assert [call["path"] for call in calls] == [
+        "/supply-chain/dsps",
+        "/releases/tg-release-1/dsps",
+        "/supply-chain/releases/tg-release-1/delivery-plan",
+        "/releases/tg-release-1/ddex/deliver",
+    ]
     assert fake_releases.release["tonegrid_status"] == "delivery_failed"
-    assert fake_releases.release["tonegrid_last_error"]["message"] == "Release is not approved."
+    assert fake_releases.release["tonegrid_last_error"]["message"] == "ToneGrid still reports no DSPs attached after TRB attached all available DSPs"
 
 
 def test_tonegrid_multi_dsp_delivery_skips_inactive_dsp(monkeypatch):
