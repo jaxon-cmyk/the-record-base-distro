@@ -45213,6 +45213,48 @@ async def tonegrid_attach_release_dsps(release_id: str, release_uuid: str, dsps:
     return {"attached": False, "dsps": dsp_slugs, "responses": responses}
 
 
+async def tonegrid_attach_all_release_dsps(release_id: str, release_uuid: str, reason: str = "pre-delivery") -> dict:
+    payloads = [
+        {"all": True},
+        {"all_dsps": True},
+        {"attach_all": True},
+        {"scope": "all"},
+        {},
+    ]
+    last_error = None
+    responses = []
+    for index, payload in enumerate(payloads, start=1):
+        try:
+            response = await tonegrid_call_step(
+                release_id,
+                "attach_all_dsps",
+                "POST",
+                f"/releases/{release_uuid}/dsps",
+                json_payload=payload,
+                idempotency_key=f"trb.release.{release_id}.tonegrid.attach-all-dsps.{reason}.{index}",
+                optional=False,
+            )
+            body = (response or {}).get("body")
+            responses.append({"payload": payload, "response": body})
+            try:
+                attached_dsps = await tonegrid_release_delivery_plan_dsp_slugs(release_uuid)
+            except HTTPException as verify_exc:
+                logger.warning("ToneGrid attach-all verification failed for %s with payload %s: %s", release_id, payload, verify_exc.detail)
+                attached_dsps = []
+            if attached_dsps:
+                return {"attached": True, "all": True, "attached_dsps": attached_dsps, "payload": payload, "response": body}
+        except HTTPException as exc:
+            last_error = exc
+            error_text = tonegrid_error_text(exc.detail)
+            if "validation" not in error_text and "field" not in error_text and "required" not in error_text and "invalid" not in error_text:
+                raise
+    if responses:
+        return {"attached": False, "all": True, "responses": responses}
+    if last_error:
+        raise last_error
+    return {"attached": False, "all": True, "responses": responses}
+
+
 async def tonegrid_sync_credits(release: dict, payload_hash: str) -> dict:
     responses = {"writers": [], "track_writers": [], "collaborators": []}
     track_uuid_by_number = tonegrid_track_uuid_map(release)
@@ -45710,9 +45752,10 @@ async def deliver_admin_release_tonegrid(release_id: str, payload: ToneGridDeliv
                 inactive_dsp = tonegrid_inactive_dsp_slug_from_error(exc.detail) if payload.use_ddex and not dsps and tonegrid_is_dsp_inactive_error(exc) else None
                 if payload.use_ddex and not dsps and tonegrid_is_missing_attached_dsps_error(exc):
                     active_dsps = await tonegrid_active_dsp_slugs()
-                    if not active_dsps:
-                        raise HTTPException(status_code=400, detail="ToneGrid did not return active DSPs to attach before delivery")
-                    attach_response = await tonegrid_attach_release_dsps(release_id, tonegrid_release_uuid, active_dsps, "delivery-retry")
+                    if active_dsps:
+                        attach_response = await tonegrid_attach_release_dsps(release_id, tonegrid_release_uuid, active_dsps, "delivery-retry")
+                    else:
+                        attach_response = await tonegrid_attach_all_release_dsps(release_id, tonegrid_release_uuid, "delivery-retry")
                     if not attach_response.get("attached"):
                         raise HTTPException(status_code=400, detail={"message": "ToneGrid did not attach DSPs before delivery retry", "attach": attach_response})
                     response_payload = await asyncio.to_thread(
@@ -45819,7 +45862,9 @@ async def send_admin_release_tonegrid_to_stores(release_id: str, request: Reques
         except HTTPException as exc:
             logger.warning("ToneGrid delivery plan attachment check unavailable for %s: %s", release_id, exc.detail)
         if not attached_dsps:
-            raise HTTPException(status_code=400, detail="ToneGrid did not return active DSPs to attach before delivery")
+            attach_response = await tonegrid_attach_all_release_dsps(release_id, release_uuid, "pre-delivery")
+            if not attach_response.get("attached"):
+                raise HTTPException(status_code=400, detail={"message": "ToneGrid did not attach all DSPs before delivery", "attach": attach_response})
 
     return await deliver_admin_release_tonegrid(release_id, ToneGridDeliverRequest(use_ddex=True), request)
 
