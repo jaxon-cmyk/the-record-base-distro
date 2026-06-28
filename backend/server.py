@@ -377,6 +377,11 @@ TONEGRID_AUTH_HEADER = (_tonegrid_setting("AUTH_HEADER", "Authorization") or "Au
 TONEGRID_AUTH_SCHEME = _tonegrid_setting("AUTH_SCHEME", "Bearer")
 TONEGRID_DELIVERY_ENABLED = _tonegrid_env_bool("DELIVERY_ENABLED", True)
 TONEGRID_SANDBOX_DELIVERY_ENABLED = TONEGRID_DELIVERY_ENABLED
+TONEGRID_FALLBACK_DSP_SLUGS = [
+    slug.strip()
+    for slug in re.split(r"[\s,]+", _tonegrid_setting("FALLBACK_DSP_SLUGS"))
+    if slug.strip()
+]
 TONEGRID_DSP_SLUG_MAP = {
     "spotify": "spotify",
     "apple": "applemusic",
@@ -44665,8 +44670,16 @@ def tonegrid_inactive_dsp_slug_from_error(detail: Any) -> Optional[str]:
 def extract_tonegrid_dsp_list(response_payload: dict) -> list[dict]:
     body = response_payload.get("body") if isinstance(response_payload, dict) else response_payload
     data = (body or {}).get("data") if isinstance(body, dict) else {}
-    dsps = (data or {}).get("dsps") or (body or {}).get("dsps") or data or []
-    return dsps if isinstance(dsps, list) else []
+    dsps = (data or {}).get("dsps") or (data or {}).get("items") or (body or {}).get("dsps") or (body or {}).get("items") or data or []
+    if isinstance(dsps, list):
+        return [item for item in dsps if isinstance(item, dict)]
+    return []
+
+
+def tonegrid_fallback_dsp_slugs() -> list[str]:
+    configured = [TONEGRID_DSP_SLUG_MAP.get(slug, slug) for slug in TONEGRID_FALLBACK_DSP_SLUGS]
+    defaults = list(TONEGRID_DSP_SLUG_MAP.values())
+    return list(dict.fromkeys([slug for slug in [*configured, *defaults] if slug]))
 
 
 async def tonegrid_active_ddex_dsp_slug(preferred_slug: str) -> Optional[str]:
@@ -45173,8 +45186,8 @@ async def tonegrid_attach_release_dsps(release_id: str, release_uuid: str, dsps:
     if not dsp_slugs:
         return {"attached": False, "dsps": [], "response": None}
     payloads = [
-        {"dsp_slugs": dsp_slugs},
         {"dsps": dsp_slugs},
+        {"dsp_slugs": dsp_slugs},
         {"stores": dsp_slugs},
         {"store_slugs": dsp_slugs},
     ]
@@ -45214,45 +45227,11 @@ async def tonegrid_attach_release_dsps(release_id: str, release_uuid: str, dsps:
 
 
 async def tonegrid_attach_all_release_dsps(release_id: str, release_uuid: str, reason: str = "pre-delivery") -> dict:
-    payloads = [
-        {"all": True},
-        {"all_dsps": True},
-        {"attach_all": True},
-        {"scope": "all"},
-        {},
-    ]
-    last_error = None
-    responses = []
-    for index, payload in enumerate(payloads, start=1):
-        try:
-            response = await tonegrid_call_step(
-                release_id,
-                "attach_all_dsps",
-                "POST",
-                f"/releases/{release_uuid}/dsps",
-                json_payload=payload,
-                idempotency_key=f"trb.release.{release_id}.tonegrid.attach-all-dsps.{reason}.{index}",
-                optional=False,
-            )
-            body = (response or {}).get("body")
-            responses.append({"payload": payload, "response": body})
-            try:
-                attached_dsps = await tonegrid_release_delivery_plan_dsp_slugs(release_uuid)
-            except HTTPException as verify_exc:
-                logger.warning("ToneGrid attach-all verification failed for %s with payload %s: %s", release_id, payload, verify_exc.detail)
-                attached_dsps = []
-            if attached_dsps:
-                return {"attached": True, "all": True, "attached_dsps": attached_dsps, "payload": payload, "response": body}
-        except HTTPException as exc:
-            last_error = exc
-            error_text = tonegrid_error_text(exc.detail)
-            if "validation" not in error_text and "field" not in error_text and "required" not in error_text and "invalid" not in error_text:
-                raise
-    if responses:
-        return {"attached": False, "all": True, "responses": responses}
-    if last_error:
-        raise last_error
-    return {"attached": False, "all": True, "responses": responses}
+    fallback_dsps = tonegrid_fallback_dsp_slugs()
+    result = await tonegrid_attach_release_dsps(release_id, release_uuid, fallback_dsps, reason)
+    result["all"] = True
+    result["fallback"] = True
+    return result
 
 
 async def tonegrid_sync_credits(release: dict, payload_hash: str) -> dict:

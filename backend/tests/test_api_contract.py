@@ -5941,7 +5941,7 @@ def test_tonegrid_send_to_stores_uses_all_configured_delivery(monkeypatch):
         "/supply-chain/releases/tg-release-1/delivery-plan",
         "/releases/tg-release-1/ddex/deliver",
     ]
-    assert calls[0]["json_payload"] == {"dsp_slugs": ["applemusic", "boomplay", "tiktok"]}
+    assert calls[0]["json_payload"] == {"dsps": ["applemusic", "boomplay", "tiktok"]}
     assert calls[2]["json_payload"] is None
 
 
@@ -6008,7 +6008,7 @@ def test_tonegrid_send_to_stores_attaches_all_when_dsp_matrix_is_empty(monkeypat
         "/supply-chain/releases/tg-release-1/delivery-plan",
         "/releases/tg-release-1/ddex/deliver",
     ]
-    assert calls[1]["json_payload"] == {"all": True}
+    assert calls[1]["json_payload"] == {"dsps": server.tonegrid_fallback_dsp_slugs()}
     assert calls[3]["json_payload"] is None
 
 
@@ -6084,7 +6084,7 @@ def test_tonegrid_send_to_stores_blocks_inactive_dsps_before_all_configured_deli
         "/releases/tg-release-1/ddex/deliver",
     ]
     assert calls[0]["json_payload"] == {"is_blocked": True}
-    assert calls[1]["json_payload"] == {"dsp_slugs": ["applemusic", "boomplay"]}
+    assert calls[1]["json_payload"] == {"dsps": ["applemusic", "boomplay"]}
     assert calls[3]["json_payload"] is None
 
 
@@ -6291,7 +6291,7 @@ def test_tonegrid_all_configured_delivery_attaches_dsps_and_retries(monkeypatch)
         "/supply-chain/releases/tg-release-1/delivery-plan",
         "/releases/tg-release-1/ddex/deliver",
     ]
-    assert calls[1]["json_payload"] == {"dsp_slugs": ["applemusic", "boomplay"]}
+    assert calls[1]["json_payload"] == {"dsps": ["applemusic", "boomplay"]}
     assert result["response"]["attached_dsps"]["dsps"] == ["applemusic", "boomplay"]
 
 
@@ -7067,6 +7067,25 @@ def test_tonegrid_active_dsp_slugs_include_all_active_matrix_entries():
     ]
 
     assert server.tonegrid_active_dsp_slugs_from_list(dsps) == ["applemusic", "boomplay", "tiktok"]
+
+
+def test_tonegrid_dsp_list_extracts_items_shape_and_fallback_has_slugs():
+    response = {
+        "body": {
+            "data": {
+                "items": [
+                    {"slug": "applemusic", "is_active": True},
+                    {"slug": "spotify", "is_active": False},
+                ]
+            }
+        }
+    }
+
+    assert server.extract_tonegrid_dsp_list(response) == [
+        {"slug": "applemusic", "is_active": True},
+        {"slug": "spotify", "is_active": False},
+    ]
+    assert "applemusic" in server.tonegrid_fallback_dsp_slugs()
 
 
 def test_tonegrid_delivery_plan_active_dsp_slugs_filters_inactive_and_blocked():
