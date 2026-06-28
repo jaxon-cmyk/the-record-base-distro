@@ -21966,6 +21966,7 @@ class ToneGridDeliverRequest(BaseModel):
     dsps: Optional[List[str]] = None
     scheduled_date: Optional[str] = None
     use_ddex: Optional[bool] = False
+    force_all_stores: Optional[bool] = False
 
 
 class ToneGridLifecycleRequest(BaseModel):
@@ -44668,6 +44669,8 @@ def build_tonegrid_mapping_preview(release: dict) -> dict:
 def tonegrid_delivery_dsps_for_release(release: dict, payload: Optional[ToneGridDeliverRequest] = None) -> Optional[list[str]]:
     requested = []
     if payload:
+        if payload.force_all_stores:
+            return None
         requested.extend(payload.dsps or [])
         if payload.dsp_slug:
             requested.append(payload.dsp_slug)
@@ -45993,7 +45996,7 @@ async def send_admin_release_tonegrid_to_stores(release_id: str, request: Reques
     else:
         logger.warning("ToneGrid returned no active DSPs to attach for %s; attempting all-store DDEX delivery without pre-attachment", release_id)
 
-    return await deliver_admin_release_tonegrid(release_id, ToneGridDeliverRequest(use_ddex=True), request)
+    return await deliver_admin_release_tonegrid(release_id, ToneGridDeliverRequest(use_ddex=True, force_all_stores=True), request)
 
 
 @api_router.post("/admin/releases/{release_id}/tonegrid/sync")

@@ -5750,6 +5750,18 @@ def test_tonegrid_store_slugs_use_canonical_api_values():
     ]
 
 
+def test_tonegrid_delivery_dsps_force_all_stores_ignores_release_store_settings():
+    release = {
+        "delivery_store_mode": "manual",
+        "selected_delivery_stores": ["spotify", "apple_music"],
+    }
+
+    assert server.tonegrid_delivery_dsps_for_release(
+        release,
+        server.ToneGridDeliverRequest(use_ddex=True, force_all_stores=True),
+    ) is None
+
+
 def test_tonegrid_single_dsp_ddex_delivery_uses_path_slug(monkeypatch):
     calls = []
 
@@ -5882,6 +5894,8 @@ def test_tonegrid_send_to_stores_attaches_active_supply_chain_dsps(monkeypatch):
                 "status": "approved",
                 "moderation_status": "CLEARED",
                 "tonegrid_release_uuid": "tg-release-1",
+                "delivery_store_mode": "manual",
+                "selected_delivery_stores": ["spotify"],
                 "tracks": [{"track_number": 1, "title": "Track One", "audio_url": "https://example.com/audio.mp3"}],
             }
 
