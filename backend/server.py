@@ -45560,8 +45560,35 @@ async def tonegrid_refresh_delivery_status(release: dict, release_uuid: Optional
     release_uuid = release_uuid or (release.get("tonegrid_release_uuid") or "").strip()
     if not release_uuid:
         return None
+    await tonegrid_save_sync_step(release["id"], "delivery_status", "running", {"path": f"/releases/{release_uuid}/distribution"})
+    try:
+        response = await asyncio.to_thread(tonegrid_request, "GET", f"/releases/{release_uuid}/distribution")
+        await tonegrid_save_sync_step(
+            release["id"],
+            "delivery_status",
+            "succeeded",
+            {"path": f"/releases/{release_uuid}/distribution", "status_code": response.get("status_code"), "headers": response.get("headers")},
+        )
+        return (response or {}).get("body")
+    except HTTPException as exc:
+        logger.warning("ToneGrid distribution status unavailable for %s; falling back to DDEX deliveries: %s", release.get("id"), exc.detail)
     response = await tonegrid_call_step(release["id"], "delivery_status", "GET", f"/releases/{release_uuid}/ddex/deliveries", optional=True)
     return (response or {}).get("body")
+
+
+async def tonegrid_distribute_release_to_all_stores(release_id: str, release_uuid: str, scheduled_date: Optional[str] = None) -> dict:
+    body = {}
+    if scheduled_date:
+        body["scheduled_date"] = scheduled_date
+    payload_hash = tonegrid_payload_hash(body or {"dsps": "all"})
+    return await tonegrid_call_step(
+        release_id,
+        "delivery",
+        "POST",
+        f"/releases/{release_uuid}/distribute",
+        json_payload=body or None,
+        idempotency_key=f"trb.release.{release_id}.tonegrid.distribute.all.{payload_hash[:16]}",
+    )
 
 
 async def tonegrid_sync_companion_data(release: dict, release_uuid: str, payload: dict, mode: str) -> dict:
@@ -46067,30 +46094,56 @@ async def send_admin_release_tonegrid_to_stores(release_id: str, request: Reques
         raise HTTPException(status_code=400, detail="This release has already been sent to stores")
 
     release_uuid = (release.get("tonegrid_release_uuid") or "").strip()
-    inactive_dsps = []
-    try:
-        inactive_dsps.extend(await tonegrid_release_delivery_plan_inactive_dsp_slugs(release_uuid))
-    except HTTPException as exc:
-        logger.warning("ToneGrid delivery plan unavailable for %s before send to stores: %s", release_id, exc.detail)
-    inactive_dsps.extend(tonegrid_delivery_plan_inactive_dsp_slugs_from_payload(release.get("tonegrid_delivery_plan")))
-    inactive_dsps = list(dict.fromkeys(inactive_dsps))
-    if inactive_dsps:
-        await tonegrid_block_release_dsps(release_id, release_uuid, inactive_dsps, "pre-delivery")
+    if not TONEGRID_DELIVERY_ENABLED:
+        raise HTTPException(status_code=403, detail=f"ToneGrid {TONEGRID_ENV} delivery is disabled")
 
-    active_dsps = []
+    now = datetime.now(timezone.utc).isoformat()
     try:
-        active_dsps = await tonegrid_active_dsp_slugs()
+        response_payload = await tonegrid_distribute_release_to_all_stores(release_id, release_uuid)
     except HTTPException as exc:
-        logger.warning("ToneGrid supply-chain DSP matrix unavailable for %s before attach: %s", release_id, exc.detail)
-    attach_dsps = [dsp for dsp in active_dsps if dsp not in set(inactive_dsps)]
-    if attach_dsps:
-        attach_response = await tonegrid_attach_release_dsps(release_id, release_uuid, attach_dsps, "pre-delivery")
-        if not attach_response.get("attached"):
-            raise HTTPException(status_code=400, detail={"message": "ToneGrid did not attach DSPs before delivery", "attach": attach_response})
-    else:
-        logger.warning("ToneGrid returned no active DSPs to attach for %s; attempting all-store DDEX delivery without pre-attachment", release_id)
+        await db.releases.update_one(
+            {"id": release_id},
+            {"$set": {
+                "tonegrid_status": "delivery_failed",
+                "tonegrid_last_error": exc.detail,
+                "updated_at": now,
+            }},
+        )
+        raise
 
-    return await deliver_admin_release_tonegrid(release_id, ToneGridDeliverRequest(use_ddex=True, force_all_stores=True), request)
+    update_fields = {
+        "status": "pending_distribution",
+        "edit_pending_review": False,
+        "is_exported": True,
+        "exported_at": release.get("exported_at") or now,
+        "tonegrid_status": "delivery_queued",
+        "tonegrid_delivery_statuses": response_payload.get("body"),
+        "tonegrid_delivered_at": now,
+        "tonegrid_last_error": None,
+        "tonegrid_sync_steps": tonegrid_sync_status_update(
+            release.get("tonegrid_sync_steps") or {},
+            "delivery",
+            "succeeded",
+            {"dsps": "all", "path": f"/releases/{release_uuid}/distribute"},
+        ),
+        "updated_at": now,
+    }
+    await db.releases.update_one({"id": release_id}, {"$set": update_fields})
+    updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    store_sync = await ensure_release_in_store(updated_release or {**release, **update_fields}, source="tonegrid_distribution_queued", actor=user)
+    await log_activity_event(
+        action="tonegrid_distribution_queued",
+        message=f'Queued "{release.get("title", "Untitled Release")}" for ToneGrid {TONEGRID_ENV} all-store distribution.',
+        actor=user,
+        release=updated_release or {**release, **update_fields},
+        metadata={"tonegrid_release_uuid": release_uuid, "dsps": "all", "path": f"/releases/{release_uuid}/distribute"},
+    )
+    return {
+        "message": f"ToneGrid {TONEGRID_ENV} all-store distribution queued",
+        "release": serialize_release(updated_release or {**release, **update_fields}),
+        "response": response_payload,
+        "store_sync": store_sync,
+    }
 
 
 @api_router.post("/admin/releases/{release_id}/tonegrid/sync")
