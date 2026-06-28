@@ -7086,6 +7086,8 @@ def test_tonegrid_dsp_list_extracts_items_shape_and_fallback_has_slugs():
         {"slug": "spotify", "is_active": False},
     ]
     assert "applemusic" in server.tonegrid_fallback_dsp_slugs()
+    assert "youtubecontentid" in server.tonegrid_fallback_dsp_slugs()
+    assert len(server.tonegrid_fallback_dsp_slugs()) == 29
 
 
 def test_tonegrid_delivery_plan_active_dsp_slugs_filters_inactive_and_blocked():
