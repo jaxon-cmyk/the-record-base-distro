@@ -327,7 +327,7 @@ def _tonegrid_env_var(name: str) -> str:
 
 
 def _tonegrid_default_api_base_url() -> str:
-    return "https://api.tonegrid.pro/api" if _tonegrid_normalized_env() == "live" else "https://api-sandbox.tonegrid.pro/api"
+    return "https://api.tonegrid.pro" if _tonegrid_normalized_env() == "live" else "https://api-sandbox.tonegrid.pro/api"
 
 
 def _tonegrid_setting(name: str, default: str = "") -> str:
@@ -44350,6 +44350,28 @@ def require_tonegrid_configured() -> None:
         raise HTTPException(status_code=500, detail=f"ToneGrid {TONEGRID_ENV} API key is not configured")
     if not TONEGRID_API_BASE_URL:
         raise HTTPException(status_code=500, detail=f"ToneGrid {TONEGRID_ENV} API base URL is not configured")
+    parsed_base_url = urlparse(TONEGRID_API_BASE_URL)
+    host = (parsed_base_url.hostname or "").lower()
+    if host.endswith("therecordbase.com"):
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "message": "ToneGrid API base URL is pointed at The Record Base instead of ToneGrid",
+                "env_var": f"TONEGRID_{TONEGRID_ENV.upper()}_API_BASE_URL" if TONEGRID_ENV in {"live", "sandbox", "demo"} else "TONEGRID_API_BASE_URL",
+                "configured_url": TONEGRID_API_BASE_URL,
+                "expected_live": "https://api.tonegrid.pro",
+                "expected_sandbox": "https://api-sandbox.tonegrid.pro/api",
+            },
+        )
+    if host not in {"api.tonegrid.pro", "api-sandbox.tonegrid.pro"}:
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "message": "ToneGrid API base URL must point to ToneGrid",
+                "configured_url": TONEGRID_API_BASE_URL,
+                "allowed_hosts": ["api.tonegrid.pro", "api-sandbox.tonegrid.pro"],
+            },
+        )
 
 
 def tonegrid_headers(idempotency_key: Optional[str] = None, *, auth_header_override: Optional[str] = None) -> dict:

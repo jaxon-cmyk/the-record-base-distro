@@ -7337,7 +7337,7 @@ def test_tonegrid_settings_use_live_specific_env_and_live_default_url(monkeypatc
     monkeypatch.setenv("TONEGRID_LIVE_API_KEY", "live-key-123")
 
     assert server._tonegrid_setting("API_KEY") == "live-key-123"
-    assert server._tonegrid_default_api_base_url() == "https://api.tonegrid.pro/api"
+    assert server._tonegrid_default_api_base_url() == "https://api.tonegrid.pro"
 
 
 def test_tonegrid_settings_support_demo_specific_env(monkeypatch):
@@ -7374,6 +7374,19 @@ def test_tonegrid_headers_honor_configured_auth_header(monkeypatch):
     assert headers["Authorization"] == "Bearer sandbox-key-123"
     assert headers["X-Api-Key"] == "sandbox-key-123"
     assert headers["Idempotency-Key"] == "idem-123"
+
+
+def test_tonegrid_config_rejects_record_base_api_base_url(monkeypatch):
+    monkeypatch.setattr(server, "TONEGRID_ENV", "live")
+    monkeypatch.setattr(server, "TONEGRID_API_KEY", "live-key-123")
+    monkeypatch.setattr(server, "TONEGRID_API_BASE_URL", "https://admin.therecordbase.com/api")
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        server.require_tonegrid_configured()
+
+    assert exc_info.value.status_code == 500
+    assert exc_info.value.detail["message"] == "ToneGrid API base URL is pointed at The Record Base instead of ToneGrid"
+    assert exc_info.value.detail["expected_live"] == "https://api.tonegrid.pro"
 
 
 def test_tonegrid_payload_includes_created_by_from_release_owner():
