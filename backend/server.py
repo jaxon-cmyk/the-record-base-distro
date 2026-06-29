@@ -44591,7 +44591,11 @@ def tonegrid_artwork_aliases(artwork_url: str) -> dict:
     if not artwork_url:
         return {}
     return {
+        "artwork": artwork_url,
         "artwork_url": artwork_url,
+        "artwork_file_url": artwork_url,
+        "cover_artwork": artwork_url,
+        "cover_artwork_url": artwork_url,
         "cover_url": artwork_url,
         "cover_art_url": artwork_url,
         "image_url": artwork_url,
@@ -44690,11 +44694,25 @@ def tonegrid_is_writer_role(value: Any) -> bool:
     return any(token in role for token in ("songwriter", "writer", "composer", "lyricist", "author"))
 
 
+def tonegrid_writer_role(value: Any) -> str:
+    role = str(value or "").strip().lower().replace("_", " ")
+    has_composer = "composer" in role or "songwriter" in role or "writer" in role or "author" in role
+    has_lyricist = "lyricist" in role or "lyrics" in role
+    if has_composer and has_lyricist:
+        return "composer_lyricist"
+    if has_lyricist:
+        return "lyricist"
+    if has_composer:
+        return "composer"
+    return "composer_lyricist"
+
+
 def tonegrid_writer_payload(name: str, credit: Optional[dict] = None) -> dict:
     credit = credit or {}
     return tonegrid_clean({
         "name": name,
         "legal_name": credit.get("legal_name") or credit.get("legalName"),
+        "iswc": credit.get("iswc") or credit.get("iswc_code") or credit.get("iswcCode"),
         "ipi_name_number": credit.get("ipi") or credit.get("ipi_number") or credit.get("ipiNameNumber"),
         "pro_affiliation": credit.get("pro") or credit.get("pro_affiliation") or credit.get("proAffiliation"),
         "country": credit.get("country") or credit.get("territory"),
@@ -45021,6 +45039,7 @@ def tonegrid_track_payload(track: dict, release: dict) -> dict:
     track_featured_artists = tonegrid_artist_entries(track.get("featured_artists_full") or track.get("featured_artists"))
     track_credits = tonegrid_credit_payload(track.get("credits") or release.get("credits") or [])
     track_songwriters = [str(name).strip() for name in (track.get("songwriter_names") or release.get("songwriter_names") or []) if str(name or "").strip()]
+    track_writer_sources = tonegrid_track_writer_sources(track, release)
     producer_engineer_credits = tonegrid_track_producer_engineer_sources(track, release)
     track_properties = tonegrid_track_property_payload(track)
     track_genre = str(track.get("genre") or release.get("genre") or "Pop").strip() or "Pop"
@@ -45055,7 +45074,7 @@ def tonegrid_track_payload(track: dict, release: dict) -> dict:
         "producer_credits": [credit for credit in producer_engineer_credits if "producer" in str(credit.get("role") or "").lower()],
         "engineer_credits": [credit for credit in producer_engineer_credits if "engineer" in str(credit.get("role") or "").lower()],
         "songwriter_names": track_songwriters,
-        "writers": [{"name": name, "role": "composer_lyricist"} for name in track_songwriters],
+        "writers": [{"name": writer["name"], "role": tonegrid_writer_role(writer.get("role"))} for writer in track_writer_sources],
         **track_properties,
         "lyrics_origin": track.get("lyrics_origin") or track.get("lyricsOrigin"),
         "metadata": {
@@ -45200,6 +45219,11 @@ def build_tonegrid_release_payload(release: dict) -> dict:
     featured_artist_names = tonegrid_featured_artist_names(release)
     release_credits = tonegrid_credit_payload(release.get("credits") or [])
     songwriter_names = [str(name).strip() for name in (release.get("songwriter_names") or []) if str(name or "").strip()]
+    release_writer_sources = []
+    for track in tracks:
+        for writer_source in tonegrid_track_writer_sources(track, release):
+            if writer_source.get("name") and writer_source["name"].lower() not in {source["name"].lower() for source in release_writer_sources}:
+                release_writer_sources.append(writer_source)
     copyright_year = tonegrid_first_year(release.get("c_line"), release.get("p_line"), release.get("release_date"), release.get("original_release_date"))
     copyright_holder = str(release.get("copyright_holder") or release.get("label_name") or release.get("sublabel_name") or "The Record Base").strip()
     release_title_version = tonegrid_release_title_version(release)
@@ -45282,14 +45306,14 @@ def build_tonegrid_release_payload(release: dict) -> dict:
         "tracks": track_payloads,
         "credits": release_credits,
         "songwriter_names": songwriter_names,
-        "writers": [{"name": name, "role": "composer_lyricist"} for name in songwriter_names],
+        "writers": [{"name": writer["name"], "role": tonegrid_writer_role(writer.get("role"))} for writer in release_writer_sources],
         "contributors": {
             "primary_artists": primary_artists,
             "main_primary_artists": primary_artists,
             "key_artists": key_artists,
             "performer_credits": performer_credits,
             "producer_engineer_credits": producer_engineer_credits,
-            "writers": [{"name": name, "role": "composer_lyricist"} for name in songwriter_names],
+            "writers": [{"name": writer["name"], "role": tonegrid_writer_role(writer.get("role"))} for writer in release_writer_sources],
         },
         "collaborator_splits": tonegrid_split_payload(release),
         "rights": tonegrid_rights_payload(release),
@@ -45417,7 +45441,13 @@ def extract_tonegrid_tracks(response_payload: dict) -> list[dict]:
     ]
     for tracks in candidates:
         if isinstance(tracks, list):
-            return [track for track in tracks if isinstance(track, dict)]
+            normalized = []
+            for index, track in enumerate([track for track in tracks if isinstance(track, dict)], start=1):
+                item = dict(track)
+                item.setdefault("track_number", item.get("position") or index)
+                item.setdefault("position", item.get("track_number") or index)
+                normalized.append(item)
+            return normalized
     return []
 
 
@@ -46188,6 +46218,92 @@ def tonegrid_track_uuid_map(release: dict) -> dict[int, str]:
     return mapped
 
 
+def tonegrid_response_resource(body: Any, resource_name: str) -> dict:
+    if not isinstance(body, dict):
+        return {}
+    data = body.get("data")
+    if isinstance(data, dict):
+        nested = data.get(resource_name)
+        if isinstance(nested, dict):
+            return nested
+        if data.get("uuid") or data.get("id"):
+            return data
+    nested = body.get(resource_name)
+    if isinstance(nested, dict):
+        return nested
+    return body if body.get("uuid") or body.get("id") else {}
+
+
+def tonegrid_response_resource_list(body: Any, resource_name: str) -> list[dict]:
+    if not isinstance(body, dict):
+        return []
+    plural = f"{resource_name}s"
+    data = body.get("data")
+    candidates = [
+        body.get(plural),
+        data.get(plural) if isinstance(data, dict) else None,
+        data if isinstance(data, list) else None,
+    ]
+    for candidate in candidates:
+        if isinstance(candidate, list):
+            return [item for item in candidate if isinstance(item, dict)]
+    return []
+
+
+async def tonegrid_lookup_credit_resource(release_id: str, path: str, resource_name: str, name: str) -> dict:
+    response = await tonegrid_call_step(
+        release_id,
+        f"credits_lookup_{resource_name}s",
+        "GET",
+        path,
+        optional=True,
+    )
+    name_key = str(name or "").strip().lower()
+    for item in tonegrid_response_resource_list((response or {}).get("body") or {}, resource_name):
+        if str(item.get("name") or "").strip().lower() == name_key:
+            return item
+    return {}
+
+
+async def tonegrid_track_uuid_map_for_credits(release: dict) -> dict[int, str]:
+    mapped = tonegrid_track_uuid_map(release)
+    if mapped:
+        return mapped
+    release_uuid = str(release.get("tonegrid_release_uuid") or "").strip()
+    if not release_uuid:
+        return {}
+    response = await tonegrid_call_step(
+        release["id"],
+        "credits_track_lookup",
+        "GET",
+        f"/releases/{release_uuid}/tracks",
+        optional=True,
+    )
+    tonegrid_tracks = extract_tonegrid_tracks(response or {})
+    if not tonegrid_tracks:
+        return {}
+    source_tracks = _ddex_tracks(release)
+    source_title_to_number = {}
+    for index, track in enumerate(source_tracks, start=1):
+        title = str(track.get("title") or "").strip().lower()
+        if title:
+            source_title_to_number.setdefault(title, int(track.get("track_number") or track.get("position") or index))
+    for index, track in enumerate(tonegrid_tracks, start=1):
+        track_uuid = str(track.get("uuid") or track.get("id") or "").strip()
+        if not track_uuid:
+            continue
+        track_number = int(track.get("track_number") or track.get("position") or 0)
+        if not track_number:
+            track_number = source_title_to_number.get(str(track.get("title") or "").strip().lower()) or index
+        mapped[track_number] = track_uuid
+    if mapped:
+        await db.releases.update_one(
+            {"id": release["id"]},
+            {"$set": {"tonegrid_tracks": tonegrid_tracks, "updated_at": datetime.now(timezone.utc).isoformat()}},
+        )
+    return mapped
+
+
 async def tonegrid_sync_release_metadata(release: dict, release_uuid: str, payload: dict, payload_hash: str) -> Optional[dict]:
     metadata_payload = tonegrid_release_metadata_update_payload(release, payload)
     if not metadata_payload:
@@ -46526,7 +46642,7 @@ async def tonegrid_queue_distribution_all_store_delivery(release_id: str, releas
 
 async def tonegrid_sync_credits(release: dict, payload_hash: str) -> dict:
     responses = {"writers": [], "publishers": [], "track_writers": [], "track_publishers": [], "collaborators": []}
-    track_uuid_by_number = tonegrid_track_uuid_map(release)
+    track_uuid_by_number = await tonegrid_track_uuid_map_for_credits(release)
     if not track_uuid_by_number:
         await tonegrid_save_sync_step(release["id"], "credits", "skipped", "Track IDs are not available yet")
         return responses
@@ -46542,17 +46658,26 @@ async def tonegrid_sync_credits(release: dict, payload_hash: str) -> dict:
             publisher_sources_by_name.setdefault(publisher_source["publisher"].lower(), publisher_source)
     for writer_source in writer_sources_by_name.values():
         name = writer_source["name"]
-        response = await tonegrid_call_step(
-            release["id"],
-            "credits_writers",
-            "POST",
-            "/writers",
-            json_payload=tonegrid_writer_payload(name, writer_source),
-            idempotency_key=f"trb.release.{release['id']}.tonegrid.writer.{hashlib.sha1(name.lower().encode('utf-8')).hexdigest()[:16]}",
-            optional=False,
-        )
-        body = (response or {}).get("body") or {}
-        writer = body.get("data") or body.get("writer") or body
+        try:
+            response = await tonegrid_call_step(
+                release["id"],
+                "credits_writers",
+                "POST",
+                "/writers",
+                json_payload=tonegrid_writer_payload(name, writer_source),
+                idempotency_key=f"trb.release.{release['id']}.tonegrid.writer.{hashlib.sha1(name.lower().encode('utf-8')).hexdigest()[:16]}",
+                optional=False,
+            )
+            body = (response or {}).get("body") or {}
+        except HTTPException as exc:
+            if getattr(exc, "status_code", None) != 409 and "already" not in tonegrid_error_text(exc.detail):
+                raise
+            existing_writer = await tonegrid_lookup_credit_resource(release["id"], "/writers", "writer", name)
+            if not existing_writer:
+                raise
+            body = {"existing": True, "writer": existing_writer, "tonegrid_error": exc.detail}
+            await tonegrid_save_sync_step(release["id"], "credits_writers", "succeeded", {"existing": True, "name": name})
+        writer = tonegrid_response_resource(body, "writer")
         writer_uuid = str((writer or {}).get("uuid") or (writer or {}).get("id") or "").strip()
         if writer_uuid:
             writer_uuid_by_name[name] = writer_uuid
@@ -46560,17 +46685,26 @@ async def tonegrid_sync_credits(release: dict, payload_hash: str) -> dict:
         responses["writers"].append(body)
     for publisher_source in publisher_sources_by_name.values():
         publisher_name = publisher_source["publisher"]
-        response = await tonegrid_call_step(
-            release["id"],
-            "credits_publishers",
-            "POST",
-            "/publishers",
-            json_payload=tonegrid_publisher_payload(publisher_name, publisher_source),
-            idempotency_key=f"trb.release.{release['id']}.tonegrid.publisher.{hashlib.sha1(publisher_name.lower().encode('utf-8')).hexdigest()[:16]}",
-            optional=False,
-        )
-        body = (response or {}).get("body") or {}
-        publisher = body.get("data") or body.get("publisher") or body
+        try:
+            response = await tonegrid_call_step(
+                release["id"],
+                "credits_publishers",
+                "POST",
+                "/publishers",
+                json_payload=tonegrid_publisher_payload(publisher_name, publisher_source),
+                idempotency_key=f"trb.release.{release['id']}.tonegrid.publisher.{hashlib.sha1(publisher_name.lower().encode('utf-8')).hexdigest()[:16]}",
+                optional=False,
+            )
+            body = (response or {}).get("body") or {}
+        except HTTPException as exc:
+            if getattr(exc, "status_code", None) != 409 and "already" not in tonegrid_error_text(exc.detail):
+                raise
+            existing_publisher = await tonegrid_lookup_credit_resource(release["id"], "/publishers", "publisher", publisher_name)
+            if not existing_publisher:
+                raise
+            body = {"existing": True, "publisher": existing_publisher, "tonegrid_error": exc.detail}
+            await tonegrid_save_sync_step(release["id"], "credits_publishers", "succeeded", {"existing": True, "name": publisher_name})
+        publisher = tonegrid_response_resource(body, "publisher")
         publisher_uuid = str((publisher or {}).get("uuid") or (publisher or {}).get("id") or "").strip()
         if publisher_uuid:
             publisher_uuid_by_name[publisher_name] = publisher_uuid
@@ -46589,7 +46723,12 @@ async def tonegrid_sync_credits(release: dict, payload_hash: str) -> dict:
             name = writer_source["name"]
             writer_uuid = writer_uuid_by_name.get(name) or writer_uuid_by_name.get(name.lower())
             if writer_uuid:
-                writer_entries.append({"writer_uuid": writer_uuid, "role": "composer_lyricist", "composer_share_percent": share, "master_share_percent": 0})
+                writer_entries.append({
+                    "writer_uuid": writer_uuid,
+                    "role": tonegrid_writer_role(writer_source.get("role")),
+                    "composer_share_percent": share,
+                    "master_share_percent": 0,
+                })
         if writer_entries:
             responses["track_writers"].append(await tonegrid_call_step(
                 release["id"],

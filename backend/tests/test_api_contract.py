@@ -5755,7 +5755,9 @@ def test_tonegrid_payload_uses_absolute_asset_urls(monkeypatch):
 
     payload = server.build_tonegrid_release_payload(release)
 
+    assert payload["artwork"] == "https://api.therecordbase.com/uploads/artwork/release-1_artwork.jpg"
     assert payload["artwork_url"] == "https://api.therecordbase.com/uploads/artwork/release-1_artwork.jpg"
+    assert payload["cover_artwork_url"] == "https://api.therecordbase.com/uploads/artwork/release-1_artwork.jpg"
     assert payload["tracks"][0]["audio_url"] == "https://api.therecordbase.com/api/releases/release-1/tracks/1/audio"
 
 
@@ -5862,7 +5864,11 @@ def test_tonegrid_payload_includes_artist_links_credits_and_writers():
                 "track_number": 1,
                 "title": "Track One",
                 "audio_url": "https://cdn.example.com/audio.wav",
-                "credits": [{"name": "Mixer One", "role": "Mix Engineer", "pro": "ASCAP"}],
+                "credits": [
+                    {"name": "Mixer One", "role": "Mix Engineer", "pro": "ASCAP"},
+                    {"name": "Composer One", "role": "Composer", "ipi": "22222"},
+                    {"name": "Lyricist One", "role": "Lyricist", "ipi": "33333"},
+                ],
                 "songwriter_names": ["Writer One", "Writer Two"],
             }
         ],
@@ -5878,7 +5884,12 @@ def test_tonegrid_payload_includes_artist_links_credits_and_writers():
     assert artist["apple_music_url"] == "https://music.apple.com/artist/id123456789"
     assert payload["credits"][0]["ipi"] == "12345"
     assert payload["credits"][0]["publisher"] == "Pub Co"
-    assert payload["writers"] == [{"name": "Writer One", "role": "composer_lyricist"}]
+    assert payload["writers"] == [
+        {"name": "Writer One", "role": "composer_lyricist"},
+        {"name": "Writer Two", "role": "composer_lyricist"},
+        {"name": "Composer One", "role": "composer"},
+        {"name": "Lyricist One", "role": "lyricist"},
+    ]
     assert payload["main_primary_artists"][0]["name"] == "Artist One"
     assert payload["performer_credits"][0]["role"] == "primary_artist"
     assert payload["producer_engineer_credits"] == [
@@ -5896,6 +5907,8 @@ def test_tonegrid_payload_includes_artist_links_credits_and_writers():
     assert payload["tracks"][0]["writers"] == [
         {"name": "Writer One", "role": "composer_lyricist"},
         {"name": "Writer Two", "role": "composer_lyricist"},
+        {"name": "Composer One", "role": "composer"},
+        {"name": "Lyricist One", "role": "lyricist"},
     ]
 
 
@@ -7598,6 +7611,60 @@ def test_tonegrid_headers_honor_configured_auth_header(monkeypatch):
     assert headers["Authorization"] == "Bearer sandbox-key-123"
     assert headers["X-Api-Key"] == "sandbox-key-123"
     assert headers["Idempotency-Key"] == "idem-123"
+
+
+def test_tonegrid_sync_credits_fetches_track_ids_and_preserves_writer_roles(monkeypatch):
+    calls = []
+    updates = []
+    release = {
+        "id": "release-1",
+        "title": "Credit Sync",
+        "tonegrid_release_uuid": "tg-release-1",
+        "tracks": [
+            {
+                "track_number": 1,
+                "title": "Track One",
+                "credits": [
+                    {"name": "Composer One", "role": "Composer"},
+                    {"name": "Lyricist One", "role": "Lyricist"},
+                    {"name": "Producer One", "role": "Producer"},
+                ],
+            }
+        ],
+    }
+
+    class FakeReleases:
+        async def update_one(self, query, update):
+            updates.append({"query": query, "update": update})
+            return SimpleNamespace(modified_count=1)
+
+    def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
+        calls.append({"method": method, "path": path, "json_payload": json_payload, "idempotency_key": idempotency_key})
+        if method == "GET" and path == "/releases/tg-release-1/tracks":
+            return {"status_code": 200, "body": {"tracks": [{"uuid": "tg-track-1", "title": "Track One", "position": 1}]}, "headers": {}}
+        if method == "POST" and path == "/writers":
+            name = json_payload["name"]
+            return {"status_code": 201, "body": {"data": {"writer": {"uuid": f"writer-{name.lower().replace(' ', '-')}"}}}, "headers": {}}
+        if method == "PUT" and path == "/tracks/tg-track-1/writers":
+            return {"status_code": 200, "body": {"success": True}, "headers": {}}
+        if method == "PUT" and path == "/tracks/tg-track-1/collaborators":
+            return {"status_code": 200, "body": {"success": True}, "headers": {}}
+        raise AssertionError(f"unexpected ToneGrid call {method} {path}")
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases()))
+    monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+
+    result = asyncio.run(server.tonegrid_sync_credits(release, "payloadhash123456"))
+
+    writer_call = next(call for call in calls if call["path"] == "/tracks/tg-track-1/writers")
+    assert writer_call["json_payload"]["writers"] == [
+        {"writer_uuid": "writer-composer-one", "role": "composer", "composer_share_percent": 50.0, "master_share_percent": 0},
+        {"writer_uuid": "writer-lyricist-one", "role": "lyricist", "composer_share_percent": 50.0, "master_share_percent": 0},
+    ]
+    collaborator_call = next(call for call in calls if call["path"] == "/tracks/tg-track-1/collaborators")
+    assert collaborator_call["json_payload"]["collaborators"] == [{"name": "Producer One", "role": "producer", "credit_order": 3}]
+    assert result["track_writers"]
+    assert any((update["update"].get("$set") or {}).get("tonegrid_tracks") for update in updates)
 
 
 def test_tonegrid_config_rejects_record_base_api_base_url(monkeypatch):
