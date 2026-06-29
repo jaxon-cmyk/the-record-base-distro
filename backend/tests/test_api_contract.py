@@ -5953,12 +5953,59 @@ def test_tonegrid_catalog_transfer_defaults_old_catalog_metadata(monkeypatch):
     assert prepared["language"] == "en"
     assert prepared["p_line"] == "℗ 2026 Too Lost Label"
     assert prepared["c_line"] == "© 2026 Too Lost Label"
+    assert prepared["copyright_holder"] == "Too Lost Label"
     assert prepared["is_explicit"] is False
     assert prepared["is_transfer"] is True
+    assert prepared["tracks"][0]["genre"] == "Pop"
+    assert prepared["tracks"][0]["language"] == "en"
+    assert prepared["tracks"][0]["is_explicit"] is False
+    assert prepared["tracks"][0]["songwriter_names"] == ["Artist One"]
+    assert prepared["tracks"][0]["credits"] == [{"name": "Artist One", "role": "Producer"}]
+    assert prepared["tracks"][0]["track_properties"] == ["none_of_the_above"]
+    assert prepared["tracks"][0]["track_properties_none_of_the_above"] is True
+    assert prepared["tracks"][0]["lyrics_origin"] == "unknown"
+    payload = server.build_tonegrid_release_payload(prepared)
+    assert payload["copyright_holder"] == "Too Lost Label"
+    assert payload["publisher"] == "Too Lost Label"
+    assert payload["tracks"][0]["primary_genre"] == "Pop"
+    assert payload["tracks"][0]["producer_engineer_credits"] == [{"name": "Artist One", "role": "Producer"}]
+    assert payload["tracks"][0]["writers"] == [{"name": "Artist One", "role": "composer_lyricist"}]
+    assert payload["tracks"][0]["track_properties"] == ["none_of_the_above"]
     server.tonegrid_release_is_ready_for_catalog_transfer(prepared)
     assert updates
     assert updates[0]["query"] == {"id": "release-1"}
     assert updates[0]["update"]["$set"]["tonegrid_transfer_prepared"] is True
+
+
+def test_tonegrid_catalog_transfer_defaults_missing_primary_artist(monkeypatch):
+    updates = []
+    release = {
+        "id": "release-1",
+        "title": "Old Catalog Release",
+        "status": "distributed",
+        "moderation_status": "APPROVED",
+        "release_date": "2026-07-01",
+        "label_name": "Fallback Label",
+        "artwork_external_url": "https://cdn.toolost.example/artwork.jpg",
+        "tracks": [{"track_number": 1, "title": "Track One", "audio_url": "https://cdn.toolost.example/audio.wav"}],
+    }
+
+    class FakeReleases:
+        async def update_one(self, query, update):
+            updates.append({"query": query, "update": update})
+            return SimpleNamespace(modified_count=1)
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases()))
+
+    prepared = asyncio.run(server.prepare_release_for_tonegrid_catalog_transfer(release))
+
+    assert prepared["primary_artists"] == ["Fallback Label"]
+    assert prepared["primary_artists_full"] == [{"name": "Fallback Label", "isNewArtist": False}]
+    assert prepared["tracks"][0]["songwriter_names"] == ["Fallback Label"]
+    assert prepared["tracks"][0]["credits"] == [{"name": "Fallback Label", "role": "Producer"}]
+    payload = server.build_tonegrid_release_payload(prepared)
+    assert payload["primary_artist_names"] == ["Fallback Label"]
+    assert payload["tracks"][0]["artist_name"] == "Fallback Label"
 
 
 def test_tonegrid_catalog_transfer_forces_fresh_ingest_for_existing_tonegrid_id(monkeypatch):
