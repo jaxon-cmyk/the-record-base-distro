@@ -44526,6 +44526,9 @@ def tonegrid_artist_entries(entries: Any, *, fallback_spotify_uri: Optional[str]
             )
             artist = {
                 "name": name,
+                "uuid": entry.get("uuid") or entry.get("id") or entry.get("artist_uuid") or entry.get("artistUuid") or entry.get("tonegrid_artist_uuid"),
+                "artist_uuid": entry.get("artist_uuid") or entry.get("artistUuid") or entry.get("uuid") or entry.get("id") or entry.get("tonegrid_artist_uuid"),
+                "tonegrid_artist_uuid": entry.get("tonegrid_artist_uuid") or entry.get("artist_uuid") or entry.get("artistUuid") or entry.get("uuid") or entry.get("id"),
                 "is_new_artist": bool(entry.get("isNewArtist") or entry.get("is_new_artist")),
                 "spotify_uri": spotify_uri,
                 "spotify_artist_id": extract_spotify_artist_id(spotify_uri),
@@ -46265,6 +46268,21 @@ async def tonegrid_lookup_credit_resource(release_id: str, path: str, resource_n
     return {}
 
 
+async def tonegrid_lookup_artist_resource(release_id: str, name: str) -> dict:
+    response = await tonegrid_call_step(
+        release_id,
+        "artists_lookup",
+        "GET",
+        "/artists",
+        optional=True,
+    )
+    name_key = str(name or "").strip().lower()
+    for item in tonegrid_response_resource_list((response or {}).get("body") or {}, "artist"):
+        if str(item.get("name") or "").strip().lower() == name_key:
+            return item
+    return {}
+
+
 async def tonegrid_track_uuid_map_for_credits(release: dict) -> dict[int, str]:
     mapped = tonegrid_track_uuid_map(release)
     if mapped:
@@ -46345,14 +46363,100 @@ async def tonegrid_sync_artists(release: dict, payload_hash: str) -> dict:
                     idempotency_key=f"trb.release.{release['id']}.tonegrid.artist.{group}.{hashlib.sha1(json.dumps(artist_payload, sort_keys=True).encode('utf-8')).hexdigest()[:16]}",
                     optional=False,
                 )
+                body = (response or {}).get("body") or {}
             except HTTPException as exc:
                 if getattr(exc, "status_code", None) != 409 and "already" not in tonegrid_error_text(exc.detail):
                     raise
-                response = {"body": {"existing": True, "artist": artist_payload, "tonegrid_error": exc.detail}}
+                existing_artist = await tonegrid_lookup_artist_resource(release["id"], artist_payload.get("name"))
+                if not existing_artist:
+                    existing_artist = artist_payload
+                body = {"existing": True, "artist": existing_artist, "tonegrid_error": exc.detail}
+                response = {"body": body}
                 await tonegrid_save_sync_step(release["id"], step, "succeeded", {"existing": True, "artist": artist_payload})
-            responses[group].append((response or {}).get("body"))
+            artist_resource = tonegrid_response_resource(body, "artist") or artist_payload
+            artist_uuid = str(artist_resource.get("uuid") or artist_resource.get("id") or "").strip()
+            linked_artist = tonegrid_clean({
+                **artist,
+                **artist_payload,
+                "uuid": artist_uuid,
+                "artist_uuid": artist_uuid,
+                "tonegrid_artist_uuid": artist_uuid,
+                "tonegrid_profile": artist_resource,
+            })
+            responses[group].append({"artist": linked_artist, "response": body})
     await tonegrid_save_sync_step(release["id"], "artists", "succeeded", {key: len(value) for key, value in responses.items()})
     return responses
+
+
+def tonegrid_artist_link_map(artists_response: dict) -> dict[str, dict]:
+    linked = {}
+    for group_entries in (artists_response or {}).values():
+        if not isinstance(group_entries, list):
+            continue
+        for entry in group_entries:
+            artist = entry.get("artist") if isinstance(entry, dict) else None
+            if not isinstance(artist, dict):
+                continue
+            name = str(artist.get("name") or "").strip().lower()
+            if name:
+                linked[name] = artist
+    return linked
+
+
+def tonegrid_apply_artist_links_to_entries(entries: Any, linked_by_name: dict[str, dict]) -> list[dict]:
+    output = []
+    for artist in tonegrid_artist_entries(entries or []):
+        linked = linked_by_name.get(str(artist.get("name") or "").strip().lower())
+        output.append(tonegrid_clean({**artist, **(linked or {})}))
+    return output
+
+
+def tonegrid_release_with_artist_links(release: dict, artists_response: dict) -> dict:
+    linked_by_name = tonegrid_artist_link_map(artists_response)
+    if not linked_by_name:
+        return release
+    updated = dict(release or {})
+    primary_entries = tonegrid_apply_artist_links_to_entries(
+        updated.get("primary_artists_full") or updated.get("primary_artists"),
+        linked_by_name,
+    )
+    featured_entries = tonegrid_apply_artist_links_to_entries(
+        updated.get("featured_artists_full") or updated.get("featured_artists"),
+        linked_by_name,
+    )
+    if primary_entries:
+        updated["primary_artists_full"] = primary_entries
+        updated["primary_artists"] = [artist.get("name") for artist in primary_entries if artist.get("name")]
+    if featured_entries:
+        updated["featured_artists_full"] = featured_entries
+        updated["featured_artists"] = [artist.get("name") for artist in featured_entries if artist.get("name")]
+    updated_tracks = []
+    for track in updated.get("tracks") or []:
+        if not isinstance(track, dict):
+            updated_tracks.append(track)
+            continue
+        track_doc = dict(track)
+        track_primary = tonegrid_apply_artist_links_to_entries(
+            track_doc.get("primary_artists_full") or track_doc.get("primary_artists") or track_doc.get("artists_full") or track_doc.get("artists") or primary_entries,
+            linked_by_name,
+        )
+        track_featured = tonegrid_apply_artist_links_to_entries(
+            track_doc.get("featured_artists_full") or track_doc.get("featured_artists") or featured_entries,
+            linked_by_name,
+        )
+        if track_primary:
+            track_doc["primary_artists_full"] = track_primary
+            track_doc["primary_artists"] = [artist.get("name") for artist in track_primary if artist.get("name")]
+            track_doc["artists_full"] = track_primary
+            track_doc["artists"] = track_doc["primary_artists"]
+        if track_featured:
+            track_doc["featured_artists_full"] = track_featured
+            track_doc["featured_artists"] = [artist.get("name") for artist in track_featured if artist.get("name")]
+        updated_tracks.append(track_doc)
+    if updated_tracks:
+        updated["tracks"] = updated_tracks
+    updated["tonegrid_artist_profiles"] = artists_response
+    return updated
 
 
 async def tonegrid_sync_rights(release: dict, release_uuid: str, payload_hash: str) -> Optional[dict]:
@@ -46836,23 +46940,37 @@ async def tonegrid_sync_companion_data(release: dict, release_uuid: str, payload
             logger.warning("ToneGrid companion sync step %s skipped for %s: %s", step, release.get("id"), exc.detail)
             return None
 
-    metadata_response = await run_companion_step(
-        "release_metadata",
-        lambda: tonegrid_sync_release_metadata(release, release_uuid, payload, payload_hash),
-    )
     artists_response = await run_companion_step(
         "artists",
         lambda: tonegrid_sync_artists(release, payload_hash),
     ) or {"primary_artists": [], "featured_artists": []}
+    linked_release = tonegrid_release_with_artist_links(release, artists_response)
+    linked_payload = build_tonegrid_release_payload(linked_release)
+    linked_payload_hash = tonegrid_payload_hash(linked_payload)
+    if linked_release is not release:
+        await db.releases.update_one(
+            {"id": release["id"]},
+            {"$set": {
+                "primary_artists_full": linked_release.get("primary_artists_full") or release.get("primary_artists_full"),
+                "featured_artists_full": linked_release.get("featured_artists_full") or release.get("featured_artists_full"),
+                "tracks": linked_release.get("tracks") or release.get("tracks"),
+                "tonegrid_artist_profiles": artists_response,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }},
+        )
+    metadata_response = await run_companion_step(
+        "release_metadata",
+        lambda: tonegrid_sync_release_metadata(linked_release, release_uuid, linked_payload, linked_payload_hash),
+    )
     rights_response = await run_companion_step(
         "rights",
-        lambda: tonegrid_sync_rights(release, release_uuid, payload_hash),
+        lambda: tonegrid_sync_rights(linked_release, release_uuid, linked_payload_hash),
     )
-    supply_response = await tonegrid_sync_supply_chain(release, release_uuid, payload_hash)
-    latest_release = await db.releases.find_one({"id": release["id"]}, {"_id": 0}) or release
+    supply_response = await tonegrid_sync_supply_chain(linked_release, release_uuid, linked_payload_hash)
+    latest_release = await db.releases.find_one({"id": release["id"]}, {"_id": 0}) or linked_release
     credits_response = await run_companion_step(
         "credits",
-        lambda: tonegrid_sync_credits(latest_release, payload_hash),
+        lambda: tonegrid_sync_credits(latest_release, linked_payload_hash),
     ) or {"writers": [], "publishers": [], "track_writers": [], "track_publishers": [], "collaborators": []}
     delivery_status = None
     if mode == "post_delivery_update" or latest_release.get("tonegrid_delivered_at") or latest_release.get("tonegrid_delivery_statuses"):

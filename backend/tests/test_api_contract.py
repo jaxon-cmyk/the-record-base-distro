@@ -8153,6 +8153,8 @@ def test_tonegrid_companion_sync_uploads_artwork_artists_rights_and_credits(monk
 
     by_path = {(call["method"], call["path"]): call for call in calls}
     assert by_path[("PUT", "/releases/tg-release-1")]["json_payload"]["artwork_url"] == "https://cdn.example.com/artwork.jpg"
+    assert by_path[("PUT", "/releases/tg-release-1")]["json_payload"]["primary_artists"][0]["tonegrid_artist_uuid"] == "artist-artist-one"
+    assert by_path[("PUT", "/releases/tg-release-1")]["json_payload"]["tracks"][0]["primary_artists"][0]["tonegrid_artist_uuid"] == "artist-artist-one"
     assert by_path[("POST", "/artists")]["json_payload"]["spotify_artist_id"] == "spotify-primary"
     assert by_path[("PUT", "/releases/tg-release-1/rights")]["json_payload"]["p_line"] == "P 2026 The Record Base"
     assert by_path[("PUT", "/releases/tg-release-1/rights")]["json_payload"]["c_line"] == "C 2026 The Record Base"
@@ -8162,6 +8164,8 @@ def test_tonegrid_companion_sync_uploads_artwork_artists_rights_and_credits(monk
     assert by_path[("PUT", "/tracks/tg-track-1/publishers")]["json_payload"]["publishers"][0]["publisher_uuid"] == "publisher-writer-one"
     assert by_path[("PUT", "/tracks/tg-track-1/collaborators")]["json_payload"]["collaborators"][0]["role"] == "mix_engineer"
     assert result["release_metadata"]["payload"]["artwork_url"] == "https://cdn.example.com/artwork.jpg"
+    assert result["release_metadata"]["payload"]["primary_artists"][0]["artist_uuid"] == "artist-artist-one"
+    assert result["artists"]["primary_artists"][0]["artist"]["tonegrid_artist_uuid"] == "artist-artist-one"
 
 
 def test_tonegrid_companion_sync_continues_when_optional_endpoint_is_missing(monkeypatch):
