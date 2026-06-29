@@ -8145,6 +8145,8 @@ def test_tonegrid_release_api_empty_500_falls_back_to_minimal_ingestion(monkeypa
         "release_date": "2026-07-01",
         "label_name": "The Record Base",
         "language": "en",
+        "user_id": "owner-user-1",
+        "created_by_email": "owner@example.com",
         "primary_artists": ["Artist One"],
         "tracks": [{"track_number": 1, "title": "Track One", "isrc": "QZTBB2600171", "audio_url": "https://example.com/audio.mp3"}],
     }
@@ -8166,8 +8168,12 @@ def test_tonegrid_release_api_empty_500_falls_back_to_minimal_ingestion(monkeypa
         "explicit": False,
         "language": "en",
     }]
-    assert "created_by" not in calls[1]["json_payload"]
-    assert calls[1]["idempotency_key"].startswith("trb.release.release-1.tonegrid.minimal-ingestion.v2.")
+    assert calls[1]["json_payload"]["created_by"] == "owner@example.com"
+    assert calls[1]["json_payload"]["created_by_id"] == "owner-user-1"
+    assert calls[1]["json_payload"]["created_by_user_id"] == "owner-user-1"
+    assert calls[1]["json_payload"]["created_by_email"] == "owner@example.com"
+    assert calls[1]["json_payload"]["source"]["created_by"] == "owner@example.com"
+    assert calls[1]["idempotency_key"].startswith("trb.release.release-1.tonegrid.minimal-ingestion.v3.")
     assert response["body"]["data"]["release"]["uuid"] == "tg-release-1"
     assert response["body"]["data"]["fallback"] == "minimal_ingestion_json"
     assert response["body"]["data"]["release_api_error"]["path"] == "/releases"
