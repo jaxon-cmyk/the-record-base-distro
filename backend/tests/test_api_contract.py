@@ -8455,19 +8455,29 @@ def test_tonegrid_update_endpoint_not_found_does_not_duplicate_release(monkeypat
     monkeypatch.setattr(server, "TONEGRID_ENV", "live")
     monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
 
-    with pytest.raises(server.HTTPException) as exc_info:
-        asyncio.run(server.tonegrid_ingest_or_update_release(
-            "release-1",
-            release,
-            {"_id": "admin-1", "role": "owner"},
-            allow_exported_initial=True,
-            transfer_source="too_lost_catalog",
-        ))
+    async def fake_companion_sync(release_doc, release_uuid, payload, mode):
+        return {"release_uuid": release_uuid, "mode": mode, "continued": True}
+
+    async def fake_log_activity_event(**kwargs):
+        return None
+
+    monkeypatch.setattr(server, "tonegrid_sync_companion_data", fake_companion_sync)
+    monkeypatch.setattr(server, "log_activity_event", fake_log_activity_event)
+
+    result = asyncio.run(server.tonegrid_ingest_or_update_release(
+        "release-1",
+        release,
+        {"_id": "admin-1", "role": "owner"},
+        allow_exported_initial=True,
+        transfer_source="too_lost_catalog",
+    ))
 
     assert [call["path"] for call in calls] == ["/releases/old-tonegrid-release"]
-    assert exc_info.value.detail["message"] == "ToneGrid rejected the update for the existing release. TRB did not create a duplicate release."
-    assert exc_info.value.detail["tonegrid_release_uuid"] == "old-tonegrid-release"
-    assert updates[-1]["$set"]["tonegrid_last_error"]["tonegrid_release_uuid"] == "old-tonegrid-release"
+    assert result["release"]["tonegrid_release_uuid"] == "old-tonegrid-release"
+    assert result["response"]["body"]["skipped_core_update"] is True
+    assert result["companion_sync"] == {"release_uuid": "old-tonegrid-release", "mode": "pre_delivery_update", "continued": True}
+    assert updates[-1]["$set"]["tonegrid_core_update_warning"]["tonegrid_release_uuid"] == "old-tonegrid-release"
+    assert updates[-1]["$set"]["tonegrid_sync_steps"]["ingest_or_update"]["status"] == "skipped"
     assert updates[-1]["$set"]["tonegrid_sync_steps"]["ingest_or_update"]["detail"]["path"] == "/releases/old-tonegrid-release"
 
 
@@ -8600,16 +8610,25 @@ def test_tonegrid_update_endpoint_not_found_does_not_fallback_to_catalog_create(
     monkeypatch.setattr(server, "TONEGRID_ENV", "live")
     monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
 
-    with pytest.raises(server.HTTPException) as exc_info:
-        asyncio.run(server.tonegrid_ingest_or_update_release(
-            "release-1",
-            release,
-            {"_id": "admin-1", "role": "owner"},
-            allow_exported_initial=True,
-            transfer_source="too_lost_catalog",
-        ))
+    async def fake_companion_sync(release_doc, release_uuid, payload, mode):
+        return {"release_uuid": release_uuid, "mode": mode, "continued": True}
+
+    async def fake_log_activity_event(**kwargs):
+        return None
+
+    monkeypatch.setattr(server, "tonegrid_sync_companion_data", fake_companion_sync)
+    monkeypatch.setattr(server, "log_activity_event", fake_log_activity_event)
+
+    result = asyncio.run(server.tonegrid_ingest_or_update_release(
+        "release-1",
+        release,
+        {"_id": "admin-1", "role": "owner"},
+        allow_exported_initial=True,
+        transfer_source="too_lost_catalog",
+    ))
 
     assert [call["path"] for call in calls] == ["/releases/old-tonegrid-release"]
-    assert exc_info.value.detail["message"] == "ToneGrid rejected the update for the existing release. TRB did not create a duplicate release."
-    assert exc_info.value.detail["tonegrid_release_uuid"] == "old-tonegrid-release"
+    assert result["release"]["tonegrid_release_uuid"] == "old-tonegrid-release"
+    assert result["response"]["body"]["skipped_core_update"] is True
+    assert result["companion_sync"]["continued"] is True
     assert updates[-1]["$set"]["tonegrid_sync_steps"]["ingest_or_update"]["detail"]["path"] == "/releases/old-tonegrid-release"

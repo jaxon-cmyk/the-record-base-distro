@@ -47035,6 +47035,7 @@ async def tonegrid_ingest_or_update_release(
         request_method = "PUT"
         idempotency_key = f"trb.release.{release_id}.tonegrid.update-live.{payload_hash[:16]}"
     now = datetime.now(timezone.utc).isoformat()
+    core_update_warning = None
     try:
         response_payload = await asyncio.to_thread(
             tonegrid_request,
@@ -47080,36 +47081,56 @@ async def tonegrid_ingest_or_update_release(
                 )
                 raise fallback_exc
         elif request_method == "PUT" and existing_release_uuid:
-            await db.releases.update_one(
-                {"id": release_id},
-                {"$set": {
-                    "tonegrid_env": TONEGRID_ENV,
-                    "tonegrid_status": "sync_failed",
-                    "tonegrid_last_error": {
-                        "message": "ToneGrid rejected the update for the existing release. TRB did not create a duplicate release.",
-                        "update_error": exc.detail,
-                        "tonegrid_release_uuid": existing_release_uuid,
-                    },
-                    "tonegrid_last_request_payload": payload,
-                    "tonegrid_last_synced_payload_hash": payload_hash,
-                    "tonegrid_lifecycle_mode": mode,
-                    "tonegrid_sync_steps": tonegrid_sync_status_update(
-                        release.get("tonegrid_sync_steps") or {},
-                        "ingest_or_update",
-                        "failed",
-                        {"method": request_method, "path": request_path, "error": exc.detail},
-                    ),
-                    "updated_at": now,
-                }},
-            )
-            raise HTTPException(
-                status_code=getattr(exc, "status_code", 400),
-                detail={
-                    "message": "ToneGrid rejected the update for the existing release. TRB did not create a duplicate release.",
+            if tonegrid_is_endpoint_not_found_error(exc):
+                core_update_warning = {
+                    "message": "ToneGrid does not expose core release metadata updates for this workspace; TRB continued with artist, rights, supply-chain, and credit sync.",
+                    "update_error": exc.detail,
                     "tonegrid_release_uuid": existing_release_uuid,
-                    "error": exc.detail,
-                },
-            ) from exc
+                    "method": request_method,
+                    "path": request_path,
+                }
+                logger.warning("ToneGrid core release update endpoint unavailable for %s; continuing companion sync: %s", release_id, exc.detail)
+                response_payload = {
+                    "status_code": (exc.detail or {}).get("status_code") if isinstance(exc.detail, dict) else getattr(exc, "status_code", 404),
+                    "body": {
+                        "success": True,
+                        "skipped_core_update": True,
+                        "warning": core_update_warning,
+                        "release": {"uuid": existing_release_uuid},
+                    },
+                    "headers": {},
+                }
+            else:
+                await db.releases.update_one(
+                    {"id": release_id},
+                    {"$set": {
+                        "tonegrid_env": TONEGRID_ENV,
+                        "tonegrid_status": "sync_failed",
+                        "tonegrid_last_error": {
+                            "message": "ToneGrid rejected the update for the existing release. TRB did not create a duplicate release.",
+                            "update_error": exc.detail,
+                            "tonegrid_release_uuid": existing_release_uuid,
+                        },
+                        "tonegrid_last_request_payload": payload,
+                        "tonegrid_last_synced_payload_hash": payload_hash,
+                        "tonegrid_lifecycle_mode": mode,
+                        "tonegrid_sync_steps": tonegrid_sync_status_update(
+                            release.get("tonegrid_sync_steps") or {},
+                            "ingest_or_update",
+                            "failed",
+                            {"method": request_method, "path": request_path, "error": exc.detail},
+                        ),
+                        "updated_at": now,
+                    }},
+                )
+                raise HTTPException(
+                    status_code=getattr(exc, "status_code", 400),
+                    detail={
+                        "message": "ToneGrid rejected the update for the existing release. TRB did not create a duplicate release.",
+                        "tonegrid_release_uuid": existing_release_uuid,
+                        "error": exc.detail,
+                    },
+                ) from exc
         else:
             await db.releases.update_one(
                 {"id": release_id},
@@ -47151,6 +47172,7 @@ async def tonegrid_ingest_or_update_release(
         "tonegrid_ingestion_job_id": tonegrid_job_id or release.get("tonegrid_ingestion_job_id"),
         "tonegrid_tracks": tonegrid_tracks or release.get("tonegrid_tracks") or [],
         "tonegrid_last_error": None,
+        "tonegrid_core_update_warning": core_update_warning,
         "tonegrid_last_request_payload": payload,
         "tonegrid_ingest_response": response_payload,
         "tonegrid_exported_at": now,
@@ -47158,7 +47180,12 @@ async def tonegrid_ingest_or_update_release(
         "tonegrid_last_synced_payload_hash": payload_hash,
         "tonegrid_last_synced_edit_revision": int(release.get("edit_revision_count", 0) or 0),
         "tonegrid_last_synced_change_summary": release.get("edit_change_summary") or [],
-        "tonegrid_sync_steps": tonegrid_sync_status_update(release.get("tonegrid_sync_steps") or {}, "ingest_or_update", "succeeded", {"method": request_method, "path": request_path}),
+        "tonegrid_sync_steps": tonegrid_sync_status_update(
+            release.get("tonegrid_sync_steps") or {},
+            "ingest_or_update",
+            "skipped" if core_update_warning else "succeeded",
+            core_update_warning or {"method": request_method, "path": request_path},
+        ),
         "updated_at": now,
     }
     if transfer_source:
