@@ -8199,6 +8199,121 @@ def test_tonegrid_release_api_empty_500_falls_back_to_minimal_ingestion(monkeypa
     assert response["body"]["data"]["release_api_error"]["path"] == "/releases"
 
 
+def test_tonegrid_minimal_ingestion_created_by_error_falls_back_to_ddex(monkeypatch):
+    calls = []
+    xml_calls = []
+
+    async def fake_save_sync_step(*args, **kwargs):
+        return None
+
+    def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
+        calls.append({"method": method, "path": path, "json_payload": json_payload, "idempotency_key": idempotency_key})
+        if path == "/releases":
+            raise server.HTTPException(
+                status_code=server.TONEGRID_UPSTREAM_ERROR_STATUS,
+                detail={
+                    "message": "ToneGrid live returned HTTP 500 with an empty response body for POST /releases",
+                    "status_code": 500,
+                    "method": "POST",
+                    "path": "/releases",
+                    "body": {"success": False, "empty_response": True},
+                },
+            )
+        if path == "/ingestion/json":
+            raise server.HTTPException(
+                status_code=server.TONEGRID_UPSTREAM_ERROR_STATUS,
+                detail={
+                    "message": "Ingest failed: SQLSTATE[23000]: Integrity constraint violation: 1048 Column 'created_by' cannot be null",
+                    "status_code": 500,
+                    "method": "POST",
+                    "path": "/ingestion/json",
+                    "body": {"success": False, "error": "Ingest failed: SQLSTATE[23000]: Integrity constraint violation: 1048 Column 'created_by' cannot be null"},
+                },
+            )
+        raise AssertionError(f"unexpected path {path}")
+
+    def fake_tonegrid_request_xml(method, path, xml_payload, *, idempotency_key=None):
+        xml_calls.append({"method": method, "path": path, "xml_payload": xml_payload, "idempotency_key": idempotency_key})
+        return {
+            "status_code": 202,
+            "body": {
+                "success": True,
+                "data": {
+                    "ingestion_job_id": "job-ddex-1",
+                    "state": "received",
+                    "ddex_message_id": "TRB-MSG-1",
+                    "ddex_ern_version": "4.3",
+                },
+            },
+            "headers": {},
+        }
+
+    release = {
+        "id": "release-1",
+        "title": "DDEX Fallback",
+        "genre": "Pop",
+        "release_date": "2026-07-01",
+        "label_name": "The Record Base",
+        "language": "en",
+        "user_id": "owner-user-1",
+        "primary_artists": ["Artist One"],
+        "artwork_url": "https://example.com/art.jpg",
+        "tracks": [{"track_number": 1, "title": "Track One", "isrc": "QZTBB2600171", "audio_url": "https://example.com/audio.wav"}],
+    }
+    payload = server.build_tonegrid_release_payload(release)
+    payload_hash = server.tonegrid_payload_hash(payload)
+
+    monkeypatch.setattr(server, "tonegrid_save_sync_step", fake_save_sync_step)
+    monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+    monkeypatch.setattr(server, "tonegrid_request_xml", fake_tonegrid_request_xml)
+
+    response = asyncio.run(server.tonegrid_create_release_via_catalog_api("release-1", release, payload, payload_hash))
+
+    assert [call["path"] for call in calls] == ["/releases", "/ingestion/json"]
+    assert xml_calls[0]["path"] == "/ingestion/ddex"
+    assert "NewReleaseMessage" in xml_calls[0]["xml_payload"]
+    assert xml_calls[0]["idempotency_key"].startswith("trb.release.release-1.tonegrid.ddex-ingestion.v1.")
+    assert response["body"]["data"]["fallback"] == "ddex_ingestion_xml"
+    assert response["body"]["data"]["ingestion_job_id"] == "job-ddex-1"
+
+
+def test_tonegrid_ingestion_job_refresh_stores_resulting_release_id(monkeypatch):
+    updates = []
+    release = {"id": "release-1", "tonegrid_ingestion_job_id": "job-ddex-1"}
+
+    class FakeReleases:
+        async def update_one(self, query, update):
+            updates.append({"query": query, "update": update})
+            return SimpleNamespace(modified_count=1)
+
+    async def fake_tonegrid_call_step(release_id, step, method, path, **kwargs):
+        assert step == "ingestion_job_status"
+        assert method == "GET"
+        assert path == "/ingestion/jobs/job-ddex-1"
+        return {
+            "status_code": 200,
+            "body": {
+                "success": True,
+                "data": {
+                    "state": "accepted",
+                    "resulting_release_id": "tg-release-1",
+                },
+            },
+            "headers": {},
+        }
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases()))
+    monkeypatch.setattr(server, "tonegrid_call_step", fake_tonegrid_call_step)
+
+    body = asyncio.run(server.tonegrid_refresh_ingestion_job_status(release))
+
+    assert body["data"]["resulting_release_id"] == "tg-release-1"
+    update_fields = updates[-1]["update"]["$set"]
+    assert update_fields["tonegrid_release_uuid"] == "tg-release-1"
+    assert update_fields["tonegrid_status"] == "ingestion_accepted"
+    assert update_fields["tonegrid_last_error"] is None
+
+
 def test_tonegrid_payload_includes_every_album_track():
     release = {
         "id": "release-ep-1",

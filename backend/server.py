@@ -44547,6 +44547,35 @@ def tonegrid_upload_track_audio_file(track_uuid: str, audio_path: str, *, releas
     }
 
 
+def tonegrid_request_xml(method: str, path: str, xml_payload: str, *, idempotency_key: Optional[str] = None) -> dict:
+    require_tonegrid_configured()
+    normalized_path = path if path.startswith("/") else f"/{path}"
+    url = f"{TONEGRID_API_BASE_URL}{normalized_path}"
+    headers = tonegrid_headers(idempotency_key)
+    headers["Content-Type"] = "application/xml"
+    try:
+        response = requests.request(method.upper(), url, data=(xml_payload or "").encode("utf-8"), headers=headers, timeout=90)
+        body = tonegrid_parse_response_body(response)
+    except requests.RequestException as exc:
+        logger.warning("ToneGrid %s %s XML request failed before response: %s", method.upper(), normalized_path, exc)
+        raise HTTPException(
+            status_code=TONEGRID_UPSTREAM_ERROR_STATUS,
+            detail={
+                "message": f"ToneGrid {TONEGRID_ENV} XML request failed",
+                "method": method.upper(),
+                "path": normalized_path,
+                "error": str(exc),
+            },
+        ) from exc
+    if response.status_code >= 400:
+        tonegrid_raise_for_response(response, method, normalized_path, body)
+    return {
+        "status_code": response.status_code,
+        "body": body,
+        "headers": tonegrid_response_headers(response),
+    }
+
+
 def tonegrid_clean(value: Any) -> Any:
     if isinstance(value, dict):
         return {
@@ -45518,7 +45547,16 @@ def extract_tonegrid_release_uuid(response_payload: dict) -> Optional[str]:
     body = response_payload.get("body") if isinstance(response_payload, dict) else response_payload
     data = (body or {}).get("data") if isinstance(body, dict) else {}
     release = (data or {}).get("release") or (body or {}).get("release") or {}
-    return str(release.get("uuid") or release.get("id") or (data or {}).get("release_id") or "").strip() or None
+    return str(
+        release.get("uuid")
+        or release.get("id")
+        or (data or {}).get("release_id")
+        or (data or {}).get("resulting_release_id")
+        or (data or {}).get("resultingReleaseId")
+        or (body or {}).get("release_id")
+        or (body or {}).get("resulting_release_id")
+        or ""
+    ).strip() or None
 
 
 def extract_tonegrid_tracks(response_payload: dict) -> list[dict]:
@@ -46084,6 +46122,46 @@ async def tonegrid_upload_audio_for_returned_tracks(release_id: str, release: di
     return uploads
 
 
+async def tonegrid_create_release_via_ddex_ingestion(release_id: str, release: dict, original_error: Any, payload_hash: str) -> dict:
+    await tonegrid_save_sync_step(
+        release_id,
+        "ingest_or_update",
+        "running",
+        {"path": "/ingestion/ddex", "fallback": "ddex_xml_after_json_created_by_error"},
+    )
+    preview = build_ddex_preview_payload(release)
+    xml_payload = build_ddex_xml(release, preview)
+    xml_hash = hashlib.sha1(xml_payload.encode("utf-8")).hexdigest()[:16]
+    response = await asyncio.to_thread(
+        tonegrid_request_xml,
+        "POST",
+        "/ingestion/ddex",
+        xml_payload,
+        idempotency_key=f"trb.release.{release_id}.tonegrid.ddex-ingestion.v1.{payload_hash[:12]}.{xml_hash}",
+    )
+    body = response.get("body") if isinstance(response, dict) else {}
+    data = (body or {}).get("data") if isinstance(body, dict) else {}
+    response_body = {
+        "success": True,
+        "message": "Release queued via ToneGrid DDEX XML ingestion fallback.",
+        "data": {
+            "release": {},
+            "tracks": [],
+            "fallback": "ddex_ingestion_xml",
+            "ingestion_job_id": (data or {}).get("ingestion_job_id") or (body or {}).get("ingestion_job_id"),
+            "ddex_message_id": (data or {}).get("ddex_message_id"),
+            "ddex_ern_version": (data or {}).get("ddex_ern_version"),
+            "state": (data or {}).get("state"),
+            "json_ingestion_error": original_error,
+        },
+    }
+    return {
+        "status_code": response.get("status_code") or 202,
+        "body": response_body,
+        "headers": response.get("headers") or {},
+    }
+
+
 async def tonegrid_create_release_via_catalog_api(release_id: str, release: dict, payload: dict, payload_hash: str) -> dict:
     await tonegrid_save_sync_step(
         release_id,
@@ -46113,13 +46191,19 @@ async def tonegrid_create_release_via_catalog_api(release_id: str, release: dict
         )
         ingestion_payload = build_tonegrid_minimal_ingestion_payload(release, payload)
         ingestion_hash = hashlib.sha1(json.dumps(ingestion_payload, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
-        ingestion_response = await asyncio.to_thread(
-            tonegrid_request,
-            "POST",
-            "/ingestion/json",
-            json_payload=ingestion_payload,
-            idempotency_key=f"trb.release.{release_id}.tonegrid.minimal-ingestion.v4.{ingestion_hash}",
-        )
+        try:
+            ingestion_response = await asyncio.to_thread(
+                tonegrid_request,
+                "POST",
+                "/ingestion/json",
+                json_payload=ingestion_payload,
+                idempotency_key=f"trb.release.{release_id}.tonegrid.minimal-ingestion.v4.{ingestion_hash}",
+            )
+        except HTTPException as ingestion_exc:
+            if tonegrid_is_created_by_integrity_error(ingestion_exc):
+                logger.warning("ToneGrid minimal JSON ingestion still hit created_by integrity error; trying DDEX XML fallback for %s", release_id)
+                return await tonegrid_create_release_via_ddex_ingestion(release_id, release, ingestion_exc.detail, payload_hash)
+            raise
         tonegrid_release_uuid = extract_tonegrid_release_uuid(ingestion_response)
         if not tonegrid_release_uuid:
             raise HTTPException(
@@ -47412,6 +47496,37 @@ async def tonegrid_refresh_delivery_status(release: dict, release_uuid: Optional
     return None
 
 
+async def tonegrid_refresh_ingestion_job_status(release: dict) -> Optional[dict]:
+    job_id = str(release.get("tonegrid_ingestion_job_id") or "").strip()
+    if not job_id:
+        return None
+    response = await tonegrid_call_step(release["id"], "ingestion_job_status", "GET", f"/ingestion/jobs/{job_id}", optional=True)
+    body = (response or {}).get("body")
+    if body is None:
+        return None
+    release_uuid = extract_tonegrid_release_uuid(response or {})
+    state = None
+    if isinstance(body, dict):
+        data = body.get("data") if isinstance(body.get("data"), dict) else {}
+        state = data.get("state") or data.get("status") or body.get("state") or body.get("status")
+    update_fields = {
+        "tonegrid_ingestion_job_status": body,
+        "tonegrid_last_status_refreshed_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if release_uuid:
+        update_fields["tonegrid_release_uuid"] = release_uuid
+    if state:
+        normalized_state = str(state).strip().lower()
+        update_fields["tonegrid_status"] = f"ingestion_{normalized_state}" if not normalized_state.startswith("ingestion_") else normalized_state
+        if normalized_state in {"accepted", "staged"}:
+            update_fields["tonegrid_last_error"] = None
+        if normalized_state in {"rejected", "failed"}:
+            update_fields["tonegrid_last_error"] = body
+    await db.releases.update_one({"id": release["id"]}, {"$set": update_fields})
+    return body
+
+
 async def tonegrid_sync_companion_data(release: dict, release_uuid: str, payload: dict, mode: str) -> dict:
     payload_hash = tonegrid_payload_hash(payload)
     warnings = []
@@ -48210,7 +48325,11 @@ async def get_admin_release_tonegrid_delivery_status(release_id: str, request: R
     user = await get_current_user(request)
     require_admin_panel_access(user, "export")
     release = await get_tonegrid_admin_release(release_id)
-    status_body = await tonegrid_refresh_delivery_status(release)
+    status_body = None
+    if release.get("tonegrid_release_uuid"):
+        status_body = await tonegrid_refresh_delivery_status(release)
+    elif release.get("tonegrid_ingestion_job_id"):
+        status_body = await tonegrid_refresh_ingestion_job_status(release)
     if status_body is not None:
         await db.releases.update_one(
             {"id": release_id},
