@@ -5732,6 +5732,7 @@ def test_tonegrid_webhook_takedown_events_do_not_complete_until_success():
 
 def test_tonegrid_payload_uses_absolute_asset_urls(monkeypatch):
     monkeypatch.setattr(server, "PUBLIC_API_BASE_URL", "https://therecordbase.com")
+    monkeypatch.setattr(server, "TONEGRID_PUBLIC_ASSET_BASE_URL", "https://api.therecordbase.com")
     release = {
         "id": "release-1",
         "title": "Absolute Assets",
@@ -5754,8 +5755,59 @@ def test_tonegrid_payload_uses_absolute_asset_urls(monkeypatch):
 
     payload = server.build_tonegrid_release_payload(release)
 
-    assert payload["artwork_url"] == "https://therecordbase.com/uploads/artwork/release-1_artwork.jpg"
-    assert payload["tracks"][0]["audio_url"] == "https://therecordbase.com/api/releases/release-1/tracks/1/audio"
+    assert payload["artwork_url"] == "https://api.therecordbase.com/uploads/artwork/release-1_artwork.jpg"
+    assert payload["tracks"][0]["audio_url"] == "https://api.therecordbase.com/api/releases/release-1/tracks/1/audio"
+
+
+def test_tonegrid_payload_does_not_invent_artwork_url_for_missing_local_file(monkeypatch):
+    monkeypatch.setattr(server, "get_artwork_file_candidates", lambda release_id: [])
+    release = {
+        "id": "release-1",
+        "title": "No Artwork",
+        "genre": "Pop",
+        "release_date": "2026-07-01",
+        "label_name": "The Record Base",
+        "language": "en",
+        "primary_artists": ["Artist One"],
+        "tracks": [{"track_number": 1, "title": "Track One", "audio_external_url": "https://cdn.example.com/audio.wav"}],
+    }
+
+    payload = server.build_tonegrid_release_payload(release)
+
+    assert "artwork_url" not in payload
+    assert "cover_url" not in payload
+
+
+def test_build_export_artwork_url_uses_exact_stored_artwork_path(monkeypatch, tmp_path):
+    artwork_dir = tmp_path / "uploads" / "artwork"
+    artwork_dir.mkdir(parents=True)
+    artwork_file = artwork_dir / "custom-cover.png"
+    artwork_file.write_bytes(b"\x89PNG")
+
+    monkeypatch.setattr(server, "PUBLIC_API_BASE_URL", "https://api.therecordbase.com")
+
+    release = {
+        "id": "release-1",
+        "artwork_path": str(artwork_file),
+    }
+
+    assert server.build_export_artwork_url(release) == "https://api.therecordbase.com/uploads/artwork/custom-cover.png"
+
+
+def test_build_export_artwork_url_uses_newest_candidate_when_path_missing(monkeypatch, tmp_path):
+    artwork_dir = tmp_path / "uploads" / "artwork"
+    artwork_dir.mkdir(parents=True)
+    older_file = artwork_dir / "release-1_artwork.jpg"
+    newer_file = artwork_dir / "release-1_artwork.png"
+    older_file.write_bytes(b"old")
+    newer_file.write_bytes(b"new")
+
+    monkeypatch.setattr(server, "PUBLIC_API_BASE_URL", "https://api.therecordbase.com")
+    monkeypatch.setattr(server, "ARTWORK_UPLOAD_DIR", artwork_dir)
+    os.utime(older_file, (100, 100))
+    os.utime(newer_file, (200, 200))
+
+    assert server.build_export_artwork_url({"id": "release-1"}) == "https://api.therecordbase.com/uploads/artwork/release-1_artwork.png"
 
 
 def test_tonegrid_payload_includes_imported_catalog_asset_urls():

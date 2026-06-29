@@ -5481,12 +5481,10 @@ def build_export_track_audio_url(release: dict, track: dict, track_number: int) 
 
 
 def build_export_artwork_url(release: dict) -> str:
-    release_key = str(release.get("id") or release.get("_id") or "").strip()
-    if not release_key:
+    artwork_path = _ddex_artwork_path(release)
+    if not artwork_path:
         return ""
-    artwork_path = release.get("artwork_path") or ""
-    artwork_extension = Path(artwork_path).suffix.lstrip(".") or "jpg"
-    return f"{PUBLIC_API_BASE_URL}/uploads/artwork/{release_key}_artwork.{artwork_extension}"
+    return build_public_upload_url(artwork_path)
 
 
 def sanitize_export_code(value: Optional[str]) -> str:
@@ -5586,11 +5584,8 @@ def _ddex_artwork_url(release: dict) -> str:
     if existing:
         return existing
     artwork_path = _ddex_artwork_path(release)
-    if artwork_path and Path(artwork_path).exists():
-        return build_export_artwork_url(release)
-    release_id = str(release.get("id") or "").strip()
-    if release_id and get_artwork_file_candidates(release_id):
-        return build_export_artwork_url(release)
+    if artwork_path:
+        return build_public_upload_url(artwork_path)
     return ""
 
 
@@ -5601,9 +5596,10 @@ def _ddex_artwork_path(release: dict) -> Optional[str]:
     release_id = str(release.get("id") or "").strip()
     if not release_id:
         return None
-    for candidate in get_artwork_file_candidates(release_id):
-        if candidate.exists():
-            return str(candidate)
+    candidates = [candidate for candidate in get_artwork_file_candidates(release_id) if candidate.exists()]
+    if candidates:
+        newest = max(candidates, key=lambda candidate: candidate.stat().st_mtime)
+        return str(newest)
     return None
 
 
