@@ -60,12 +60,21 @@ function normalizeHtmlErrorResponse(error) {
   if (!isMaintenanceHtml(detail) && !isMaintenanceHtml(raw)) {
     return;
   }
+  const structuredDetail = data?.detail && typeof data.detail === 'object' ? data.detail : null;
+  const upstreamMessage = structuredDetail?.message || structuredDetail?.body?.error || structuredDetail?.body?.message;
+  const upstreamContext = structuredDetail?.method && structuredDetail?.path
+    ? `${structuredDetail.method} ${structuredDetail.path}`
+    : '';
   error.response.data = {
     detail: {
-      message: 'The API returned the TRB maintenance page instead of JSON.',
+      message: upstreamMessage || 'The API returned the TRB maintenance page instead of JSON.',
       code: 'api_maintenance_html',
       status_code: error.response.status,
-      next_step: 'Check PM2/nginx and backend.env, then retry the action.',
+      upstream_status_code: structuredDetail?.status_code,
+      upstream_context: upstreamContext || undefined,
+      next_step: upstreamMessage
+        ? 'Check the upstream service/config named in this error, then retry the action.'
+        : 'Check PM2/nginx and backend.env, then retry the action.',
     },
   };
 }
