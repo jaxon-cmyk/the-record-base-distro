@@ -8321,7 +8321,7 @@ def test_tonegrid_request_sanitizes_html_error_bodies(monkeypatch):
     assert "<html" not in json.dumps(exc_info.value.detail)
 
 
-def test_tonegrid_update_endpoint_not_found_reingests_release(monkeypatch):
+def test_tonegrid_update_endpoint_not_found_does_not_duplicate_release(monkeypatch):
     calls = []
     updates = []
     release = {
@@ -8380,33 +8380,27 @@ def test_tonegrid_update_endpoint_not_found_reingests_release(monkeypatch):
             "headers": {},
         }
 
-    async def fake_companion_sync(release_doc, release_uuid, payload, mode):
-        return {"release_uuid": release_uuid, "mode": mode}
-
-    async def fake_log_activity_event(**kwargs):
-        return None
-
     monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases(release)))
     monkeypatch.setattr(server, "TONEGRID_ENV", "live")
     monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
-    monkeypatch.setattr(server, "tonegrid_sync_companion_data", fake_companion_sync)
-    monkeypatch.setattr(server, "log_activity_event", fake_log_activity_event)
 
-    result = asyncio.run(server.tonegrid_ingest_or_update_release(
-        "release-1",
-        release,
-        {"_id": "admin-1", "role": "owner"},
-        allow_exported_initial=True,
-        transfer_source="too_lost_catalog",
-    ))
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.tonegrid_ingest_or_update_release(
+            "release-1",
+            release,
+            {"_id": "admin-1", "role": "owner"},
+            allow_exported_initial=True,
+            transfer_source="too_lost_catalog",
+        ))
 
-    assert [call["path"] for call in calls] == ["/releases/old-tonegrid-release", "/ingestion/json"]
-    assert result["release"]["tonegrid_release_uuid"] == "new-tonegrid-release"
-    assert result["mode"] == "initial_ingest"
-    assert updates[-1]["$set"]["tonegrid_sync_steps"]["ingest_or_update"]["detail"]["path"] == "/ingestion/json"
+    assert [call["path"] for call in calls] == ["/releases/old-tonegrid-release"]
+    assert exc_info.value.detail["message"] == "ToneGrid rejected the update for the existing release. TRB did not create a duplicate release."
+    assert exc_info.value.detail["tonegrid_release_uuid"] == "old-tonegrid-release"
+    assert updates[-1]["$set"]["tonegrid_last_error"]["tonegrid_release_uuid"] == "old-tonegrid-release"
+    assert updates[-1]["$set"]["tonegrid_sync_steps"]["ingest_or_update"]["detail"]["path"] == "/releases/old-tonegrid-release"
 
 
-def test_tonegrid_update_permission_denied_reingests_release(monkeypatch):
+def test_tonegrid_update_permission_denied_does_not_duplicate_release(monkeypatch):
     calls = []
     updates = []
     release = {
@@ -8459,32 +8453,27 @@ def test_tonegrid_update_permission_denied_reingests_release(monkeypatch):
             "headers": {},
         }
 
-    async def fake_companion_sync(release_doc, release_uuid, payload, mode):
-        return {"release_uuid": release_uuid, "mode": mode}
-
-    async def fake_log_activity_event(**kwargs):
-        return None
-
     monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases(release)))
     monkeypatch.setattr(server, "TONEGRID_ENV", "live")
     monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
-    monkeypatch.setattr(server, "tonegrid_sync_companion_data", fake_companion_sync)
-    monkeypatch.setattr(server, "log_activity_event", fake_log_activity_event)
 
-    result = asyncio.run(server.tonegrid_ingest_or_update_release(
-        "release-1",
-        release,
-        {"_id": "admin-1", "role": "owner"},
-        allow_exported_initial=True,
-        transfer_source="too_lost_catalog",
-    ))
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.tonegrid_ingest_or_update_release(
+            "release-1",
+            release,
+            {"_id": "admin-1", "role": "owner"},
+            allow_exported_initial=True,
+            transfer_source="too_lost_catalog",
+        ))
 
-    assert [call["path"] for call in calls] == ["/releases/foreign-tonegrid-release", "/ingestion/json"]
-    assert result["release"]["tonegrid_release_uuid"] == "new-tonegrid-release"
-    assert updates[-1]["$set"]["tonegrid_sync_steps"]["ingest_or_update"]["detail"]["path"] == "/ingestion/json"
+    assert [call["path"] for call in calls] == ["/releases/foreign-tonegrid-release"]
+    assert exc_info.value.detail["message"] == "ToneGrid rejected the update for the existing release. TRB did not create a duplicate release."
+    assert exc_info.value.detail["tonegrid_release_uuid"] == "foreign-tonegrid-release"
+    assert updates[-1]["$set"]["tonegrid_last_error"]["tonegrid_release_uuid"] == "foreign-tonegrid-release"
+    assert updates[-1]["$set"]["tonegrid_sync_steps"]["ingest_or_update"]["detail"]["path"] == "/releases/foreign-tonegrid-release"
 
 
-def test_tonegrid_update_endpoint_not_found_reingest_uses_catalog_fallback_on_created_by_error(monkeypatch):
+def test_tonegrid_update_endpoint_not_found_does_not_fallback_to_catalog_create(monkeypatch):
     calls = []
     updates = []
     release = {
@@ -8536,32 +8525,20 @@ def test_tonegrid_update_endpoint_not_found_reingest_uses_catalog_fallback_on_cr
             return {"status_code": 201, "body": {"data": {"uuid": "catalog-tonegrid-track", "track_number": 1}}, "headers": {}}
         raise AssertionError(f"unexpected ToneGrid call {method} {path}")
 
-    async def fake_companion_sync(release_doc, release_uuid, payload, mode):
-        return {"release_uuid": release_uuid, "mode": mode}
-
-    async def fake_log_activity_event(**kwargs):
-        return None
-
     monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases(release)))
     monkeypatch.setattr(server, "TONEGRID_ENV", "live")
     monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
-    monkeypatch.setattr(server, "tonegrid_sync_companion_data", fake_companion_sync)
-    monkeypatch.setattr(server, "log_activity_event", fake_log_activity_event)
 
-    result = asyncio.run(server.tonegrid_ingest_or_update_release(
-        "release-1",
-        release,
-        {"_id": "admin-1", "role": "owner"},
-        allow_exported_initial=True,
-        transfer_source="too_lost_catalog",
-    ))
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.tonegrid_ingest_or_update_release(
+            "release-1",
+            release,
+            {"_id": "admin-1", "role": "owner"},
+            allow_exported_initial=True,
+            transfer_source="too_lost_catalog",
+        ))
 
-    assert [call["path"] for call in calls] == [
-        "/releases/old-tonegrid-release",
-        "/ingestion/json",
-        "/releases",
-        "/releases/catalog-tonegrid-release/tracks",
-    ]
-    assert result["release"]["tonegrid_release_uuid"] == "catalog-tonegrid-release"
-    assert result["mode"] == "initial_ingest"
-    assert updates[-1]["$set"]["tonegrid_sync_steps"]["ingest_or_update"]["detail"]["path"] == "/releases"
+    assert [call["path"] for call in calls] == ["/releases/old-tonegrid-release"]
+    assert exc_info.value.detail["message"] == "ToneGrid rejected the update for the existing release. TRB did not create a duplicate release."
+    assert exc_info.value.detail["tonegrid_release_uuid"] == "old-tonegrid-release"
+    assert updates[-1]["$set"]["tonegrid_sync_steps"]["ingest_or_update"]["detail"]["path"] == "/releases/old-tonegrid-release"

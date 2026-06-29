@@ -46822,86 +46822,37 @@ async def tonegrid_ingest_or_update_release(
                     }},
                 )
                 raise fallback_exc
-        elif request_method == "PUT" and existing_release_uuid and (tonegrid_is_endpoint_not_found_error(exc) or tonegrid_is_permission_denied_error(exc)):
-            try:
-                logger.warning(
-                    "ToneGrid update was rejected for release %s at %s; re-ingesting through /ingestion/json",
-                    release_id,
-                    request_path,
-                )
-                response_payload = await asyncio.to_thread(
-                    tonegrid_request,
-                    "POST",
-                    "/ingestion/json",
-                    json_payload=payload,
-                    idempotency_key=f"trb.release.{release_id}.tonegrid.reingest.{TONEGRID_ENV}.{payload_hash[:16]}",
-                )
-                request_path = "/ingestion/json"
-                request_method = "POST"
-                mode = "initial_ingest"
-                existing_release_uuid = ""
-            except HTTPException as fallback_exc:
-                if tonegrid_is_created_by_integrity_error(fallback_exc):
-                    try:
-                        logger.warning("ToneGrid re-ingest hit created_by integrity error; falling back to release API for %s", release_id)
-                        response_payload = await tonegrid_create_release_via_catalog_api(release_id, release, payload, payload_hash)
-                        request_path = "/releases"
-                        request_method = "POST"
-                        mode = "initial_ingest"
-                        existing_release_uuid = ""
-                    except HTTPException as catalog_fallback_exc:
-                        await db.releases.update_one(
-                            {"id": release_id},
-                            {"$set": {
-                                "tonegrid_env": TONEGRID_ENV,
-                                "tonegrid_status": "sync_failed",
-                                "tonegrid_last_error": {
-                                    "message": "ToneGrid update was rejected and both re-ingest fallbacks failed",
-                                    "update_error": exc.detail,
-                                    "reingest_error": fallback_exc.detail,
-                                    "catalog_fallback_error": catalog_fallback_exc.detail,
-                                },
-                                "tonegrid_last_request_payload": payload,
-                                "tonegrid_last_synced_payload_hash": payload_hash,
-                                "tonegrid_lifecycle_mode": mode,
-                                "tonegrid_sync_steps": tonegrid_sync_status_update(
-                                    release.get("tonegrid_sync_steps") or {},
-                                    "ingest_or_update",
-                                    "failed",
-                                    {
-                                        "update_error": exc.detail,
-                                        "reingest_error": fallback_exc.detail,
-                                        "catalog_fallback_error": catalog_fallback_exc.detail,
-                                    },
-                                ),
-                                "updated_at": now,
-                            }},
-                        )
-                        raise catalog_fallback_exc
-                else:
-                    await db.releases.update_one(
-                        {"id": release_id},
-                        {"$set": {
-                            "tonegrid_env": TONEGRID_ENV,
-                            "tonegrid_status": "sync_failed",
-                            "tonegrid_last_error": {
-                                "message": "ToneGrid update was rejected and re-ingest failed",
-                                "update_error": exc.detail,
-                                "reingest_error": fallback_exc.detail,
-                            },
-                            "tonegrid_last_request_payload": payload,
-                            "tonegrid_last_synced_payload_hash": payload_hash,
-                            "tonegrid_lifecycle_mode": mode,
-                            "tonegrid_sync_steps": tonegrid_sync_status_update(
-                                release.get("tonegrid_sync_steps") or {},
-                                "ingest_or_update",
-                                "failed",
-                                {"update_error": exc.detail, "reingest_error": fallback_exc.detail},
-                            ),
-                            "updated_at": now,
-                        }},
-                    )
-                    raise fallback_exc
+        elif request_method == "PUT" and existing_release_uuid:
+            await db.releases.update_one(
+                {"id": release_id},
+                {"$set": {
+                    "tonegrid_env": TONEGRID_ENV,
+                    "tonegrid_status": "sync_failed",
+                    "tonegrid_last_error": {
+                        "message": "ToneGrid rejected the update for the existing release. TRB did not create a duplicate release.",
+                        "update_error": exc.detail,
+                        "tonegrid_release_uuid": existing_release_uuid,
+                    },
+                    "tonegrid_last_request_payload": payload,
+                    "tonegrid_last_synced_payload_hash": payload_hash,
+                    "tonegrid_lifecycle_mode": mode,
+                    "tonegrid_sync_steps": tonegrid_sync_status_update(
+                        release.get("tonegrid_sync_steps") or {},
+                        "ingest_or_update",
+                        "failed",
+                        {"method": request_method, "path": request_path, "error": exc.detail},
+                    ),
+                    "updated_at": now,
+                }},
+            )
+            raise HTTPException(
+                status_code=getattr(exc, "status_code", 400),
+                detail={
+                    "message": "ToneGrid rejected the update for the existing release. TRB did not create a duplicate release.",
+                    "tonegrid_release_uuid": existing_release_uuid,
+                    "error": exc.detail,
+                },
+            ) from exc
         else:
             await db.releases.update_one(
                 {"id": release_id},
