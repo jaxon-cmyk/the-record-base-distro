@@ -1112,7 +1112,28 @@ GOOGLE_DRIVE_FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
 GOOGLE_DRIVE_INCOMING_FOLDER_NAME = "Incoming"
 GOOGLE_DRIVE_VERIFIED_FOLDER_NAME = "Verified_Archives"
 ROYALTY_REPORT_SAMPLE_PATH = Path(__file__).resolve().parent.parent / "test_reports" / "jaxon_fake_earnings_report.csv"
-PUBLIC_API_BASE_URL = os.environ.get("PUBLIC_API_BASE_URL", "https://api.therecordbase.com").rstrip("/")
+
+def _normalize_trb_public_base_url(raw_base: Optional[str], default: str = "https://therecordbase.com") -> str:
+    base = str(raw_base or default or "").strip().rstrip("/")
+    parsed = urlparse(base if base.startswith(("http://", "https://")) else f"https://{base}")
+    if not parsed.scheme or not parsed.netloc:
+        parsed = urlparse(default)
+    host = (parsed.hostname or "").lower()
+    scheme = parsed.scheme or "https"
+    netloc = parsed.netloc
+    path = parsed.path.rstrip("/")
+    if host == "api.therecordbase.com":
+        netloc = "therecordbase.com"
+        path = ""
+    elif host in {"admin.therecordbase.com", "portal.therecordbase.com", "www.therecordbase.com"}:
+        netloc = "therecordbase.com"
+        path = ""
+    elif path == "/api":
+        path = ""
+    return urlunparse((scheme, netloc, path, "", "", "")).rstrip("/")
+
+
+PUBLIC_API_BASE_URL = _normalize_trb_public_base_url(os.environ.get("PUBLIC_API_BASE_URL"))
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://therecordbase.com").rstrip("/")
 ADMIN_FRONTEND_URL = os.environ.get("ADMIN_FRONTEND_URL", "https://admin.therecordbase.com").rstrip("/")
 def _tonegrid_public_asset_base_url() -> str:
@@ -1120,17 +1141,9 @@ def _tonegrid_public_asset_base_url() -> str:
         os.environ.get("TONEGRID_PUBLIC_ASSET_BASE_URL")
         or os.environ.get("PUBLIC_ASSET_BASE_URL")
         or PUBLIC_API_BASE_URL
-        or "https://api.therecordbase.com"
+        or "https://therecordbase.com"
     )
-    base = str(raw_base or "").strip().rstrip("/")
-    parsed = urlparse(base if base.startswith(("http://", "https://")) else f"https://{base}")
-    host = (parsed.hostname or "").lower()
-    if host in {"admin.therecordbase.com", "therecordbase.com", "www.therecordbase.com", "portal.therecordbase.com"}:
-        return "https://api.therecordbase.com"
-    if not parsed.scheme or not parsed.netloc:
-        return "https://api.therecordbase.com"
-    path = parsed.path.rstrip("/")
-    return urlunparse((parsed.scheme, parsed.netloc, path, "", "", "")).rstrip("/")
+    return _normalize_trb_public_base_url(raw_base)
 
 
 TONEGRID_PUBLIC_ASSET_BASE_URL = _tonegrid_public_asset_base_url()

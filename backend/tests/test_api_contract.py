@@ -1986,7 +1986,7 @@ def test_tonegrid_payload_rewrites_admin_asset_urls_to_api_host(monkeypatch, tmp
 
     monkeypatch.setattr(server, "AUDIO_UPLOAD_DIR", audio_dir)
     monkeypatch.setattr(server, "PUBLIC_API_BASE_URL", "https://admin.therecordbase.com")
-    monkeypatch.setattr(server, "TONEGRID_PUBLIC_ASSET_BASE_URL", "https://api.therecordbase.com")
+    monkeypatch.setattr(server, "TONEGRID_PUBLIC_ASSET_BASE_URL", "https://therecordbase.com")
 
     release = {
         "id": "release-1",
@@ -2004,9 +2004,9 @@ def test_tonegrid_payload_rewrites_admin_asset_urls_to_api_host(monkeypatch, tmp
 
     payload = server.build_tonegrid_release_payload(release)
 
-    assert payload["artwork_url"] == "https://api.therecordbase.com/uploads/artwork/release-1_artwork.jpg"
-    assert payload["cover_url"] == "https://api.therecordbase.com/uploads/artwork/release-1_artwork.jpg"
-    assert payload["tracks"][0]["audio_url"] == "https://api.therecordbase.com/uploads/audio/release-1_audio.wav"
+    assert payload["artwork_url"] == "https://therecordbase.com/uploads/artwork/release-1_artwork.jpg"
+    assert payload["cover_url"] == "https://therecordbase.com/uploads/artwork/release-1_artwork.jpg"
+    assert payload["tracks"][0]["audio_url"] == "https://therecordbase.com/uploads/audio/release-1_audio.wav"
 
 
 def test_get_track_audio_file_path_preserves_first_track_extension():
@@ -5732,7 +5732,7 @@ def test_tonegrid_webhook_takedown_events_do_not_complete_until_success():
 
 def test_tonegrid_payload_uses_absolute_asset_urls(monkeypatch):
     monkeypatch.setattr(server, "PUBLIC_API_BASE_URL", "https://therecordbase.com")
-    monkeypatch.setattr(server, "TONEGRID_PUBLIC_ASSET_BASE_URL", "https://api.therecordbase.com")
+    monkeypatch.setattr(server, "TONEGRID_PUBLIC_ASSET_BASE_URL", "https://therecordbase.com")
     release = {
         "id": "release-1",
         "title": "Absolute Assets",
@@ -5755,10 +5755,10 @@ def test_tonegrid_payload_uses_absolute_asset_urls(monkeypatch):
 
     payload = server.build_tonegrid_release_payload(release)
 
-    assert payload["artwork"] == "https://api.therecordbase.com/uploads/artwork/release-1_artwork.jpg"
-    assert payload["artwork_url"] == "https://api.therecordbase.com/uploads/artwork/release-1_artwork.jpg"
-    assert payload["cover_artwork_url"] == "https://api.therecordbase.com/uploads/artwork/release-1_artwork.jpg"
-    assert payload["tracks"][0]["audio_url"] == "https://api.therecordbase.com/api/releases/release-1/tracks/1/audio"
+    assert payload["artwork"] == "https://therecordbase.com/uploads/artwork/release-1_artwork.jpg"
+    assert payload["artwork_url"] == "https://therecordbase.com/uploads/artwork/release-1_artwork.jpg"
+    assert payload["cover_artwork_url"] == "https://therecordbase.com/uploads/artwork/release-1_artwork.jpg"
+    assert payload["tracks"][0]["audio_url"] == "https://therecordbase.com/api/releases/release-1/tracks/1/audio"
 
 
 def test_tonegrid_payload_does_not_invent_artwork_url_for_missing_local_file(monkeypatch):
@@ -7611,6 +7611,12 @@ def test_tonegrid_headers_honor_configured_auth_header(monkeypatch):
     assert headers["Authorization"] == "Bearer sandbox-key-123"
     assert headers["X-Api-Key"] == "sandbox-key-123"
     assert headers["Idempotency-Key"] == "idem-123"
+
+
+def test_trb_public_base_url_normalizes_api_path_and_dead_api_subdomain():
+    assert server._normalize_trb_public_base_url("https://therecordbase.com/api") == "https://therecordbase.com"
+    assert server._normalize_trb_public_base_url("https://api.therecordbase.com") == "https://therecordbase.com"
+    assert server._normalize_trb_public_base_url("https://admin.therecordbase.com") == "https://therecordbase.com"
 
 
 def test_tonegrid_sync_credits_fetches_track_ids_and_preserves_writer_roles(monkeypatch):
