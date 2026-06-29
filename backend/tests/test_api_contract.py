@@ -7708,11 +7708,16 @@ def test_tonegrid_release_api_fallback_creates_release_and_tracks(monkeypatch):
         "language": "en",
         "user_id": "owner-user-1",
         "primary_artists": ["Artist One"],
+        "primary_artists_full": [{"name": "Artist One", "spotifyUri": "spotify:artist:spotify-primary"}],
+        "credits": [{"name": "Producer One", "role": "Producer"}],
+        "songwriter_names": ["Writer One"],
         "tracks": [
             {
                 "track_number": 1,
                 "title": "Track One",
                 "audio_url": "https://example.com/audio.mp3",
+                "credits": [{"name": "Mixer One", "role": "Mix Engineer"}],
+                "songwriter_names": ["Writer One"],
             }
         ],
     }
@@ -7738,6 +7743,76 @@ def test_tonegrid_release_api_fallback_creates_release_and_tracks(monkeypatch):
     assert calls[1]["json_payload"]["primary_artists"][0]["spotify_uri"] == "spotify:artist:spotify-primary"
     assert calls[1]["json_payload"]["credits"] == [{"name": "Mixer One", "role": "Mix Engineer"}]
     assert calls[1]["json_payload"]["writers"] == [{"name": "Writer One", "role": "composer_lyricist"}]
+
+
+def test_tonegrid_companion_sync_uploads_artwork_artists_rights_and_credits(monkeypatch):
+    calls = []
+    release = {
+        "id": "release-1",
+        "title": "Companion Sync",
+        "genre": "Pop",
+        "release_date": "2026-07-01",
+        "label_name": "The Record Base",
+        "language": "en",
+        "p_line": "P 2026 The Record Base",
+        "c_line": "C 2026 The Record Base",
+        "artwork_url": "https://cdn.example.com/artwork.jpg",
+        "primary_artists": ["Artist One"],
+        "primary_artists_full": [{"name": "Artist One", "spotifyUri": "https://open.spotify.com/artist/spotify-primary", "appleId": "123456789"}],
+        "credits": [{"name": "Producer One", "role": "Producer"}],
+        "tracks": [
+            {
+                "track_number": 1,
+                "title": "Track One",
+                "tonegrid_track_uuid": "tg-track-1",
+                "audio_url": "https://cdn.example.com/audio.wav",
+                "credits": [
+                    {"name": "Writer One", "role": "Songwriter", "ipi": "12345", "pro": "ASCAP", "publisher": "Writer One Publishing"},
+                    {"name": "Mixer One", "role": "Mix Engineer"},
+                ],
+                "songwriter_names": ["Writer One"],
+            }
+        ],
+    }
+    payload = server.build_tonegrid_release_payload(release)
+
+    class FakeReleases:
+        def __init__(self, doc):
+            self.doc = dict(doc)
+
+        async def find_one(self, query, projection=None):
+            return dict(self.doc)
+
+        async def update_one(self, query, update):
+            self.doc.update((update or {}).get("$set") or {})
+            return SimpleNamespace(modified_count=1)
+
+    def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
+        calls.append({"method": method, "path": path, "json_payload": json_payload})
+        if path == "/artists":
+            return {"status_code": 201, "body": {"data": {"uuid": f"artist-{json_payload['name'].lower().replace(' ', '-')}", **json_payload}}, "headers": {}}
+        if path == "/writers":
+            return {"status_code": 201, "body": {"data": {"uuid": f"writer-{json_payload['name'].lower().replace(' ', '-')}", **json_payload}}, "headers": {}}
+        if path == "/publishers":
+            return {"status_code": 201, "body": {"data": {"uuid": "publisher-writer-one", **json_payload}}, "headers": {}}
+        return {"status_code": 200, "body": {"success": True, "path": path, "payload": json_payload}, "headers": {}}
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases(release)))
+    monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+
+    result = asyncio.run(server.tonegrid_sync_companion_data(release, "tg-release-1", payload, "initial_ingest"))
+
+    by_path = {(call["method"], call["path"]): call for call in calls}
+    assert by_path[("PUT", "/releases/tg-release-1")]["json_payload"]["artwork_url"] == "https://cdn.example.com/artwork.jpg"
+    assert by_path[("POST", "/artists")]["json_payload"]["spotify_artist_id"] == "spotify-primary"
+    assert by_path[("PUT", "/releases/tg-release-1/rights")]["json_payload"]["p_line"] == "P 2026 The Record Base"
+    assert by_path[("PUT", "/releases/tg-release-1/rights")]["json_payload"]["c_line"] == "C 2026 The Record Base"
+    assert any(call["path"] == "/writers" and call["json_payload"]["ipi_name_number"] == "12345" for call in calls)
+    assert any(call["path"] == "/publishers" and call["json_payload"]["name"] == "Writer One Publishing" for call in calls)
+    assert by_path[("PUT", "/tracks/tg-track-1/writers")]["json_payload"]["writers"][0]["writer_uuid"] == "writer-writer-one"
+    assert by_path[("PUT", "/tracks/tg-track-1/publishers")]["json_payload"]["publishers"][0]["publisher_uuid"] == "publisher-writer-one"
+    assert by_path[("PUT", "/tracks/tg-track-1/collaborators")]["json_payload"]["collaborators"][0]["role"] == "mix_engineer"
+    assert result["release_metadata"]["payload"]["artwork_url"] == "https://cdn.example.com/artwork.jpg"
 
 
 def test_tonegrid_request_keeps_bearer_auth_on_ingest_errors(monkeypatch):
