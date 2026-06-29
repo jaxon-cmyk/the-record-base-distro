@@ -8197,9 +8197,68 @@ def test_tonegrid_existing_release_creates_missing_album_tracks(monkeypatch):
     assert created_calls[0]["json_payload"]["title"] == "Too Much Noise"
     assert created_calls[0]["json_payload"]["position"] == 2
     assert created_calls[0]["json_payload"]["isrc"] == "QT4K42666287"
-    assert created_calls[0]["json_payload"]["audio_url"] == "https://cdn.example.com/too-much-noise.wav"
+    assert "audio_url" not in created_calls[0]["json_payload"]
     assert result["created_tracks"][0]["uuid"] == "tg-track-2"
     assert len(updates[-1]["$set"]["tonegrid_tracks"]) == 2
+
+
+def test_tonegrid_missing_track_uploads_local_audio_after_create(monkeypatch, tmp_path):
+    calls = []
+    uploads = []
+    audio_file = tmp_path / "too-much-noise.wav"
+    audio_file.write_bytes(b"RIFF....WAVE")
+    release = {
+        "id": "release-ep-1",
+        "title": "Two Song EP",
+        "genre": "Hip-Hop/Rap",
+        "release_date": "2026-07-01",
+        "label_name": "The Record Base",
+        "language": "en",
+        "primary_artists": ["Artist One"],
+        "tonegrid_release_uuid": "tg-release-1",
+        "tonegrid_tracks": [{"uuid": "tg-track-1", "track_number": 1, "title": "Walk With Him", "isrc": "QZTBB2600171"}],
+        "tracks": [
+            {"track_number": 1, "title": "Walk With Him", "isrc": "QZTBB2600171", "audio_url": "https://cdn.example.com/walk-with-him.wav"},
+            {"track_number": 2, "title": "Too Much Noise", "isrc": "QT4K42666287", "audio_path": str(audio_file)},
+        ],
+    }
+    payload = server.build_tonegrid_release_payload(release)
+    payload_hash = server.tonegrid_payload_hash(payload)
+
+    class FakeReleases:
+        def __init__(self, doc):
+            self.doc = dict(doc)
+
+        async def update_one(self, query, update):
+            self.doc.update((update or {}).get("$set") or {})
+            return SimpleNamespace(modified_count=1)
+
+    def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
+        calls.append({"method": method, "path": path, "json_payload": json_payload, "idempotency_key": idempotency_key})
+        if method == "GET" and path == "/releases/tg-release-1/tracks":
+            return {"status_code": 200, "body": {"tracks": [{"uuid": "tg-track-1", "position": 1, "title": "Walk With Him", "isrc": "QZTBB2600171"}]}, "headers": {}}
+        if method == "POST" and path == "/releases/tg-release-1/tracks":
+            return {"status_code": 201, "body": {"track": {"uuid": "tg-track-2", "position": 2, "title": json_payload["title"], "isrc": json_payload["isrc"]}}, "headers": {}}
+        raise AssertionError(f"unexpected ToneGrid call {method} {path}")
+
+    def fake_upload_track_audio_file(track_uuid, audio_path, *, release_id, track_number, idempotency_key=None):
+        uploads.append({"track_uuid": track_uuid, "audio_path": audio_path, "release_id": release_id, "track_number": track_number, "idempotency_key": idempotency_key})
+        return {"status_code": 202, "body": {"audio_status": "processing"}, "headers": {}}
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases(release)))
+    monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+    monkeypatch.setattr(server, "tonegrid_upload_track_audio_file", fake_upload_track_audio_file)
+
+    result = asyncio.run(server.tonegrid_sync_release_tracks(release, "tg-release-1", payload, payload_hash, create_missing=True))
+
+    assert calls[-1]["json_payload"] == {"title": "Too Much Noise", "position": 2, "explicit": False, "isrc": "QT4K42666287", "language": "en"}
+    assert len(uploads) == 1
+    assert uploads[0]["track_uuid"] == "tg-track-2"
+    assert uploads[0]["audio_path"] == str(audio_file)
+    assert uploads[0]["release_id"] == "release-ep-1"
+    assert uploads[0]["track_number"] == 2
+    assert uploads[0]["idempotency_key"].startswith("trb.release.release-ep-1.tonegrid.track.2.audio.")
+    assert result["audio_uploads"][0]["response"]["audio_status"] == "processing"
 
 
 def test_tonegrid_companion_sync_uploads_artwork_artists_rights_and_credits(monkeypatch):
@@ -8498,6 +8557,29 @@ def test_tonegrid_request_sanitizes_html_error_bodies(monkeypatch):
     assert exc_info.value.status_code == server.TONEGRID_UPSTREAM_ERROR_STATUS
     assert exc_info.value.detail["message"] == "ToneGrid live returned HTML instead of JSON"
     assert "<html" not in json.dumps(exc_info.value.detail)
+
+
+def test_tonegrid_request_names_empty_error_body(monkeypatch):
+    class FakeResponse:
+        status_code = 500
+        headers = {"X-Request-Id": "tg-req-1"}
+        text = ""
+
+        def json(self):
+            raise ValueError("not json")
+
+    monkeypatch.setattr(server, "TONEGRID_ENV", "live")
+    monkeypatch.setattr(server, "TONEGRID_API_BASE_URL", "https://api.tonegrid.pro")
+    monkeypatch.setattr(server, "TONEGRID_API_KEY", "live-key-123")
+    monkeypatch.setattr(server.requests, "request", lambda *args, **kwargs: FakeResponse())
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        server.tonegrid_request("POST", "/releases/tg-release-1/tracks", json_payload={"title": "Track 2"})
+
+    assert exc_info.value.status_code == server.TONEGRID_UPSTREAM_ERROR_STATUS
+    assert exc_info.value.detail["message"] == "ToneGrid live returned HTTP 500 with an empty response body for POST /releases/tg-release-1/tracks"
+    assert exc_info.value.detail["body"]["empty_response"] is True
+    assert exc_info.value.detail["headers"]["x_request_id"] == "tg-req-1"
 
 
 def test_tonegrid_update_endpoint_not_found_does_not_duplicate_release(monkeypatch):

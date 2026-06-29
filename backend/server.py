@@ -44418,6 +44418,62 @@ def tonegrid_headers(idempotency_key: Optional[str] = None, *, auth_header_overr
     return headers
 
 
+def tonegrid_parse_response_body(response: requests.Response) -> Any:
+    try:
+        return response.json()
+    except ValueError:
+        raw_text = str(getattr(response, "text", "") or "")
+        return {"raw": raw_text} if raw_text.strip() else {}
+
+
+def tonegrid_response_headers(response: requests.Response) -> dict:
+    headers = getattr(response, "headers", {}) or {}
+    return {
+        "x_request_id": headers.get("X-Request-Id"),
+        "x_idempotent_replay": headers.get("X-ToneGrid-Idempotent-Replay"),
+        "x_rate_limit_remaining": headers.get("X-RateLimit-Remaining"),
+    }
+
+
+def tonegrid_raise_for_response(response: requests.Response, method: str, normalized_path: str, body: Any) -> None:
+    method_label = method.upper()
+    message = None
+    if isinstance(body, dict):
+        message = body.get("error") or body.get("message")
+        raw_body = str(body.get("raw") or "")
+    else:
+        raw_body = ""
+    if raw_body and re.search(r"<!doctype html|<html", raw_body, re.IGNORECASE):
+        message = f"ToneGrid {TONEGRID_ENV} returned HTML instead of JSON"
+        body = {
+            "success": False,
+            "error": message,
+            "hint": "Verify TONEGRID_*_API_BASE_URL points to https://api.tonegrid.pro or https://api-sandbox.tonegrid.pro/api, not a TRB/nginx URL.",
+        }
+    if isinstance(body, dict) and not body:
+        message = f"ToneGrid {TONEGRID_ENV} returned HTTP {response.status_code} with an empty response body for {method_label} {normalized_path}"
+        body = {"success": False, "error": message, "empty_response": True}
+    proxy_status = response.status_code if response.status_code in {400, 401, 403, 404, 409, 422} else TONEGRID_UPSTREAM_ERROR_STATUS
+    logger.warning(
+        "ToneGrid %s %s returned %s: %s",
+        method_label,
+        normalized_path,
+        response.status_code,
+        body,
+    )
+    raise HTTPException(
+        status_code=proxy_status,
+        detail={
+            "message": message or f"ToneGrid {TONEGRID_ENV} returned an error",
+            "status_code": response.status_code,
+            "method": method_label,
+            "path": normalized_path,
+            "body": body,
+            "headers": tonegrid_response_headers(response),
+        },
+    )
+
+
 def tonegrid_request(method: str, path: str, *, json_payload: Optional[dict] = None, idempotency_key: Optional[str] = None) -> dict:
     require_tonegrid_configured()
     normalized_path = path if path.startswith("/") else f"/{path}"
@@ -44427,10 +44483,7 @@ def tonegrid_request(method: str, path: str, *, json_payload: Optional[dict] = N
         headers["Content-Type"] = "application/json"
     try:
         response = requests.request(method.upper(), url, json=json_payload, headers=headers, timeout=45)
-        try:
-            body = response.json()
-        except ValueError:
-            body = {"raw": response.text}
+        body = tonegrid_parse_response_body(response)
     except requests.RequestException as exc:
         logger.warning("ToneGrid %s %s request failed before response: %s", method.upper(), normalized_path, exc)
         raise HTTPException(
@@ -44443,41 +44496,54 @@ def tonegrid_request(method: str, path: str, *, json_payload: Optional[dict] = N
             },
         ) from exc
     if response.status_code >= 400:
-        message = body.get("error") if isinstance(body, dict) else None
-        raw_body = str((body or {}).get("raw") or "") if isinstance(body, dict) else ""
-        if raw_body and re.search(r"<!doctype html|<html", raw_body, re.IGNORECASE):
-            message = f"ToneGrid {TONEGRID_ENV} returned HTML instead of JSON"
-            body = {
-                "success": False,
-                "error": message,
-                "hint": "Verify TONEGRID_*_API_BASE_URL points to https://api.tonegrid.pro or https://api-sandbox.tonegrid.pro/api, not a TRB/nginx URL.",
-            }
-        proxy_status = response.status_code if response.status_code in {400, 401, 403, 404, 409, 422} else TONEGRID_UPSTREAM_ERROR_STATUS
-        logger.warning(
-            "ToneGrid %s %s returned %s: %s",
-            method.upper(),
-            normalized_path,
-            response.status_code,
-            body,
-        )
-        raise HTTPException(
-            status_code=proxy_status,
-            detail={
-                "message": message or f"ToneGrid {TONEGRID_ENV} returned an error",
-                "status_code": response.status_code,
-                "method": method.upper(),
-                "path": normalized_path,
-                "body": body,
-            },
-        )
+        tonegrid_raise_for_response(response, method, normalized_path, body)
     return {
         "status_code": response.status_code,
         "body": body,
-        "headers": {
-            "x_request_id": response.headers.get("X-Request-Id"),
-            "x_idempotent_replay": response.headers.get("X-ToneGrid-Idempotent-Replay"),
-            "x_rate_limit_remaining": response.headers.get("X-RateLimit-Remaining"),
-        },
+        "headers": tonegrid_response_headers(response),
+    }
+
+
+def tonegrid_upload_track_audio_file(track_uuid: str, audio_path: str, *, release_id: str, track_number: int, idempotency_key: Optional[str] = None) -> dict:
+    require_tonegrid_configured()
+    track_uuid = str(track_uuid or "").strip()
+    if not track_uuid:
+        raise HTTPException(status_code=400, detail="ToneGrid track UUID is required before uploading audio")
+    path = Path(str(audio_path or "").strip())
+    if not path.exists():
+        raise HTTPException(status_code=400, detail=f"ToneGrid audio upload file does not exist for track {track_number}")
+    normalized_path = f"/tracks/{track_uuid}/audio"
+    url = f"{TONEGRID_API_BASE_URL}{normalized_path}"
+    headers = tonegrid_headers(idempotency_key)
+    try:
+        with path.open("rb") as audio_file:
+            response = requests.request(
+                "POST",
+                url,
+                files={"audio": (path.name, audio_file, media_type_for_upload_path(path))},
+                headers=headers,
+                timeout=300,
+            )
+        body = tonegrid_parse_response_body(response)
+    except requests.RequestException as exc:
+        logger.warning("ToneGrid POST %s audio upload failed before response for release %s track %s: %s", normalized_path, release_id, track_number, exc)
+        raise HTTPException(
+            status_code=TONEGRID_UPSTREAM_ERROR_STATUS,
+            detail={
+                "message": f"ToneGrid {TONEGRID_ENV} audio upload failed",
+                "method": "POST",
+                "path": normalized_path,
+                "track_uuid": track_uuid,
+                "track_number": track_number,
+                "error": str(exc),
+            },
+        ) from exc
+    if response.status_code >= 400:
+        tonegrid_raise_for_response(response, "POST", normalized_path, body)
+    return {
+        "status_code": response.status_code,
+        "body": body,
+        "headers": tonegrid_response_headers(response),
     }
 
 
@@ -46396,10 +46462,47 @@ def tonegrid_payload_tracks_with_known_uuids(payload: dict) -> list[dict]:
     return known_tracks
 
 
+def build_tonegrid_track_create_payload(track_payload: dict) -> dict:
+    track_number = tonegrid_safe_track_number(track_payload, 1) or 1
+    payload = {
+        "title": track_payload.get("title"),
+        "position": track_number,
+        "explicit": bool(track_payload.get("explicit")),
+        "isrc": track_payload.get("isrc"),
+        "language": track_payload.get("language"),
+    }
+    return tonegrid_clean(payload)
+
+
+def tonegrid_source_track_for_payload(release: dict, track_payload: dict, fallback_number: int) -> dict:
+    payload_signature = tonegrid_track_signature(track_payload, fallback_number)
+    source_tracks = _ddex_tracks(release)
+    for index, source_track in enumerate(source_tracks, start=1):
+        source_signature = tonegrid_track_signature(source_track, index)
+        if payload_signature["number"] and payload_signature["number"] == source_signature["number"]:
+            return source_track
+        if payload_signature["isrc"] and payload_signature["isrc"] == source_signature["isrc"]:
+            return source_track
+        if payload_signature["title"] and payload_signature["title"] == source_signature["title"]:
+            return source_track
+    return track_payload
+
+
+def tonegrid_audio_upload_idempotency_key(release_id: str, track_number: int, audio_path: str) -> str:
+    path = Path(str(audio_path or "").strip())
+    try:
+        stat = path.stat()
+        file_signature = f"{path.name}:{stat.st_size}:{stat.st_mtime_ns}"
+    except OSError:
+        file_signature = str(audio_path or "")
+    file_hash = hashlib.sha1(file_signature.encode("utf-8")).hexdigest()[:16]
+    return f"trb.release.{release_id}.tonegrid.track.{track_number}.audio.{file_hash}"
+
+
 async def tonegrid_sync_release_tracks(release: dict, release_uuid: str, payload: dict, payload_hash: str, *, create_missing: bool = True) -> dict:
     source_tracks = [track for track in (payload.get("tracks") or []) if isinstance(track, dict)]
     if not source_tracks:
-        return {"source_count": 0, "remote_tracks": [], "created_tracks": [], "missing_tracks": []}
+        return {"source_count": 0, "remote_tracks": [], "created_tracks": [], "missing_tracks": [], "audio_uploads": []}
 
     stored_tracks = [track for track in (release.get("tonegrid_tracks") or []) if isinstance(track, dict)]
     known_payload_tracks = tonegrid_payload_tracks_with_known_uuids(payload)
@@ -46424,6 +46527,7 @@ async def tonegrid_sync_release_tracks(release: dict, release_uuid: str, payload
 
     created_tracks: list[dict] = []
     missing_tracks: list[dict] = []
+    audio_uploads: list[dict] = []
     allow_create = create_missing or bool(remote_tracks)
     for index, track_payload in enumerate(source_tracks, start=1):
         track_number = tonegrid_safe_track_number(track_payload, index) or index
@@ -46432,7 +46536,7 @@ async def tonegrid_sync_release_tracks(release: dict, release_uuid: str, payload
         if not allow_create:
             missing_tracks.append({"track_number": track_number, "title": track_payload.get("title"), "reason": "waiting_for_ingestion_tracks"})
             continue
-        api_payload = build_tonegrid_track_api_payload(track_payload)
+        api_payload = build_tonegrid_track_create_payload(track_payload)
         track_hash = hashlib.sha1(json.dumps(api_payload, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
         response = await tonegrid_call_step(
             release["id"],
@@ -46446,6 +46550,41 @@ async def tonegrid_sync_release_tracks(release: dict, release_uuid: str, payload
         created_track = tonegrid_extract_track_object(response or {}, track_payload)
         created_track.setdefault("track_number", track_number)
         created_track.setdefault("position", track_number)
+        created_track_uuid = tonegrid_track_uuid_value(created_track)
+        if not created_track_uuid:
+            lookup_response = await tonegrid_call_step(
+                release["id"],
+                f"tracks_lookup_after_create_{track_number}",
+                "GET",
+                f"/releases/{release_uuid}/tracks",
+                optional=True,
+            )
+            refreshed_tracks = extract_tonegrid_tracks(lookup_response or {})
+            matched_created_track = tonegrid_find_matching_track(track_payload, refreshed_tracks, track_number)
+            if matched_created_track:
+                created_track = dict(matched_created_track)
+                created_track.setdefault("track_number", track_number)
+                created_track.setdefault("position", track_number)
+                created_track_uuid = tonegrid_track_uuid_value(created_track)
+            remote_tracks = tonegrid_merge_track_lists(remote_tracks, refreshed_tracks)
+        source_track = tonegrid_source_track_for_payload(release, track_payload, track_number)
+        audio_path = _ddex_track_audio_path(source_track, release)
+        if created_track_uuid and audio_path:
+            audio_response = await asyncio.to_thread(
+                tonegrid_upload_track_audio_file,
+                created_track_uuid,
+                audio_path,
+                release_id=release["id"],
+                track_number=track_number,
+                idempotency_key=tonegrid_audio_upload_idempotency_key(release["id"], track_number, audio_path),
+            )
+            audio_uploads.append({
+                "track_number": track_number,
+                "track_uuid": created_track_uuid,
+                "audio_path": audio_path,
+                "response": audio_response.get("body"),
+            })
+            created_track["audio_upload"] = audio_response.get("body")
         created_tracks.append(created_track)
         remote_tracks = tonegrid_merge_track_lists(remote_tracks, [created_track])
 
@@ -46461,7 +46600,7 @@ async def tonegrid_sync_release_tracks(release: dict, release_uuid: str, payload
             release["id"],
             "tracks",
             "succeeded",
-            {"source_count": len(source_tracks), "remote_count": len(remote_tracks), "created_count": len(created_tracks)},
+            {"source_count": len(source_tracks), "remote_count": len(remote_tracks), "created_count": len(created_tracks), "audio_upload_count": len(audio_uploads)},
         )
     return {
         "source_count": len(source_tracks),
@@ -46469,6 +46608,7 @@ async def tonegrid_sync_release_tracks(release: dict, release_uuid: str, payload
         "created_tracks": created_tracks,
         "missing_tracks": missing_tracks,
         "fetched_tracks": fetched_tracks,
+        "audio_uploads": audio_uploads,
     }
 
 
