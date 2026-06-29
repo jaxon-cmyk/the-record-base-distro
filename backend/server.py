@@ -45269,6 +45269,11 @@ def tonegrid_is_permission_denied_error(exc: HTTPException) -> bool:
     return status_code == 403 or "do not have permission" in error_text or "permission to perform this action" in error_text
 
 
+def tonegrid_is_html_response_error(exc: HTTPException) -> bool:
+    error_text = tonegrid_error_text(getattr(exc, "detail", None))
+    return "returned html instead of json" in error_text or "maintenance page" in error_text
+
+
 def tonegrid_inactive_dsp_slug_from_error(detail: Any) -> Optional[str]:
     text = tonegrid_error_text(detail)
     match = re.search(r"dsp\s+['\"]?([a-z0-9_-]+)['\"]?\s+(?:not found|is not found|not found or inactive)", text)
@@ -46434,11 +46439,15 @@ async def tonegrid_sync_companion_data(release: dict, release_uuid: str, payload
         try:
             return await callback()
         except HTTPException as exc:
-            if not tonegrid_is_endpoint_not_found_error(exc):
+            if tonegrid_is_endpoint_not_found_error(exc):
+                message = "ToneGrid endpoint is not available for this workspace; core release sync continued."
+            elif tonegrid_is_permission_denied_error(exc) or tonegrid_is_html_response_error(exc):
+                message = "ToneGrid rejected this companion sync step; core release sync continued."
+            else:
                 raise
             warning = {
                 "step": step,
-                "message": "ToneGrid endpoint is not available for this workspace; core release sync continued.",
+                "message": message,
                 "error": exc.detail,
             }
             warnings.append(warning)
@@ -46830,7 +46839,6 @@ async def transfer_admin_release_to_tonegrid(release_id: str, request: Request):
         release,
         user,
         allow_exported_initial=True,
-        force_initial=True,
         activity_action="tonegrid_catalog_transfer_started",
         activity_message=f'Transferred "{release.get("title", "Untitled Release")}" to ToneGrid.',
         transfer_source="too_lost_catalog",

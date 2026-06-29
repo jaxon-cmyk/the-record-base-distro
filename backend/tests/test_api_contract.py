@@ -6008,7 +6008,7 @@ def test_tonegrid_catalog_transfer_defaults_missing_primary_artist(monkeypatch):
     assert payload["tracks"][0]["artist_name"] == "Fallback Label"
 
 
-def test_tonegrid_catalog_transfer_forces_fresh_ingest_for_existing_tonegrid_id(monkeypatch):
+def test_tonegrid_catalog_transfer_updates_existing_tonegrid_id(monkeypatch):
     captured = {}
     release = {
         "id": "release-1",
@@ -6051,7 +6051,7 @@ def test_tonegrid_catalog_transfer_forces_fresh_ingest_for_existing_tonegrid_id(
     result = asyncio.run(server.transfer_admin_release_to_tonegrid("release-1", SimpleNamespace()))
 
     assert captured["allow_exported_initial"] is True
-    assert captured["force_initial"] is True
+    assert captured.get("force_initial") in (None, False)
     assert captured["transfer_source"] == "too_lost_catalog"
     assert result["release"]["tonegrid_release_uuid"] == "new-tonegrid-release"
 
@@ -8115,6 +8115,58 @@ def test_tonegrid_companion_sync_continues_when_optional_endpoint_is_missing(mon
     assert result["artists"] == {"primary_artists": [], "featured_artists": []}
     assert any(step["step"] == "artists" and step["status"] == "skipped" for step in saved_steps)
     assert result["release_metadata"]["payload"]["artwork_url"] == "https://cdn.example.com/artwork.jpg"
+
+
+def test_tonegrid_companion_sync_continues_when_metadata_update_returns_html(monkeypatch):
+    calls = []
+    saved_steps = []
+    release = {
+        "id": "release-1",
+        "title": "Companion HTML",
+        "genre": "Pop",
+        "release_date": "2026-07-01",
+        "label_name": "The Record Base",
+        "language": "en",
+        "artwork_url": "https://cdn.example.com/artwork.jpg",
+        "primary_artists": ["Artist One"],
+        "tracks": [{"track_number": 1, "title": "Track One", "tonegrid_track_uuid": "tg-track-1", "audio_url": "https://cdn.example.com/audio.wav"}],
+    }
+    payload = server.build_tonegrid_release_payload(release)
+
+    class FakeReleases:
+        def __init__(self, doc):
+            self.doc = dict(doc)
+
+        async def find_one(self, query, projection=None):
+            return dict(self.doc)
+
+        async def update_one(self, query, update):
+            self.doc.update((update or {}).get("$set") or {})
+            return SimpleNamespace(modified_count=1)
+
+    async def fake_save_sync_step(release_id, step, status, detail=None):
+        saved_steps.append({"release_id": release_id, "step": step, "status": status, "detail": detail})
+
+    def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
+        calls.append({"method": method, "path": path, "json_payload": json_payload})
+        if path == "/releases/tg-release-1":
+            raise server.HTTPException(
+                status_code=403,
+                detail={"message": "ToneGrid live returned HTML instead of JSON", "status_code": 403, "body": {"success": False, "error": "ToneGrid live returned HTML instead of JSON"}},
+            )
+        return {"status_code": 200, "body": {"success": True, "path": path, "payload": json_payload}, "headers": {}}
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases(release)))
+    monkeypatch.setattr(server, "tonegrid_save_sync_step", fake_save_sync_step)
+    monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+
+    result = asyncio.run(server.tonegrid_sync_companion_data(release, "tg-release-1", payload, "initial_ingest"))
+
+    assert any(call["path"] == "/releases/tg-release-1" for call in calls)
+    assert result["release_metadata"] is None
+    assert result["warnings"][0]["step"] == "release_metadata"
+    assert "core release sync continued" in result["warnings"][0]["message"]
+    assert any(step["step"] == "release_metadata" and step["status"] == "skipped" for step in saved_steps)
 
 
 def test_tonegrid_send_to_stores_uses_distribution_api_for_all_stores(monkeypatch):
