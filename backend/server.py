@@ -44407,6 +44407,14 @@ def tonegrid_request(method: str, path: str, *, json_payload: Optional[dict] = N
         raise HTTPException(status_code=502, detail=f"ToneGrid {TONEGRID_ENV} request failed: {exc}") from exc
     if response.status_code >= 400:
         message = body.get("error") if isinstance(body, dict) else None
+        raw_body = str((body or {}).get("raw") or "") if isinstance(body, dict) else ""
+        if raw_body and re.search(r"<!doctype html|<html", raw_body, re.IGNORECASE):
+            message = f"ToneGrid {TONEGRID_ENV} returned HTML instead of JSON"
+            body = {
+                "success": False,
+                "error": message,
+                "hint": "Verify TONEGRID_*_API_BASE_URL points to https://api.tonegrid.pro or https://api-sandbox.tonegrid.pro/api, not a TRB/nginx URL.",
+            }
         proxy_status = 400 if response.status_code < 500 else 502
         logger.warning(
             "ToneGrid %s %s returned %s: %s",

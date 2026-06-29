@@ -8023,6 +8023,28 @@ def test_tonegrid_request_keeps_bearer_auth_on_ingest_errors(monkeypatch):
     assert exc_info.value.detail["path"] == "/ingestion/json"
 
 
+def test_tonegrid_request_sanitizes_html_error_bodies(monkeypatch):
+    class FakeResponse:
+        status_code = 502
+        headers = {}
+        text = "<!doctype html><html><body><div>Maintenance mode</div></body></html>"
+
+        def json(self):
+            raise ValueError("not json")
+
+    monkeypatch.setattr(server, "TONEGRID_ENV", "live")
+    monkeypatch.setattr(server, "TONEGRID_API_BASE_URL", "https://api.tonegrid.pro")
+    monkeypatch.setattr(server, "TONEGRID_API_KEY", "live-key-123")
+    monkeypatch.setattr(server.requests, "request", lambda *args, **kwargs: FakeResponse())
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        server.tonegrid_request("POST", "/ingestion/json", json_payload={"title": "HTML"})
+
+    assert exc_info.value.status_code == 502
+    assert exc_info.value.detail["message"] == "ToneGrid live returned HTML instead of JSON"
+    assert "<html" not in json.dumps(exc_info.value.detail)
+
+
 def test_tonegrid_update_endpoint_not_found_reingests_release(monkeypatch):
     calls = []
     updates = []

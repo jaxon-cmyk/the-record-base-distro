@@ -47,6 +47,29 @@ const AGREEMENT_ALLOWLIST = [
   '/social/dmca-notices',
 ];
 
+function isMaintenanceHtml(value) {
+  return typeof value === 'string'
+    && /<!doctype html|<html/i.test(value)
+    && /maintenance mode|updating our servers/i.test(value);
+}
+
+function normalizeHtmlErrorResponse(error) {
+  const data = error?.response?.data;
+  const detail = data?.detail ?? data;
+  const raw = data?.body?.raw || data?.error?.body?.raw || data?.detail?.body?.raw;
+  if (!isMaintenanceHtml(detail) && !isMaintenanceHtml(raw)) {
+    return;
+  }
+  error.response.data = {
+    detail: {
+      message: 'The API returned the TRB maintenance page instead of JSON.',
+      code: 'api_maintenance_html',
+      status_code: error.response.status,
+      next_step: 'Check PM2/nginx and backend.env, then retry the action.',
+    },
+  };
+}
+
 function getCachedAuthUser() {
   try {
     const raw = localStorage.getItem('auth_user');
@@ -88,6 +111,7 @@ api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalConfig = error.config || {};
+    normalizeHtmlErrorResponse(error);
     const status = error.response?.status;
     const detail = error.response?.data?.detail;
 
