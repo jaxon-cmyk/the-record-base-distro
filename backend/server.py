@@ -45976,7 +45976,31 @@ def build_tonegrid_track_api_payload(track_payload: dict) -> dict:
     })
 
 
-def build_tonegrid_ingestion_track_payload(track_payload: dict, fallback_number: int) -> dict:
+def tonegrid_creator_aliases(release: dict) -> dict:
+    created_by = tonegrid_created_by(release)
+    created_by_user_id = str(release.get("user_id") or release.get("owner_user_id") or created_by)
+    created_by_email = release.get("created_by_email") or release.get("owner_email") or release.get("user_email")
+    return tonegrid_clean({
+        "created_by": created_by,
+        "createdBy": created_by,
+        "created_by_name": created_by,
+        "createdByName": created_by,
+        "created_by_id": created_by_user_id,
+        "createdById": created_by_user_id,
+        "created_by_user_id": created_by_user_id,
+        "createdByUserId": created_by_user_id,
+        "user_id": created_by_user_id,
+        "owner_user_id": created_by_user_id,
+        "created_by_email": created_by_email,
+        "createdByEmail": created_by_email,
+        "submitted_by": created_by,
+        "submittedBy": created_by,
+        "submitted_by_user_id": created_by_user_id,
+        "submittedByUserId": created_by_user_id,
+    })
+
+
+def build_tonegrid_ingestion_track_payload(track_payload: dict, fallback_number: int, creator_aliases: Optional[dict] = None) -> dict:
     track_number = tonegrid_safe_track_number(track_payload, fallback_number) or fallback_number
     return tonegrid_clean({
         "title": track_payload.get("title"),
@@ -45985,27 +46009,36 @@ def build_tonegrid_ingestion_track_payload(track_payload: dict, fallback_number:
         "isrc": track_payload.get("isrc"),
         "explicit": bool(track_payload.get("explicit")),
         "language": track_payload.get("language"),
+        **(creator_aliases or {}),
     })
 
 
 def build_tonegrid_minimal_ingestion_payload(release: dict, full_payload: dict) -> dict:
-    created_by = tonegrid_created_by(release)
-    created_by_user_id = str(release.get("user_id") or release.get("owner_user_id") or created_by)
-    created_by_email = release.get("created_by_email") or release.get("owner_email") or release.get("user_email")
+    creator_aliases = tonegrid_creator_aliases(release)
+    created_by = creator_aliases.get("created_by") or tonegrid_created_by(release)
+    created_by_user_id = creator_aliases.get("created_by_user_id") or str(release.get("user_id") or release.get("owner_user_id") or created_by)
+    created_by_email = creator_aliases.get("created_by_email")
     ingestion_payload = {
         **build_tonegrid_release_api_payload(release, full_payload),
-        "created_by": created_by,
-        "created_by_id": created_by_user_id,
-        "created_by_user_id": created_by_user_id,
-        "created_by_email": created_by_email,
+        **creator_aliases,
         "explicit_content": bool(full_payload.get("explicit_content")),
         "tracks": [
-            build_tonegrid_ingestion_track_payload(track_payload, index)
+            build_tonegrid_ingestion_track_payload(track_payload, index, creator_aliases)
             for index, track_payload in enumerate(full_payload.get("tracks") or [], start=1)
             if isinstance(track_payload, dict)
         ],
         "source": {
             "name": "The Record Base",
+            "created_by": created_by,
+            "createdBy": created_by,
+            "created_by_id": created_by_user_id,
+            "createdById": created_by_user_id,
+            "created_by_user_id": created_by_user_id,
+            "createdByUserId": created_by_user_id,
+            "created_by_email": created_by_email,
+            "createdByEmail": created_by_email,
+        },
+        "metadata": {
             "created_by": created_by,
             "created_by_id": created_by_user_id,
             "created_by_user_id": created_by_user_id,
@@ -46085,7 +46118,7 @@ async def tonegrid_create_release_via_catalog_api(release_id: str, release: dict
             "POST",
             "/ingestion/json",
             json_payload=ingestion_payload,
-            idempotency_key=f"trb.release.{release_id}.tonegrid.minimal-ingestion.v3.{ingestion_hash}",
+            idempotency_key=f"trb.release.{release_id}.tonegrid.minimal-ingestion.v4.{ingestion_hash}",
         )
         tonegrid_release_uuid = extract_tonegrid_release_uuid(ingestion_response)
         if not tonegrid_release_uuid:

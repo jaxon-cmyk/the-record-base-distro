@@ -8167,13 +8167,33 @@ def test_tonegrid_release_api_empty_500_falls_back_to_minimal_ingestion(monkeypa
         "isrc": "QZTBB2600171",
         "explicit": False,
         "language": "en",
+        "created_by": "owner@example.com",
+        "createdBy": "owner@example.com",
+        "created_by_name": "owner@example.com",
+        "createdByName": "owner@example.com",
+        "created_by_id": "owner-user-1",
+        "createdById": "owner-user-1",
+        "created_by_user_id": "owner-user-1",
+        "createdByUserId": "owner-user-1",
+        "user_id": "owner-user-1",
+        "owner_user_id": "owner-user-1",
+        "created_by_email": "owner@example.com",
+        "createdByEmail": "owner@example.com",
+        "submitted_by": "owner@example.com",
+        "submittedBy": "owner@example.com",
+        "submitted_by_user_id": "owner-user-1",
+        "submittedByUserId": "owner-user-1",
     }]
     assert calls[1]["json_payload"]["created_by"] == "owner@example.com"
+    assert calls[1]["json_payload"]["createdBy"] == "owner@example.com"
     assert calls[1]["json_payload"]["created_by_id"] == "owner-user-1"
+    assert calls[1]["json_payload"]["createdById"] == "owner-user-1"
     assert calls[1]["json_payload"]["created_by_user_id"] == "owner-user-1"
+    assert calls[1]["json_payload"]["createdByUserId"] == "owner-user-1"
     assert calls[1]["json_payload"]["created_by_email"] == "owner@example.com"
     assert calls[1]["json_payload"]["source"]["created_by"] == "owner@example.com"
-    assert calls[1]["idempotency_key"].startswith("trb.release.release-1.tonegrid.minimal-ingestion.v3.")
+    assert calls[1]["json_payload"]["metadata"]["created_by"] == "owner@example.com"
+    assert calls[1]["idempotency_key"].startswith("trb.release.release-1.tonegrid.minimal-ingestion.v4.")
     assert response["body"]["data"]["release"]["uuid"] == "tg-release-1"
     assert response["body"]["data"]["fallback"] == "minimal_ingestion_json"
     assert response["body"]["data"]["release_api_error"]["path"] == "/releases"
