@@ -1951,6 +1951,7 @@ def test_tonegrid_payload_uses_public_upload_audio_urls_for_local_tracks(monkeyp
         "p_line": "P 2026 The Record Base",
         "c_line": "C 2026 The Record Base",
         "primary_artists": ["Artist One"],
+        "primary_artists_full": [{"name": "Artist One", "spotify_uri": "spotify:artist:abc123"}],
         "artwork_url": "https://cdn.example.com/artwork.jpg",
         "tracks": [
             {"track_number": 1, "title": "One", "audio_url": "/api/releases/release-1/tracks/1/audio"},
@@ -1962,6 +1963,15 @@ def test_tonegrid_payload_uses_public_upload_audio_urls_for_local_tracks(monkeyp
 
     assert payload["tracks"][0]["audio_url"] == "https://api.therecordbase.com/uploads/audio/release-1_audio.wav"
     assert payload["tracks"][1]["audio_url"] == "https://api.therecordbase.com/uploads/audio/release-1_track_2.wav"
+    assert payload["artwork_url"] == "https://cdn.example.com/artwork.jpg"
+    assert payload["cover_url"] == "https://cdn.example.com/artwork.jpg"
+    assert payload["cover_art_url"] == "https://cdn.example.com/artwork.jpg"
+    assert payload["artist_name"] == "Artist One"
+    assert payload["primary_artist"] == "Artist One"
+    assert payload["primary_artist_names"] == ["Artist One"]
+    assert payload["primary_artists"][0]["spotify_artist_id"] == "abc123"
+    assert payload["tracks"][0]["artist_name"] == "Artist One"
+    assert payload["tracks"][0]["primary_artist_names"] == ["Artist One"]
 
 
 def test_get_track_audio_file_path_preserves_first_track_extension():
