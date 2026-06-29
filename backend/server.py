@@ -44415,7 +44415,7 @@ def tonegrid_request(method: str, path: str, *, json_payload: Optional[dict] = N
                 "error": message,
                 "hint": "Verify TONEGRID_*_API_BASE_URL points to https://api.tonegrid.pro or https://api-sandbox.tonegrid.pro/api, not a TRB/nginx URL.",
             }
-        proxy_status = 400 if response.status_code < 500 else 502
+        proxy_status = response.status_code if response.status_code in {400, 401, 403, 404, 409, 422} else (400 if response.status_code < 500 else 502)
         logger.warning(
             "ToneGrid %s %s returned %s: %s",
             method.upper(),
@@ -45149,6 +45149,13 @@ def tonegrid_is_endpoint_not_found_error(exc: HTTPException) -> bool:
     status_code = detail.get("status_code") if isinstance(detail, dict) else None
     error_text = tonegrid_error_text(detail)
     return status_code == 404 and "endpoint not found" in error_text
+
+
+def tonegrid_is_permission_denied_error(exc: HTTPException) -> bool:
+    detail = getattr(exc, "detail", None)
+    status_code = detail.get("status_code") if isinstance(detail, dict) else None
+    error_text = tonegrid_error_text(detail)
+    return status_code == 403 or "do not have permission" in error_text or "permission to perform this action" in error_text
 
 
 def tonegrid_inactive_dsp_slug_from_error(detail: Any) -> Optional[str]:
@@ -46364,10 +46371,10 @@ async def tonegrid_ingest_or_update_release(
                     }},
                 )
                 raise fallback_exc
-        elif request_method == "PUT" and existing_release_uuid and tonegrid_is_endpoint_not_found_error(exc):
+        elif request_method == "PUT" and existing_release_uuid and (tonegrid_is_endpoint_not_found_error(exc) or tonegrid_is_permission_denied_error(exc)):
             try:
                 logger.warning(
-                    "ToneGrid update endpoint was not found for release %s at %s; re-ingesting through /ingestion/json",
+                    "ToneGrid update was rejected for release %s at %s; re-ingesting through /ingestion/json",
                     release_id,
                     request_path,
                 )
@@ -46398,7 +46405,7 @@ async def tonegrid_ingest_or_update_release(
                                 "tonegrid_env": TONEGRID_ENV,
                                 "tonegrid_status": "sync_failed",
                                 "tonegrid_last_error": {
-                                    "message": "ToneGrid update endpoint was not found and both re-ingest fallbacks failed",
+                                    "message": "ToneGrid update was rejected and both re-ingest fallbacks failed",
                                     "update_error": exc.detail,
                                     "reingest_error": fallback_exc.detail,
                                     "catalog_fallback_error": catalog_fallback_exc.detail,
@@ -46427,7 +46434,7 @@ async def tonegrid_ingest_or_update_release(
                             "tonegrid_env": TONEGRID_ENV,
                             "tonegrid_status": "sync_failed",
                             "tonegrid_last_error": {
-                                "message": "ToneGrid update endpoint was not found and re-ingest failed",
+                                "message": "ToneGrid update was rejected and re-ingest failed",
                                 "update_error": exc.detail,
                                 "reingest_error": fallback_exc.detail,
                             },
