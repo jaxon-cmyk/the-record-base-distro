@@ -44781,6 +44781,111 @@ def tonegrid_track_property_payload(track: dict) -> dict:
     }
 
 
+def tonegrid_language_label(value: Any) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return "English"
+    normalized = raw.lower().replace("_", "-")
+    labels = {
+        "en": "English",
+        "eng": "English",
+        "english": "English",
+        "es": "Spanish",
+        "spa": "Spanish",
+        "spanish": "Spanish",
+        "fr": "French",
+        "fre": "French",
+        "fra": "French",
+        "french": "French",
+    }
+    return labels.get(normalized, raw)
+
+
+def tonegrid_release_title_version(release: dict) -> str:
+    return str(
+        release.get("title_version")
+        or release.get("release_version")
+        or release.get("version")
+        or ""
+    ).strip()
+
+
+def tonegrid_track_title_version(track: dict) -> str:
+    return str(track.get("title_version") or track.get("track_version") or track.get("version") or "").strip()
+
+
+def tonegrid_release_catalog_id(release: dict) -> str:
+    return str(
+        release.get("catalog_id")
+        or release.get("catalog_number")
+        or release.get("catalogNumber")
+        or release.get("catalog_source_release_id")
+        or release.get("external_release_id")
+        or ""
+    ).strip()
+
+
+def tonegrid_release_previously_released(release: dict) -> bool:
+    status = str(release.get("status") or "").strip().lower()
+    return bool(
+        release.get("is_transfer")
+        or release.get("previously_released")
+        or release.get("has_been_previously_released")
+        or release.get("original_release_date")
+        or release.get("original_upc")
+        or release.get("original_isrc")
+        or release.get("catalog_source_release_id")
+        or status in {"distributed", "live", "released", "exported", "pending_distribution"}
+    )
+
+
+def tonegrid_artist_credit_entries(artists: list[dict], role: str) -> list[dict]:
+    return [
+        tonegrid_clean({
+            "name": artist.get("name"),
+            "role": role,
+            "spotify_uri": artist.get("spotify_uri"),
+            "spotify_artist_id": artist.get("spotify_artist_id"),
+            "spotify_url": artist.get("spotify_url"),
+            "apple_id": artist.get("apple_id"),
+            "apple_music_artist_id": artist.get("apple_music_artist_id"),
+            "apple_music_url": artist.get("apple_music_url"),
+        })
+        for artist in artists
+        if artist.get("name")
+    ]
+
+
+def tonegrid_key_artist_entries(featured_artists: list[dict], remixers: Any = None) -> list[dict]:
+    entries = tonegrid_artist_credit_entries(featured_artists, "featured_artist")
+    for remixer in tonegrid_artist_entries(remixers or []):
+        if remixer.get("name"):
+            entries.append({**remixer, "role": "remixer"})
+    seen = set()
+    deduped = []
+    for entry in entries:
+        key = f"{str(entry.get('name') or '').lower()}:{str(entry.get('role') or '').lower()}"
+        if entry.get("name") and key not in seen:
+            seen.add(key)
+            deduped.append(tonegrid_clean(entry))
+    return deduped
+
+
+def tonegrid_release_history_payload(release: dict) -> dict:
+    previously_released = tonegrid_release_previously_released(release)
+    original_release_date = release.get("original_release_date") or release.get("release_date")
+    return tonegrid_clean({
+        "previously_released": previously_released,
+        "has_been_previously_released": previously_released,
+        "release_history": {
+            "previously_released": previously_released,
+            "original_release_date": original_release_date if previously_released else None,
+            "original_upc": sanitize_export_code(release.get("original_upc") or release.get("upc") or "") if previously_released else None,
+            "original_isrc": sanitize_export_code(release.get("original_isrc") or release.get("isrc") or "") if previously_released else None,
+        },
+    })
+
+
 def tonegrid_artist_metadata(release: dict) -> dict:
     primary_artists = tonegrid_artist_entries(
         release.get("primary_artists_full") or release.get("primary_artists"),
@@ -44815,19 +44920,53 @@ def tonegrid_artist_profile_payload(artist: dict) -> dict:
 def tonegrid_release_metadata_update_payload(release: dict, full_payload: dict) -> dict:
     return tonegrid_clean({
         "title": full_payload.get("title"),
+        "title_version": full_payload.get("title_version"),
+        "release_version": full_payload.get("release_version"),
         "type": full_payload.get("type"),
         "release_date": full_payload.get("release_date"),
         "genre": full_payload.get("genre"),
+        "primary_genre": full_payload.get("primary_genre"),
+        "secondary_genre": full_payload.get("secondary_genre"),
         "label": full_payload.get("label_name"),
         "label_name": full_payload.get("label_name"),
         "language": full_payload.get("language"),
+        "metadata_language": full_payload.get("metadata_language"),
+        "metadata_language_name": full_payload.get("metadata_language_name"),
         "upc": full_payload.get("upc"),
+        "upc_ean_jan": full_payload.get("upc_ean_jan"),
+        "catalog_id": full_payload.get("catalog_id"),
+        "catalog_number": full_payload.get("catalog_number"),
+        "compilation": full_payload.get("compilation"),
+        "is_compilation": full_payload.get("is_compilation"),
         **tonegrid_artwork_aliases(full_payload.get("artwork_url")),
         "copyright_year": tonegrid_first_year(release.get("c_line"), release.get("p_line"), release.get("release_date"), release.get("original_release_date")),
         "copyright_holder": release.get("copyright_holder") or release.get("label_name") or full_payload.get("label_name"),
+        "copyright_owner": full_payload.get("copyright_owner"),
+        "sound_recording_copyright_year": full_payload.get("sound_recording_copyright_year"),
+        "sound_recording_copyright_holder": full_payload.get("sound_recording_copyright_holder"),
+        "composition_copyright_year": full_payload.get("composition_copyright_year"),
+        "composition_copyright_holder": full_payload.get("composition_copyright_holder"),
+        "publisher": full_payload.get("publisher"),
+        "rights_holder": full_payload.get("rights_holder"),
+        "p_line": full_payload.get("p_line"),
+        "c_line": full_payload.get("c_line"),
+        "sound_recording_copyright": full_payload.get("sound_recording_copyright"),
+        "composition_copyright": full_payload.get("composition_copyright"),
+        "label_copyright_owner": full_payload.get("label_copyright_owner"),
+        "publisher_rights_holder": full_payload.get("publisher_rights_holder"),
         "artist_name": full_payload.get("artist_name"),
+        "artist_names": full_payload.get("artist_names"),
         "primary_artist": full_payload.get("primary_artist"),
+        "primary_artists": full_payload.get("primary_artists"),
         "primary_artist_names": full_payload.get("primary_artist_names"),
+        "main_primary_artists": full_payload.get("main_primary_artists"),
+        "featured_artists": full_payload.get("featured_artists"),
+        "featured_artist_names": full_payload.get("featured_artist_names"),
+        "key_artists": full_payload.get("key_artists"),
+        "performer_credits": full_payload.get("performer_credits"),
+        "producer_engineer_credits": full_payload.get("producer_engineer_credits"),
+        "contributors": full_payload.get("contributors"),
+        **tonegrid_release_history_payload(release),
         "metadata": full_payload.get("metadata"),
     })
 
@@ -44885,8 +45024,14 @@ def tonegrid_track_payload(track: dict, release: dict) -> dict:
     producer_engineer_credits = tonegrid_track_producer_engineer_sources(track, release)
     track_properties = tonegrid_track_property_payload(track)
     track_genre = str(track.get("genre") or release.get("genre") or "Pop").strip() or "Pop"
+    track_title_version = tonegrid_track_title_version(track)
+    track_key_artists = tonegrid_key_artist_entries(track_featured_artists, track.get("remixers") or release.get("remixers"))
+    track_performer_credits = tonegrid_artist_credit_entries(track_primary_artists, "primary_artist") + tonegrid_artist_credit_entries(track_featured_artists, "featured_artist")
     payload = {
         "title": str(track.get("title") or f"Track {track_number}").strip(),
+        "title_version": track_title_version,
+        "version": track_title_version,
+        "track_version": track_title_version,
         "track_number": track_number,
         "position": track_number,
         "explicit": bool(track.get("is_explicit") or track.get("explicit") or release.get("is_explicit") or release.get("explicit")),
@@ -44902,6 +45047,9 @@ def tonegrid_track_payload(track: dict, release: dict) -> dict:
         "primary_artist_names": track_artist_names,
         "featured_artists": track_featured_artists,
         "featured_artist_names": tonegrid_featured_artist_names(release, track),
+        "main_primary_artists": track_primary_artists,
+        "key_artists": track_key_artists,
+        "performer_credits": track_performer_credits,
         "credits": track_credits,
         "producer_engineer_credits": producer_engineer_credits,
         "producer_credits": [credit for credit in producer_engineer_credits if "producer" in str(credit.get("role") or "").lower()],
@@ -44918,6 +45066,8 @@ def tonegrid_track_payload(track: dict, release: dict) -> dict:
                 "atmos_qc_status": track.get("atmos_qc_status"),
                 "primary_artists": track_primary_artists,
                 "featured_artists": track_featured_artists,
+                "key_artists": track_key_artists,
+                "performer_credits": track_performer_credits,
                 "credits": track_credits,
                 "songwriter_names": track_songwriters,
                 "producer_engineer_credits": producer_engineer_credits,
@@ -45052,10 +45202,38 @@ def build_tonegrid_release_payload(release: dict) -> dict:
     songwriter_names = [str(name).strip() for name in (release.get("songwriter_names") or []) if str(name or "").strip()]
     copyright_year = tonegrid_first_year(release.get("c_line"), release.get("p_line"), release.get("release_date"), release.get("original_release_date"))
     copyright_holder = str(release.get("copyright_holder") or release.get("label_name") or release.get("sublabel_name") or "The Record Base").strip()
+    release_title_version = tonegrid_release_title_version(release)
+    release_language = str(release.get("language") or "en").strip() or "en"
+    release_language_name = tonegrid_language_label(release_language)
+    release_genre = str(release.get("genre") or "Pop").strip() or "Pop"
+    catalog_id = tonegrid_release_catalog_id(release)
+    is_compilation = bool(release.get("compilation") or release.get("is_compilation"))
+    key_artists = tonegrid_key_artist_entries(featured_artists, release.get("remixers"))
+    performer_credits = tonegrid_artist_credit_entries(primary_artists, "primary_artist") + tonegrid_artist_credit_entries(featured_artists, "featured_artist")
+    producer_engineer_credits = [
+        credit
+        for credit in release_credits
+        if any(token in str(credit.get("role") or "").lower() for token in ("producer", "engineer", "mix", "master"))
+    ]
+    track_payloads = [tonegrid_track_payload(track, release) for track in tracks]
+    seen_producer_engineer = {
+        f"{str(credit.get('name') or '').lower()}:{str(credit.get('role') or '').lower()}"
+        for credit in producer_engineer_credits
+    }
+    for track_payload in track_payloads:
+        for credit in track_payload.get("producer_engineer_credits") or []:
+            key = f"{str(credit.get('name') or '').lower()}:{str(credit.get('role') or '').lower()}"
+            if credit.get("name") and key not in seen_producer_engineer:
+                producer_engineer_credits.append(credit)
+                seen_producer_engineer.add(key)
     payload = {
         "title": str(release.get("title") or "Untitled Release").strip(),
+        "title_version": release_title_version,
+        "release_version": release_title_version,
+        "version": release_title_version,
         "type": infer_tonegrid_release_type(release),
-        "genre": str(release.get("genre") or "Pop").strip() or "Pop",
+        "genre": release_genre,
+        "primary_genre": release_genre,
         "release_date": str(release.get("release_date") or "").strip(),
         "created_by": created_by,
         "created_by_id": created_by_user_id,
@@ -45073,26 +45251,46 @@ def build_tonegrid_release_payload(release: dict) -> dict:
         "composition_copyright_holder": copyright_holder,
         "publisher": copyright_holder,
         "rights_holder": copyright_holder,
+        "sound_recording_copyright": release.get("p_line"),
+        "composition_copyright": release.get("c_line"),
+        "label_copyright_owner": copyright_holder,
+        "publisher_rights_holder": copyright_holder,
         "parent_label_name": release.get("parent_label_name"),
         "sublabel_name": release.get("sublabel_name"),
-        "language": str(release.get("language") or "en").strip() or "en",
+        "language": release_language,
+        "metadata_language": release_language,
+        "metadata_language_name": release_language_name,
         "secondary_genre": release.get("secondary_genre"),
         "release_time": release.get("release_time"),
+        "compilation": is_compilation,
+        "is_compilation": is_compilation,
         "artist_name": primary_artist_text,
         "artist_names": primary_artist_names,
         "primary_artist": primary_artist_text,
         "primary_artists": primary_artists,
         "primary_artist_names": primary_artist_names,
+        "main_primary_artists": primary_artists,
         "featured_artists": featured_artists,
         "featured_artist_names": featured_artist_names,
+        "key_artists": key_artists,
+        "performer_credits": performer_credits,
+        "producer_engineer_credits": producer_engineer_credits,
         "producers": release.get("producers") or [],
         "remixers": release.get("remixers") or [],
         "spotify_uri": release.get("spotify_uri"),
         "apple_uri": release.get("apple_uri"),
-        "tracks": [tonegrid_track_payload(track, release) for track in tracks],
+        "tracks": track_payloads,
         "credits": release_credits,
         "songwriter_names": songwriter_names,
         "writers": [{"name": name, "role": "composer_lyricist"} for name in songwriter_names],
+        "contributors": {
+            "primary_artists": primary_artists,
+            "main_primary_artists": primary_artists,
+            "key_artists": key_artists,
+            "performer_credits": performer_credits,
+            "producer_engineer_credits": producer_engineer_credits,
+            "writers": [{"name": name, "role": "composer_lyricist"} for name in songwriter_names],
+        },
         "collaborator_splits": tonegrid_split_payload(release),
         "rights": tonegrid_rights_payload(release),
         "supply_chain": tonegrid_supply_chain_payloads(release),
@@ -45111,14 +45309,28 @@ def build_tonegrid_release_payload(release: dict) -> dict:
             "artist_name": primary_artist_text,
             "primary_artist_names": primary_artist_names,
             "artist_profiles": tonegrid_artist_metadata(release),
+            "metadata_language": release_language,
+            "metadata_language_name": release_language_name,
+            "catalog_id": catalog_id,
+            "contributors": {
+                "primary_artists": primary_artists,
+                "key_artists": key_artists,
+                "performer_credits": performer_credits,
+                "producer_engineer_credits": producer_engineer_credits,
+            },
             "credits": release_credits,
             "songwriter_names": songwriter_names,
             "trb": tonegrid_trb_metadata(release),
         },
+        **tonegrid_release_history_payload(release),
     }
     upc = sanitize_export_code(release.get("upc") or "")
     if upc:
         payload["upc"] = upc
+        payload["upc_ean_jan"] = upc
+    if catalog_id:
+        payload["catalog_id"] = catalog_id
+        payload["catalog_number"] = catalog_id
     if release.get("p_line"):
         payload["p_line"] = str(release.get("p_line")).strip()
     if release.get("c_line"):
@@ -45581,13 +45793,24 @@ async def tonegrid_request_with_active_dsp_fallback(method: str, release_uuid: s
 def build_tonegrid_release_api_payload(release: dict, full_payload: dict) -> dict:
     return tonegrid_clean({
         "title": full_payload.get("title"),
+        "title_version": full_payload.get("title_version"),
+        "release_version": full_payload.get("release_version"),
         "type": full_payload.get("type"),
         "release_date": full_payload.get("release_date"),
         "genre": full_payload.get("genre"),
+        "primary_genre": full_payload.get("primary_genre"),
+        "secondary_genre": full_payload.get("secondary_genre"),
         "label": full_payload.get("label_name"),
         "label_name": full_payload.get("label_name"),
         "upc": full_payload.get("upc"),
+        "upc_ean_jan": full_payload.get("upc_ean_jan"),
+        "catalog_id": full_payload.get("catalog_id"),
+        "catalog_number": full_payload.get("catalog_number"),
         "language": full_payload.get("language"),
+        "metadata_language": full_payload.get("metadata_language"),
+        "metadata_language_name": full_payload.get("metadata_language_name"),
+        "compilation": full_payload.get("compilation"),
+        "is_compilation": full_payload.get("is_compilation"),
         **tonegrid_artwork_aliases(full_payload.get("artwork_url")),
         "copyright_year": tonegrid_first_year(release.get("c_line"), release.get("p_line"), release.get("release_date"), release.get("original_release_date")),
         "copyright_holder": full_payload.get("copyright_holder") or release.get("copyright_holder") or release.get("label_name") or full_payload.get("label_name"),
@@ -45598,6 +45821,12 @@ def build_tonegrid_release_api_payload(release: dict, full_payload: dict) -> dic
         "composition_copyright_holder": full_payload.get("composition_copyright_holder"),
         "publisher": full_payload.get("publisher"),
         "rights_holder": full_payload.get("rights_holder"),
+        "p_line": full_payload.get("p_line"),
+        "c_line": full_payload.get("c_line"),
+        "sound_recording_copyright": full_payload.get("sound_recording_copyright"),
+        "composition_copyright": full_payload.get("composition_copyright"),
+        "label_copyright_owner": full_payload.get("label_copyright_owner"),
+        "publisher_rights_holder": full_payload.get("publisher_rights_holder"),
         "created_by": full_payload.get("created_by"),
         "created_by_id": full_payload.get("created_by_id"),
         "created_by_user_id": full_payload.get("created_by_user_id"),
@@ -45607,13 +45836,19 @@ def build_tonegrid_release_api_payload(release: dict, full_payload: dict) -> dic
         "primary_artist": full_payload.get("primary_artist"),
         "primary_artists": full_payload.get("primary_artists"),
         "primary_artist_names": full_payload.get("primary_artist_names"),
+        "main_primary_artists": full_payload.get("main_primary_artists"),
         "featured_artists": full_payload.get("featured_artists"),
         "featured_artist_names": full_payload.get("featured_artist_names"),
+        "key_artists": full_payload.get("key_artists"),
+        "performer_credits": full_payload.get("performer_credits"),
+        "producer_engineer_credits": full_payload.get("producer_engineer_credits"),
         "spotify_uri": full_payload.get("spotify_uri"),
         "apple_uri": full_payload.get("apple_uri"),
         "credits": full_payload.get("credits"),
         "songwriter_names": full_payload.get("songwriter_names"),
         "writers": full_payload.get("writers"),
+        "contributors": full_payload.get("contributors"),
+        **tonegrid_release_history_payload(release),
         "metadata": full_payload.get("metadata"),
     })
 
@@ -45621,6 +45856,9 @@ def build_tonegrid_release_api_payload(release: dict, full_payload: dict) -> dic
 def build_tonegrid_track_api_payload(track_payload: dict) -> dict:
     return tonegrid_clean({
         "title": track_payload.get("title"),
+        "title_version": track_payload.get("title_version"),
+        "version": track_payload.get("version"),
+        "track_version": track_payload.get("track_version"),
         "position": track_payload.get("position") or track_payload.get("track_number"),
         "track_number": track_payload.get("track_number") or track_payload.get("position"),
         "explicit": bool(track_payload.get("explicit")),
@@ -45636,7 +45874,11 @@ def build_tonegrid_track_api_payload(track_payload: dict) -> dict:
         "primary_artist": track_payload.get("primary_artist"),
         "primary_artists": track_payload.get("primary_artists"),
         "primary_artist_names": track_payload.get("primary_artist_names"),
+        "main_primary_artists": track_payload.get("main_primary_artists"),
         "featured_artists": track_payload.get("featured_artists"),
+        "featured_artist_names": track_payload.get("featured_artist_names"),
+        "key_artists": track_payload.get("key_artists"),
+        "performer_credits": track_payload.get("performer_credits"),
         "credits": track_payload.get("credits"),
         "producer_engineer_credits": track_payload.get("producer_engineer_credits"),
         "producer_credits": track_payload.get("producer_credits"),

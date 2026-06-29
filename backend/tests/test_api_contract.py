@@ -5879,8 +5879,20 @@ def test_tonegrid_payload_includes_artist_links_credits_and_writers():
     assert payload["credits"][0]["ipi"] == "12345"
     assert payload["credits"][0]["publisher"] == "Pub Co"
     assert payload["writers"] == [{"name": "Writer One", "role": "composer_lyricist"}]
+    assert payload["main_primary_artists"][0]["name"] == "Artist One"
+    assert payload["performer_credits"][0]["role"] == "primary_artist"
+    assert payload["producer_engineer_credits"] == [
+        {"name": "Producer One", "role": "Producer", "ipi": "12345", "publisher": "Pub Co"},
+        {"name": "Mixer One", "role": "Mix Engineer", "pro": "ASCAP"},
+    ]
+    assert payload["contributors"]["primary_artists"][0]["spotify_artist_id"] == "spotify-primary"
     assert payload["metadata"]["artist_profiles"]["primary_artists"][0]["spotify_artist_id"] == "spotify-primary"
     assert payload["tracks"][0]["credits"][0]["pro"] == "ASCAP"
+    assert payload["tracks"][0]["performer_credits"][0]["role"] == "primary_artist"
+    assert payload["tracks"][0]["producer_engineer_credits"] == [
+        {"name": "Mixer One", "role": "Mix Engineer", "pro": "ASCAP"},
+        {"name": "Producer One", "role": "Producer", "ipi": "12345", "publisher": "Pub Co"},
+    ]
     assert payload["tracks"][0]["writers"] == [
         {"name": "Writer One", "role": "composer_lyricist"},
         {"name": "Writer Two", "role": "composer_lyricist"},
@@ -5930,6 +5942,8 @@ def test_tonegrid_catalog_transfer_defaults_old_catalog_metadata(monkeypatch):
         "release_date": "2026-07-01",
         "label_name": "Too Lost Label",
         "primary_artists": ["Artist One"],
+        "upc": "0672896418582",
+        "catalog_number": "TL-123",
         "artwork_external_url": "https://cdn.toolost.example/artwork.jpg",
         "tracks": [
             {
@@ -5967,10 +5981,28 @@ def test_tonegrid_catalog_transfer_defaults_old_catalog_metadata(monkeypatch):
     payload = server.build_tonegrid_release_payload(prepared)
     assert payload["copyright_holder"] == "Too Lost Label"
     assert payload["publisher"] == "Too Lost Label"
+    assert payload["metadata_language"] == "en"
+    assert payload["metadata_language_name"] == "English"
+    assert payload["catalog_id"] == "TL-123"
+    assert payload["upc_ean_jan"] == "0672896418582"
+    assert payload["previously_released"] is True
+    assert payload["release_history"]["previously_released"] is True
+    assert payload["compilation"] is False
+    assert payload["main_primary_artists"][0]["name"] == "Artist One"
+    assert payload["performer_credits"][0]["role"] == "primary_artist"
+    assert payload["contributors"]["producer_engineer_credits"] == [{"name": "Artist One", "role": "Producer"}]
     assert payload["tracks"][0]["primary_genre"] == "Pop"
     assert payload["tracks"][0]["producer_engineer_credits"] == [{"name": "Artist One", "role": "Producer"}]
     assert payload["tracks"][0]["writers"] == [{"name": "Artist One", "role": "composer_lyricist"}]
     assert payload["tracks"][0]["track_properties"] == ["none_of_the_above"]
+    api_payload = server.build_tonegrid_release_api_payload(prepared, payload)
+    assert api_payload["metadata_language_name"] == "English"
+    assert api_payload["catalog_id"] == "TL-123"
+    assert api_payload["contributors"]["primary_artists"][0]["name"] == "Artist One"
+    update_payload = server.tonegrid_release_metadata_update_payload(prepared, payload)
+    assert update_payload["metadata_language_name"] == "English"
+    assert update_payload["catalog_number"] == "TL-123"
+    assert update_payload["performer_credits"][0]["name"] == "Artist One"
     server.tonegrid_release_is_ready_for_catalog_transfer(prepared)
     assert updates
     assert updates[0]["query"] == {"id": "release-1"}
