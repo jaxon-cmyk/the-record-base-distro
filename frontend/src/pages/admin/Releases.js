@@ -125,6 +125,20 @@ const buildReleaseCodeDraft = (release) => ({
   })),
 });
 
+const formatApiErrorDetail = (detail, fallback) => {
+  if (!detail) return fallback;
+  if (typeof detail === 'string') return detail;
+  if (detail.message) {
+    const nested = detail.error || detail.body || detail.readiness || detail.errors;
+    return nested ? `${detail.message}\n${JSON.stringify(nested, null, 2)}` : detail.message;
+  }
+  try {
+    return JSON.stringify(detail, null, 2);
+  } catch {
+    return fallback;
+  }
+};
+
 const sortSectionsByPlan = (items = []) => [...items].sort((left, right) => {
   const leftRank = left?.plan_rank ?? Math.min(...(left?.groups || []).map((group) => getPlanSortRank(getGroupPlan(group))));
   const rightRank = right?.plan_rank ?? Math.min(...(right?.groups || []).map((group) => getPlanSortRank(getGroupPlan(group))));
@@ -316,9 +330,9 @@ export default function AdminReleases() {
       );
       await loadLibrary();
     } catch (err) {
-      console.error('Failed to transfer release to ToneGrid:', err);
+      console.error('Failed to transfer release to ToneGrid:', err.response?.data || err);
       const detail = err.response?.data?.detail;
-      setError(typeof detail === 'string' ? detail : detail?.message || 'Failed to transfer the release to ToneGrid.');
+      setError(formatApiErrorDetail(detail, 'Failed to transfer the release to ToneGrid.'));
     } finally {
       setActionLoadingId('');
     }

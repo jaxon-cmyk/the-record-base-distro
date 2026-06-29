@@ -45574,6 +45574,54 @@ def tonegrid_release_is_ready_for_catalog_transfer(release: dict) -> None:
         raise HTTPException(status_code=400, detail={"message": "Release is missing export assets or metadata for ToneGrid transfer", "readiness": readiness})
 
 
+def tonegrid_default_rights_year(release: dict) -> int:
+    for key in ("release_date", "original_release_date", "created_at"):
+        raw_value = str(release.get(key) or "").strip()
+        match = re.search(r"(19|20)\d{2}", raw_value)
+        if match:
+            return int(match.group(0))
+    return datetime.now(timezone.utc).year
+
+
+def tonegrid_catalog_transfer_defaults(release: dict) -> dict:
+    label_name = str(get_release_display_label(release) or release.get("label_name") or release.get("sublabel_name") or "The Record Base").strip() or "The Record Base"
+    year = tonegrid_default_rights_year(release)
+    defaults = {
+        "label_name": label_name,
+        "genre": str(release.get("genre") or "Pop").strip() or "Pop",
+        "language": str(release.get("language") or "en").strip() or "en",
+        "p_line": str(release.get("p_line") or f"℗ {year} {label_name}").strip(),
+        "c_line": str(release.get("c_line") or f"© {year} {label_name}").strip(),
+        "is_transfer": True,
+        "tonegrid_transfer_prepared": True,
+    }
+    if release.get("is_explicit") is None and release.get("explicit") is None:
+        defaults["is_explicit"] = False
+    return defaults
+
+
+async def prepare_release_for_tonegrid_catalog_transfer(release: dict) -> dict:
+    prepared = dict(release or {})
+    defaults = tonegrid_catalog_transfer_defaults(prepared)
+    updates = {}
+    for key, value in defaults.items():
+        if key in {"is_transfer", "tonegrid_transfer_prepared"}:
+            if prepared.get(key) != value:
+                updates[key] = value
+            prepared[key] = value
+            continue
+        if prepared.get(key) in (None, ""):
+            prepared[key] = value
+            updates[key] = value
+    if "is_explicit" in defaults and prepared.get("is_explicit") is None and prepared.get("explicit") is None:
+        prepared["is_explicit"] = defaults["is_explicit"]
+        updates["is_explicit"] = defaults["is_explicit"]
+    if updates:
+        updates["updated_at"] = datetime.now(timezone.utc).isoformat()
+        await db.releases.update_one({"id": prepared.get("id")}, {"$set": updates})
+    return prepared
+
+
 def tonegrid_release_matches_current_env(release: dict) -> bool:
     release_env = str(release.get("tonegrid_env") or "").strip().lower()
     return not release_env or release_env == TONEGRID_ENV
@@ -46455,6 +46503,7 @@ async def transfer_admin_release_to_tonegrid(release_id: str, request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "release_manager")
     release = await get_tonegrid_admin_release(release_id)
+    release = await prepare_release_for_tonegrid_catalog_transfer(release)
     tonegrid_release_is_ready_for_catalog_transfer(release)
     return await tonegrid_ingest_or_update_release(
         release_id,

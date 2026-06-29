@@ -5823,6 +5823,47 @@ def test_tonegrid_catalog_transfer_requires_export_assets():
     assert "Track 1 audio" in exc.value.detail["readiness"]["missing_assets"]
 
 
+def test_tonegrid_catalog_transfer_defaults_old_catalog_metadata(monkeypatch):
+    updates = []
+    release = {
+        "id": "release-1",
+        "title": "Old Catalog Release",
+        "status": "distributed",
+        "moderation_status": "APPROVED",
+        "release_date": "2026-07-01",
+        "label_name": "Too Lost Label",
+        "primary_artists": ["Artist One"],
+        "artwork_external_url": "https://cdn.toolost.example/artwork.jpg",
+        "tracks": [
+            {
+                "track_number": 1,
+                "title": "Track One",
+                "audio_url": "https://cdn.toolost.example/audio.wav",
+            }
+        ],
+    }
+
+    class FakeReleases:
+        async def update_one(self, query, update):
+            updates.append({"query": query, "update": update})
+            return SimpleNamespace(modified_count=1)
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases()))
+
+    prepared = asyncio.run(server.prepare_release_for_tonegrid_catalog_transfer(release))
+
+    assert prepared["genre"] == "Pop"
+    assert prepared["language"] == "en"
+    assert prepared["p_line"] == "℗ 2026 Too Lost Label"
+    assert prepared["c_line"] == "© 2026 Too Lost Label"
+    assert prepared["is_explicit"] is False
+    assert prepared["is_transfer"] is True
+    server.tonegrid_release_is_ready_for_catalog_transfer(prepared)
+    assert updates
+    assert updates[0]["query"] == {"id": "release-1"}
+    assert updates[0]["update"]["$set"]["tonegrid_transfer_prepared"] is True
+
+
 def test_tonegrid_store_slugs_use_canonical_api_values():
     release = {
         "delivery_store_mode": "manual",
