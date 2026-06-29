@@ -413,6 +413,7 @@ TONEGRID_DEFAULT_DSP_SLUGS = [
     "pex",
     "soundexchange",
 ]
+TONEGRID_UPSTREAM_ERROR_STATUS = 424
 TONEGRID_DISTRIBUTION_DSP_SLUG_MAP = {
     "spotify": "spotify",
     "apple": "apple_music",
@@ -44419,7 +44420,15 @@ def tonegrid_request(method: str, path: str, *, json_payload: Optional[dict] = N
             body = {"raw": response.text}
     except requests.RequestException as exc:
         logger.warning("ToneGrid %s %s request failed before response: %s", method.upper(), normalized_path, exc)
-        raise HTTPException(status_code=502, detail=f"ToneGrid {TONEGRID_ENV} request failed: {exc}") from exc
+        raise HTTPException(
+            status_code=TONEGRID_UPSTREAM_ERROR_STATUS,
+            detail={
+                "message": f"ToneGrid {TONEGRID_ENV} request failed",
+                "method": method.upper(),
+                "path": normalized_path,
+                "error": str(exc),
+            },
+        ) from exc
     if response.status_code >= 400:
         message = body.get("error") if isinstance(body, dict) else None
         raw_body = str((body or {}).get("raw") or "") if isinstance(body, dict) else ""
@@ -44430,7 +44439,7 @@ def tonegrid_request(method: str, path: str, *, json_payload: Optional[dict] = N
                 "error": message,
                 "hint": "Verify TONEGRID_*_API_BASE_URL points to https://api.tonegrid.pro or https://api-sandbox.tonegrid.pro/api, not a TRB/nginx URL.",
             }
-        proxy_status = response.status_code if response.status_code in {400, 401, 403, 404, 409, 422} else (400 if response.status_code < 500 else 502)
+        proxy_status = response.status_code if response.status_code in {400, 401, 403, 404, 409, 422} else TONEGRID_UPSTREAM_ERROR_STATUS
         logger.warning(
             "ToneGrid %s %s returned %s: %s",
             method.upper(),
@@ -45941,7 +45950,7 @@ async def tonegrid_create_release_via_catalog_api(release_id: str, release: dict
     )
     tonegrid_release_uuid = extract_tonegrid_release_uuid(release_response)
     if not tonegrid_release_uuid:
-        raise HTTPException(status_code=502, detail={"message": "ToneGrid release API did not return a release UUID", "response": release_response})
+        raise HTTPException(status_code=TONEGRID_UPSTREAM_ERROR_STATUS, detail={"message": "ToneGrid release API did not return a release UUID", "response": release_response})
 
     track_responses = []
     for index, track_payload in enumerate(payload.get("tracks") or [], start=1):
@@ -46966,7 +46975,10 @@ async def tonegrid_sync_companion_data(release: dict, release_uuid: str, payload
         "rights",
         lambda: tonegrid_sync_rights(linked_release, release_uuid, linked_payload_hash),
     )
-    supply_response = await tonegrid_sync_supply_chain(linked_release, release_uuid, linked_payload_hash)
+    supply_response = await run_companion_step(
+        "supply_chain",
+        lambda: tonegrid_sync_supply_chain(linked_release, release_uuid, linked_payload_hash),
+    ) or {"responses": {}, "effective_config": None, "delivery_plan": None}
     latest_release = await db.releases.find_one({"id": release["id"]}, {"_id": 0}) or linked_release
     credits_response = await run_companion_step(
         "credits",
@@ -47160,7 +47172,7 @@ async def tonegrid_ingest_or_update_release(
                 "updated_at": now,
             }},
         )
-        raise HTTPException(status_code=502, detail="ToneGrid sync did not return a response")
+        raise HTTPException(status_code=TONEGRID_UPSTREAM_ERROR_STATUS, detail="ToneGrid sync did not return a response")
 
     tonegrid_release_uuid = extract_tonegrid_release_uuid(response_payload) or existing_release_uuid
     tonegrid_tracks = extract_tonegrid_tracks(response_payload)

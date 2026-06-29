@@ -8362,7 +8362,7 @@ def test_tonegrid_request_keeps_bearer_auth_on_ingest_errors(monkeypatch):
     with pytest.raises(server.HTTPException) as exc_info:
         server.tonegrid_request("POST", "/ingestion/json", json_payload={"title": "Retry Me"}, idempotency_key="idem-123")
 
-    assert exc_info.value.status_code == 502
+    assert exc_info.value.status_code == server.TONEGRID_UPSTREAM_ERROR_STATUS
     assert len(calls) == 1
     assert calls[0]["headers"]["Authorization"] == "Bearer sandbox-key-123"
     assert calls[0]["headers"]["Idempotency-Key"] == "idem-123"
@@ -8387,7 +8387,7 @@ def test_tonegrid_request_sanitizes_html_error_bodies(monkeypatch):
     with pytest.raises(server.HTTPException) as exc_info:
         server.tonegrid_request("POST", "/ingestion/json", json_payload={"title": "HTML"})
 
-    assert exc_info.value.status_code == 502
+    assert exc_info.value.status_code == server.TONEGRID_UPSTREAM_ERROR_STATUS
     assert exc_info.value.detail["message"] == "ToneGrid live returned HTML instead of JSON"
     assert "<html" not in json.dumps(exc_info.value.detail)
 
