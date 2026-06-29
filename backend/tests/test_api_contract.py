@@ -8590,8 +8590,11 @@ def test_tonegrid_existing_remote_tracks_upload_local_audio(monkeypatch, tmp_pat
     assert uploaded_audio[0]["response"]["audio_status"] == "processing"
 
 
-def test_tonegrid_companion_sync_uploads_artwork_artists_rights_and_credits(monkeypatch):
+def test_tonegrid_companion_sync_uploads_artwork_artists_rights_and_credits(monkeypatch, tmp_path):
     calls = []
+    artwork_uploads = []
+    artwork_file = tmp_path / "cover.jpg"
+    artwork_file.write_bytes(b"\xff\xd8\xff")
     release = {
         "id": "release-1",
         "title": "Companion Sync",
@@ -8601,6 +8604,7 @@ def test_tonegrid_companion_sync_uploads_artwork_artists_rights_and_credits(monk
         "language": "en",
         "p_line": "P 2026 The Record Base",
         "c_line": "C 2026 The Record Base",
+        "artwork_path": str(artwork_file),
         "artwork_url": "https://cdn.example.com/artwork.jpg",
         "primary_artists": ["Artist One"],
         "primary_artists_full": [{"name": "Artist One", "spotifyUri": "https://open.spotify.com/artist/spotify-primary", "appleId": "123456789"}],
@@ -8642,8 +8646,17 @@ def test_tonegrid_companion_sync_uploads_artwork_artists_rights_and_credits(monk
             return {"status_code": 201, "body": {"data": {"uuid": "publisher-writer-one", **json_payload}}, "headers": {}}
         return {"status_code": 200, "body": {"success": True, "path": path, "payload": json_payload}, "headers": {}}
 
+    def fake_upload_release_artwork_file(release_uuid, artwork_path, *, release_id, idempotency_key=None):
+        artwork_uploads.append({"release_uuid": release_uuid, "artwork_path": artwork_path, "release_id": release_id, "idempotency_key": idempotency_key})
+        return {
+            "status_code": 201,
+            "body": {"success": True, "data": {"artwork_url": "https://cdn.tonegrid.pro/artwork/tg-release-1.jpg"}},
+            "headers": {},
+        }
+
     monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases(release)))
     monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+    monkeypatch.setattr(server, "tonegrid_upload_release_artwork_file", fake_upload_release_artwork_file)
 
     result = asyncio.run(server.tonegrid_sync_companion_data(release, "tg-release-1", payload, "initial_ingest"))
 
@@ -8660,6 +8673,10 @@ def test_tonegrid_companion_sync_uploads_artwork_artists_rights_and_credits(monk
     assert by_path[("PUT", "/tracks/tg-track-1/publishers")]["json_payload"]["publishers"][0]["publisher_uuid"] == "publisher-writer-one"
     assert by_path[("PUT", "/tracks/tg-track-1/collaborators")]["json_payload"]["collaborators"][0]["role"] == "mix_engineer"
     assert result["release_metadata"]["payload"]["artwork_url"] == "https://cdn.example.com/artwork.jpg"
+    assert artwork_uploads[0]["release_uuid"] == "tg-release-1"
+    assert artwork_uploads[0]["artwork_path"] == str(artwork_file)
+    assert artwork_uploads[0]["idempotency_key"].startswith("trb.release.release-1.tonegrid.artwork.")
+    assert result["artwork"]["tonegrid_artwork_url"] == "https://cdn.tonegrid.pro/artwork/tg-release-1.jpg"
     assert result["release_metadata"]["payload"]["primary_artists"][0]["artist_uuid"] == "artist-artist-one"
     assert result["artists"]["primary_artists"][0]["artist"]["tonegrid_artist_uuid"] == "artist-artist-one"
 

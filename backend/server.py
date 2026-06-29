@@ -5158,6 +5158,10 @@ def build_release_video_url(release_id: Optional[str]) -> Optional[str]:
 
 def media_type_for_upload_path(path: Path) -> str:
     return {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
         ".mp3": "audio/mpeg",
         ".wav": "audio/wav",
         ".flac": "audio/flac",
@@ -44558,6 +44562,48 @@ def tonegrid_upload_track_audio_file(track_uuid: str, audio_path: str, *, releas
     }
 
 
+def tonegrid_upload_release_artwork_file(release_uuid: str, artwork_path: str, *, release_id: str, idempotency_key: Optional[str] = None) -> dict:
+    require_tonegrid_configured()
+    release_uuid = str(release_uuid or "").strip()
+    if not release_uuid:
+        raise HTTPException(status_code=400, detail="ToneGrid release UUID is required before uploading artwork")
+    path = Path(str(artwork_path or "").strip())
+    if not path.exists():
+        raise HTTPException(status_code=400, detail="ToneGrid artwork upload file does not exist")
+    normalized_path = f"/releases/{release_uuid}/artwork"
+    url = f"{TONEGRID_API_BASE_URL}{normalized_path}"
+    headers = tonegrid_headers(idempotency_key)
+    try:
+        with path.open("rb") as artwork_file:
+            response = requests.request(
+                "POST",
+                url,
+                files={"artwork": (path.name, artwork_file, media_type_for_upload_path(path))},
+                headers=headers,
+                timeout=180,
+            )
+        body = tonegrid_parse_response_body(response)
+    except requests.RequestException as exc:
+        logger.warning("ToneGrid POST %s artwork upload failed before response for release %s: %s", normalized_path, release_id, exc)
+        raise HTTPException(
+            status_code=TONEGRID_UPSTREAM_ERROR_STATUS,
+            detail={
+                "message": f"ToneGrid {TONEGRID_ENV} artwork upload failed",
+                "method": "POST",
+                "path": normalized_path,
+                "release_uuid": release_uuid,
+                "error": str(exc),
+            },
+        ) from exc
+    if response.status_code >= 400:
+        tonegrid_raise_for_response(response, "POST", normalized_path, body)
+    return {
+        "status_code": response.status_code,
+        "body": body,
+        "headers": tonegrid_response_headers(response),
+    }
+
+
 def tonegrid_request_xml(method: str, path: str, xml_payload: str, *, idempotency_key: Optional[str] = None) -> dict:
     require_tonegrid_configured()
     normalized_path = path if path.startswith("/") else f"/{path}"
@@ -46700,6 +46746,76 @@ def tonegrid_audio_upload_idempotency_key(release_id: str, track_number: int, au
     return f"trb.release.{release_id}.tonegrid.track.{track_number}.audio.{file_hash}"
 
 
+def tonegrid_artwork_upload_idempotency_key(release_id: str, artwork_path: str) -> str:
+    path = Path(str(artwork_path or "").strip())
+    try:
+        stat = path.stat()
+        file_signature = f"{path.name}:{stat.st_size}:{stat.st_mtime_ns}"
+    except OSError:
+        file_signature = str(artwork_path or "")
+    file_hash = hashlib.sha1(file_signature.encode("utf-8")).hexdigest()[:16]
+    return f"trb.release.{release_id}.tonegrid.artwork.{file_hash}"
+
+
+def extract_tonegrid_artwork_url(response_payload: Any) -> str:
+    body = response_payload.get("body") if isinstance(response_payload, dict) else response_payload
+    candidates = [body]
+    if isinstance(body, dict):
+        data = body.get("data")
+        candidates.append(data)
+        if isinstance(data, dict):
+            candidates.extend([data.get("artwork"), data.get("release")])
+        candidates.extend([body.get("artwork"), body.get("release")])
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            continue
+        for key in ("artwork_url", "cover_art_url", "cover_url", "url", "cdn_url"):
+            value = str(candidate.get(key) or "").strip()
+            if value.startswith(("http://", "https://")):
+                return value
+    return ""
+
+
+async def tonegrid_sync_release_artwork(release: dict, release_uuid: str) -> dict:
+    artwork_path = _ddex_artwork_path(release)
+    cover_art_url = tonegrid_absolute_url(_ddex_artwork_url(release))
+    if not artwork_path:
+        detail = {"skipped": True, "reason": "no_local_artwork_file", "cover_art_url": cover_art_url}
+        await tonegrid_save_sync_step(release["id"], "artwork", "skipped", detail)
+        return detail
+    idempotency_key = tonegrid_artwork_upload_idempotency_key(release["id"], artwork_path)
+    await tonegrid_save_sync_step(release["id"], "artwork", "running", {"path": f"/releases/{release_uuid}/artwork"})
+    response = await asyncio.to_thread(
+        tonegrid_upload_release_artwork_file,
+        release_uuid,
+        artwork_path,
+        release_id=release["id"],
+        idempotency_key=idempotency_key,
+    )
+    body = response.get("body") if isinstance(response, dict) else {}
+    cdn_url = extract_tonegrid_artwork_url(response)
+    detail = tonegrid_clean({
+        "artwork_path": artwork_path,
+        "cover_art_url": cover_art_url,
+        "tonegrid_artwork_url": cdn_url,
+        "idempotency_key": idempotency_key,
+        "status_code": response.get("status_code") if isinstance(response, dict) else None,
+        "headers": response.get("headers") if isinstance(response, dict) else None,
+        "response": body,
+    })
+    update_fields = {
+        "tonegrid_artwork_upload_response": body,
+        "tonegrid_artwork_uploaded_at": datetime.now(timezone.utc).isoformat(),
+        "tonegrid_artwork_upload_idempotency_key": idempotency_key,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if cdn_url:
+        update_fields["tonegrid_artwork_url"] = cdn_url
+    await db.releases.update_one({"id": release["id"]}, {"$set": update_fields})
+    await tonegrid_save_sync_step(release["id"], "artwork", "succeeded", detail)
+    return detail
+
+
 def tonegrid_remote_audio_upload_idempotency_key(release_id: str, track_number: int, audio_url: str) -> str:
     url_hash = hashlib.sha1(str(audio_url or "").strip().encode("utf-8")).hexdigest()[:16]
     return f"trb.release.{release_id}.tonegrid.track.{track_number}.audio-url.{url_hash}"
@@ -47825,6 +47941,10 @@ async def tonegrid_sync_companion_data(release: dict, release_uuid: str, payload
         "release_metadata",
         lambda: tonegrid_sync_release_metadata(linked_release, release_uuid, linked_payload, linked_payload_hash),
     )
+    artwork_response = await run_companion_step(
+        "artwork",
+        lambda: tonegrid_sync_release_artwork(linked_release, release_uuid),
+    ) or {"skipped": True}
     rights_response = await run_companion_step(
         "rights",
         lambda: tonegrid_sync_rights(linked_release, release_uuid, linked_payload_hash),
@@ -47853,6 +47973,7 @@ async def tonegrid_sync_companion_data(release: dict, release_uuid: str, payload
         delivery_status = await tonegrid_refresh_delivery_status(latest_release, release_uuid)
     companion = {
         "release_metadata": (metadata_response or {}).get("body"),
+        "artwork": artwork_response,
         "artists": artists_response,
         "rights": (rights_response or {}).get("body"),
         "supply_chain": supply_response,
