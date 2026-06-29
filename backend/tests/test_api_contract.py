@@ -8272,6 +8272,8 @@ def test_tonegrid_minimal_ingestion_created_by_error_falls_back_to_ddex(monkeypa
     assert [call["path"] for call in calls] == ["/releases", "/ingestion/json"]
     assert xml_calls[0]["path"] == "/ingestion/ddex"
     assert "NewReleaseMessage" in xml_calls[0]["xml_payload"]
+    assert "<Image>" in xml_calls[0]["xml_payload"]
+    assert "https://example.com/art.jpg" in xml_calls[0]["xml_payload"]
     assert xml_calls[0]["idempotency_key"].startswith("trb.release.release-1.tonegrid.ddex-ingestion.v1.")
     assert response["body"]["data"]["fallback"] == "ddex_ingestion_xml"
     assert response["body"]["data"]["ingestion_job_id"] == "job-ddex-1"
@@ -8312,6 +8314,61 @@ def test_tonegrid_ingestion_job_refresh_stores_resulting_release_id(monkeypatch)
     assert update_fields["tonegrid_release_uuid"] == "tg-release-1"
     assert update_fields["tonegrid_status"] == "ingestion_accepted"
     assert update_fields["tonegrid_last_error"] is None
+
+
+def test_tonegrid_ingestion_job_refresh_runs_companion_sync_after_release_id(monkeypatch):
+    updates = []
+    companion_calls = []
+    release = {
+        "id": "release-1",
+        "title": "Accepted DDEX",
+        "tonegrid_ingestion_job_id": "job-ddex-1",
+        "status": "approved",
+        "moderation_status": "CLEARED",
+        "genre": "Pop",
+        "release_date": "2026-07-01",
+        "language": "en",
+        "label_name": "The Record Base",
+        "artwork_url": "https://cdn.example.com/artwork.jpg",
+        "primary_artists": ["Artist One"],
+        "tracks": [{"track_number": 1, "title": "Track One", "audio_url": "https://cdn.example.com/audio.wav"}],
+    }
+
+    class FakeReleases:
+        def __init__(self, doc):
+            self.doc = dict(doc)
+
+        async def find_one(self, query, projection=None):
+            return dict(self.doc)
+
+        async def update_one(self, query, update):
+            updates.append({"query": query, "update": update})
+            self.doc.update((update or {}).get("$set") or {})
+            return SimpleNamespace(modified_count=1)
+
+    async def fake_tonegrid_call_step(release_id, step, method, path, **kwargs):
+        assert path == "/ingestion/jobs/job-ddex-1"
+        return {
+            "status_code": 200,
+            "body": {"success": True, "data": {"state": "accepted", "resulting_release_id": "tg-release-1"}},
+            "headers": {},
+        }
+
+    async def fake_companion_sync(release_doc, release_uuid, payload, mode):
+        companion_calls.append({"release": release_doc, "release_uuid": release_uuid, "payload": payload, "mode": mode})
+        return {"tracks": {"audio_uploads": [{"track_uuid": "tg-track-1"}]}}
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases(release)))
+    monkeypatch.setattr(server, "tonegrid_call_step", fake_tonegrid_call_step)
+    monkeypatch.setattr(server, "tonegrid_sync_companion_data", fake_companion_sync)
+
+    body = asyncio.run(server.tonegrid_refresh_ingestion_job_status(release))
+
+    assert body["data"]["resulting_release_id"] == "tg-release-1"
+    assert body["companion_sync"]["tracks"]["audio_uploads"][0]["track_uuid"] == "tg-track-1"
+    assert companion_calls[0]["release_uuid"] == "tg-release-1"
+    assert companion_calls[0]["payload"]["artwork_url"] == "https://cdn.example.com/artwork.jpg"
+    assert companion_calls[0]["payload"]["tracks"][0]["title"] == "Track One"
 
 
 def test_tonegrid_payload_includes_every_album_track():
@@ -8443,6 +8500,9 @@ def test_tonegrid_missing_track_uploads_local_audio_after_create(monkeypatch, tm
         def __init__(self, doc):
             self.doc = dict(doc)
 
+        async def find_one(self, query, projection=None):
+            return dict(self.doc)
+
         async def update_one(self, query, update):
             self.doc.update((update or {}).get("$set") or {})
             return SimpleNamespace(modified_count=1)
@@ -8472,7 +8532,62 @@ def test_tonegrid_missing_track_uploads_local_audio_after_create(monkeypatch, tm
     assert uploads[0]["release_id"] == "release-ep-1"
     assert uploads[0]["track_number"] == 2
     assert uploads[0]["idempotency_key"].startswith("trb.release.release-ep-1.tonegrid.track.2.audio.")
-    assert result["audio_uploads"][0]["response"]["audio_status"] == "processing"
+    uploaded_audio = [upload for upload in result["audio_uploads"] if not upload.get("skipped") and not upload.get("failed")]
+    assert uploaded_audio[0]["response"]["audio_status"] == "processing"
+
+
+def test_tonegrid_existing_remote_tracks_upload_local_audio(monkeypatch, tmp_path):
+    uploads = []
+    audio_one = tmp_path / "walk-with-him.wav"
+    audio_two = tmp_path / "too-much-noise.wav"
+    audio_one.write_bytes(b"RIFF....WAVE")
+    audio_two.write_bytes(b"RIFF....WAVE")
+    release = {
+        "id": "release-ep-1",
+        "title": "Two Song EP",
+        "genre": "Hip-Hop/Rap",
+        "release_date": "2026-07-01",
+        "label_name": "The Record Base",
+        "language": "en",
+        "primary_artists": ["Artist One"],
+        "tonegrid_release_uuid": "tg-release-1",
+        "tonegrid_tracks": [
+            {"uuid": "tg-track-1", "track_number": 1, "title": "Walk With Him", "isrc": "QZTBB2600171"},
+            {"uuid": "tg-track-2", "track_number": 2, "title": "Too Much Noise", "isrc": "QT4K42666287"},
+        ],
+        "tracks": [
+            {"track_number": 1, "title": "Walk With Him", "isrc": "QZTBB2600171", "audio_path": str(audio_one)},
+            {"track_number": 2, "title": "Too Much Noise", "isrc": "QT4K42666287", "audio_path": str(audio_two)},
+        ],
+    }
+    payload = server.build_tonegrid_release_payload(release)
+    payload_hash = server.tonegrid_payload_hash(payload)
+
+    class FakeReleases:
+        def __init__(self, doc):
+            self.doc = dict(doc)
+
+        async def find_one(self, query, projection=None):
+            return dict(self.doc)
+
+        async def update_one(self, query, update):
+            self.doc.update((update or {}).get("$set") or {})
+            return SimpleNamespace(modified_count=1)
+
+    def fake_upload_track_audio_file(track_uuid, audio_path, *, release_id, track_number, idempotency_key=None):
+        uploads.append({"track_uuid": track_uuid, "audio_path": audio_path, "release_id": release_id, "track_number": track_number, "idempotency_key": idempotency_key})
+        return {"status_code": 202, "body": {"audio_status": "processing"}, "headers": {}}
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases(release)))
+    monkeypatch.setattr(server, "tonegrid_upload_track_audio_file", fake_upload_track_audio_file)
+
+    result = asyncio.run(server.tonegrid_sync_release_tracks(release, "tg-release-1", payload, payload_hash, create_missing=True))
+
+    assert [upload["track_uuid"] for upload in uploads] == ["tg-track-1", "tg-track-2"]
+    assert [upload["track_number"] for upload in uploads] == [1, 2]
+    uploaded_audio = [upload for upload in result["audio_uploads"] if not upload.get("skipped") and not upload.get("failed")]
+    assert len(uploaded_audio) == 2
+    assert uploaded_audio[0]["response"]["audio_status"] == "processing"
 
 
 def test_tonegrid_companion_sync_uploads_artwork_artists_rights_and_credits(monkeypatch):

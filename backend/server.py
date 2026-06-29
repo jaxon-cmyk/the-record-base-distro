@@ -5746,7 +5746,7 @@ def build_ddex_preview_payload(release: dict, readiness: Optional[dict] = None) 
             "track_number": track_number,
             "title": str(track.get("title") or release.get("title") or "").strip(),
             "isrc": sanitize_export_code(track.get("isrc") or (release.get("isrc") if len(tracks) == 1 else "")),
-            "audio_url": _ddex_track_audio_url(track, release),
+            "audio_url": tonegrid_absolute_url(_ddex_track_audio_url(track, release)),
             "artists": _ddex_artist_names(track, "artists") or primary_artists,
             "featured_artists": _ddex_artist_names(track, "featured_artists") or featured_artists,
             "genre": str(track.get("genre") or release.get("genre") or "").strip(),
@@ -5773,7 +5773,7 @@ def build_ddex_preview_payload(release: dict, readiness: Optional[dict] = None) 
             "genre": release.get("genre"),
             "language": release.get("language"),
             "explicit": bool(release.get("is_explicit") if release.get("is_explicit") is not None else release.get("explicit")),
-            "artwork_url": _ddex_artwork_url(release),
+            "artwork_url": tonegrid_absolute_url(_ddex_artwork_url(release)),
             "resources": resources,
             "deal": {
                 "territories": str(release.get("territories") or "Worldwide").strip() or "Worldwide",
@@ -5804,6 +5804,14 @@ def build_ddex_xml(release: dict, preview: Optional[dict] = None) -> str:
     ET.SubElement(recipient, "PartyName").text = DDEX_PROFILE_NAME
 
     resource_list = ET.SubElement(root, "ResourceList")
+    artwork_url = str(release_payload.get("artwork_url") or "").strip()
+    artwork_resource_reference = "I1" if artwork_url else ""
+    if artwork_url:
+        image = ET.SubElement(resource_list, "Image")
+        ET.SubElement(image, "ResourceReference").text = artwork_resource_reference
+        ET.SubElement(image, "ImageType").text = "FrontCoverImage"
+        technical = ET.SubElement(image, "TechnicalDetails")
+        ET.SubElement(technical, "File").text = artwork_url
     for resource in release_payload["resources"]:
         sound_recording = ET.SubElement(resource_list, "SoundRecording")
         ET.SubElement(sound_recording, "ResourceReference").text = resource["resource_reference"]
@@ -5835,6 +5843,9 @@ def build_ddex_xml(release: dict, preview: Optional[dict] = None) -> str:
     ET.SubElement(release_el, "PLine").text = str(release_payload.get("p_line") or "")
     ET.SubElement(release_el, "CLine").text = str(release_payload.get("c_line") or "")
     resource_group = ET.SubElement(release_el, "ResourceGroup")
+    if artwork_resource_reference:
+        artwork_ref = ET.SubElement(resource_group, "ResourceGroupContentItem")
+        ET.SubElement(artwork_ref, "ReleaseResourceReference").text = artwork_resource_reference
     for resource in release_payload["resources"]:
         resource_ref = ET.SubElement(resource_group, "ResourceGroupContentItem")
         ET.SubElement(resource_ref, "ReleaseResourceReference").text = resource["resource_reference"]
@@ -46087,39 +46098,8 @@ def build_tonegrid_minimal_ingestion_payload(release: dict, full_payload: dict) 
 
 
 async def tonegrid_upload_audio_for_returned_tracks(release_id: str, release: dict, source_track_payloads: list[dict], returned_tracks: list[dict]) -> list[dict]:
-    uploads = []
-    for index, returned_track in enumerate(returned_tracks or [], start=1):
-        if not isinstance(returned_track, dict):
-            continue
-        track_uuid = tonegrid_track_uuid_value(returned_track)
-        if not track_uuid:
-            continue
-        source_payload = tonegrid_find_matching_track(returned_track, source_track_payloads, tonegrid_safe_track_number(returned_track, index) or index)
-        if not source_payload and source_track_payloads:
-            source_payload = source_track_payloads[min(index - 1, len(source_track_payloads) - 1)]
-        if not source_payload:
-            continue
-        track_number = tonegrid_safe_track_number(source_payload, index) or index
-        source_track = tonegrid_source_track_for_payload(release, source_payload, track_number)
-        audio_path = _ddex_track_audio_path(source_track, release)
-        if not audio_path:
-            continue
-        audio_response = await asyncio.to_thread(
-            tonegrid_upload_track_audio_file,
-            track_uuid,
-            audio_path,
-            release_id=release_id,
-            track_number=track_number,
-            idempotency_key=tonegrid_audio_upload_idempotency_key(release_id, track_number, audio_path),
-        )
-        returned_track["audio_upload"] = audio_response.get("body")
-        uploads.append({
-            "track_number": track_number,
-            "track_uuid": track_uuid,
-            "audio_path": audio_path,
-            "response": audio_response.get("body"),
-        })
-    return uploads
+    release_with_id = {**(release or {}), "id": release_id}
+    return await tonegrid_upload_audio_for_remote_tracks(release_with_id, source_track_payloads, returned_tracks)
 
 
 async def tonegrid_create_release_via_ddex_ingestion(release_id: str, release: dict, original_error: Any, payload_hash: str) -> dict:
@@ -46720,6 +46700,222 @@ def tonegrid_audio_upload_idempotency_key(release_id: str, track_number: int, au
     return f"trb.release.{release_id}.tonegrid.track.{track_number}.audio.{file_hash}"
 
 
+def tonegrid_remote_audio_upload_idempotency_key(release_id: str, track_number: int, audio_url: str) -> str:
+    url_hash = hashlib.sha1(str(audio_url or "").strip().encode("utf-8")).hexdigest()[:16]
+    return f"trb.release.{release_id}.tonegrid.track.{track_number}.audio-url.{url_hash}"
+
+
+def tonegrid_should_download_remote_audio(release: dict) -> bool:
+    return bool(
+        release.get("is_transfer")
+        or release.get("imported_from_catalog")
+        or release.get("catalog_source_release_id")
+        or str(release.get("import_source") or "").strip()
+        or str(release.get("tonegrid_transfer_source") or "").strip()
+    )
+
+
+def tonegrid_remote_audio_suffix(audio_url: str, content_type: str = "") -> str:
+    suffix = Path(urlparse(str(audio_url or "")).path).suffix.lower()
+    if suffix:
+        return suffix[:12]
+    content_type = str(content_type or "").lower()
+    if "flac" in content_type:
+        return ".flac"
+    if "mpeg" in content_type or "mp3" in content_type:
+        return ".mp3"
+    if "wave" in content_type or "wav" in content_type:
+        return ".wav"
+    return ".wav"
+
+
+def tonegrid_download_remote_audio_to_temp(audio_url: str, release_id: str, track_number: int) -> str:
+    url = str(audio_url or "").strip()
+    if not url.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail=f"Track {track_number} does not have a downloadable audio URL")
+    temp_path = None
+    try:
+        with requests.get(url, stream=True, timeout=(15, 240), headers={"Accept": "audio/*,*/*"}) as response:
+            if response.status_code >= 400:
+                raise HTTPException(
+                    status_code=400,
+                    detail={
+                        "message": f"Could not download source audio for ToneGrid track {track_number}",
+                        "audio_url": url,
+                        "source_status_code": response.status_code,
+                    },
+                )
+            suffix = tonegrid_remote_audio_suffix(url, response.headers.get("Content-Type"))
+            temp_file = tempfile.NamedTemporaryFile(prefix=f"trb-tonegrid-{release_id}-track-{track_number}-", suffix=suffix, delete=False)
+            temp_path = temp_file.name
+            total = 0
+            with temp_file:
+                for chunk in response.iter_content(chunk_size=UPLOAD_STREAM_CHUNK_SIZE_BYTES):
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if total > 500 * 1024 * 1024:
+                        raise HTTPException(status_code=413, detail=f"Track {track_number} audio exceeds ToneGrid's 500 MB upload limit")
+                    temp_file.write(chunk)
+            if total == 0:
+                raise HTTPException(status_code=400, detail=f"Downloaded source audio for track {track_number} was empty")
+            return temp_path
+    except HTTPException:
+        if temp_path:
+            try:
+                Path(temp_path).unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Could not remove failed ToneGrid audio download %s", temp_path)
+        raise
+    except requests.RequestException as exc:
+        if temp_path:
+            try:
+                Path(temp_path).unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Could not remove failed ToneGrid audio download %s", temp_path)
+        raise HTTPException(
+            status_code=TONEGRID_UPSTREAM_ERROR_STATUS,
+            detail={
+                "message": f"Could not download source audio for ToneGrid track {track_number}",
+                "audio_url": url,
+                "error": str(exc),
+            },
+        ) from exc
+
+
+def tonegrid_audio_source_for_upload(release: dict, source_track: dict, track_number: int) -> dict:
+    audio_path = _ddex_track_audio_path(source_track, release)
+    if audio_path:
+        return {
+            "kind": "local_file",
+            "audio_path": audio_path,
+            "idempotency_key": tonegrid_audio_upload_idempotency_key(release["id"], track_number, audio_path),
+        }
+    if not tonegrid_should_download_remote_audio(release):
+        return {}
+    audio_url = tonegrid_absolute_url(_ddex_track_audio_url(source_track, release))
+    if not audio_url.startswith(("http://", "https://")):
+        return {}
+    return {
+        "kind": "remote_url",
+        "audio_url": audio_url,
+        "idempotency_key": tonegrid_remote_audio_upload_idempotency_key(release["id"], track_number, audio_url),
+    }
+
+
+def tonegrid_upload_track_audio_from_source(track_uuid: str, release: dict, source_track: dict, track_number: int) -> dict:
+    source = tonegrid_audio_source_for_upload(release, source_track, track_number)
+    if not source:
+        return {"skipped": True, "reason": "no_local_or_transfer_audio_source"}
+    temp_path = None
+    audio_path = source.get("audio_path")
+    try:
+        if source.get("kind") == "remote_url":
+            temp_path = tonegrid_download_remote_audio_to_temp(source.get("audio_url"), release["id"], track_number)
+            audio_path = temp_path
+        response = tonegrid_upload_track_audio_file(
+            track_uuid,
+            audio_path,
+            release_id=release["id"],
+            track_number=track_number,
+            idempotency_key=source.get("idempotency_key"),
+        )
+        return {
+            "skipped": False,
+            "source": source,
+            "audio_path": audio_path,
+            "response": response,
+        }
+    finally:
+        if temp_path:
+            try:
+                Path(temp_path).unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Could not remove temporary ToneGrid audio file %s", temp_path)
+
+
+async def tonegrid_upload_audio_for_remote_tracks(release: dict, source_track_payloads: list[dict], remote_tracks: list[dict]) -> list[dict]:
+    uploads = []
+    existing_upload_keys = {
+        str(upload.get("idempotency_key") or "").strip()
+        for upload in (release.get("tonegrid_audio_uploads") or [])
+        if isinstance(upload, dict) and str(upload.get("idempotency_key") or "").strip()
+    }
+    attempted_keys = set()
+    for index, source_payload in enumerate(source_track_payloads or [], start=1):
+        if not isinstance(source_payload, dict):
+            continue
+        track_number = tonegrid_safe_track_number(source_payload, index) or index
+        remote_track = tonegrid_find_matching_track(source_payload, remote_tracks, track_number)
+        track_uuid = tonegrid_track_uuid_value(remote_track or {})
+        if not track_uuid:
+            uploads.append({
+                "track_number": track_number,
+                "title": source_payload.get("title"),
+                "skipped": True,
+                "reason": "missing_tonegrid_track_uuid",
+            })
+            continue
+        source_track = tonegrid_source_track_for_payload(release, source_payload, track_number)
+        upload_source = tonegrid_audio_source_for_upload(release, source_track, track_number)
+        idempotency_key = str(upload_source.get("idempotency_key") or "").strip()
+        if not upload_source:
+            uploads.append({
+                "track_number": track_number,
+                "track_uuid": track_uuid,
+                "title": source_payload.get("title"),
+                "skipped": True,
+                "reason": "no_local_or_transfer_audio_source",
+            })
+            continue
+        if idempotency_key and (idempotency_key in existing_upload_keys or idempotency_key in attempted_keys):
+            uploads.append({
+                "track_number": track_number,
+                "track_uuid": track_uuid,
+                "title": source_payload.get("title"),
+                "skipped": True,
+                "reason": "already_uploaded",
+                "idempotency_key": idempotency_key,
+                "source": upload_source,
+            })
+            continue
+        attempted_keys.add(idempotency_key)
+        try:
+            audio_result = await asyncio.to_thread(
+                tonegrid_upload_track_audio_from_source,
+                track_uuid,
+                release,
+                source_track,
+                track_number,
+            )
+        except HTTPException as exc:
+            uploads.append(tonegrid_clean({
+                "track_number": track_number,
+                "track_uuid": track_uuid,
+                "title": source_payload.get("title"),
+                "idempotency_key": idempotency_key,
+                "source": upload_source,
+                "failed": True,
+                "error": exc.detail,
+            }))
+            continue
+        upload = {
+            "track_number": track_number,
+            "track_uuid": track_uuid,
+            "title": source_payload.get("title"),
+            "idempotency_key": idempotency_key,
+            "source": upload_source,
+            "skipped": bool(audio_result.get("skipped")),
+            "reason": audio_result.get("reason"),
+            "audio_path": audio_result.get("audio_path"),
+            "response": (audio_result.get("response") or {}).get("body") if isinstance(audio_result.get("response"), dict) else None,
+        }
+        if isinstance(remote_track, dict) and not upload["skipped"]:
+            remote_track["audio_upload"] = upload["response"]
+        uploads.append(tonegrid_clean(upload))
+    return uploads
+
+
 async def tonegrid_sync_release_tracks(release: dict, release_uuid: str, payload: dict, payload_hash: str, *, create_missing: bool = True) -> dict:
     source_tracks = [track for track in (payload.get("tracks") or []) if isinstance(track, dict)]
     if not source_tracks:
@@ -46788,40 +46984,49 @@ async def tonegrid_sync_release_tracks(release: dict, release_uuid: str, payload
                 created_track.setdefault("position", track_number)
                 created_track_uuid = tonegrid_track_uuid_value(created_track)
             remote_tracks = tonegrid_merge_track_lists(remote_tracks, refreshed_tracks)
-        source_track = tonegrid_source_track_for_payload(release, track_payload, track_number)
-        audio_path = _ddex_track_audio_path(source_track, release)
-        if created_track_uuid and audio_path:
-            audio_response = await asyncio.to_thread(
-                tonegrid_upload_track_audio_file,
-                created_track_uuid,
-                audio_path,
-                release_id=release["id"],
-                track_number=track_number,
-                idempotency_key=tonegrid_audio_upload_idempotency_key(release["id"], track_number, audio_path),
-            )
-            audio_uploads.append({
-                "track_number": track_number,
-                "track_uuid": created_track_uuid,
-                "audio_path": audio_path,
-                "response": audio_response.get("body"),
-            })
-            created_track["audio_upload"] = audio_response.get("body")
         created_tracks.append(created_track)
         remote_tracks = tonegrid_merge_track_lists(remote_tracks, [created_track])
 
     if remote_tracks:
+        audio_uploads = await tonegrid_upload_audio_for_remote_tracks(release, source_tracks, remote_tracks)
+
+    if remote_tracks:
+        stored_audio_uploads = [
+            upload
+            for upload in (release.get("tonegrid_audio_uploads") or [])
+            if isinstance(upload, dict)
+        ]
+        new_audio_uploads = [
+            upload
+            for upload in audio_uploads
+            if isinstance(upload, dict) and not upload.get("skipped") and not upload.get("failed")
+        ]
         await db.releases.update_one(
             {"id": release["id"]},
-            {"$set": {"tonegrid_tracks": remote_tracks, "updated_at": datetime.now(timezone.utc).isoformat()}},
+            {"$set": tonegrid_clean({
+                "tonegrid_tracks": remote_tracks,
+                "tonegrid_audio_uploads": stored_audio_uploads + new_audio_uploads if new_audio_uploads else stored_audio_uploads or None,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            })},
         )
     if missing_tracks:
         await tonegrid_save_sync_step(release["id"], "tracks", "skipped", {"missing_tracks": missing_tracks})
     else:
+        uploaded_audio_count = len([upload for upload in audio_uploads if not upload.get("skipped") and not upload.get("failed")])
+        skipped_audio_count = len([upload for upload in audio_uploads if upload.get("skipped")])
+        failed_audio_count = len([upload for upload in audio_uploads if upload.get("failed")])
         await tonegrid_save_sync_step(
             release["id"],
             "tracks",
             "succeeded",
-            {"source_count": len(source_tracks), "remote_count": len(remote_tracks), "created_count": len(created_tracks), "audio_upload_count": len(audio_uploads)},
+            {
+                "source_count": len(source_tracks),
+                "remote_count": len(remote_tracks),
+                "created_count": len(created_tracks),
+                "audio_upload_count": uploaded_audio_count,
+                "audio_upload_skipped_count": skipped_audio_count,
+                "audio_upload_failed_count": failed_audio_count,
+            },
         )
     return {
         "source_count": len(source_tracks),
@@ -47516,14 +47721,61 @@ async def tonegrid_refresh_ingestion_job_status(release: dict) -> Optional[dict]
     }
     if release_uuid:
         update_fields["tonegrid_release_uuid"] = release_uuid
-    if state:
-        normalized_state = str(state).strip().lower()
+    normalized_state = str(state or "").strip().lower()
+    if normalized_state:
         update_fields["tonegrid_status"] = f"ingestion_{normalized_state}" if not normalized_state.startswith("ingestion_") else normalized_state
         if normalized_state in {"accepted", "staged"}:
             update_fields["tonegrid_last_error"] = None
         if normalized_state in {"rejected", "failed"}:
             update_fields["tonegrid_last_error"] = body
     await db.releases.update_one({"id": release["id"]}, {"$set": update_fields})
+    companion_sync = None
+    companion_warning = None
+    if release_uuid and (
+        release.get("tracks")
+        or release.get("audio_path")
+        or release.get("artwork_path")
+        or release.get("artwork_url")
+        or release.get("artwork_external_url")
+    ):
+        latest_release = None
+        find_one = getattr(db.releases, "find_one", None)
+        if find_one:
+            latest_release = await find_one({"id": release["id"]}, {"_id": 0})
+        latest_release = latest_release or {**release, **update_fields}
+        latest_release["tonegrid_release_uuid"] = release_uuid
+        try:
+            release_payload = build_tonegrid_release_payload(latest_release)
+            companion_sync = await tonegrid_sync_companion_data(
+                latest_release,
+                release_uuid,
+                release_payload,
+                tonegrid_lifecycle_mode(latest_release),
+            )
+        except HTTPException as exc:
+            companion_warning = {
+                "message": "ToneGrid ingestion job resolved, but companion asset/metadata sync needs attention.",
+                "error": exc.detail,
+            }
+        except Exception as exc:
+            logger.exception("ToneGrid companion sync after ingestion job refresh failed for %s", release.get("id"))
+            companion_warning = {
+                "message": "ToneGrid ingestion job resolved, but companion asset/metadata sync failed.",
+                "error": str(exc),
+            }
+        if companion_warning:
+            await db.releases.update_one(
+                {"id": release["id"]},
+                {"$set": {
+                    "tonegrid_companion_sync_warning": companion_warning,
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                }},
+            )
+    if isinstance(body, dict):
+        if companion_sync is not None:
+            body["companion_sync"] = companion_sync
+        if companion_warning is not None:
+            body["companion_sync_warning"] = companion_warning
     return body
 
 
@@ -48326,11 +48578,14 @@ async def get_admin_release_tonegrid_delivery_status(release_id: str, request: R
     require_admin_panel_access(user, "export")
     release = await get_tonegrid_admin_release(release_id)
     status_body = None
+    status_kind = None
     if release.get("tonegrid_release_uuid"):
         status_body = await tonegrid_refresh_delivery_status(release)
+        status_kind = "delivery"
     elif release.get("tonegrid_ingestion_job_id"):
         status_body = await tonegrid_refresh_ingestion_job_status(release)
-    if status_body is not None:
+        status_kind = "ingestion_job"
+    if status_body is not None and status_kind == "delivery":
         await db.releases.update_one(
             {"id": release_id},
             {"$set": {
@@ -48340,7 +48595,7 @@ async def get_admin_release_tonegrid_delivery_status(release_id: str, request: R
             }},
         )
     updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0}) or release
-    return {"message": "Delivery status refreshed", "release": serialize_release(updated_release), "data": status_body}
+    return {"message": "ToneGrid status refreshed", "release": serialize_release(updated_release), "data": status_body, "kind": status_kind}
 
 
 @api_router.post("/admin/releases/{release_id}/tonegrid/redeliver")
