@@ -46275,6 +46275,203 @@ def tonegrid_response_resource_list(body: Any, resource_name: str) -> list[dict]
     return []
 
 
+def tonegrid_safe_track_number(track: dict, fallback: int = 0) -> int:
+    for key in ("track_number", "position", "sequence", "number"):
+        value = track.get(key)
+        if value in (None, ""):
+            continue
+        try:
+            parsed = int(value)
+        except (TypeError, ValueError):
+            try:
+                parsed = int(float(str(value).strip()))
+            except (TypeError, ValueError):
+                continue
+        if parsed > 0:
+            return parsed
+    return fallback
+
+
+def tonegrid_track_title_key(track: dict) -> str:
+    return re.sub(r"\s+", " ", str(track.get("title") or track.get("name") or "").strip().lower())
+
+
+def tonegrid_track_uuid_value(track: dict) -> str:
+    return str(track.get("uuid") or track.get("id") or track.get("tonegrid_track_uuid") or track.get("tonegrid_uuid") or "").strip()
+
+
+def tonegrid_track_signature(track: dict, fallback_number: int = 0) -> dict:
+    return {
+        "number": tonegrid_safe_track_number(track, fallback_number),
+        "isrc": sanitize_export_code(track.get("isrc") or ""),
+        "title": tonegrid_track_title_key(track),
+        "uuid": tonegrid_track_uuid_value(track),
+    }
+
+
+def tonegrid_extract_track_object(response_payload: dict, fallback_payload: Optional[dict] = None) -> dict:
+    body = response_payload.get("body") if isinstance(response_payload, dict) else response_payload
+    data = (body or {}).get("data") if isinstance(body, dict) else {}
+    candidates = [
+        (body or {}).get("track") if isinstance(body, dict) else None,
+        (data or {}).get("track") if isinstance(data, dict) else None,
+        data if isinstance(data, dict) else None,
+        body if isinstance(body, dict) else None,
+    ]
+    for candidate in candidates:
+        if isinstance(candidate, dict) and (candidate.get("uuid") or candidate.get("id") or candidate.get("title")):
+            track = dict(candidate)
+            if fallback_payload:
+                track.setdefault("title", fallback_payload.get("title"))
+                track.setdefault("track_number", fallback_payload.get("track_number") or fallback_payload.get("position"))
+                track.setdefault("position", fallback_payload.get("position") or fallback_payload.get("track_number"))
+                if fallback_payload.get("isrc"):
+                    track.setdefault("isrc", fallback_payload.get("isrc"))
+            return track
+    return dict(fallback_payload or {})
+
+
+def tonegrid_merge_track_lists(*track_lists: list[dict]) -> list[dict]:
+    merged: list[dict] = []
+    seen_keys: set[str] = set()
+    for tracks in track_lists:
+        for index, track in enumerate(tracks or [], start=1):
+            if not isinstance(track, dict):
+                continue
+            item = dict(track)
+            number = tonegrid_safe_track_number(item, index)
+            item.setdefault("track_number", number)
+            item.setdefault("position", number)
+            signature = tonegrid_track_signature(item, index)
+            keys = [f"uuid:{signature['uuid']}" if signature["uuid"] else "", f"isrc:{signature['isrc']}" if signature["isrc"] else "", f"number:{signature['number']}" if signature["number"] else ""]
+            dedupe_key = next((key for key in keys if key and key not in seen_keys), "") or f"title:{signature['title']}:{len(merged)}"
+            if any(key and key in seen_keys for key in keys):
+                continue
+            seen_keys.add(dedupe_key)
+            for key in keys:
+                if key:
+                    seen_keys.add(key)
+            merged.append(item)
+    return merged
+
+
+def tonegrid_find_matching_track(source_track: dict, remote_tracks: list[dict], fallback_number: int) -> Optional[dict]:
+    source_signature = tonegrid_track_signature(source_track, fallback_number)
+    title_counts: dict[str, int] = {}
+    for remote in remote_tracks:
+        title = tonegrid_track_title_key(remote)
+        if title:
+            title_counts[title] = title_counts.get(title, 0) + 1
+    for remote in remote_tracks:
+        remote_signature = tonegrid_track_signature(remote)
+        if source_signature["uuid"] and source_signature["uuid"] == remote_signature["uuid"]:
+            return remote
+        if source_signature["number"] and source_signature["number"] == remote_signature["number"]:
+            return remote
+        if source_signature["isrc"] and source_signature["isrc"] == remote_signature["isrc"]:
+            return remote
+        if source_signature["title"] and source_signature["title"] == remote_signature["title"] and title_counts.get(source_signature["title"]) == 1:
+            return remote
+    return None
+
+
+def tonegrid_payload_tracks_with_known_uuids(payload: dict) -> list[dict]:
+    known_tracks = []
+    for index, track in enumerate(payload.get("tracks") or [], start=1):
+        if not isinstance(track, dict):
+            continue
+        track_uuid = tonegrid_track_uuid_value(track)
+        if not track_uuid:
+            continue
+        number = tonegrid_safe_track_number(track, index)
+        known_tracks.append(tonegrid_clean({
+            "uuid": track_uuid,
+            "id": track_uuid,
+            "title": track.get("title"),
+            "track_number": number,
+            "position": number,
+            "isrc": track.get("isrc"),
+            "audio_url": track.get("audio_url"),
+        }))
+    return known_tracks
+
+
+async def tonegrid_sync_release_tracks(release: dict, release_uuid: str, payload: dict, payload_hash: str, *, create_missing: bool = True) -> dict:
+    source_tracks = [track for track in (payload.get("tracks") or []) if isinstance(track, dict)]
+    if not source_tracks:
+        return {"source_count": 0, "remote_tracks": [], "created_tracks": [], "missing_tracks": []}
+
+    stored_tracks = [track for track in (release.get("tonegrid_tracks") or []) if isinstance(track, dict)]
+    known_payload_tracks = tonegrid_payload_tracks_with_known_uuids(payload)
+    remote_tracks = tonegrid_merge_track_lists(stored_tracks, known_payload_tracks)
+    missing_before_lookup = [
+        track
+        for index, track in enumerate(source_tracks, start=1)
+        if not tonegrid_find_matching_track(track, remote_tracks, tonegrid_safe_track_number(track, index) or index)
+    ]
+
+    fetched_tracks: list[dict] = []
+    if missing_before_lookup or not remote_tracks:
+        response = await tonegrid_call_step(
+            release["id"],
+            "tracks_lookup",
+            "GET",
+            f"/releases/{release_uuid}/tracks",
+            optional=True,
+        )
+        fetched_tracks = extract_tonegrid_tracks(response or {})
+        remote_tracks = tonegrid_merge_track_lists(remote_tracks, fetched_tracks)
+
+    created_tracks: list[dict] = []
+    missing_tracks: list[dict] = []
+    allow_create = create_missing or bool(remote_tracks)
+    for index, track_payload in enumerate(source_tracks, start=1):
+        track_number = tonegrid_safe_track_number(track_payload, index) or index
+        if tonegrid_find_matching_track(track_payload, remote_tracks, track_number):
+            continue
+        if not allow_create:
+            missing_tracks.append({"track_number": track_number, "title": track_payload.get("title"), "reason": "waiting_for_ingestion_tracks"})
+            continue
+        api_payload = build_tonegrid_track_api_payload(track_payload)
+        track_hash = hashlib.sha1(json.dumps(api_payload, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
+        response = await tonegrid_call_step(
+            release["id"],
+            f"tracks_create_{track_number}",
+            "POST",
+            f"/releases/{release_uuid}/tracks",
+            json_payload=api_payload,
+            idempotency_key=f"trb.release.{release['id']}.tonegrid.track.ensure.{track_number}.{track_hash}",
+            optional=False,
+        )
+        created_track = tonegrid_extract_track_object(response or {}, track_payload)
+        created_track.setdefault("track_number", track_number)
+        created_track.setdefault("position", track_number)
+        created_tracks.append(created_track)
+        remote_tracks = tonegrid_merge_track_lists(remote_tracks, [created_track])
+
+    if remote_tracks:
+        await db.releases.update_one(
+            {"id": release["id"]},
+            {"$set": {"tonegrid_tracks": remote_tracks, "updated_at": datetime.now(timezone.utc).isoformat()}},
+        )
+    if missing_tracks:
+        await tonegrid_save_sync_step(release["id"], "tracks", "skipped", {"missing_tracks": missing_tracks})
+    else:
+        await tonegrid_save_sync_step(
+            release["id"],
+            "tracks",
+            "succeeded",
+            {"source_count": len(source_tracks), "remote_count": len(remote_tracks), "created_count": len(created_tracks)},
+        )
+    return {
+        "source_count": len(source_tracks),
+        "remote_tracks": remote_tracks,
+        "created_tracks": created_tracks,
+        "missing_tracks": missing_tracks,
+        "fetched_tracks": fetched_tracks,
+    }
+
+
 async def tonegrid_lookup_credit_resource(release_id: str, path: str, resource_name: str, name: str) -> dict:
     response = await tonegrid_call_step(
         release_id,
@@ -46992,6 +47189,16 @@ async def tonegrid_sync_companion_data(release: dict, release_uuid: str, payload
         "supply_chain",
         lambda: tonegrid_sync_supply_chain(linked_release, release_uuid, linked_payload_hash),
     ) or {"responses": {}, "effective_config": None, "delivery_plan": None}
+    tracks_response = await run_companion_step(
+        "tracks",
+        lambda: tonegrid_sync_release_tracks(
+            linked_release,
+            release_uuid,
+            linked_payload,
+            linked_payload_hash,
+            create_missing=mode != "initial_ingest",
+        ),
+    ) or {"source_count": len(linked_payload.get("tracks") or []), "remote_tracks": [], "created_tracks": [], "missing_tracks": []}
     latest_release = await db.releases.find_one({"id": release["id"]}, {"_id": 0}) or linked_release
     credits_response = await run_companion_step(
         "credits",
@@ -47005,6 +47212,7 @@ async def tonegrid_sync_companion_data(release: dict, release_uuid: str, payload
         "artists": artists_response,
         "rights": (rights_response or {}).get("body"),
         "supply_chain": supply_response,
+        "tracks": tracks_response,
         "credits": credits_response,
         "delivery_status": delivery_status,
         "mode": mode,
