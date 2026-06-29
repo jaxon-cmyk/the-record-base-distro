@@ -131,7 +131,13 @@ const formatApiErrorDetail = (errorOrDetail, fallback) => {
   const responseData = response?.data;
   const detail = responseData?.detail ?? responseData ?? errorOrDetail;
   if (!detail) return fallback;
-  if (typeof detail === 'string') return detail;
+  if (typeof detail === 'string') {
+    const compactDetail = detail.trim();
+    if (/<!doctype html|<html/i.test(compactDetail) && /maintenance mode|updating our servers/i.test(compactDetail)) {
+      return 'The API returned the TRB maintenance page instead of JSON. Check PM2/nginx first, then retry the ToneGrid transfer.';
+    }
+    return compactDetail;
+  }
   if (detail.message) {
     const nested = detail.error || detail.body || detail.readiness || detail.errors;
     const message = nested ? `${detail.message}\n${JSON.stringify(nested, null, 2)}` : detail.message;
