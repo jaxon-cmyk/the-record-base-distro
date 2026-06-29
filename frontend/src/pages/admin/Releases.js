@@ -917,7 +917,7 @@ export default function AdminReleases() {
           </div>
         ) : error ? (
           <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-8 text-center text-red-200">
-            <p className="font-medium">Release library could not be loaded.</p>
+            <p className="font-medium">Release action could not be completed.</p>
             <p className="mt-2 text-sm text-red-200/80">{error}</p>
             <Button
               type="button"

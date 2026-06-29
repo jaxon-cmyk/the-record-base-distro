@@ -1948,6 +1948,8 @@ def test_tonegrid_payload_uses_public_upload_audio_urls_for_local_tracks(monkeyp
         "release_date": "2026-07-01",
         "label_name": "The Record Base",
         "language": "en",
+        "p_line": "P 2026 The Record Base",
+        "c_line": "C 2026 The Record Base",
         "primary_artists": ["Artist One"],
         "artwork_url": "https://cdn.example.com/artwork.jpg",
         "tracks": [
@@ -5692,6 +5694,8 @@ def test_tonegrid_payload_uses_absolute_asset_urls(monkeypatch):
         "release_date": "2026-07-01",
         "label_name": "The Record Base",
         "language": "en",
+        "p_line": "P 2026 The Record Base",
+        "c_line": "C 2026 The Record Base",
         "primary_artists": ["Artist One"],
         "artwork_url": "/uploads/artwork/release-1_artwork.jpg",
         "tracks": [
@@ -7813,6 +7817,121 @@ def test_tonegrid_companion_sync_uploads_artwork_artists_rights_and_credits(monk
     assert by_path[("PUT", "/tracks/tg-track-1/publishers")]["json_payload"]["publishers"][0]["publisher_uuid"] == "publisher-writer-one"
     assert by_path[("PUT", "/tracks/tg-track-1/collaborators")]["json_payload"]["collaborators"][0]["role"] == "mix_engineer"
     assert result["release_metadata"]["payload"]["artwork_url"] == "https://cdn.example.com/artwork.jpg"
+
+
+def test_tonegrid_companion_sync_continues_when_optional_endpoint_is_missing(monkeypatch):
+    calls = []
+    saved_steps = []
+    release = {
+        "id": "release-1",
+        "title": "Companion Missing Endpoint",
+        "genre": "Pop",
+        "release_date": "2026-07-01",
+        "label_name": "The Record Base",
+        "language": "en",
+        "artwork_url": "https://cdn.example.com/artwork.jpg",
+        "primary_artists": ["Artist One"],
+        "tracks": [{"track_number": 1, "title": "Track One", "tonegrid_track_uuid": "tg-track-1", "audio_url": "https://cdn.example.com/audio.wav"}],
+    }
+    payload = server.build_tonegrid_release_payload(release)
+
+    class FakeReleases:
+        def __init__(self, doc):
+            self.doc = dict(doc)
+
+        async def find_one(self, query, projection=None):
+            return dict(self.doc)
+
+        async def update_one(self, query, update):
+            self.doc.update((update or {}).get("$set") or {})
+            return SimpleNamespace(modified_count=1)
+
+    async def fake_save_sync_step(release_id, step, status, detail=None):
+        saved_steps.append({"release_id": release_id, "step": step, "status": status, "detail": detail})
+
+    def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
+        calls.append({"method": method, "path": path, "json_payload": json_payload})
+        if path == "/artists":
+            raise server.HTTPException(
+                status_code=400,
+                detail={"message": "Endpoint not found.", "status_code": 404, "body": {"success": False, "error": "Endpoint not found."}},
+            )
+        return {"status_code": 200, "body": {"success": True, "path": path, "payload": json_payload}, "headers": {}}
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases(release)))
+    monkeypatch.setattr(server, "tonegrid_save_sync_step", fake_save_sync_step)
+    monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+
+    result = asyncio.run(server.tonegrid_sync_companion_data(release, "tg-release-1", payload, "initial_ingest"))
+
+    assert any(call["path"] == "/artists" for call in calls)
+    assert result["warnings"][0]["step"] == "artists"
+    assert result["artists"] == {"primary_artists": [], "featured_artists": []}
+    assert any(step["step"] == "artists" and step["status"] == "skipped" for step in saved_steps)
+    assert result["release_metadata"]["payload"]["artwork_url"] == "https://cdn.example.com/artwork.jpg"
+
+
+def test_tonegrid_send_to_stores_uses_distribution_api_for_all_stores(monkeypatch):
+    calls = []
+    updates = []
+    release = {
+        "id": "release-1",
+        "title": "All Stores",
+        "status": "approved",
+        "moderation_status": "CLEARED",
+        "distribution_mode": "music",
+        "genre": "Pop",
+        "release_date": "2026-07-01",
+        "label_name": "The Record Base",
+        "language": "en",
+        "p_line": "P 2026 The Record Base",
+        "c_line": "C 2026 The Record Base",
+        "primary_artists": ["Artist One"],
+        "artwork_url": "https://cdn.example.com/artwork.jpg",
+        "tonegrid_env": "live",
+        "tonegrid_release_uuid": "tg-release-1",
+        "tracks": [{"track_number": 1, "title": "Track One", "audio_url": "https://cdn.example.com/audio.wav"}],
+    }
+
+    class FakeReleases:
+        def __init__(self, doc):
+            self.doc = dict(doc)
+
+        async def find_one(self, query, projection=None):
+            return dict(self.doc)
+
+        async def update_one(self, query, update):
+            updates.append(update)
+            self.doc.update((update or {}).get("$set") or {})
+            return SimpleNamespace(modified_count=1)
+
+    def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
+        calls.append({"method": method, "path": path, "json_payload": json_payload, "idempotency_key": idempotency_key})
+        return {"status_code": 202, "body": {"message": "Distribution queued.", "deliveries": []}, "headers": {}}
+
+    async def fake_log_activity_event(**kwargs):
+        return None
+
+    async def fake_ensure_release_in_store(release_doc, source=None, actor=None):
+        return {"synced": True, "source": source}
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases(release)))
+    monkeypatch.setattr(server, "TONEGRID_ENV", "live")
+    monkeypatch.setattr(server, "TONEGRID_DELIVERY_ENABLED", True)
+    monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+    monkeypatch.setattr(server, "log_activity_event", fake_log_activity_event)
+    monkeypatch.setattr(server, "ensure_release_in_store", fake_ensure_release_in_store)
+
+    result = asyncio.run(server.tonegrid_send_release_to_stores_for_admin("release-1", {"_id": "admin-1", "role": "owner"}))
+
+    assert calls == [{
+        "method": "POST",
+        "path": "/releases/tg-release-1/distribute",
+        "json_payload": None,
+        "idempotency_key": "trb.release.release-1.tonegrid.distribute.all.send-to-stores",
+    }]
+    assert result["response"]["distribution_api"] is True
+    assert updates[-1]["$set"]["tonegrid_sync_steps"]["delivery"]["detail"]["path"] == "/releases/tg-release-1/distribute"
 
 
 def test_tonegrid_request_keeps_bearer_auth_on_ingest_errors(monkeypatch):

@@ -45112,6 +45112,13 @@ def tonegrid_is_release_not_found_error(exc: HTTPException) -> bool:
     return "release not found" in error_text
 
 
+def tonegrid_is_endpoint_not_found_error(exc: HTTPException) -> bool:
+    detail = getattr(exc, "detail", None)
+    status_code = detail.get("status_code") if isinstance(detail, dict) else None
+    error_text = tonegrid_error_text(detail)
+    return status_code == 404 and "endpoint not found" in error_text
+
+
 def tonegrid_inactive_dsp_slug_from_error(detail: Any) -> Optional[str]:
     text = tonegrid_error_text(detail)
     match = re.search(r"dsp\s+['\"]?([a-z0-9_-]+)['\"]?\s+(?:not found|is not found|not found or inactive)", text)
@@ -45966,6 +45973,23 @@ async def tonegrid_queue_ddex_all_store_delivery(release_id: str, release_uuid: 
     return response_payload
 
 
+async def tonegrid_queue_distribution_all_store_delivery(release_id: str, release_uuid: str, *, reason: str = "send-to-stores", scheduled_date: Optional[str] = None) -> dict:
+    body = {}
+    if scheduled_date:
+        body["scheduled_date"] = scheduled_date
+    delivery_path = f"/releases/{release_uuid}/distribute"
+    response_payload = await asyncio.to_thread(
+        tonegrid_request,
+        "POST",
+        delivery_path,
+        json_payload=body or None,
+        idempotency_key=f"trb.release.{release_id}.tonegrid.distribute.all.{reason}",
+    )
+    response_payload["distribution_api"] = True
+    response_payload["distribution_path"] = delivery_path
+    return response_payload
+
+
 async def tonegrid_sync_credits(release: dict, payload_hash: str) -> dict:
     responses = {"writers": [], "publishers": [], "track_writers": [], "track_publishers": [], "collaborators": []}
     track_uuid_by_number = tonegrid_track_uuid_map(release)
@@ -46117,12 +46141,42 @@ async def tonegrid_refresh_delivery_status(release: dict, release_uuid: Optional
 
 async def tonegrid_sync_companion_data(release: dict, release_uuid: str, payload: dict, mode: str) -> dict:
     payload_hash = tonegrid_payload_hash(payload)
-    metadata_response = await tonegrid_sync_release_metadata(release, release_uuid, payload, payload_hash)
-    artists_response = await tonegrid_sync_artists(release, payload_hash)
-    rights_response = await tonegrid_sync_rights(release, release_uuid, payload_hash)
+    warnings = []
+
+    async def run_companion_step(step: str, callback):
+        try:
+            return await callback()
+        except HTTPException as exc:
+            if not tonegrid_is_endpoint_not_found_error(exc):
+                raise
+            warning = {
+                "step": step,
+                "message": "ToneGrid endpoint is not available for this workspace; core release sync continued.",
+                "error": exc.detail,
+            }
+            warnings.append(warning)
+            await tonegrid_save_sync_step(release["id"], step, "skipped", warning)
+            logger.warning("ToneGrid companion sync step %s skipped for %s: %s", step, release.get("id"), exc.detail)
+            return None
+
+    metadata_response = await run_companion_step(
+        "release_metadata",
+        lambda: tonegrid_sync_release_metadata(release, release_uuid, payload, payload_hash),
+    )
+    artists_response = await run_companion_step(
+        "artists",
+        lambda: tonegrid_sync_artists(release, payload_hash),
+    ) or {"primary_artists": [], "featured_artists": []}
+    rights_response = await run_companion_step(
+        "rights",
+        lambda: tonegrid_sync_rights(release, release_uuid, payload_hash),
+    )
     supply_response = await tonegrid_sync_supply_chain(release, release_uuid, payload_hash)
     latest_release = await db.releases.find_one({"id": release["id"]}, {"_id": 0}) or release
-    credits_response = await tonegrid_sync_credits(latest_release, payload_hash)
+    credits_response = await run_companion_step(
+        "credits",
+        lambda: tonegrid_sync_credits(latest_release, payload_hash),
+    ) or {"writers": [], "publishers": [], "track_writers": [], "track_publishers": [], "collaborators": []}
     delivery_status = None
     if mode == "post_delivery_update" or latest_release.get("tonegrid_delivered_at") or latest_release.get("tonegrid_delivery_statuses"):
         delivery_status = await tonegrid_refresh_delivery_status(latest_release, release_uuid)
@@ -46134,6 +46188,7 @@ async def tonegrid_sync_companion_data(release: dict, release_uuid: str, payload
         "credits": credits_response,
         "delivery_status": delivery_status,
         "mode": mode,
+        "warnings": warnings,
     }
     await db.releases.update_one(
         {"id": release["id"]},
@@ -46629,8 +46684,9 @@ async def tonegrid_send_release_to_stores_for_admin(release_id: str, user: dict)
         raise HTTPException(status_code=403, detail=f"ToneGrid {TONEGRID_ENV} delivery is disabled")
 
     now = datetime.now(timezone.utc).isoformat()
+    delivery_path = f"/releases/{release_uuid}/distribute"
     try:
-        response_payload = await tonegrid_queue_ddex_all_store_delivery(release_id, release_uuid, reason="send-to-stores")
+        response_payload = await tonegrid_queue_distribution_all_store_delivery(release_id, release_uuid, reason="send-to-stores")
     except HTTPException as exc:
         if tonegrid_is_release_not_found_error(exc):
             try:
@@ -46647,7 +46703,8 @@ async def tonegrid_send_release_to_stores_for_admin(release_id: str, user: dict)
                 release_uuid = tonegrid_release_uuid_for_current_env(release)
                 if not release_uuid:
                     raise HTTPException(status_code=400, detail=f"Release has not been synced to ToneGrid {TONEGRID_ENV}")
-                response_payload = await tonegrid_queue_ddex_all_store_delivery(release_id, release_uuid, reason="send-to-stores-reingested")
+                delivery_path = f"/releases/{release_uuid}/distribute"
+                response_payload = await tonegrid_queue_distribution_all_store_delivery(release_id, release_uuid, reason="send-to-stores-reingested")
             except HTTPException as retry_exc:
                 await db.releases.update_one(
                     {"id": release_id},
@@ -46681,7 +46738,7 @@ async def tonegrid_send_release_to_stores_for_admin(release_id: str, user: dict)
             release.get("tonegrid_sync_steps") or {},
             "delivery",
             "succeeded",
-            {"dsps": "all", "path": f"/releases/{release_uuid}/ddex/deliver"},
+            {"dsps": "all", "path": delivery_path, "api": "distribution"},
         ),
         "updated_at": now,
     }
@@ -46693,7 +46750,7 @@ async def tonegrid_send_release_to_stores_for_admin(release_id: str, user: dict)
         message=f'Queued "{release.get("title", "Untitled Release")}" for ToneGrid {TONEGRID_ENV} all-store distribution.',
         actor=user,
         release=updated_release or {**release, **update_fields},
-        metadata={"tonegrid_release_uuid": release_uuid, "dsps": "all", "path": f"/releases/{release_uuid}/ddex/deliver"},
+        metadata={"tonegrid_release_uuid": release_uuid, "dsps": "all", "path": delivery_path, "api": "distribution"},
     )
     return {
         "message": f"ToneGrid {TONEGRID_ENV} all-store distribution queued",
