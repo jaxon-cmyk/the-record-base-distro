@@ -45912,65 +45912,21 @@ async def tonegrid_request_with_active_dsp_fallback(method: str, release_uuid: s
 
 
 def build_tonegrid_release_api_payload(release: dict, full_payload: dict) -> dict:
+    copyright_year = tonegrid_first_year(
+        release.get("c_line"),
+        release.get("p_line"),
+        release.get("release_date"),
+        release.get("original_release_date"),
+    )
     return tonegrid_clean({
         "title": full_payload.get("title"),
-        "title_version": full_payload.get("title_version"),
-        "release_version": full_payload.get("release_version"),
         "type": full_payload.get("type"),
         "release_date": full_payload.get("release_date"),
         "genre": full_payload.get("genre"),
-        "primary_genre": full_payload.get("primary_genre"),
-        "secondary_genre": full_payload.get("secondary_genre"),
         "label": full_payload.get("label_name"),
-        "label_name": full_payload.get("label_name"),
         "upc": full_payload.get("upc"),
-        "upc_ean_jan": full_payload.get("upc_ean_jan"),
-        "catalog_id": full_payload.get("catalog_id"),
-        "catalog_number": full_payload.get("catalog_number"),
-        "language": full_payload.get("language"),
-        "metadata_language": full_payload.get("metadata_language"),
-        "metadata_language_name": full_payload.get("metadata_language_name"),
-        "compilation": full_payload.get("compilation"),
-        "is_compilation": full_payload.get("is_compilation"),
-        **tonegrid_artwork_aliases(full_payload.get("artwork_url")),
-        "copyright_year": tonegrid_first_year(release.get("c_line"), release.get("p_line"), release.get("release_date"), release.get("original_release_date")),
+        "copyright_year": copyright_year,
         "copyright_holder": full_payload.get("copyright_holder") or release.get("copyright_holder") or release.get("label_name") or full_payload.get("label_name"),
-        "copyright_owner": full_payload.get("copyright_owner"),
-        "sound_recording_copyright_year": full_payload.get("sound_recording_copyright_year"),
-        "sound_recording_copyright_holder": full_payload.get("sound_recording_copyright_holder"),
-        "composition_copyright_year": full_payload.get("composition_copyright_year"),
-        "composition_copyright_holder": full_payload.get("composition_copyright_holder"),
-        "publisher": full_payload.get("publisher"),
-        "rights_holder": full_payload.get("rights_holder"),
-        "p_line": full_payload.get("p_line"),
-        "c_line": full_payload.get("c_line"),
-        "sound_recording_copyright": full_payload.get("sound_recording_copyright"),
-        "composition_copyright": full_payload.get("composition_copyright"),
-        "label_copyright_owner": full_payload.get("label_copyright_owner"),
-        "publisher_rights_holder": full_payload.get("publisher_rights_holder"),
-        "created_by": full_payload.get("created_by"),
-        "created_by_id": full_payload.get("created_by_id"),
-        "created_by_user_id": full_payload.get("created_by_user_id"),
-        "created_by_email": full_payload.get("created_by_email"),
-        "artist_name": full_payload.get("artist_name"),
-        "artist_names": full_payload.get("artist_names"),
-        "primary_artist": full_payload.get("primary_artist"),
-        "primary_artists": full_payload.get("primary_artists"),
-        "primary_artist_names": full_payload.get("primary_artist_names"),
-        "main_primary_artists": full_payload.get("main_primary_artists"),
-        "featured_artists": full_payload.get("featured_artists"),
-        "featured_artist_names": full_payload.get("featured_artist_names"),
-        "key_artists": full_payload.get("key_artists"),
-        "performer_credits": full_payload.get("performer_credits"),
-        "producer_engineer_credits": full_payload.get("producer_engineer_credits"),
-        "spotify_uri": full_payload.get("spotify_uri"),
-        "apple_uri": full_payload.get("apple_uri"),
-        "credits": full_payload.get("credits"),
-        "songwriter_names": full_payload.get("songwriter_names"),
-        "writers": full_payload.get("writers"),
-        "contributors": full_payload.get("contributors"),
-        **tonegrid_release_history_payload(release),
-        "metadata": full_payload.get("metadata"),
     })
 
 
@@ -46020,12 +45976,14 @@ async def tonegrid_create_release_via_catalog_api(release_id: str, release: dict
         "running",
         {"path": "/releases", "fallback": "ingestion_json_created_by_integrity_error"},
     )
+    release_api_payload = build_tonegrid_release_api_payload(release, payload)
+    release_api_hash = hashlib.sha1(json.dumps(release_api_payload, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
     release_response = await asyncio.to_thread(
         tonegrid_request,
         "POST",
         "/releases",
-        json_payload=build_tonegrid_release_api_payload(release, payload),
-        idempotency_key=f"trb.release.{release_id}.tonegrid.release-api.{payload_hash[:16]}",
+        json_payload=release_api_payload,
+        idempotency_key=f"trb.release.{release_id}.tonegrid.release-api.v2.{release_api_hash}",
     )
     tonegrid_release_uuid = extract_tonegrid_release_uuid(release_response)
     if not tonegrid_release_uuid:
@@ -46033,16 +45991,32 @@ async def tonegrid_create_release_via_catalog_api(release_id: str, release: dict
 
     track_responses = []
     for index, track_payload in enumerate(payload.get("tracks") or [], start=1):
+        track_number = tonegrid_safe_track_number(track_payload, index) or index
+        track_api_payload = build_tonegrid_track_create_payload(track_payload)
+        track_api_hash = hashlib.sha1(json.dumps(track_api_payload, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
         track_response = await asyncio.to_thread(
             tonegrid_request,
             "POST",
             f"/releases/{tonegrid_release_uuid}/tracks",
-            json_payload=build_tonegrid_track_api_payload(track_payload),
-            idempotency_key=f"trb.release.{release_id}.tonegrid.release-api.track.{index}.{payload_hash[:16]}",
+            json_payload=track_api_payload,
+            idempotency_key=f"trb.release.{release_id}.tonegrid.release-api.track.v2.{track_number}.{track_api_hash}",
         )
-        body = track_response.get("body") if isinstance(track_response, dict) else {}
-        data = (body or {}).get("data") if isinstance(body, dict) else {}
-        track = (body or {}).get("track") or (data or {}).get("track") or data or body or {}
+        track = tonegrid_extract_track_object(track_response or {}, track_payload)
+        track.setdefault("track_number", track_number)
+        track.setdefault("position", track_number)
+        track_uuid = tonegrid_track_uuid_value(track)
+        source_track = tonegrid_source_track_for_payload(release, track_payload, track_number)
+        audio_path = _ddex_track_audio_path(source_track, release)
+        if track_uuid and audio_path:
+            audio_response = await asyncio.to_thread(
+                tonegrid_upload_track_audio_file,
+                track_uuid,
+                audio_path,
+                release_id=release_id,
+                track_number=track_number,
+                idempotency_key=tonegrid_audio_upload_idempotency_key(release_id, track_number, audio_path),
+            )
+            track["audio_upload"] = audio_response.get("body")
         if isinstance(track, dict):
             track_responses.append(track)
 

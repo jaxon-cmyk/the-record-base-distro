@@ -8088,16 +8088,20 @@ def test_tonegrid_release_api_fallback_creates_release_and_tracks(monkeypatch):
     assert response["body"]["data"]["tracks"][0]["uuid"] == "tg-track-1"
     assert calls[0]["path"] == "/releases"
     assert calls[0]["json_payload"]["label"] == "The Record Base"
-    assert calls[0]["json_payload"]["created_by"] == "owner-user-1"
-    assert calls[0]["json_payload"]["primary_artists"][0]["spotify_uri"] == "spotify:artist:spotify-primary"
-    assert calls[0]["json_payload"]["credits"] == [{"name": "Producer One", "role": "Producer"}]
-    assert calls[0]["json_payload"]["writers"] == [{"name": "Writer One", "role": "composer_lyricist"}]
+    assert calls[0]["json_payload"]["type"] == "single"
+    assert calls[0]["idempotency_key"].startswith("trb.release.release-1.tonegrid.release-api.v2.")
+    assert "created_by" not in calls[0]["json_payload"]
+    assert "primary_artists" not in calls[0]["json_payload"]
+    assert "credits" not in calls[0]["json_payload"]
+    assert "writers" not in calls[0]["json_payload"]
+    assert "artwork_url" not in calls[0]["json_payload"]
     assert calls[1]["path"] == "/releases/tg-release-1/tracks"
     assert calls[1]["json_payload"]["position"] == 1
-    assert calls[1]["json_payload"]["audio_url"] == "https://example.com/audio.mp3"
-    assert calls[1]["json_payload"]["primary_artists"][0]["spotify_uri"] == "spotify:artist:spotify-primary"
-    assert calls[1]["json_payload"]["credits"] == [{"name": "Mixer One", "role": "Mix Engineer"}]
-    assert calls[1]["json_payload"]["writers"] == [{"name": "Writer One", "role": "composer_lyricist"}]
+    assert calls[1]["idempotency_key"].startswith("trb.release.release-1.tonegrid.release-api.track.v2.1.")
+    assert "audio_url" not in calls[1]["json_payload"]
+    assert "primary_artists" not in calls[1]["json_payload"]
+    assert "credits" not in calls[1]["json_payload"]
+    assert "writers" not in calls[1]["json_payload"]
 
 
 def test_tonegrid_payload_includes_every_album_track():
