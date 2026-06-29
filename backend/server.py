@@ -46629,6 +46629,7 @@ async def transfer_admin_release_to_tonegrid(release_id: str, request: Request):
         release,
         user,
         allow_exported_initial=True,
+        force_initial=True,
         activity_action="tonegrid_catalog_transfer_started",
         activity_message=f'Transferred "{release.get("title", "Untitled Release")}" to ToneGrid.',
         transfer_source="too_lost_catalog",

@@ -5864,6 +5864,54 @@ def test_tonegrid_catalog_transfer_defaults_old_catalog_metadata(monkeypatch):
     assert updates[0]["update"]["$set"]["tonegrid_transfer_prepared"] is True
 
 
+def test_tonegrid_catalog_transfer_forces_fresh_ingest_for_existing_tonegrid_id(monkeypatch):
+    captured = {}
+    release = {
+        "id": "release-1",
+        "title": "Existing ToneGrid Transfer",
+        "status": "distributed",
+        "moderation_status": "APPROVED",
+        "genre": "Pop",
+        "language": "en",
+        "release_date": "2026-07-01",
+        "label_name": "The Record Base",
+        "p_line": "P 2026 The Record Base",
+        "c_line": "C 2026 The Record Base",
+        "explicit": False,
+        "primary_artists": ["Artist One"],
+        "artwork_external_url": "https://cdn.toolost.example/artwork.jpg",
+        "tonegrid_env": "live",
+        "tonegrid_release_uuid": "stale-tonegrid-release",
+        "tracks": [{"track_number": 1, "title": "Track One", "audio_url": "https://cdn.toolost.example/audio.wav"}],
+    }
+
+    async def fake_current_user(request):
+        return {"_id": "admin-1", "role": "owner"}
+
+    async def fake_get_release(release_id, require_export_ready=False):
+        return dict(release)
+
+    async def fake_prepare_release(release_doc):
+        return dict(release_doc)
+
+    async def fake_ingest(release_id, release_doc, user, **kwargs):
+        captured.update(kwargs)
+        return {"release": {**release_doc, "tonegrid_release_uuid": "new-tonegrid-release"}}
+
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda user, area: None)
+    monkeypatch.setattr(server, "get_tonegrid_admin_release", fake_get_release)
+    monkeypatch.setattr(server, "prepare_release_for_tonegrid_catalog_transfer", fake_prepare_release)
+    monkeypatch.setattr(server, "tonegrid_ingest_or_update_release", fake_ingest)
+
+    result = asyncio.run(server.transfer_admin_release_to_tonegrid("release-1", SimpleNamespace()))
+
+    assert captured["allow_exported_initial"] is True
+    assert captured["force_initial"] is True
+    assert captured["transfer_source"] == "too_lost_catalog"
+    assert result["release"]["tonegrid_release_uuid"] == "new-tonegrid-release"
+
+
 def test_tonegrid_store_slugs_use_canonical_api_values():
     release = {
         "delivery_store_mode": "manual",
