@@ -1974,6 +1974,41 @@ def test_tonegrid_payload_uses_public_upload_audio_urls_for_local_tracks(monkeyp
     assert payload["tracks"][0]["primary_artist_names"] == ["Artist One"]
 
 
+def test_tonegrid_payload_rewrites_admin_asset_urls_to_api_host(monkeypatch, tmp_path):
+    audio_dir = tmp_path / "uploads" / "audio"
+    artwork_dir = tmp_path / "uploads" / "artwork"
+    audio_dir.mkdir(parents=True)
+    artwork_dir.mkdir(parents=True)
+    audio_file = audio_dir / "release-1_audio.wav"
+    artwork_file = artwork_dir / "release-1_artwork.jpg"
+    audio_file.write_bytes(b"RIFF....WAVE")
+    artwork_file.write_bytes(b"\xff\xd8\xff")
+
+    monkeypatch.setattr(server, "AUDIO_UPLOAD_DIR", audio_dir)
+    monkeypatch.setattr(server, "PUBLIC_API_BASE_URL", "https://admin.therecordbase.com")
+    monkeypatch.setattr(server, "TONEGRID_PUBLIC_ASSET_BASE_URL", "https://api.therecordbase.com")
+
+    release = {
+        "id": "release-1",
+        "title": "Admin Host Assets",
+        "genre": "Pop",
+        "release_date": "2026-07-01",
+        "label_name": "The Record Base",
+        "language": "en",
+        "p_line": "P 2026 The Record Base",
+        "c_line": "C 2026 The Record Base",
+        "primary_artists": ["Artist One"],
+        "artwork_path": str(artwork_file),
+        "tracks": [{"track_number": 1, "title": "One", "audio_path": str(audio_file)}],
+    }
+
+    payload = server.build_tonegrid_release_payload(release)
+
+    assert payload["artwork_url"] == "https://api.therecordbase.com/uploads/artwork/release-1_artwork.jpg"
+    assert payload["cover_url"] == "https://api.therecordbase.com/uploads/artwork/release-1_artwork.jpg"
+    assert payload["tracks"][0]["audio_url"] == "https://api.therecordbase.com/uploads/audio/release-1_audio.wav"
+
+
 def test_get_track_audio_file_path_preserves_first_track_extension():
     path = server.get_track_audio_file_path("release-1", 1, "mp3")
     assert path.name == "release-1_audio.mp3"

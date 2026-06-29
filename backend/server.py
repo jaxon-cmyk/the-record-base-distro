@@ -11,7 +11,7 @@ import logging
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
 from typing import Any, Iterable, List, Optional
-from urllib.parse import quote_plus, unquote, urlparse, urlencode
+from urllib.parse import quote_plus, unquote, urlparse, urlencode, urlunparse
 from urllib.request import Request as UrlRequest, urlopen
 from urllib.error import HTTPError, URLError
 import uuid
@@ -1114,6 +1114,25 @@ ROYALTY_REPORT_SAMPLE_PATH = Path(__file__).resolve().parent.parent / "test_repo
 PUBLIC_API_BASE_URL = os.environ.get("PUBLIC_API_BASE_URL", "https://api.therecordbase.com").rstrip("/")
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://therecordbase.com").rstrip("/")
 ADMIN_FRONTEND_URL = os.environ.get("ADMIN_FRONTEND_URL", "https://admin.therecordbase.com").rstrip("/")
+def _tonegrid_public_asset_base_url() -> str:
+    raw_base = (
+        os.environ.get("TONEGRID_PUBLIC_ASSET_BASE_URL")
+        or os.environ.get("PUBLIC_ASSET_BASE_URL")
+        or PUBLIC_API_BASE_URL
+        or "https://api.therecordbase.com"
+    )
+    base = str(raw_base or "").strip().rstrip("/")
+    parsed = urlparse(base if base.startswith(("http://", "https://")) else f"https://{base}")
+    host = (parsed.hostname or "").lower()
+    if host in {"admin.therecordbase.com", "therecordbase.com", "www.therecordbase.com", "portal.therecordbase.com"}:
+        return "https://api.therecordbase.com"
+    if not parsed.scheme or not parsed.netloc:
+        return "https://api.therecordbase.com"
+    path = parsed.path.rstrip("/")
+    return urlunparse((parsed.scheme, parsed.netloc, path, "", "", "")).rstrip("/")
+
+
+TONEGRID_PUBLIC_ASSET_BASE_URL = _tonegrid_public_asset_base_url()
 DIDIT_BASE_URL = os.environ.get("DIDIT_BASE_URL", "https://verification.didit.me/v3").rstrip("/")
 DIDIT_API_KEY = os.environ.get("DIDIT_API_KEY", "").strip()
 DIDIT_WEBHOOK_SECRET = os.environ.get("DIDIT_WEBHOOK_SECRET", "").strip()
@@ -44465,10 +44484,15 @@ def tonegrid_absolute_url(value: Any) -> str:
     url = str(value or "").strip()
     if not url:
         return ""
+    asset_prefixes = ("/uploads/", "/api/releases/", "/api/public/releases/")
     if url.startswith("http://") or url.startswith("https://"):
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        if host in {"admin.therecordbase.com", "therecordbase.com", "www.therecordbase.com", "portal.therecordbase.com"} and parsed.path.startswith(asset_prefixes):
+            return f"{TONEGRID_PUBLIC_ASSET_BASE_URL}{urlunparse(('', '', parsed.path, '', parsed.query, parsed.fragment))}"
         return url
     if url.startswith("/"):
-        return f"{PUBLIC_API_BASE_URL}{url}"
+        return f"{TONEGRID_PUBLIC_ASSET_BASE_URL}{url}"
     return url
 
 
@@ -46622,6 +46646,7 @@ async def get_admin_tonegrid_sandbox_status(request: Request):
         "live": tonegrid_is_live(),
         "configured": bool(TONEGRID_API_KEY and TONEGRID_API_BASE_URL),
         "api_base_url": TONEGRID_API_BASE_URL,
+        "public_asset_base_url": TONEGRID_PUBLIC_ASSET_BASE_URL,
         "api_key_configured": bool(TONEGRID_API_KEY),
         "webhook_secret_configured": bool(TONEGRID_WEBHOOK_SECRET),
         "delivery_enabled": bool(TONEGRID_DELIVERY_ENABLED),
