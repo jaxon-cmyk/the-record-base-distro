@@ -45595,6 +45595,13 @@ def tonegrid_is_endpoint_not_found_error(exc: HTTPException) -> bool:
     return status_code == 404 and "endpoint not found" in error_text
 
 
+def tonegrid_is_empty_server_error(exc: HTTPException) -> bool:
+    detail = getattr(exc, "detail", None)
+    status_code = detail.get("status_code") if isinstance(detail, dict) else None
+    body = detail.get("body") if isinstance(detail, dict) else {}
+    return int(status_code or 0) >= 500 and isinstance(body, dict) and bool(body.get("empty_response"))
+
+
 def tonegrid_is_permission_denied_error(exc: HTTPException) -> bool:
     detail = getattr(exc, "detail", None)
     status_code = detail.get("status_code") if isinstance(detail, dict) else None
@@ -45969,6 +45976,67 @@ def build_tonegrid_track_api_payload(track_payload: dict) -> dict:
     })
 
 
+def build_tonegrid_ingestion_track_payload(track_payload: dict, fallback_number: int) -> dict:
+    track_number = tonegrid_safe_track_number(track_payload, fallback_number) or fallback_number
+    return tonegrid_clean({
+        "title": track_payload.get("title"),
+        "track_number": track_number,
+        "duration_seconds": track_payload.get("duration_seconds"),
+        "isrc": track_payload.get("isrc"),
+        "explicit": bool(track_payload.get("explicit")),
+        "language": track_payload.get("language"),
+    })
+
+
+def build_tonegrid_minimal_ingestion_payload(release: dict, full_payload: dict) -> dict:
+    ingestion_payload = {
+        **build_tonegrid_release_api_payload(release, full_payload),
+        "explicit_content": bool(full_payload.get("explicit_content")),
+        "tracks": [
+            build_tonegrid_ingestion_track_payload(track_payload, index)
+            for index, track_payload in enumerate(full_payload.get("tracks") or [], start=1)
+            if isinstance(track_payload, dict)
+        ],
+    }
+    return tonegrid_clean(ingestion_payload)
+
+
+async def tonegrid_upload_audio_for_returned_tracks(release_id: str, release: dict, source_track_payloads: list[dict], returned_tracks: list[dict]) -> list[dict]:
+    uploads = []
+    for index, returned_track in enumerate(returned_tracks or [], start=1):
+        if not isinstance(returned_track, dict):
+            continue
+        track_uuid = tonegrid_track_uuid_value(returned_track)
+        if not track_uuid:
+            continue
+        source_payload = tonegrid_find_matching_track(returned_track, source_track_payloads, tonegrid_safe_track_number(returned_track, index) or index)
+        if not source_payload and source_track_payloads:
+            source_payload = source_track_payloads[min(index - 1, len(source_track_payloads) - 1)]
+        if not source_payload:
+            continue
+        track_number = tonegrid_safe_track_number(source_payload, index) or index
+        source_track = tonegrid_source_track_for_payload(release, source_payload, track_number)
+        audio_path = _ddex_track_audio_path(source_track, release)
+        if not audio_path:
+            continue
+        audio_response = await asyncio.to_thread(
+            tonegrid_upload_track_audio_file,
+            track_uuid,
+            audio_path,
+            release_id=release_id,
+            track_number=track_number,
+            idempotency_key=tonegrid_audio_upload_idempotency_key(release_id, track_number, audio_path),
+        )
+        returned_track["audio_upload"] = audio_response.get("body")
+        uploads.append({
+            "track_number": track_number,
+            "track_uuid": track_uuid,
+            "audio_path": audio_path,
+            "response": audio_response.get("body"),
+        })
+    return uploads
+
+
 async def tonegrid_create_release_via_catalog_api(release_id: str, release: dict, payload: dict, payload_hash: str) -> dict:
     await tonegrid_save_sync_step(
         release_id,
@@ -45978,13 +46046,67 @@ async def tonegrid_create_release_via_catalog_api(release_id: str, release: dict
     )
     release_api_payload = build_tonegrid_release_api_payload(release, payload)
     release_api_hash = hashlib.sha1(json.dumps(release_api_payload, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
-    release_response = await asyncio.to_thread(
-        tonegrid_request,
-        "POST",
-        "/releases",
-        json_payload=release_api_payload,
-        idempotency_key=f"trb.release.{release_id}.tonegrid.release-api.v2.{release_api_hash}",
-    )
+    try:
+        release_response = await asyncio.to_thread(
+            tonegrid_request,
+            "POST",
+            "/releases",
+            json_payload=release_api_payload,
+            idempotency_key=f"trb.release.{release_id}.tonegrid.release-api.v2.{release_api_hash}",
+        )
+    except HTTPException as release_api_exc:
+        if not tonegrid_is_empty_server_error(release_api_exc):
+            raise
+        logger.warning("ToneGrid /releases returned an empty server error; trying minimal JSON ingestion for %s", release_id)
+        await tonegrid_save_sync_step(
+            release_id,
+            "ingest_or_update",
+            "running",
+            {"path": "/ingestion/json", "fallback": "minimal_json_after_release_api_empty_500"},
+        )
+        ingestion_payload = build_tonegrid_minimal_ingestion_payload(release, payload)
+        ingestion_hash = hashlib.sha1(json.dumps(ingestion_payload, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
+        ingestion_response = await asyncio.to_thread(
+            tonegrid_request,
+            "POST",
+            "/ingestion/json",
+            json_payload=ingestion_payload,
+            idempotency_key=f"trb.release.{release_id}.tonegrid.minimal-ingestion.v2.{ingestion_hash}",
+        )
+        tonegrid_release_uuid = extract_tonegrid_release_uuid(ingestion_response)
+        if not tonegrid_release_uuid:
+            raise HTTPException(
+                status_code=TONEGRID_UPSTREAM_ERROR_STATUS,
+                detail={
+                    "message": "ToneGrid minimal ingestion did not return a release UUID",
+                    "release_api_error": release_api_exc.detail,
+                    "response": ingestion_response,
+                },
+            )
+        track_responses = extract_tonegrid_tracks(ingestion_response)
+        audio_uploads = await tonegrid_upload_audio_for_returned_tracks(
+            release_id,
+            release,
+            [track for track in (payload.get("tracks") or []) if isinstance(track, dict)],
+            track_responses,
+        )
+        response_body = {
+            "success": True,
+            "message": "Release created via ToneGrid minimal JSON ingestion fallback.",
+            "data": {
+                "release": extract_tonegrid_release_object(ingestion_response),
+                "tracks": track_responses,
+                "audio_uploads": audio_uploads,
+                "fallback": "minimal_ingestion_json",
+                "release_api_error": release_api_exc.detail,
+                "original_ingestion_error": "ToneGrid /ingestion/json rejected the rich TRB payload.",
+            },
+        }
+        return {
+            "status_code": ingestion_response.get("status_code") or 201,
+            "body": response_body,
+            "headers": ingestion_response.get("headers") or {},
+        }
     tonegrid_release_uuid = extract_tonegrid_release_uuid(release_response)
     if not tonegrid_release_uuid:
         raise HTTPException(status_code=TONEGRID_UPSTREAM_ERROR_STATUS, detail={"message": "ToneGrid release API did not return a release UUID", "response": release_response})
@@ -46004,21 +46126,14 @@ async def tonegrid_create_release_via_catalog_api(release_id: str, release: dict
         track = tonegrid_extract_track_object(track_response or {}, track_payload)
         track.setdefault("track_number", track_number)
         track.setdefault("position", track_number)
-        track_uuid = tonegrid_track_uuid_value(track)
-        source_track = tonegrid_source_track_for_payload(release, track_payload, track_number)
-        audio_path = _ddex_track_audio_path(source_track, release)
-        if track_uuid and audio_path:
-            audio_response = await asyncio.to_thread(
-                tonegrid_upload_track_audio_file,
-                track_uuid,
-                audio_path,
-                release_id=release_id,
-                track_number=track_number,
-                idempotency_key=tonegrid_audio_upload_idempotency_key(release_id, track_number, audio_path),
-            )
-            track["audio_upload"] = audio_response.get("body")
         if isinstance(track, dict):
             track_responses.append(track)
+    audio_uploads = await tonegrid_upload_audio_for_returned_tracks(
+        release_id,
+        release,
+        [track for track in (payload.get("tracks") or []) if isinstance(track, dict)],
+        track_responses,
+    )
 
     response_body = {
         "success": True,
@@ -46026,6 +46141,7 @@ async def tonegrid_create_release_via_catalog_api(release_id: str, release: dict
         "data": {
             "release": extract_tonegrid_release_object(release_response),
             "tracks": track_responses,
+            "audio_uploads": audio_uploads,
             "fallback": "release_api",
             "original_ingestion_error": "ToneGrid /ingestion/json rejected created_by as null.",
         },

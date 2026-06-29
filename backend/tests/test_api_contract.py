@@ -8104,6 +8104,75 @@ def test_tonegrid_release_api_fallback_creates_release_and_tracks(monkeypatch):
     assert "writers" not in calls[1]["json_payload"]
 
 
+def test_tonegrid_release_api_empty_500_falls_back_to_minimal_ingestion(monkeypatch):
+    calls = []
+
+    async def fake_save_sync_step(*args, **kwargs):
+        return None
+
+    def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
+        calls.append({"method": method, "path": path, "json_payload": json_payload, "idempotency_key": idempotency_key})
+        if path == "/releases":
+            raise server.HTTPException(
+                status_code=server.TONEGRID_UPSTREAM_ERROR_STATUS,
+                detail={
+                    "message": "ToneGrid live returned HTTP 500 with an empty response body for POST /releases",
+                    "status_code": 500,
+                    "method": "POST",
+                    "path": "/releases",
+                    "body": {"success": False, "empty_response": True},
+                },
+            )
+        if path == "/ingestion/json":
+            return {
+                "status_code": 201,
+                "body": {
+                    "success": True,
+                    "data": {
+                        "ingestion_job_id": "job-1",
+                        "release": {"uuid": "tg-release-1", "title": json_payload["title"], "type": json_payload["type"]},
+                        "tracks": [{"uuid": "tg-track-1", "title": "Track One", "track_number": 1}],
+                    },
+                },
+                "headers": {},
+            }
+        raise AssertionError(f"unexpected path {path}")
+
+    release = {
+        "id": "release-1",
+        "title": "Fallback Release",
+        "genre": "Pop",
+        "release_date": "2026-07-01",
+        "label_name": "The Record Base",
+        "language": "en",
+        "primary_artists": ["Artist One"],
+        "tracks": [{"track_number": 1, "title": "Track One", "isrc": "QZTBB2600171", "audio_url": "https://example.com/audio.mp3"}],
+    }
+    payload = server.build_tonegrid_release_payload(release)
+    payload_hash = server.tonegrid_payload_hash(payload)
+
+    monkeypatch.setattr(server, "tonegrid_save_sync_step", fake_save_sync_step)
+    monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+
+    response = asyncio.run(server.tonegrid_create_release_via_catalog_api("release-1", release, payload, payload_hash))
+
+    assert [call["path"] for call in calls] == ["/releases", "/ingestion/json"]
+    assert calls[1]["json_payload"]["title"] == "Fallback Release"
+    assert calls[1]["json_payload"]["type"] == "single"
+    assert calls[1]["json_payload"]["tracks"] == [{
+        "title": "Track One",
+        "track_number": 1,
+        "isrc": "QZTBB2600171",
+        "explicit": False,
+        "language": "en",
+    }]
+    assert "created_by" not in calls[1]["json_payload"]
+    assert calls[1]["idempotency_key"].startswith("trb.release.release-1.tonegrid.minimal-ingestion.v2.")
+    assert response["body"]["data"]["release"]["uuid"] == "tg-release-1"
+    assert response["body"]["data"]["fallback"] == "minimal_ingestion_json"
+    assert response["body"]["data"]["release_api_error"]["path"] == "/releases"
+
+
 def test_tonegrid_payload_includes_every_album_track():
     release = {
         "id": "release-ep-1",
