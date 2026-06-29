@@ -8006,3 +8006,90 @@ def test_tonegrid_request_keeps_bearer_auth_on_ingest_errors(monkeypatch):
     assert len(calls) == 1
     assert calls[0]["headers"]["Authorization"] == "Bearer sandbox-key-123"
     assert calls[0]["headers"]["Idempotency-Key"] == "idem-123"
+    assert exc_info.value.detail["method"] == "POST"
+    assert exc_info.value.detail["path"] == "/ingestion/json"
+
+
+def test_tonegrid_update_endpoint_not_found_reingests_release(monkeypatch):
+    calls = []
+    updates = []
+    release = {
+        "id": "release-1",
+        "title": "Reingest Me",
+        "status": "distributed",
+        "moderation_status": "APPROVED",
+        "genre": "Pop",
+        "language": "en",
+        "release_date": "2026-07-01",
+        "label_name": "The Record Base",
+        "p_line": "P 2026 The Record Base",
+        "c_line": "C 2026 The Record Base",
+        "is_explicit": False,
+        "primary_artists": ["Artist One"],
+        "artwork_url": "https://cdn.example.com/artwork.jpg",
+        "tonegrid_env": "live",
+        "tonegrid_release_uuid": "old-tonegrid-release",
+        "tracks": [{"track_number": 1, "title": "Track One", "audio_url": "https://cdn.example.com/audio.wav"}],
+    }
+
+    class FakeReleases:
+        def __init__(self, doc):
+            self.doc = dict(doc)
+
+        async def find_one(self, query, projection=None):
+            return dict(self.doc)
+
+        async def update_one(self, query, update):
+            updates.append(update)
+            self.doc.update((update or {}).get("$set") or {})
+            return SimpleNamespace(modified_count=1)
+
+    def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
+        calls.append({"method": method, "path": path, "json_payload": json_payload, "idempotency_key": idempotency_key})
+        if method == "PUT" and path == "/releases/old-tonegrid-release":
+            raise server.HTTPException(
+                status_code=400,
+                detail={
+                    "message": "Endpoint not found.",
+                    "status_code": 404,
+                    "method": "PUT",
+                    "path": "/releases/old-tonegrid-release",
+                    "body": {"success": False, "error": "Endpoint not found."},
+                },
+            )
+        return {
+            "status_code": 201,
+            "body": {
+                "success": True,
+                "data": {
+                    "release": {"uuid": "new-tonegrid-release"},
+                    "tracks": [{"uuid": "new-tonegrid-track", "track_number": 1}],
+                },
+            },
+            "headers": {},
+        }
+
+    async def fake_companion_sync(release_doc, release_uuid, payload, mode):
+        return {"release_uuid": release_uuid, "mode": mode}
+
+    async def fake_log_activity_event(**kwargs):
+        return None
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases(release)))
+    monkeypatch.setattr(server, "TONEGRID_ENV", "live")
+    monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+    monkeypatch.setattr(server, "tonegrid_sync_companion_data", fake_companion_sync)
+    monkeypatch.setattr(server, "log_activity_event", fake_log_activity_event)
+
+    result = asyncio.run(server.tonegrid_ingest_or_update_release(
+        "release-1",
+        release,
+        {"_id": "admin-1", "role": "owner"},
+        allow_exported_initial=True,
+        transfer_source="too_lost_catalog",
+    ))
+
+    assert [call["path"] for call in calls] == ["/releases/old-tonegrid-release", "/ingestion/json"]
+    assert result["release"]["tonegrid_release_uuid"] == "new-tonegrid-release"
+    assert result["mode"] == "initial_ingest"
+    assert updates[-1]["$set"]["tonegrid_sync_steps"]["ingest_or_update"]["detail"]["path"] == "/ingestion/json"

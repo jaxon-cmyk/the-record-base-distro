@@ -44398,6 +44398,8 @@ def tonegrid_request(method: str, path: str, *, json_payload: Optional[dict] = N
             detail={
                 "message": message or f"ToneGrid {TONEGRID_ENV} returned an error",
                 "status_code": response.status_code,
+                "method": method.upper(),
+                "path": normalized_path,
                 "body": body,
             },
         )
@@ -46327,6 +46329,48 @@ async def tonegrid_ingest_or_update_release(
                             "ingest_or_update",
                             "failed",
                             {"ingestion_error": exc.detail, "fallback_error": fallback_exc.detail},
+                        ),
+                        "updated_at": now,
+                    }},
+                )
+                raise fallback_exc
+        elif request_method == "PUT" and existing_release_uuid and tonegrid_is_endpoint_not_found_error(exc):
+            try:
+                logger.warning(
+                    "ToneGrid update endpoint was not found for release %s at %s; re-ingesting through /ingestion/json",
+                    release_id,
+                    request_path,
+                )
+                response_payload = await asyncio.to_thread(
+                    tonegrid_request,
+                    "POST",
+                    "/ingestion/json",
+                    json_payload=payload,
+                    idempotency_key=f"trb.release.{release_id}.tonegrid.reingest.{TONEGRID_ENV}.{payload_hash[:16]}",
+                )
+                request_path = "/ingestion/json"
+                request_method = "POST"
+                mode = "initial_ingest"
+                existing_release_uuid = ""
+            except HTTPException as fallback_exc:
+                await db.releases.update_one(
+                    {"id": release_id},
+                    {"$set": {
+                        "tonegrid_env": TONEGRID_ENV,
+                        "tonegrid_status": "sync_failed",
+                        "tonegrid_last_error": {
+                            "message": "ToneGrid update endpoint was not found and re-ingest failed",
+                            "update_error": exc.detail,
+                            "reingest_error": fallback_exc.detail,
+                        },
+                        "tonegrid_last_request_payload": payload,
+                        "tonegrid_last_synced_payload_hash": payload_hash,
+                        "tonegrid_lifecycle_mode": mode,
+                        "tonegrid_sync_steps": tonegrid_sync_status_update(
+                            release.get("tonegrid_sync_steps") or {},
+                            "ingest_or_update",
+                            "failed",
+                            {"update_error": exc.detail, "reingest_error": fallback_exc.detail},
                         ),
                         "updated_at": now,
                     }},
