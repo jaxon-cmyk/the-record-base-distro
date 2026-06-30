@@ -45675,7 +45675,12 @@ def tonegrid_is_dsp_inactive_error(exc: HTTPException) -> bool:
 
 def tonegrid_is_missing_attached_dsps_error(exc: HTTPException) -> bool:
     error_text = tonegrid_error_text(getattr(exc, "detail", None))
-    return "no dsps attached" in error_text or "not attached to this release" in error_text or "post /releases/:uuid/dsps" in error_text
+    return (
+        "no dsps attached" in error_text
+        or "not attached to this release" in error_text
+        or "post /releases/:uuid/dsps" in error_text
+        or "select at least one store" in error_text
+    )
 
 
 def tonegrid_is_release_not_found_error(exc: HTTPException) -> bool:
@@ -45702,6 +45707,28 @@ def tonegrid_is_permission_denied_error(exc: HTTPException) -> bool:
     status_code = detail.get("status_code") if isinstance(detail, dict) else None
     error_text = tonegrid_error_text(detail)
     return status_code == 403 or "do not have permission" in error_text or "permission to perform this action" in error_text
+
+
+def tonegrid_distribution_needs_review_submission(exc: HTTPException) -> bool:
+    error_text = tonegrid_error_text(getattr(exc, "detail", None))
+    return (
+        "approved" in error_text
+        and (
+            "distribut" in error_text
+            or "deliver" in error_text
+            or "release must be in" in error_text
+            or "release must be approved" in error_text
+        )
+    )
+
+
+def tonegrid_release_already_submitted_for_review(exc: HTTPException) -> bool:
+    error_text = tonegrid_error_text(getattr(exc, "detail", None))
+    return (
+        "only draft or rejected releases can be submitted" in error_text
+        or ("already" in error_text and "submit" in error_text)
+        or ("pending" in error_text and "review" in error_text)
+    )
 
 
 def tonegrid_is_html_response_error(exc: HTTPException) -> bool:
@@ -47645,6 +47672,93 @@ async def tonegrid_queue_distribution_all_store_delivery(release_id: str, releas
     return response_payload
 
 
+async def tonegrid_submit_release_for_review(release_id: str, release_uuid: str, *, reason: str = "send-to-stores") -> dict:
+    submit_path = f"/releases/{release_uuid}/submit"
+    try:
+        return await tonegrid_call_step(
+            release_id,
+            "submit_review",
+            "POST",
+            submit_path,
+            idempotency_key=f"trb.release.{release_id}.tonegrid.submit-review.{reason}",
+        )
+    except HTTPException as exc:
+        if tonegrid_is_missing_attached_dsps_error(exc):
+            attach_response = await tonegrid_attach_available_dsps_for_delivery(release_id, release_uuid, f"{reason}-submit")
+            response = await tonegrid_call_step(
+                release_id,
+                "submit_review",
+                "POST",
+                submit_path,
+                idempotency_key=f"trb.release.{release_id}.tonegrid.submit-review.{reason}.retry-attached-dsps",
+            )
+            response["attached_dsps"] = attach_response
+            return response
+        if tonegrid_release_already_submitted_for_review(exc):
+            detail = {"already_submitted": True, "path": submit_path, "tonegrid_error": exc.detail}
+            await tonegrid_save_sync_step(release_id, "submit_review", "succeeded", detail)
+            return {
+                "status_code": getattr(exc, "status_code", 409),
+                "body": {
+                    "success": True,
+                    "message": "ToneGrid release is already waiting for review or approval.",
+                    "tonegrid_error": exc.detail,
+                },
+                "headers": {},
+                "already_submitted": True,
+            }
+        raise
+
+
+async def tonegrid_record_review_submission_result(
+    release_id: str,
+    release: dict,
+    release_uuid: str,
+    user: dict,
+    submit_response: dict,
+    distribution_error: Any,
+    delivery_path: str,
+) -> dict:
+    now = datetime.now(timezone.utc).isoformat()
+    latest_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    current_steps = (latest_release or release).get("tonegrid_sync_steps") or {}
+    update_fields = {
+        "tonegrid_status": "review_submitted",
+        "tonegrid_review_status": "pending",
+        "tonegrid_review_submitted_at": now,
+        "tonegrid_submit_response": (submit_response or {}).get("body"),
+        "tonegrid_last_error": None,
+        "tonegrid_sync_steps": tonegrid_sync_status_update(
+            current_steps,
+            "delivery",
+            "waiting_for_review",
+            {
+                "path": delivery_path,
+                "api": "distribution",
+                "reason": "tonegrid_requires_review_before_distribution",
+                "distribution_error": distribution_error,
+            },
+        ),
+        "updated_at": now,
+    }
+    await db.releases.update_one({"id": release_id}, {"$set": tonegrid_clean(update_fields)})
+    updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    await log_activity_event(
+        action="tonegrid_review_submitted",
+        message=f'Submitted "{release.get("title", "Untitled Release")}" to ToneGrid review before store delivery.',
+        actor=user,
+        release=updated_release or {**release, **update_fields},
+        metadata={"tonegrid_release_uuid": release_uuid, "path": f"/releases/{release_uuid}/submit", "api": "distribution"},
+    )
+    return {
+        "message": "ToneGrid review submitted. Store delivery will be available after ToneGrid approves the release.",
+        "status": "review_submitted",
+        "release": serialize_release(updated_release or {**release, **update_fields}),
+        "response": submit_response,
+        "distribution_error": distribution_error,
+    }
+
+
 async def tonegrid_sync_credits(release: dict, payload_hash: str) -> dict:
     responses = {"writers": [], "publishers": [], "track_writers": [], "track_publishers": [], "collaborators": []}
     track_uuid_by_number = await tonegrid_track_uuid_map_for_credits(release)
@@ -48538,9 +48652,35 @@ async def tonegrid_send_release_to_stores_for_admin(release_id: str, user: dict)
 
     now = datetime.now(timezone.utc).isoformat()
     delivery_path = f"/releases/{release_uuid}/distribute"
+
+    async def submit_for_review_after_distribution_error(distribution_exc: HTTPException) -> dict:
+        try:
+            submit_response = await tonegrid_submit_release_for_review(release_id, release_uuid, reason="send-to-stores")
+        except HTTPException as submit_exc:
+            await db.releases.update_one(
+                {"id": release_id},
+                {"$set": {
+                    "tonegrid_status": "delivery_failed",
+                    "tonegrid_last_error": submit_exc.detail,
+                    "updated_at": now,
+                }},
+            )
+            raise
+        return await tonegrid_record_review_submission_result(
+            release_id,
+            release,
+            release_uuid,
+            user,
+            submit_response,
+            distribution_exc.detail,
+            delivery_path,
+        )
+
     try:
         response_payload = await tonegrid_queue_distribution_all_store_delivery(release_id, release_uuid, reason="send-to-stores")
     except HTTPException as exc:
+        if tonegrid_distribution_needs_review_submission(exc):
+            return await submit_for_review_after_distribution_error(exc)
         if tonegrid_is_release_not_found_error(exc):
             try:
                 ingest_result = await tonegrid_ingest_or_update_release(
@@ -48557,7 +48697,12 @@ async def tonegrid_send_release_to_stores_for_admin(release_id: str, user: dict)
                 if not release_uuid:
                     raise HTTPException(status_code=400, detail=f"Release has not been synced to ToneGrid {TONEGRID_ENV}")
                 delivery_path = f"/releases/{release_uuid}/distribute"
-                response_payload = await tonegrid_queue_distribution_all_store_delivery(release_id, release_uuid, reason="send-to-stores-reingested")
+                try:
+                    response_payload = await tonegrid_queue_distribution_all_store_delivery(release_id, release_uuid, reason="send-to-stores-reingested")
+                except HTTPException as retry_delivery_exc:
+                    if tonegrid_distribution_needs_review_submission(retry_delivery_exc):
+                        return await submit_for_review_after_distribution_error(retry_delivery_exc)
+                    raise
             except HTTPException as retry_exc:
                 await db.releases.update_one(
                     {"id": release_id},

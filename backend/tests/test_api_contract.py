@@ -8848,6 +8848,108 @@ def test_tonegrid_send_to_stores_uses_distribution_api_for_all_stores(monkeypatc
     assert updates[-1]["$set"]["tonegrid_sync_steps"]["delivery"]["detail"]["path"] == "/releases/tg-release-1/distribute"
 
 
+def test_tonegrid_send_to_stores_submits_review_when_distribution_needs_approval(monkeypatch):
+    calls = []
+    updates = []
+    attach_calls = []
+    counters = {"submit": 0}
+    release = {
+        "id": "release-1",
+        "title": "Needs ToneGrid Review",
+        "status": "approved",
+        "moderation_status": "CLEARED",
+        "distribution_mode": "music",
+        "genre": "Pop",
+        "release_date": "2026-07-01",
+        "label_name": "The Record Base",
+        "language": "en",
+        "p_line": "P 2026 The Record Base",
+        "c_line": "C 2026 The Record Base",
+        "primary_artists": ["Artist One"],
+        "artwork_url": "https://cdn.example.com/artwork.jpg",
+        "tonegrid_env": "live",
+        "tonegrid_release_uuid": "tg-release-1",
+        "tracks": [{"track_number": 1, "title": "Track One", "audio_url": "https://cdn.example.com/audio.wav"}],
+    }
+
+    class FakeReleases:
+        def __init__(self, doc):
+            self.doc = dict(doc)
+
+        async def find_one(self, query, projection=None):
+            return dict(self.doc)
+
+        async def update_one(self, query, update):
+            updates.append(update)
+            self.doc.update((update or {}).get("$set") or {})
+            return SimpleNamespace(modified_count=1)
+
+    def fake_tonegrid_request(method, path, *, json_payload=None, idempotency_key=None):
+        calls.append({"method": method, "path": path, "json_payload": json_payload, "idempotency_key": idempotency_key})
+        if path == "/releases/tg-release-1/distribute":
+            raise server.HTTPException(
+                status_code=409,
+                detail={
+                    "message": "Only approved releases can be distributed.",
+                    "status_code": 409,
+                    "body": {"success": False, "error": "Only approved releases can be distributed."},
+                },
+            )
+        if path == "/releases/tg-release-1/submit":
+            counters["submit"] += 1
+            if counters["submit"] == 1:
+                raise server.HTTPException(
+                    status_code=422,
+                    detail={
+                        "message": "Validation failed",
+                        "status_code": 422,
+                        "body": {
+                            "success": False,
+                            "error": "Validation failed",
+                            "errors": {"dsps": ["Please select at least one store before submitting."]},
+                        },
+                    },
+                )
+            return {"status_code": 202, "body": {"success": True, "message": "Release submitted for review."}, "headers": {}}
+        return {"status_code": 200, "body": {"success": True, "path": path}, "headers": {}}
+
+    async def fake_attach_available_dsps_for_delivery(release_id, release_uuid, reason="pre-delivery"):
+        attach_calls.append({"release_id": release_id, "release_uuid": release_uuid, "reason": reason})
+        return {"attached": True, "dsps": ["spotify", "apple_music"], "attached_dsps": ["spotify", "apple_music"]}
+
+    async def fake_log_activity_event(**kwargs):
+        return None
+
+    async def fake_ensure_release_in_store(release_doc, source=None, actor=None):
+        raise AssertionError("store sync should wait until ToneGrid delivery is actually queued")
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases(release)))
+    monkeypatch.setattr(server, "TONEGRID_ENV", "live")
+    monkeypatch.setattr(server, "TONEGRID_DELIVERY_ENABLED", True)
+    monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+    monkeypatch.setattr(server, "tonegrid_attach_available_dsps_for_delivery", fake_attach_available_dsps_for_delivery)
+    monkeypatch.setattr(server, "log_activity_event", fake_log_activity_event)
+    monkeypatch.setattr(server, "ensure_release_in_store", fake_ensure_release_in_store)
+
+    result = asyncio.run(server.tonegrid_send_release_to_stores_for_admin("release-1", {"_id": "admin-1", "role": "owner"}))
+
+    assert [call["path"] for call in calls] == [
+        "/releases/tg-release-1/distribute",
+        "/releases/tg-release-1/submit",
+        "/releases/tg-release-1/submit",
+    ]
+    assert calls[2]["idempotency_key"] == "trb.release.release-1.tonegrid.submit-review.send-to-stores.retry-attached-dsps"
+    assert attach_calls == [{"release_id": "release-1", "release_uuid": "tg-release-1", "reason": "send-to-stores-submit"}]
+    assert result["status"] == "review_submitted"
+    assert result["response"]["attached_dsps"]["attached"] is True
+    final_update = updates[-1]["$set"]
+    assert final_update["tonegrid_status"] == "review_submitted"
+    assert final_update["tonegrid_review_status"] == "pending"
+    assert final_update["tonegrid_sync_steps"]["delivery"]["status"] == "waiting_for_review"
+    assert "is_exported" not in final_update
+    assert "tonegrid_delivered_at" not in final_update
+
+
 def test_tonegrid_request_keeps_bearer_auth_on_ingest_errors(monkeypatch):
     calls = []
 
