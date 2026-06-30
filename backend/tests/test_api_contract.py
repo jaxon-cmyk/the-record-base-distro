@@ -8785,8 +8785,55 @@ def test_tonegrid_companion_sync_continues_when_metadata_update_returns_html(mon
     assert any(step["step"] == "release_metadata" and step["status"] == "skipped" for step in saved_steps)
 
 
+def test_tonegrid_sync_release_tracks_blocks_failed_audio_upload(monkeypatch):
+    saved_steps = []
+    release = {
+        "id": "release-1",
+        "title": "Audio Failure",
+        "status": "approved",
+        "genre": "Pop",
+        "release_date": "2026-07-01",
+        "label_name": "The Record Base",
+        "language": "en",
+        "primary_artists": ["Artist One"],
+        "tonegrid_tracks": [{"track_number": 1, "position": 1, "title": "Track One", "uuid": "tg-track-1"}],
+        "tracks": [{"track_number": 1, "title": "Track One", "audio_url": "https://cdn.example.com/audio.wav"}],
+    }
+    payload = server.build_tonegrid_release_payload(release)
+
+    class FakeReleases:
+        async def update_one(self, query, update):
+            return SimpleNamespace(modified_count=1)
+
+    async def fake_save_sync_step(release_id, step, status, detail=None):
+        saved_steps.append({"release_id": release_id, "step": step, "status": status, "detail": detail})
+
+    async def fake_upload_audio_for_remote_tracks(release_doc, source_track_payloads, remote_tracks):
+        return [{
+            "track_number": 1,
+            "track_uuid": "tg-track-1",
+            "title": "Track One",
+            "failed": True,
+            "error": {"message": "Unsupported audio format."},
+        }]
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases()))
+    monkeypatch.setattr(server, "tonegrid_save_sync_step", fake_save_sync_step)
+    monkeypatch.setattr(server, "tonegrid_upload_audio_for_remote_tracks", fake_upload_audio_for_remote_tracks)
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.tonegrid_sync_release_tracks(release, "tg-release-1", payload, "hash-1"))
+
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail["message"] == "ToneGrid audio upload failed for one or more tracks"
+    assert exc_info.value.detail["audio_upload_failed_count"] == 1
+    assert saved_steps[-1]["step"] == "tracks"
+    assert saved_steps[-1]["status"] == "failed"
+
+
 def test_tonegrid_send_to_stores_uses_distribution_api_for_all_stores(monkeypatch):
     calls = []
+    companion_syncs = []
     updates = []
     release = {
         "id": "release-1",
@@ -8829,15 +8876,21 @@ def test_tonegrid_send_to_stores_uses_distribution_api_for_all_stores(monkeypatc
     async def fake_ensure_release_in_store(release_doc, source=None, actor=None):
         return {"synced": True, "source": source}
 
+    async def fake_sync_companion_data(release_doc, release_uuid, payload, mode):
+        companion_syncs.append({"release_uuid": release_uuid, "title": payload["title"], "mode": mode})
+        return {"synced": True}
+
     monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases(release)))
     monkeypatch.setattr(server, "TONEGRID_ENV", "live")
     monkeypatch.setattr(server, "TONEGRID_DELIVERY_ENABLED", True)
     monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+    monkeypatch.setattr(server, "tonegrid_sync_companion_data", fake_sync_companion_data)
     monkeypatch.setattr(server, "log_activity_event", fake_log_activity_event)
     monkeypatch.setattr(server, "ensure_release_in_store", fake_ensure_release_in_store)
 
     result = asyncio.run(server.tonegrid_send_release_to_stores_for_admin("release-1", {"_id": "admin-1", "role": "owner"}))
 
+    assert companion_syncs == [{"release_uuid": "tg-release-1", "title": "All Stores", "mode": "pre_delivery_update"}]
     assert calls == [{
         "method": "POST",
         "path": "/releases/tg-release-1/distribute",
@@ -8852,6 +8905,7 @@ def test_tonegrid_send_to_stores_submits_review_when_distribution_needs_approval
     calls = []
     updates = []
     attach_calls = []
+    companion_syncs = []
     counters = {"submit": 0}
     release = {
         "id": "release-1",
@@ -8923,16 +8977,22 @@ def test_tonegrid_send_to_stores_submits_review_when_distribution_needs_approval
     async def fake_ensure_release_in_store(release_doc, source=None, actor=None):
         raise AssertionError("store sync should wait until ToneGrid delivery is actually queued")
 
+    async def fake_sync_companion_data(release_doc, release_uuid, payload, mode):
+        companion_syncs.append({"release_uuid": release_uuid, "title": payload["title"], "mode": mode})
+        return {"synced": True}
+
     monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases(release)))
     monkeypatch.setattr(server, "TONEGRID_ENV", "live")
     monkeypatch.setattr(server, "TONEGRID_DELIVERY_ENABLED", True)
     monkeypatch.setattr(server, "tonegrid_request", fake_tonegrid_request)
+    monkeypatch.setattr(server, "tonegrid_sync_companion_data", fake_sync_companion_data)
     monkeypatch.setattr(server, "tonegrid_attach_available_dsps_for_delivery", fake_attach_available_dsps_for_delivery)
     monkeypatch.setattr(server, "log_activity_event", fake_log_activity_event)
     monkeypatch.setattr(server, "ensure_release_in_store", fake_ensure_release_in_store)
 
     result = asyncio.run(server.tonegrid_send_release_to_stores_for_admin("release-1", {"_id": "admin-1", "role": "owner"}))
 
+    assert companion_syncs == [{"release_uuid": "tg-release-1", "title": "Needs ToneGrid Review", "mode": "pre_delivery_update"}]
     assert [call["path"] for call in calls] == [
         "/releases/tg-release-1/distribute",
         "/releases/tg-release-1/submit",

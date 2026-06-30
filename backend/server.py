@@ -47158,6 +47158,19 @@ async def tonegrid_sync_release_tracks(release: dict, release_uuid: str, payload
         uploaded_audio_count = len([upload for upload in audio_uploads if not upload.get("skipped") and not upload.get("failed")])
         skipped_audio_count = len([upload for upload in audio_uploads if upload.get("skipped")])
         failed_audio_count = len([upload for upload in audio_uploads if upload.get("failed")])
+        if failed_audio_count:
+            detail = {
+                "message": "ToneGrid audio upload failed for one or more tracks",
+                "source_count": len(source_tracks),
+                "remote_count": len(remote_tracks),
+                "created_count": len(created_tracks),
+                "audio_upload_count": uploaded_audio_count,
+                "audio_upload_skipped_count": skipped_audio_count,
+                "audio_upload_failed_count": failed_audio_count,
+                "audio_uploads": audio_uploads,
+            }
+            await tonegrid_save_sync_step(release["id"], "tracks", "failed", detail)
+            raise HTTPException(status_code=400, detail=detail)
         await tonegrid_save_sync_step(
             release["id"],
             "tracks",
@@ -48637,9 +48650,11 @@ async def tonegrid_send_release_to_stores_for_admin(release_id: str, user: dict)
     release = await get_tonegrid_admin_release(release_id)
     tonegrid_release_is_ready_for_sync(release)
 
+    synced_before_delivery = False
     if not tonegrid_release_uuid_for_current_env(release):
         ingest_result = await tonegrid_ingest_or_update_release(release_id, release, user)
         release = (ingest_result or {}).get("release") or await get_tonegrid_admin_release(release_id)
+        synced_before_delivery = True
 
     if release.get("tonegrid_delivered_at") and tonegrid_release_matches_current_env(release):
         raise HTTPException(status_code=400, detail="This release has already been sent to stores")
@@ -48652,6 +48667,15 @@ async def tonegrid_send_release_to_stores_for_admin(release_id: str, user: dict)
 
     now = datetime.now(timezone.utc).isoformat()
     delivery_path = f"/releases/{release_uuid}/distribute"
+    pre_delivery_sync = None
+    if not synced_before_delivery:
+        release_payload = build_tonegrid_release_payload(release)
+        pre_delivery_sync = await tonegrid_sync_companion_data(release, release_uuid, release_payload, tonegrid_lifecycle_mode(release))
+        release = await get_tonegrid_admin_release(release_id)
+        release_uuid = tonegrid_release_uuid_for_current_env(release)
+        if not release_uuid:
+            raise HTTPException(status_code=400, detail=f"Release has not been synced to ToneGrid {TONEGRID_ENV}")
+        delivery_path = f"/releases/{release_uuid}/distribute"
 
     async def submit_for_review_after_distribution_error(distribution_exc: HTTPException) -> dict:
         try:
@@ -48675,6 +48699,9 @@ async def tonegrid_send_release_to_stores_for_admin(release_id: str, user: dict)
             distribution_exc.detail,
             delivery_path,
         )
+        if pre_delivery_sync is not None:
+            result["pre_delivery_sync"] = pre_delivery_sync
+        return result
 
     try:
         response_payload = await tonegrid_queue_distribution_all_store_delivery(release_id, release_uuid, reason="send-to-stores")
@@ -48755,6 +48782,7 @@ async def tonegrid_send_release_to_stores_for_admin(release_id: str, user: dict)
         "release": serialize_release(updated_release or {**release, **update_fields}),
         "response": response_payload,
         "store_sync": store_sync,
+        "pre_delivery_sync": pre_delivery_sync,
     }
 
 
@@ -48776,17 +48804,20 @@ async def bulk_send_admin_releases_tonegrid_to_stores(payload: ToneGridBulkRelea
         raise HTTPException(status_code=400, detail="Bulk send is limited to 100 releases at a time")
 
     queued = []
+    review_submitted = []
     failed = []
     skipped = []
     releases = []
     for release_id in release_ids:
         try:
             result = await tonegrid_send_release_to_stores_for_admin(release_id, user)
-            queued.append({
+            target = review_submitted if result.get("status") == "review_submitted" else queued
+            target.append({
                 "release_id": release_id,
                 "title": (result.get("release") or {}).get("title"),
                 "tonegrid_release_uuid": (result.get("release") or {}).get("tonegrid_release_uuid"),
                 "message": result.get("message"),
+                "status": result.get("status") or (result.get("release") or {}).get("tonegrid_status"),
             })
             if result.get("release"):
                 releases.append(result["release"])
@@ -48800,11 +48831,13 @@ async def bulk_send_admin_releases_tonegrid_to_stores(payload: ToneGridBulkRelea
             logger.exception("ToneGrid bulk send failed for release %s", release_id)
             failed.append({"release_id": release_id, "status_code": 500, "error": str(exc)})
 
-    status = "completed" if queued and not failed else ("partial" if queued else "failed")
+    successful_count = len(queued) + len(review_submitted)
+    status = "completed" if successful_count and not failed else ("partial" if successful_count else "failed")
     return {
-        "message": f"Bulk ToneGrid send complete: {len(queued)} queued, {len(failed)} failed, {len(skipped)} skipped",
+        "message": f"Bulk ToneGrid send complete: {len(queued)} queued, {len(review_submitted)} submitted for review, {len(failed)} failed, {len(skipped)} skipped",
         "status": status,
         "queued": queued,
+        "review_submitted": review_submitted,
         "failed": failed,
         "skipped": skipped,
         "releases": releases,

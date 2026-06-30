@@ -335,9 +335,11 @@ export default function AdminExport() {
         message: data.message,
         status: data.status,
         queued_count: data.queued?.length || 0,
+        review_submitted_count: data.review_submitted?.length || 0,
         failed_count: data.failed?.length || 0,
         skipped_count: data.skipped?.length || 0,
         queued: data.queued,
+        review_submitted: data.review_submitted,
         failed: data.failed,
         skipped: data.skipped,
       });
@@ -718,8 +720,8 @@ export default function AdminExport() {
       }
       const panelType = resultType || actionKey;
       setTonegridPanel({ type: panelType, data: summarizeDistributionResult(panelType, data) });
-      setSuccessMessage(successText);
-      if (actionKey === 'deliver') {
+      setSuccessMessage(data?.message || successText);
+      if (actionKey === 'deliver' || actionKey === 'send-to-stores') {
         await loadPageData();
       }
       window.setTimeout(() => setSuccessMessage(''), 3000);
