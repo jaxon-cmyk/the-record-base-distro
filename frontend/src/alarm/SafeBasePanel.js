@@ -113,6 +113,29 @@ const settingsMenuItems = [
   ["health", "Support", HelpIcon],
 ];
 
+const alarmTabKeys = new Set(navItems.map(([key]) => key));
+
+function getCurrentAlarmPath() {
+  return typeof window !== "undefined" ? window.location.pathname : "/alarm";
+}
+
+function getAlarmRouteTab(pathname = getCurrentAlarmPath()) {
+  const alarmSegment = String(pathname || "").replace(/\/+$/, "").split("/alarm/")[1]?.split("/")[0];
+  return alarmTabKeys.has(alarmSegment) ? alarmSegment : "";
+}
+
+function getAlarmInitialTab(user, pathname = getCurrentAlarmPath()) {
+  const routeTab = getAlarmRouteTab(pathname);
+  const isSuperAdmin = user?.role === "super_admin";
+  if (isSuperAdmin && (!routeTab || routeTab === "panel" || routeTab === "login")) return "operator";
+  if (routeTab) return routeTab;
+  return isSuperAdmin ? "operator" : "panel";
+}
+
+function alarmPathForTab(tab) {
+  return `/alarm/${tab || "panel"}`;
+}
+
 function HelpIcon(props) {
   return <MonitorCog {...props} />;
 }
@@ -781,19 +804,36 @@ function SelectField({ label, value, options, set }) {
 
 function DashboardApp({ initialState, onLogout }) {
   const [state, setState] = useState(initialState);
-  const [tab, setTab] = useState("panel");
+  const [tab, setTabState] = useState(() => getAlarmInitialTab(initialState?.user));
   const [pinAction, setPinAction] = useState(null);
   const [filter, setFilter] = useState("all");
   const [deviceFilter, setDeviceFilter] = useState("all");
   const [forms, setForms] = useState({});
   const [now, setNow] = useState(new Date());
   const [maintenanceUnlocked, setMaintenanceUnlocked] = useState(false);
+  const didInitialRoleRedirect = useRef(false);
   const tabletMode = useTabletPanelMode();
 
   const settings = state?.settings || {};
   const panel = state?.panel || {};
   const status = panel.status || "disarmed";
   const currentRole = state?.user?.role || "family";
+
+  const setTab = useCallback((nextTab) => {
+    setTabState(nextTab);
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", alarmPathForTab(nextTab));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (didInitialRoleRedirect.current || state?.user?.role !== "super_admin") return;
+    const expectedTab = getAlarmInitialTab(state?.user);
+    if (expectedTab === "operator" && getAlarmRouteTab() !== "operator") {
+      didInitialRoleRedirect.current = true;
+      setTab(expectedTab);
+    }
+  }, [state?.user, setTab]);
 
   const addLocalEvent = useCallback((type, title, severity = "info", category = "system", extra = {}) => {
     setState((prev) => ({
@@ -1704,11 +1744,11 @@ export default function SafeBasePanel() {
     const { data } = await apiClient().post("/auth/demo", {});
     setState(data);
     setMode("app");
-    window.history.replaceState(null, "", "/alarm/panel");
+    window.history.replaceState(null, "", alarmPathForTab(getAlarmInitialTab(data.user, "/alarm/panel")));
   }
 
   if (mode === "loading") return <div className="alarm-shell alarm-login"><div className="alarm-panel-card"><h2>Loading SafeBase Panel...</h2></div></div>;
   if (mode === "landing") return <Landing onDemo={demoLogin} onLogin={() => { setMode("login"); window.history.replaceState(null, "", "/alarm/login"); }} />;
-  if (mode === "login") return <Login onDemo={demoLogin} onAuthenticated={(data) => { setState(data); setMode("app"); window.history.replaceState(null, "", "/alarm/panel"); }} />;
+  if (mode === "login") return <Login onDemo={demoLogin} onAuthenticated={(data) => { setState(data); setMode("app"); window.history.replaceState(null, "", alarmPathForTab(getAlarmInitialTab(data.user))); }} />;
   return <DashboardApp initialState={state} onLogout={() => { setState(null); setMode("landing"); window.history.replaceState(null, "", "/alarm"); }} />;
 }
