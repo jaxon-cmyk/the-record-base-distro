@@ -14,10 +14,15 @@ import {
   Lock,
   LogOut,
   Mail,
+  MessageSquare,
+  Mic,
   MonitorCog,
+  MoreHorizontal,
   PanelTop,
+  PhoneCall,
   Plus,
   Radio,
+  Send,
   Settings,
   Shield,
   ShieldAlert,
@@ -29,7 +34,9 @@ import {
   Users,
   Volume2,
   Wifi,
+  X,
   XCircle,
+  Zap,
 } from "lucide-react";
 import { getBackendBaseUrl } from "../lib/backendUrl";
 import * as homeAssistant from "./homeAssistantService";
@@ -57,6 +64,7 @@ const ARMED_STATUSES = new Set(["armed_stay", "armed_away"]);
 
 const navItems = [
   ["panel", "Panel", ShieldCheck],
+  ["operator", "Alarms", MonitorCog],
   ["devices", "Devices", Radio],
   ["cameras", "Cameras", Camera],
   ["alerts", "Alerts", Bell],
@@ -69,14 +77,14 @@ const navItems = [
 ];
 
 const featureCards = [
-  ["Alarm panel", "Arm, disarm, countdowns, sensor logic, and full-screen alert states."],
+  ["Smart hub dashboard", "One connected command center for security, cameras, devices, routines, and alerts."],
   ["Panic/fire/medical demo alerts", "Press-and-hold emergency buttons with local-only event records."],
-  ["Local alarm sounds", "Browser-safe Web Audio tones for sirens, beeps, and warning chirps."],
-  ["Device dashboard", "Demo sensors, locks, sirens, batteries, Wi-Fi, rooms, and status testing."],
-  ["Camera placeholders", "Camera grid ready for future stream wiring without live feeds in v1."],
-  ["Commercial mode", "Zones, bypass, walk test, system test, and event export."],
-  ["Home Assistant-ready", "Placeholder service module for future REST integration."],
-  ["Installer dashboard", "Admin area and settings structure for future installer workflows."],
+  ["Realistic local sirens", "Browser-safe Web Audio sirens, chimes, countdown beeps, and warning chirps."],
+  ["Device ecosystem", "Door/window sensors, motion, glass break, smoke/CO, water, locks, garage, battery, and Wi-Fi."],
+  ["Camera and talk placeholders", "Live-view cards, recording placeholders, motion events, and future two-way talk."],
+  ["Deterrence mode", "Light/sound deterrence placeholders for demo perimeter events."],
+  ["Always-ready health", "Battery backup, Wi-Fi/cloud sync, cellular fallback placeholder, and panel health."],
+  ["Installer-ready structure", "Admin/users, setup wizard, commercial zones, and Home Assistant-ready modules."],
 ];
 
 const pricing = [
@@ -86,6 +94,28 @@ const pricing = [
 ];
 
 const eventFilters = ["all", "security", "fire", "medical", "panic", "emergency", "system", "device", "sound", "critical"];
+
+const smartHomeTiles = [
+  ["Front door", "Locked", Lock],
+  ["Garage", "Closed", Home],
+  ["Thermostat", "72F", Activity],
+  ["Porch camera", "Live placeholder", Camera],
+  ["Perimeter deter", "Standby", Zap],
+  ["Backup link", "Cellular placeholder", Wifi],
+];
+
+const settingsMenuItems = [
+  ["devices", "Devices", PanelTop],
+  ["admin", "Users", Users],
+  ["operator", "Alarms", MonitorCog],
+  ["emergency", "Security", Shield],
+  ["settings", "General", Settings],
+  ["health", "Support", HelpIcon],
+];
+
+function HelpIcon(props) {
+  return <MonitorCog {...props} />;
+}
 
 function apiClient() {
   return axios.create({ baseURL: API, withCredentials: true, timeout: 15000 });
@@ -107,6 +137,12 @@ function statusClass(status) {
   return "";
 }
 
+function getDelayTotalSeconds(status, settings) {
+  return status === "entry_delay"
+    ? Number(settings?.entry_delay_seconds || 30)
+    : Number(settings?.exit_delay_seconds || 45);
+}
+
 function eventCategory(event) {
   const type = String(event?.type || "");
   if (type.includes("fire")) return "fire";
@@ -119,9 +155,38 @@ function eventCategory(event) {
   return event?.category || "system";
 }
 
+function detectTabletPanelDevice() {
+  if (typeof window === "undefined" || typeof navigator === "undefined") return false;
+  const width = window.innerWidth || 0;
+  const height = window.innerHeight || 0;
+  const shortest = Math.min(width, height);
+  const longest = Math.max(width, height);
+  const coarsePointer = window.matchMedia?.("(pointer: coarse)")?.matches;
+  const touchCapable = Number(navigator.maxTouchPoints || 0) > 1;
+  const iPadDesktopMode = navigator.platform === "MacIntel" && touchCapable;
+  const tabletViewport = shortest >= 600 && longest <= 1400;
+  return Boolean((coarsePointer || touchCapable || iPadDesktopMode) && tabletViewport);
+}
+
+function useTabletPanelMode() {
+  const [tabletMode, setTabletMode] = useState(false);
+  useEffect(() => {
+    const update = () => setTabletMode(detectTabletPanelDevice());
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("orientationchange", update);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("orientationchange", update);
+    };
+  }, []);
+  return tabletMode;
+}
+
 function useAlarmAudio(settings, addLocalEvent) {
   const ctxRef = useRef(null);
   const loopRef = useRef(null);
+  const previewStopRef = useRef(null);
   const mutedRef = useRef(false);
 
   const init = useCallback(() => {
@@ -138,45 +203,190 @@ function useAlarmAudio(settings, addLocalEvent) {
       window.clearInterval(loopRef.current);
       loopRef.current = null;
     }
+    if (previewStopRef.current) {
+      window.clearTimeout(previewStopRef.current);
+      previewStopRef.current = null;
+    }
   }, []);
+
+  const playOscillator = useCallback((ctx, kind, startAt, duration, gainScale = 1) => {
+    const volume = Math.max(0.02, Math.min(1, Number(settings?.alarm_volume || 75) / 100));
+    const gain = ctx.createGain();
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const map = {
+      keypad: [1040, "sine", 0.055],
+      warning: [210, "square", 0.22],
+      countdown: [930, "sine", 0.095],
+      countdown_fast: [1240, "square", 0.13],
+      security_low: [420, "sawtooth", 0.32],
+      security_high: [1420, "sawtooth", 0.38],
+      fire_low: [520, "square", 0.38],
+      fire_high: [3100, "square", 0.32],
+      panic_low: [520, "sawtooth", 0.32],
+      panic_high: [1800, "sawtooth", 0.36],
+      medical_low: [650, "triangle", 0.26],
+      medical_high: [960, "triangle", 0.3],
+      emergency_low: [410, "square", 0.34],
+      emergency_high: [880, "square", 0.38],
+    };
+    const [freq, type, baseGain] = map[kind] || map.keypad;
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, startAt);
+    if (kind.includes("security")) {
+      osc.frequency.exponentialRampToValueAtTime(kind.includes("low") ? 700 : 780, startAt + duration * 0.5);
+      osc.frequency.exponentialRampToValueAtTime(kind.includes("low") ? 390 : 1480, startAt + duration);
+    } else if (kind.includes("panic")) {
+      osc.frequency.exponentialRampToValueAtTime(kind.includes("high") ? 620 : 1700, startAt + duration * 0.86);
+    } else if (kind.includes("warning")) {
+      osc.frequency.exponentialRampToValueAtTime(120, startAt + duration);
+    }
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(kind.includes("fire") ? 3600 : 2800, startAt);
+    gain.gain.setValueAtTime(0.0001, startAt);
+    gain.gain.exponentialRampToValueAtTime(baseGain * volume * gainScale, startAt + 0.018);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startAt + duration);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(startAt);
+    osc.stop(startAt + duration + 0.03);
+  }, [settings]);
+
+  const playNoiseBurst = useCallback((ctx, startAt, duration, gainScale = 1, filterFrequency = 1800) => {
+    const volume = Math.max(0.02, Math.min(1, Number(settings?.alarm_volume || 75) / 100));
+    const sampleRate = ctx.sampleRate;
+    const frameCount = Math.max(1, Math.floor(sampleRate * duration));
+    const buffer = ctx.createBuffer(1, frameCount, sampleRate);
+    const channel = buffer.getChannelData(0);
+    for (let index = 0; index < frameCount; index += 1) {
+      channel[index] = (Math.random() * 2 - 1) * (1 - index / frameCount);
+    }
+    const source = ctx.createBufferSource();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    source.buffer = buffer;
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(filterFrequency, startAt);
+    filter.Q.setValueAtTime(2.8, startAt);
+    gain.gain.setValueAtTime(0.0001, startAt);
+    gain.gain.exponentialRampToValueAtTime(0.12 * volume * gainScale, startAt + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startAt + duration);
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    source.start(startAt);
+    source.stop(startAt + duration + 0.02);
+  }, [settings]);
+
+  const playSweep = useCallback((ctx, startAt, duration, fromFreq, toFreq, type = "sawtooth", gainScale = 1) => {
+    const volume = Math.max(0.02, Math.min(1, Number(settings?.alarm_volume || 75) / 100));
+    const gain = ctx.createGain();
+    const primary = ctx.createOscillator();
+    const secondary = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    primary.type = type;
+    secondary.type = type === "square" ? "sawtooth" : "square";
+    primary.frequency.setValueAtTime(fromFreq, startAt);
+    primary.frequency.exponentialRampToValueAtTime(Math.max(50, toFreq), startAt + duration);
+    secondary.frequency.setValueAtTime(fromFreq * 0.505, startAt);
+    secondary.frequency.exponentialRampToValueAtTime(Math.max(45, toFreq * 0.505), startAt + duration);
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(3200, startAt);
+    gain.gain.setValueAtTime(0.0001, startAt);
+    gain.gain.exponentialRampToValueAtTime(0.28 * volume * gainScale, startAt + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startAt + duration);
+    primary.connect(filter);
+    secondary.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    primary.start(startAt);
+    secondary.start(startAt);
+    primary.stop(startAt + duration + 0.03);
+    secondary.stop(startAt + duration + 0.03);
+  }, [settings]);
 
   const tone = useCallback((kind = "keypad", duration = 0.18) => {
     if (!settings?.sound_enabled || mutedRef.current) return;
     const ctx = init();
     if (!ctx) return;
-    const gain = ctx.createGain();
-    const osc = ctx.createOscillator();
-    const now = ctx.currentTime;
-    const volume = Math.max(0.02, Math.min(1, Number(settings?.alarm_volume || 75) / 100));
-    const map = {
-      keypad: [720, "sine", 0.08],
-      warning: [180, "square", 0.18],
-      countdown: [880, "triangle", 0.1],
-      security: [620, "sawtooth", 0.34],
-      fire: [960, "square", 0.38],
-      panic: [440, "sawtooth", 0.38],
-      medical: [520, "triangle", 0.36],
-      emergency: [760, "square", 0.4],
+    const alias = {
+      security: "security_high",
+      fire: "fire_high",
+      panic: "panic_high",
+      medical: "medical_high",
+      emergency: "emergency_high",
     };
-    const [freq, type, baseGain] = map[kind] || map.keypad;
-    osc.frequency.setValueAtTime(freq, now);
-    osc.type = type;
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(baseGain * volume, now + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + duration + 0.03);
-  }, [init, settings]);
+    playOscillator(ctx, alias[kind] || kind, ctx.currentTime, duration);
+  }, [init, playOscillator, settings]);
+
+  const playAlarmPattern = useCallback((kind = "security") => {
+    if (!settings?.sound_enabled || mutedRef.current) return;
+    const ctx = init();
+    if (!ctx) return;
+    const start = ctx.currentTime;
+    if (kind === "fire") {
+      [0, 0.42, 0.84].forEach((offset) => {
+        playOscillator(ctx, "fire_high", start + offset, 0.29, 1);
+        playOscillator(ctx, "fire_low", start + offset, 0.29, 0.44);
+      });
+      playNoiseBurst(ctx, start, 1.12, 0.35, 3200);
+      return;
+    }
+    if (kind === "panic") {
+      for (let index = 0; index < 6; index += 1) {
+        playSweep(ctx, start + index * 0.14, 0.12, index % 2 ? 1800 : 520, index % 2 ? 560 : 1700, "sawtooth", 0.9);
+      }
+      playNoiseBurst(ctx, start + 0.02, 0.8, 0.26, 2200);
+      return;
+    }
+    if (kind === "medical") {
+      [0, 0.18, 0.56, 0.74].forEach((offset, index) => {
+        playOscillator(ctx, index % 2 ? "medical_low" : "medical_high", start + offset, 0.13, 0.82);
+      });
+      return;
+    }
+    if (kind === "emergency") {
+      playOscillator(ctx, "emergency_high", start, 0.36, 1);
+      playOscillator(ctx, "emergency_low", start + 0.42, 0.36, 0.95);
+      playNoiseBurst(ctx, start, 0.86, 0.2, 1500);
+      return;
+    }
+    playSweep(ctx, start, 0.72, 420, 1500, "sawtooth", 1);
+    playSweep(ctx, start + 0.64, 0.72, 1500, 420, "sawtooth", 1);
+    playNoiseBurst(ctx, start, 1.28, 0.22, 1800);
+  }, [init, playNoiseBurst, playOscillator, playSweep, settings]);
+
+  const countdownBeep = useCallback((secondsRemaining, delayType = "exit") => {
+    if (!settings?.sound_enabled || !settings?.countdown_beeps || mutedRef.current) return;
+    const seconds = Number(secondsRemaining || 0);
+    const fast = seconds <= 10;
+    const final = seconds <= 3;
+    tone(fast ? "countdown_fast" : "countdown", final ? 0.18 : 0.09);
+    if (final) {
+      window.setTimeout(() => tone("countdown_fast", 0.1), delayType === "entry" ? 95 : 150);
+    }
+  }, [settings, tone]);
 
   const playLoop = useCallback((kind) => {
     stopLoop();
     if (!settings?.sound_enabled || !settings?.siren_enabled) return;
     if (["panic", "medical", "emergency", "fire"].includes(kind) && !settings?.emergency_sounds) return;
-    tone(kind, 0.55);
-    loopRef.current = window.setInterval(() => tone(kind, 0.55), 900);
-  }, [settings, stopLoop, tone]);
+    playAlarmPattern(kind);
+    const intervalMs = {
+      security: 1420,
+      fire: 1500,
+      panic: 880,
+      medical: 1120,
+      emergency: 900,
+    }[kind] || 1420;
+    loopRef.current = window.setInterval(() => playAlarmPattern(kind), intervalMs);
+  }, [playAlarmPattern, settings, stopLoop]);
+
+  const previewAlarm = useCallback((kind) => {
+    playLoop(kind);
+    previewStopRef.current = window.setTimeout(stopLoop, 2600);
+  }, [playLoop, stopLoop]);
 
   const mute = useCallback(() => {
     mutedRef.current = true;
@@ -190,7 +400,16 @@ function useAlarmAudio(settings, addLocalEvent) {
 
   useEffect(() => stopLoop, [stopLoop]);
 
-  return { init, tone, playLoop, stopLoop, mute, unmute };
+  return useMemo(() => ({
+    init,
+    tone,
+    countdownBeep,
+    playLoop,
+    previewAlarm,
+    stopLoop,
+    mute,
+    unmute,
+  }), [countdownBeep, init, mute, playLoop, previewAlarm, stopLoop, tone, unmute]);
 }
 
 function Landing({ onDemo, onLogin }) {
@@ -226,6 +445,15 @@ function Landing({ onDemo, onLogin }) {
               <button className="alarm-btn safe">Disarm</button>
               <button className="alarm-btn danger">Emergency</button>
             </div>
+            <div className="alarm-connected-strip">
+              {smartHomeTiles.slice(0, 4).map(([label, value, Icon]) => (
+                <div className="alarm-smart-tile" key={label}>
+                  <Icon size={18} />
+                  <strong>{label}</strong>
+                  <span>{value}</span>
+                </div>
+              ))}
+            </div>
             <div className="alarm-pricing-grid">
               {pricing.map(([name, price, text]) => <div className="alarm-card" key={name}><h3>{name}</h3><strong>{price}</strong><p className="alarm-muted">{text}</p></div>)}
             </div>
@@ -259,7 +487,7 @@ function Login({ onDemo, onAuthenticated }) {
   return (
     <div className="alarm-shell alarm-login">
       <form className="alarm-panel-card alarm-login-card" onSubmit={submit}>
-        <div className="alarm-brand"><span className="alarm-logo"><Shield size={24} /></span><span>SafeBase Panel Login</span></div>
+        <div className="alarm-brand"><span className="alarm-logo"><Shield size={24} /></span><span>SafeBase Owner/Admin Login</span></div>
         <p className="alarm-muted">Separate TRB Alarm login. This does not use Record Base music distribution accounts.</p>
         <div className="alarm-field"><label>Email</label><input value={email} onChange={(e) => setEmail(e.target.value)} /></div>
         <div className="alarm-field"><label>Password</label><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></div>
@@ -273,10 +501,34 @@ function Login({ onDemo, onAuthenticated }) {
   );
 }
 
-function PinModal({ title, kind = "user", length = 4, onCancel, onSuccess, audio }) {
+function formatAlarmApiError(error) {
+  const detail = error?.response?.data?.detail;
+  if (!detail) return "Something went wrong.";
+  if (typeof detail === "string") return detail;
+  return detail.message || detail.code || "Something went wrong.";
+}
+
+function PinModal({ title, kind = "user", length = 4, allowPassword = false, onCancel, onSuccess, onLockout, audio }) {
   const [pin, setPin] = useState("");
+  const [passwordMode, setPasswordMode] = useState(false);
+  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const targetLength = Number(length) === 6 ? 6 : 4;
+
+  async function submitCode(code) {
+    try {
+      await apiClient().post("/pin/verify", { pin: code, kind });
+      onSuccess(code);
+    } catch (err) {
+      audio?.tone("warning", 0.2);
+      setError(formatAlarmApiError(err));
+      setPin("");
+      setPassword("");
+      if (err?.response?.data?.detail?.alarm_triggered) {
+        onLockout?.();
+      }
+    }
+  }
 
   async function press(value) {
     audio?.tone("keypad", 0.08);
@@ -284,14 +536,7 @@ function PinModal({ title, kind = "user", length = 4, onCancel, onSuccess, audio
     setPin(next);
     setError("");
     if (next.length === targetLength) {
-      try {
-        await apiClient().post("/pin/verify", { pin: next, kind });
-        onSuccess(next);
-      } catch (err) {
-        audio?.tone("warning", 0.2);
-        setError(err?.response?.data?.detail || "Wrong PIN");
-        setPin("");
-      }
+      await submitCode(next);
     }
   }
 
@@ -299,14 +544,32 @@ function PinModal({ title, kind = "user", length = 4, onCancel, onSuccess, audio
     <div className="alarm-modal-backdrop">
       <div className="alarm-modal">
         <h2>{title}</h2>
-        <p className="alarm-muted">Enter the {targetLength}-digit {kind === "admin" ? "admin" : "user"} PIN.</p>
-        <div className="alarm-pin-dots">{Array.from({ length: targetLength }).map((_, i) => <span key={i} className={i < pin.length ? "filled" : ""} />)}</div>
+        <p className="alarm-muted">
+          {passwordMode
+            ? "Enter an alarm admin password. Admin passwords can disarm the system."
+            : `Enter the ${targetLength}-digit ${kind === "maintenance" ? "maintenance" : kind === "admin" ? "admin" : "user"} PIN.`}
+        </p>
+        {passwordMode ? (
+          <div className="alarm-field">
+            <label>Admin password</label>
+            <input autoFocus type="password" value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") submitCode(password); }} />
+          </div>
+        ) : (
+          <div className="alarm-pin-dots">{Array.from({ length: targetLength }).map((_, i) => <span key={i} className={i < pin.length ? "filled" : ""} />)}</div>
+        )}
         {error && <div className="alarm-demo-banner">{error}</div>}
-        <div className="alarm-keypad">
-          {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => <button type="button" className="alarm-btn" key={n} onClick={() => press(n)}>{n}</button>)}
-          <button type="button" className="alarm-btn ghost" onClick={() => setPin("")}>Clear</button>
-          <button type="button" className="alarm-btn" onClick={() => press(0)}>0</button>
-          <button type="button" className="alarm-btn ghost" onClick={onCancel}>Cancel</button>
+        {!passwordMode && (
+          <div className="alarm-keypad">
+            {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => <button type="button" className="alarm-btn" key={n} onClick={() => press(n)}>{n}</button>)}
+            <button type="button" className="alarm-btn ghost" onClick={() => setPin("")}>Clear</button>
+            <button type="button" className="alarm-btn" onClick={() => press(0)}>0</button>
+            <button type="button" className="alarm-btn ghost" onClick={onCancel}>Cancel</button>
+          </div>
+        )}
+        <div className="alarm-actions" style={{ marginTop: 12 }}>
+          {allowPassword && <button type="button" className="alarm-btn ghost" onClick={() => { setPasswordMode(!passwordMode); setError(""); }}>{passwordMode ? "Use PIN" : "Use admin password"}</button>}
+          {passwordMode && <button type="button" className="alarm-btn primary" onClick={() => submitCode(password)}>Submit password</button>}
+          {passwordMode && <button type="button" className="alarm-btn ghost" onClick={onCancel}>Cancel</button>}
         </div>
       </div>
     </div>
@@ -347,7 +610,10 @@ function HoldButton({ label, icon: Icon, tone, onConfirm, className = "danger" }
       onTouchStart={start}
       onTouchEnd={stop}
     >
-      <Icon size={22} /> Hold 3s: {label}<span className="alarm-hold-bar" />
+      <span className="alarm-hold-icon"><Icon size={34} /></span>
+      <strong>{label}</strong>
+      <small>Hold 3s</small>
+      <span className="alarm-hold-bar" />
     </button>
   );
 }
@@ -376,7 +642,7 @@ function SetupWizard({ state, onSave, audio }) {
     ["Add rooms", <Field label="Rooms, comma separated" value={form.rooms} set={(v) => setForm({ ...form, rooms: v })} />],
     ["Choose demo devices", <p className="alarm-muted">The full default SafeBase demo device set will be installed: sensors, cameras, siren, lock, keypad, battery, and Wi-Fi module.</p>],
     ["Choose sound settings", <label className="alarm-pill"><input type="checkbox" checked={form.sound_enabled} onChange={(e) => setForm({ ...form, sound_enabled: e.target.checked })} /> Sound enabled</label>],
-    ["Test alarm sounds", <div className="alarm-actions"><button className="alarm-btn" onClick={() => audio.tone("security", .45)}>Security siren</button><button className="alarm-btn" onClick={() => audio.tone("fire", .45)}>Fire tone</button><button className="alarm-btn" onClick={() => audio.tone("warning", .2)}>Warning chirp</button></div>],
+    ["Test alarm sounds", <div className="alarm-actions"><button className="alarm-btn" onClick={() => audio.previewAlarm("security")}>Security siren</button><button className="alarm-btn" onClick={() => audio.previewAlarm("fire")}>Fire tone</button><button className="alarm-btn" onClick={() => audio.tone("warning", .2)}>Warning chirp</button></div>],
     ["Finish setup", <p className="alarm-muted">Finish setup and open the dashboard. You can edit everything later from Settings.</p>],
   ];
 
@@ -428,6 +694,8 @@ function DashboardApp({ initialState, onLogout }) {
   const [deviceFilter, setDeviceFilter] = useState("all");
   const [forms, setForms] = useState({});
   const [now, setNow] = useState(new Date());
+  const [maintenanceUnlocked, setMaintenanceUnlocked] = useState(false);
+  const tabletMode = useTabletPanelMode();
 
   const settings = state?.settings || {};
   const panel = state?.panel || {};
@@ -462,6 +730,17 @@ function DashboardApp({ initialState, onLogout }) {
     setState(data);
   }, []);
 
+  const requestMaintenanceUnlock = useCallback(() => {
+    setPinAction({
+      title: "Enter maintenance PIN",
+      kind: "maintenance",
+      onSuccess: () => {
+        setMaintenanceUnlocked(true);
+        setPinAction(null);
+      },
+    });
+  }, []);
+
   async function saveSetup(payload) {
     const { data } = await apiClient().post("/setup", payload);
     setState(data);
@@ -490,6 +769,28 @@ function DashboardApp({ initialState, onLogout }) {
     audio.playLoop(tone);
   }, [audio, updateState]);
 
+  const completeArming = useCallback((targetStatus) => {
+    const target = targetStatus === "armed_away" ? "armed_away" : "armed_stay";
+    audio.tone("keypad", 0.14);
+    updateState({
+      status: target,
+      target_status: null,
+      countdown_type: null,
+      countdown_seconds: 0,
+      active_alert: null,
+      muted: false,
+      event: {
+        type: target,
+        title: `System ${STATUS_LABELS[target]}`,
+        message: `${STATUS_LABELS[target]} is now active.`,
+        severity: "info",
+        category: "security",
+        status: "resolved",
+        notify: true,
+      },
+    });
+  }, [audio, updateState]);
+
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(timer);
@@ -508,12 +809,12 @@ function DashboardApp({ initialState, onLogout }) {
       setState((prev) => {
         const seconds = Math.max(0, Number(prev?.panel?.countdown_seconds || 0) - 1);
         const next = { ...prev, panel: { ...prev.panel, countdown_seconds: seconds } };
-        if (settings.countdown_beeps) audio.tone("countdown", seconds <= 10 ? .16 : .09);
+        audio.countdownBeep(seconds, prev.panel.status === "entry_delay" ? "entry" : "exit");
         if (seconds === 0) {
           window.clearInterval(interval);
           if (prev.panel.status === "exit_delay") {
             const target = prev.panel.target_status || "armed_stay";
-            updateState({ status: target, countdown_seconds: 0, event: { type: target, title: `System ${STATUS_LABELS[target]}`, severity: "info", category: "security", status: "resolved", notify: true } });
+            completeArming(target);
           } else {
             triggerAlert("alarm_triggered", "Entry delay expired", "Security siren triggered after entry delay.");
           }
@@ -522,7 +823,7 @@ function DashboardApp({ initialState, onLogout }) {
       });
     }, 1000);
     return () => window.clearInterval(interval);
-  }, [audio, settings.countdown_beeps, status, triggerAlert, updateState]);
+  }, [audio, completeArming, status, triggerAlert]);
 
   if (!panel.setup_complete) {
     return <SetupWizard state={state} onSave={saveSetup} audio={audio} />;
@@ -535,19 +836,19 @@ function DashboardApp({ initialState, onLogout }) {
   function startExitDelay(target) {
     audio.unmute();
     updateState({
-      status: "exit_delay",
-      target_status: target,
+        status: "exit_delay",
+        target_status: target,
       countdown_type: "exit",
       countdown_seconds: Number(settings.exit_delay_seconds || 45),
       active_alert: null,
       muted: false,
-      event: { type: "exit_delay_started", title: `Exit delay started for ${STATUS_LABELS[target]}`, severity: "info", category: "security", status: "resolved" },
+        event: { type: "exit_delay_started", title: `Exit delay started for ${STATUS_LABELS[target]}`, message: "System is arming and will become active when the exit delay ends.", severity: "info", category: "security", status: "resolved" },
     });
     setPinAction(null);
   }
 
   function disarm() {
-    setPinAction({ title: "Enter PIN to disarm or cancel alert", kind: "user", onSuccess: () => {
+    setPinAction({ title: "Enter PIN or admin password to disarm", kind: "disarm", allowPassword: true, onSuccess: () => {
       audio.stopLoop();
       audio.unmute();
       updateState({
@@ -557,7 +858,7 @@ function DashboardApp({ initialState, onLogout }) {
         countdown_seconds: 0,
         active_alert: null,
         muted: false,
-        event: { type: "disarmed", title: "System disarmed", severity: "info", category: "security", status: "resolved", notify: true },
+        event: { type: "disarmed", title: "System disarmed", message: "Alarm system is now disarmed.", severity: "info", category: "security", status: "resolved", notify: true },
       });
       setPinAction(null);
     } });
@@ -581,21 +882,35 @@ function DashboardApp({ initialState, onLogout }) {
   }
 
   async function updateDevice(device, update) {
-    const { data } = await apiClient().put(`/devices/${device.id}`, update);
+    const { data } = await apiClient().put(`/devices/${device.id}`, { ...update, maintenance_pin: maintenanceUnlocked ? "2203" : undefined });
     setState(data);
     if (update.status) handleDeviceLogic(device, update.status);
   }
 
   async function createDevice() {
     const form = forms.device || {};
-    const { data } = await apiClient().post("/devices", { name: form.name || "Custom Demo Device", type: form.type || "Custom", room: form.room || "Unassigned", status: "Normal" });
+    const { data } = await apiClient().post("/devices", { name: form.name || "Custom Demo Device", type: form.type || "Custom", room: form.room || "Unassigned", status: "Normal", maintenance_pin: maintenanceUnlocked ? "2203" : undefined });
     setState((prev) => ({ ...prev, devices: [...(prev.devices || []), data] }));
     setForms({ ...forms, device: {} });
     refresh();
   }
 
+  async function createCamera() {
+    const form = forms.camera || {};
+    const { data } = await apiClient().post("/devices", {
+      name: form.name || "New Demo Camera",
+      type: "Camera",
+      room: form.room || "Exterior",
+      status: "Online",
+      maintenance_pin: maintenanceUnlocked ? "2203" : undefined,
+    });
+    setState((prev) => ({ ...prev, devices: [...(prev.devices || []), data] }));
+    setForms({ ...forms, camera: {} });
+    refresh();
+  }
+
   async function deleteDevice(device) {
-    const { data } = await apiClient().delete(`/devices/${device.id}`);
+    const { data } = await apiClient().delete(`/devices/${device.id}`, { params: { maintenance_pin: maintenanceUnlocked ? "2203" : undefined } });
     setState(data);
   }
 
@@ -625,6 +940,18 @@ function DashboardApp({ initialState, onLogout }) {
     setState(data);
   }
 
+  async function sendAlarmMessage(payload) {
+    const { data } = await apiClient().post("/messages", payload);
+    setState((prev) => ({ ...prev, messages: [data, ...(prev.messages || [])] }));
+    return data;
+  }
+
+  async function startTalkSession(payload) {
+    const { data } = await apiClient().post("/talk-sessions", payload);
+    setState((prev) => ({ ...prev, messages: [data, ...(prev.messages || [])] }));
+    return data;
+  }
+
   async function logout() {
     await apiClient().post("/auth/logout");
     onLogout();
@@ -635,45 +962,251 @@ function DashboardApp({ initialState, onLogout }) {
   const visibleDevices = (state.devices || []).filter((device) => deviceFilter === "all" || device.type === deviceFilter);
   const editableSettings = forms.settings || settings;
 
+  const utilityTabs = new Set(["devices", "admin", "settings", "health", "commercial", "operator"]);
+
   return (
-    <div className="alarm-shell alarm-app" onPointerDown={audio.init}>
+    <div className={`alarm-shell alarm-app ${utilityTabs.has(tab) ? "alarm-app-light" : ""} ${tabletMode ? "alarm-tablet-mode" : ""}`} onPointerDown={audio.init}>
       <aside className="alarm-sidebar">
         <div className="alarm-brand"><span className="alarm-logo"><Shield size={22} /></span><span>SafeBase</span></div>
-        <div className="alarm-demo-banner">Demo mode. No emergency services are contacted.</div>
+        <div className="alarm-demo-banner">No emergency dispatch is connected. Licensed monitoring integration is required for dispatch.</div>
         <nav className="alarm-nav">{navItems.map(([key, label, Icon]) => <button key={key} className={`alarm-btn ghost ${tab === key ? "active" : ""}`} onClick={() => setTab(key)}><Icon size={17} /> {label}</button>)}</nav>
         <button className="alarm-btn ghost" onClick={logout}><LogOut size={17} /> Logout</button>
       </aside>
       <main className="alarm-main">
-        {tab === "panel" && <PanelView panel={panel} settings={settings} now={now} requestArm={requestArm} disarm={disarm} setTab={setTab} audio={audio} />}
-        {tab === "devices" && <DevicesView devices={visibleDevices} deviceTypes={deviceTypes} filter={deviceFilter} setFilter={setDeviceFilter} updateDevice={updateDevice} deleteDevice={deleteDevice} forms={forms} setForms={setForms} createDevice={createDevice} />}
-        {tab === "cameras" && <CamerasView devices={state.devices || []} addLocalEvent={addLocalEvent} />}
+        {tab === "panel" && <PanelView panel={panel} settings={settings} now={now} requestArm={requestArm} completeArming={completeArming} disarm={disarm} setTab={setTab} audio={audio} tabletMode={tabletMode} />}
+        {tab === "operator" && <OperatorDashboard state={state} forms={forms} setForms={setForms} sendAlarmMessage={sendAlarmMessage} startTalkSession={startTalkSession} setTab={setTab} />}
+        {tab === "devices" && <DevicesView devices={visibleDevices} deviceTypes={deviceTypes} filter={deviceFilter} setFilter={setDeviceFilter} updateDevice={updateDevice} deleteDevice={deleteDevice} forms={forms} setForms={setForms} createDevice={createDevice} maintenanceUnlocked={maintenanceUnlocked} requestMaintenanceUnlock={requestMaintenanceUnlock} setTab={setTab} />}
+        {tab === "cameras" && <CamerasView devices={state.devices || []} addLocalEvent={addLocalEvent} forms={forms} setForms={setForms} createCamera={createCamera} maintenanceUnlocked={maintenanceUnlocked} requestMaintenanceUnlock={requestMaintenanceUnlock} />}
         {tab === "alerts" && <AlertsView events={visibleEvents} filter={filter} setFilter={setFilter} />}
         {tab === "emergency" && <EmergencyView triggerAlert={triggerAlert} disarm={disarm} contacts={state.contacts || []} />}
         {tab === "contacts" && <ContactsView contacts={state.contacts || []} forms={forms} setForms={setForms} addContact={addContact} />}
         {tab === "health" && <HealthView devices={state.devices || []} settings={settings} />}
         {tab === "commercial" && <CommercialView settings={editableSettings} setSettings={(next) => setForms({ ...forms, settings: next })} saveSettings={saveSettings} events={state.events || []} />}
         {tab === "settings" && <SettingsView settings={editableSettings} setSettings={(next) => setForms({ ...forms, settings: next })} saveSettings={() => setPinAction({ title: "Enter admin PIN to save settings", kind: "admin", onSuccess: () => { setPinAction(null); saveSettings(); } })} audio={audio} />}
-        {tab === "admin" && <AdminView users={state.users || []} forms={forms} setForms={setForms} addUser={addUser} toggleUser={toggleUser} />}
+        {tab === "admin" && <AdminView users={state.users || []} forms={forms} setForms={setForms} addUser={addUser} toggleUser={toggleUser} setTab={setTab} />}
       </main>
+      <TabletDock setTab={setTab} audio={audio} />
       {CRITICAL_STATUSES.has(status) && <AlertScreen panel={panel} disarm={disarm} mute={() => { audio.mute(); updateState({ muted: true, event: { type: "sound_muted", title: "Alert sound muted", severity: "warning", category: "sound", status: "resolved" } }); }} />}
-      {pinAction && <PinModal title={pinAction.title} kind={pinAction.kind} length={settings.pin_length} onCancel={() => setPinAction(null)} onSuccess={pinAction.onSuccess} audio={audio} />}
+      {pinAction && <PinModal title={pinAction.title} kind={pinAction.kind} length={pinAction.kind === "maintenance" ? 4 : settings.pin_length} allowPassword={pinAction.allowPassword} onCancel={() => setPinAction(null)} onSuccess={pinAction.onSuccess} onLockout={refresh} audio={audio} />}
     </div>
   );
 }
 
-function PanelView({ panel, settings, now, requestArm, disarm, setTab, audio }) {
-  const status = panel.status || "disarmed";
+function TabletDock({ setTab, audio }) {
+  const tap = (nextTab) => {
+    audio?.tone("keypad", 0.08);
+    setTab(nextTab);
+  };
   return (
-    <div className="alarm-dashboard">
+    <div className="alarm-tablet-dock" aria-label="Tablet quick controls">
+      <button type="button" onClick={() => tap("panel")} aria-label="Close to panel"><X size={22} /></button>
+      <button type="button" onClick={() => tap("cameras")} aria-label="Open cameras"><Camera size={22} /></button>
+      <button type="button" onClick={() => tap("devices")} aria-label="Add or manage devices"><Plus size={28} /></button>
+      <button type="button" onClick={() => tap("settings")} aria-label="More settings"><MoreHorizontal size={26} /></button>
+    </div>
+  );
+}
+
+function OperatorDashboard({ state, forms, setForms, sendAlarmMessage, startTalkSession, setTab }) {
+  const [recording, setRecording] = useState(null);
+  const [talkActive, setTalkActive] = useState(false);
+  const recorderRef = useRef(null);
+  const chunksRef = useRef([]);
+  const panel = state.panel || {};
+  const events = state.events || [];
+  const contacts = state.contacts || [];
+  const users = state.users || [];
+  const messages = state.messages || [];
+  const cameras = (state.devices || []).filter((device) => String(device.type || "").toLowerCase().includes("camera"));
+  const activeAlarms = events.filter((event) => event.severity === "critical" || event.status === "active").slice(0, 8);
+  const operator = forms.operator || {};
+
+  async function sendText(direction = "from_operator") {
+    const body = operator.message || "";
+    if (!body.trim()) return;
+    await sendAlarmMessage({
+      subject: direction === "from_operator" ? "Operator message" : "Panel reply",
+      body,
+      channel: "text",
+      direction,
+      target_user_id: operator.target_user_id || undefined,
+      contact_id: operator.contact_id || undefined,
+    });
+    setForms({ ...forms, operator: { ...operator, message: "" } });
+  }
+
+  async function startRecording() {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      window.alert("Voice recording requires a browser with MediaRecorder support.");
+      return;
+    }
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    chunksRef.current = [];
+    const recorder = new MediaRecorder(stream);
+    recorderRef.current = recorder;
+    recorder.ondataavailable = (event) => {
+      if (event.data.size > 0) chunksRef.current.push(event.data);
+    };
+    recorder.onstop = async () => {
+      const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
+      const reader = new FileReader();
+      reader.onloadend = async () => {
+        await sendAlarmMessage({
+          subject: "Operator voice message",
+          body: operator.voice_note || "Voice message from alarm operator.",
+          channel: "voice",
+          direction: "from_operator",
+          target_user_id: operator.target_user_id || undefined,
+          audio_data_url: reader.result,
+          duration_seconds: recording ? Math.max(1, Math.round((Date.now() - recording.startedAt) / 1000)) : undefined,
+        });
+        setForms({ ...forms, operator: { ...operator, voice_note: "" } });
+      };
+      reader.readAsDataURL(blob);
+      stream.getTracks().forEach((track) => track.stop());
+      setRecording(null);
+    };
+    recorder.start();
+    setRecording({ startedAt: Date.now() });
+  }
+
+  function stopRecording() {
+    recorderRef.current?.stop();
+  }
+
+  async function beginTalk() {
+    if (navigator.mediaDevices?.getUserMedia) {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((track) => track.stop());
+    }
+    await startTalkSession({
+      camera_id: operator.camera_id || cameras[0]?.id,
+      contact_id: operator.contact_id || undefined,
+      note: operator.talk_note || "Operator opened a two-way talk channel.",
+      mode: "two_way",
+      status: "active",
+    });
+    setTalkActive(true);
+  }
+
+  return (
+    <section className="alarm-operator-screen">
+      <div className="alarm-section-title">
+        <div>
+          <h2>Alarms</h2>
+          <p className="alarm-muted">Super admin operations for alarm accounts, contacts, messages, voice notes, and two-way talk.</p>
+        </div>
+        <button className="alarm-btn ghost" onClick={() => setTab("admin")}><UserCog size={16} /> User access</button>
+      </div>
+      <div className="alarm-operator-grid">
+        <div className="alarm-panel-card alarm-light-card alarm-operator-hero">
+          <span className={`alarm-status-chip ${CRITICAL_STATUSES.has(panel.status) ? "offline" : "online"}`}>{STATUS_LABELS[panel.status] || panel.status}</span>
+          <h3>{panel.panel_name}</h3>
+          <p>{panel.location_name}</p>
+          <div className="alarm-actions">
+            <button className="alarm-btn danger" onClick={() => setTab("alerts")}><Bell size={16} /> Review alarms</button>
+            <button className="alarm-btn ghost" onClick={() => setTab("contacts")}><Users size={16} /> Contacts</button>
+          </div>
+        </div>
+        <div className="alarm-panel-card alarm-light-card">
+          <h3>Active alarm queue</h3>
+          <div className="alarm-mini-list">
+            {activeAlarms.length ? activeAlarms.map((event) => (
+              <button className="alarm-mini-row" key={event.id} onClick={() => setTab("alerts")}>
+                <AlertTriangle size={16} />
+                <span><strong>{event.title}</strong><small>{formatDate(event.created_at)}</small></span>
+              </button>
+            )) : <p className="alarm-muted">No active alarms right now.</p>}
+          </div>
+        </div>
+        <div className="alarm-panel-card alarm-light-card">
+          <h3>Contacts</h3>
+          <div className="alarm-mini-list">
+            {contacts.slice(0, 6).map((contact) => (
+              <button className="alarm-mini-row" key={contact.id} onClick={() => setForms({ ...forms, operator: { ...operator, contact_id: contact.id } })}>
+                <Mail size={16} />
+                <span><strong>{contact.name}</strong><small>{contact.email || contact.phone || contact.type}</small></span>
+              </button>
+            ))}
+            {!contacts.length && <p className="alarm-muted">No contacts yet.</p>}
+          </div>
+        </div>
+        <div className="alarm-panel-card alarm-light-card alarm-message-console">
+          <h3>Message center</h3>
+          <div className="alarm-form-grid">
+            <SelectField label="Panel user" value={operator.target_user_id || ""} options={["", ...users.map((user) => user.id)]} set={(v) => setForms({ ...forms, operator: { ...operator, target_user_id: v } })} />
+            <SelectField label="Camera" value={operator.camera_id || ""} options={["", ...cameras.map((camera) => camera.id)]} set={(v) => setForms({ ...forms, operator: { ...operator, camera_id: v } })} />
+          </div>
+          <Field label="Message" value={operator.message || ""} set={(v) => setForms({ ...forms, operator: { ...operator, message: v } })} />
+          <div className="alarm-actions">
+            <button className="alarm-btn primary" onClick={() => sendText("from_operator")}><Send size={16} /> Send to panel</button>
+            <button className="alarm-btn ghost" onClick={() => sendText("from_panel_user")}><MessageSquare size={16} /> Simulate reply</button>
+          </div>
+          <div className="alarm-voice-box">
+            <Field label="Voice note caption" value={operator.voice_note || ""} set={(v) => setForms({ ...forms, operator: { ...operator, voice_note: v } })} />
+            <button className={`alarm-btn ${recording ? "danger" : "warning"}`} onClick={recording ? stopRecording : startRecording}><Mic size={16} /> {recording ? "Stop and send voice" : "Record voice message"}</button>
+          </div>
+          <div className="alarm-talk-box">
+            <Field label="Talk note" value={operator.talk_note || ""} set={(v) => setForms({ ...forms, operator: { ...operator, talk_note: v } })} />
+            <button className={`alarm-btn ${talkActive ? "safe" : "primary"}`} onClick={beginTalk}><PhoneCall size={16} /> {talkActive ? "Talk channel active" : "Start two-way talk"}</button>
+          </div>
+        </div>
+        <div className="alarm-panel-card alarm-light-card alarm-thread-card">
+          <h3>Messages and voice</h3>
+          <div className="alarm-message-thread">
+            {messages.length ? messages.map((message) => (
+              <div className={`alarm-message-bubble ${message.direction}`} key={message.id}>
+                <strong>{message.subject || message.channel}</strong>
+                <p>{message.body || "No text body."}</p>
+                {message.audio_data_url && <audio controls src={message.audio_data_url} />}
+                <small>{message.from_user_name || "Alarm system"} - {formatDate(message.created_at)}</small>
+              </div>
+            )) : <p className="alarm-muted">No operator messages yet.</p>}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function PanelView({ panel, settings, now, requestArm, completeArming, disarm, setTab, audio, tabletMode = false }) {
+  const status = panel.status || "disarmed";
+  const isDelay = DELAY_STATUSES.has(status);
+  const countdownSeconds = Math.max(0, Number(panel.countdown_seconds || 0));
+  const countdownTotal = getDelayTotalSeconds(status, settings);
+  const countdownProgress = countdownTotal > 0 ? Math.max(0, Math.min(100, (countdownSeconds / countdownTotal) * 100)) : 0;
+  const countdownCaption = status === "entry_delay"
+    ? "Disarm before the entry delay expires."
+    : `Exit now. Arming ${STATUS_LABELS[panel.target_status] || "system"} when the timer reaches zero.`;
+  return (
+    <div className={`alarm-dashboard ${tabletMode ? "alarm-dashboard-tablet" : ""}`}>
       <div className="alarm-header">
         <div><p className="alarm-kicker">{panel.location_name || "Demo Home"}</p><h1>{panel.panel_name || "SafeBase Panel"}</h1></div>
-        <div className="alarm-panel-card"><strong>{now.toLocaleTimeString()}</strong><p className="alarm-muted">{now.toLocaleDateString()} - Weather placeholder: 72F Clear</p></div>
+        <div className="alarm-panel-card alarm-time-card"><strong>{now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</strong><p className="alarm-muted">{now.toLocaleDateString()} - Weather placeholder: 72F Clear</p></div>
       </div>
       <section className="alarm-state">
         <div className={`alarm-status-panel ${statusClass(status)}`}>
+          <div className="alarm-tablet-ambient">
+            <span><Wifi size={18} /></span>
+            <span><Volume2 size={18} /></span>
+            <span><ShieldCheck size={18} /></span>
+          </div>
           <span className="alarm-muted">System status</span>
+          {tabletMode && <p className="alarm-tablet-ready-text">{status === "disarmed" ? "Everything looks good. Your home is ready to arm." : "Panel is monitoring your home."}</p>}
           <div className="alarm-status-text">{STATUS_LABELS[status] || status}</div>
-          {DELAY_STATUSES.has(status) && <h2>{panel.countdown_seconds || 0}s</h2>}
+          {tabletMode && !isDelay && <div className="alarm-tablet-status-orb"><ShieldCheck size={48} /></div>}
+          {isDelay && (
+            <div className={`alarm-countdown ${countdownSeconds <= 10 ? "urgent" : ""}`}>
+              <div className="alarm-countdown-readout">
+                <strong>{countdownSeconds}</strong>
+                <span>seconds</span>
+              </div>
+              <div className="alarm-countdown-track">
+                <span style={{ width: `${countdownProgress}%` }} />
+              </div>
+              <p>{countdownCaption}</p>
+            </div>
+          )}
           {panel.active_alert?.message && <p>{panel.active_alert.message}</p>}
         </div>
         <div className="alarm-panel-card">
@@ -681,6 +1214,9 @@ function PanelView({ panel, settings, now, requestArm, disarm, setTab, audio }) 
           <div className="alarm-control-grid">
             <button className="alarm-btn primary" onClick={() => requestArm("armed_stay")}><Home size={20} /> Arm Stay</button>
             <button className="alarm-btn primary" onClick={() => requestArm("armed_away")}><Shield size={20} /> Arm Away</button>
+            {status === "exit_delay" && (
+              <button className="alarm-btn warning" onClick={() => completeArming(panel.target_status || "armed_stay")}><ShieldCheck size={20} /> Arm Now</button>
+            )}
             <button className="alarm-btn safe" onClick={disarm}><ShieldCheck size={20} /> Disarm</button>
             <button className="alarm-btn danger" onClick={() => setTab("emergency")}><ShieldAlert size={20} /> Emergency</button>
             <button className="alarm-btn ghost" onClick={() => setTab("cameras")}><Camera size={20} /> Cameras</button>
@@ -694,64 +1230,141 @@ function PanelView({ panel, settings, now, requestArm, disarm, setTab, audio }) 
           </div>
         </div>
       </section>
+      <section className="alarm-panel-card">
+        <div className="alarm-section-title">
+          <div>
+            <h2>Connected Smart Home</h2>
+            <p className="alarm-muted">Smart-hub style controls for locks, garage, climate, cameras, deterrence, and backup connectivity.</p>
+          </div>
+          <span className="alarm-pill"><Wifi size={14} /> Wi-Fi + cellular placeholder</span>
+        </div>
+        <div className="alarm-connected-strip">
+          {smartHomeTiles.map(([label, value, Icon]) => (
+            <button className="alarm-smart-tile" key={label} type="button" onClick={() => audio.tone("keypad", .08)}>
+              <Icon size={20} />
+              <strong>{label}</strong>
+              <span>{value}</span>
+            </button>
+          ))}
+        </div>
+      </section>
       <div className="alarm-feature-grid">
         <div className="alarm-panel-card"><h3>Entry delay</h3><p>{settings.entry_delay_seconds || 30} seconds</p></div>
         <div className="alarm-panel-card"><h3>Exit delay</h3><p>{settings.exit_delay_seconds || 45} seconds</p></div>
-        <div className="alarm-panel-card"><h3>Kiosk mode</h3><p>{settings.kiosk_mode ? "Enabled" : "Disabled"}</p></div>
-        <div className="alarm-panel-card"><h3>Demo monitoring</h3><p className="alarm-muted">{DISCLAIMER}</p></div>
+        <div className="alarm-panel-card"><h3>Deterrence mode</h3><p>Light and sound deterrence placeholder for perimeter events.</p></div>
+        <div className="alarm-panel-card"><h3>Live help placeholder</h3><p className="alarm-muted">Future monitoring/two-way talk integration. {DISCLAIMER}</p></div>
       </div>
     </div>
   );
 }
 
-function DevicesView({ devices, deviceTypes, filter, setFilter, updateDevice, deleteDevice, forms, setForms, createDevice }) {
+function MaintenanceNotice({ unlocked, onUnlock }) {
+  if (unlocked) {
+    return <div className="alarm-maintenance-banner unlocked"><CheckCircle2 size={18} /> Maintenance access unlocked. You can add or edit cameras, sensors, and devices.</div>;
+  }
+  return (
+    <div className="alarm-maintenance-banner">
+      <Lock size={18} />
+      Maintenance controls are locked. Enter maintenance PIN <strong>2203</strong> to add or edit cameras, sensors, or devices.
+      <button className="alarm-btn warning" onClick={onUnlock}>Unlock Maintenance</button>
+    </div>
+  );
+}
+
+function SettingsShell({ active, title, children, aside, setTab }) {
+  return (
+    <section className="alarm-settings-screen">
+      <aside className="alarm-settings-menu">
+        <p>SMART HOME SETTINGS</p>
+        {settingsMenuItems.map(([key, label, Icon]) => (
+          <button key={key} className={active === key ? "active" : ""} type="button" onClick={() => setTab?.(key)}>
+            <Icon size={20} />
+            <span>{label}</span>
+          </button>
+        ))}
+      </aside>
+      <div className="alarm-settings-content">
+        <div className="alarm-settings-title">
+          <span>&lt; Back</span>
+          <h2>{title}</h2>
+        </div>
+        {children}
+      </div>
+      {aside && <aside className="alarm-settings-aside">{aside}</aside>}
+    </section>
+  );
+}
+
+function DevicesView({ devices, deviceTypes, filter, setFilter, updateDevice, deleteDevice, forms, setForms, createDevice, maintenanceUnlocked, requestMaintenanceUnlock, setTab }) {
   const statusOptions = ["Closed", "Open", "Clear", "Motion", "Online", "Offline", "Locked", "Unlocked", "Smoke Detected", "CO Detected", "Leaking", "Normal", "Low Battery"];
   return (
-    <section>
-      <div className="alarm-section-title"><h2>Devices</h2><SelectField label="Filter" value={filter} options={deviceTypes} set={setFilter} /></div>
-      <div className="alarm-card-grid">
-        {devices.map((device) => <div className="alarm-panel-card" key={device.id}>
-          <h3>{device.name}</h3>
-          <p className="alarm-muted">{device.type} - {device.room}</p>
-          <div className="alarm-actions"><span className="alarm-pill">{device.online ? "Online" : "Offline"}</span><span className="alarm-pill">{device.battery}</span><span className="alarm-pill">{device.signal}</span></div>
-          <div className="alarm-form-grid" style={{ marginTop: 12 }}>
-            <SelectField label="Status" value={device.status} options={statusOptions} set={(v) => updateDevice(device, { status: v })} />
-            <Field label="Rename" value={device.name} set={(v) => updateDevice(device, { name: v })} />
-            <Field label="Room" value={device.room} set={(v) => updateDevice(device, { room: v })} />
+    <SettingsShell active="devices" title="Devices" setTab={setTab} aside={<SelectField label="Filter" value={filter} options={deviceTypes} set={setFilter} />}>
+      <MaintenanceNotice unlocked={maintenanceUnlocked} onUnlock={requestMaintenanceUnlock} />
+      <div className="alarm-hub-list">
+        <button className="alarm-hub-row alarm-hub-add" onClick={() => maintenanceUnlocked ? createDevice() : requestMaintenanceUnlock()}>
+          <Plus size={20} />
+          <strong>Add new device</strong>
+          <span>Maintenance PIN required</span>
+        </button>
+        {devices.map((device) => <div className="alarm-hub-row device-row" key={device.id}>
+          <Radio size={20} />
+          <div>
+            <strong>{device.name}</strong>
+            <span>{device.type} - {device.room} - {device.status}</span>
           </div>
-          <p className="alarm-muted">Last updated: {formatDate(device.updated_at)}</p>
-          {device.custom && <button className="alarm-btn danger" onClick={() => deleteDevice(device)}><Trash2 size={16} /> Delete custom device</button>}
+          <div className="alarm-row-status"><span>{device.online ? "Online" : "Offline"}</span><span>{device.battery}</span><span>{device.signal}</span></div>
+          <div className="alarm-row-edit">
+            <SelectField label="Status" value={device.status} options={statusOptions} set={(v) => maintenanceUnlocked ? updateDevice(device, { status: v }) : requestMaintenanceUnlock()} />
+            <Field label="Room" value={device.room} set={(v) => maintenanceUnlocked ? updateDevice(device, { room: v }) : requestMaintenanceUnlock()} />
+          </div>
+          {device.custom && <button className="alarm-icon-btn danger" onClick={() => maintenanceUnlocked ? deleteDevice(device) : requestMaintenanceUnlock()} aria-label={`Delete ${device.name}`}><Trash2 size={16} /></button>}
         </div>)}
       </div>
-      <div className="alarm-panel-card" style={{ marginTop: 12 }}>
+      <div className="alarm-panel-card alarm-light-card" style={{ marginTop: 12 }}>
         <h3>Add custom demo device</h3>
         <div className="alarm-form-grid">
           <Field label="Name" value={forms.device?.name || ""} set={(v) => setForms({ ...forms, device: { ...(forms.device || {}), name: v } })} />
           <Field label="Type" value={forms.device?.type || ""} set={(v) => setForms({ ...forms, device: { ...(forms.device || {}), type: v } })} />
           <Field label="Room" value={forms.device?.room || ""} set={(v) => setForms({ ...forms, device: { ...(forms.device || {}), room: v } })} />
         </div>
-        <button className="alarm-btn primary" onClick={createDevice}><Plus size={16} /> Add device</button>
+        <button className="alarm-btn primary" onClick={() => maintenanceUnlocked ? createDevice() : requestMaintenanceUnlock()}><Plus size={16} /> Add device</button>
       </div>
-    </section>
+    </SettingsShell>
   );
 }
 
-function CamerasView({ devices, addLocalEvent }) {
+function CamerasView({ devices, addLocalEvent, forms, setForms, createCamera, maintenanceUnlocked, requestMaintenanceUnlock }) {
   const cameras = devices.filter((device) => String(device.type || "").toLowerCase().includes("camera"));
   return (
-    <section>
-      <div className="alarm-section-title"><h2>Cameras</h2><span className="alarm-pill">Live preview placeholder</span></div>
-      <div className="alarm-card-grid">
+    <section className="alarm-camera-screen">
+      <div className="alarm-section-title"><h2>View all events</h2><span className="alarm-pill">Camera previews are placeholders</span></div>
+      <MaintenanceNotice unlocked={maintenanceUnlocked} onUnlock={requestMaintenanceUnlock} />
+      <div className="alarm-camera-event-grid">
         {(cameras.length ? cameras : [{ id: "front", name: "Front Camera" }, { id: "driveway", name: "Driveway Camera" }]).map((camera) => (
-          <div className="alarm-panel-card" key={camera.id}>
-            <h3>{camera.name}</h3>
-            <div className="alarm-status-orb" style={{ minHeight: 190 }}><Camera size={54} /><span>Live preview placeholder</span></div>
-            <p className="alarm-muted">Future camera stream integration can attach a secure WebRTC/HLS preview here.</p>
+          <div className="alarm-camera-event-card" key={camera.id}>
+            <div className="alarm-camera-preview">
+              <Camera size={54} />
+              <span>Live preview placeholder</span>
+              <em>Deter off</em>
+            </div>
+            <div className="alarm-camera-meta">
+              <h3>{camera.name}</h3>
+              <p>Image from {camera.updated_at ? formatDate(camera.updated_at) : "demo event history"}</p>
+              <strong>EVENTS</strong>
+            </div>
             <div className="alarm-actions">
-              {["View", "Recordings placeholder", "Snapshot placeholder", "Motion Events placeholder"].map((label) => <button className="alarm-btn ghost" key={label} onClick={() => addLocalEvent("camera_placeholder", `${camera.name}: ${label}`, "info", "device")}>{label}</button>)}
+              {["View", "Recordings placeholder", "Snapshot placeholder", "Motion Events placeholder", "Two-way talk placeholder", "Smart Deter demo"].map((label) => <button className="alarm-btn ghost" key={label} onClick={() => addLocalEvent("camera_placeholder", `${camera.name}: ${label}`, "info", "device")}>{label}</button>)}
             </div>
           </div>
         ))}
+      </div>
+      <div className="alarm-panel-card" style={{ marginTop: 12 }}>
+        <h3>Add demo camera</h3>
+        <div className="alarm-form-grid">
+          <Field label="Camera name" value={forms.camera?.name || ""} set={(v) => setForms({ ...forms, camera: { ...(forms.camera || {}), name: v } })} />
+          <Field label="Room/location" value={forms.camera?.room || ""} set={(v) => setForms({ ...forms, camera: { ...(forms.camera || {}), room: v } })} />
+        </div>
+        <button className="alarm-btn primary" onClick={() => maintenanceUnlocked ? createCamera() : requestMaintenanceUnlock()}><Plus size={16} /> Add camera</button>
       </div>
     </section>
   );
@@ -779,10 +1392,11 @@ function EmergencyView({ triggerAlert, disarm, contacts }) {
     ["Emergency", AlertTriangle, "emergency_alert", "Emergency alert", "Emergency button was held and confirmed."],
   ];
   return (
-    <section>
+    <section className="alarm-emergency-screen">
       <div className="alarm-section-title"><h2>Emergency</h2><button className="alarm-btn safe" onClick={disarm}>Cancel Alert / Disarm</button></div>
+      <p className="alarm-emergency-hint">Press and hold for 3 seconds</p>
       <div className="alarm-demo-banner">{DISCLAIMER}</div>
-      <div className="alarm-control-grid" style={{ marginTop: 12 }}>{map.map(([label, Icon, status, title, message]) => <HoldButton key={label} label={label} icon={Icon} tone={status} onConfirm={() => triggerAlert(status, title, message)} />)}</div>
+      <div className="alarm-emergency-grid" style={{ marginTop: 12 }}>{map.map(([label, Icon, status, title, message]) => <HoldButton key={label} label={label} icon={Icon} tone={status} onConfirm={() => triggerAlert(status, title, message)} />)}</div>
       <div className="alarm-panel-card" style={{ marginTop: 12 }}><h3>Contacts that would be notified</h3>{contacts.length ? contacts.map((c) => <span className="alarm-pill" key={c.id}><Mail size={14} /> {c.name} {c.email}</span>) : <p className="alarm-muted">No contacts yet.</p>}</div>
     </section>
   );
@@ -845,7 +1459,8 @@ function CommercialView({ settings, setSettings, saveSettings, events }) {
 
 function SettingsView({ settings, setSettings, saveSettings, audio }) {
   const set = (key, value) => setSettings({ ...settings, [key]: value });
-  const soundTests = [["Security siren", "security"], ["Fire tone", "fire"], ["Panic tone", "panic"], ["Medical tone", "medical"], ["Emergency tone", "emergency"], ["Keypad beep", "keypad"], ["Warning chirp", "warning"]];
+  const alarmSoundTests = [["Security siren", "security"], ["Fire tone", "fire"], ["Panic tone", "panic"], ["Medical tone", "medical"], ["Emergency tone", "emergency"]];
+  const shortSoundTests = [["Keypad beep", "keypad"], ["Warning chirp", "warning"]];
   return (
     <section>
       <div className="alarm-section-title"><h2>Settings</h2><button className="alarm-btn primary" onClick={saveSettings}><Lock size={16} /> Save with admin PIN</button></div>
@@ -865,7 +1480,10 @@ function SettingsView({ settings, setSettings, saveSettings, audio }) {
       <div className="alarm-panel-card" style={{ marginTop: 12 }}>
         <h3>Alarm volume: {settings.alarm_volume}%</h3>
         <input type="range" min="0" max="100" value={settings.alarm_volume || 75} onChange={(e) => set("alarm_volume", Number(e.target.value))} />
-        <div className="alarm-actions">{soundTests.map(([label, tone]) => <button className="alarm-btn ghost" key={tone} onClick={() => audio.tone(tone, .35)}>{label}</button>)}</div>
+        <div className="alarm-actions">
+          {alarmSoundTests.map(([label, tone]) => <button className="alarm-btn ghost" key={tone} onClick={() => audio.previewAlarm(tone)}>{label}</button>)}
+          {shortSoundTests.map(([label, tone]) => <button className="alarm-btn ghost" key={tone} onClick={() => audio.tone(tone, .35)}>{label}</button>)}
+        </div>
       </div>
       <div className="alarm-panel-card" style={{ marginTop: 12 }}>
         <h3>Home Assistant integration structure</h3>
@@ -876,23 +1494,36 @@ function SettingsView({ settings, setSettings, saveSettings, audio }) {
   );
 }
 
-function AdminView({ users, forms, setForms, addUser, toggleUser }) {
+function AdminView({ users, forms, setForms, addUser, toggleUser, setTab }) {
   return (
-    <section>
-      <div className="alarm-section-title"><h2>Admin Panel</h2><span className="alarm-pill">Alarm users only</span></div>
-      <div className="alarm-card-grid">{users.map((user) => <div className="alarm-panel-card" key={user.id}><h3>{user.name}</h3><p className="alarm-muted">{user.email} - {user.role}</p><span className="alarm-pill">{user.active ? "Active" : "Inactive"}</span><button className="alarm-btn warning" onClick={() => toggleUser(user)}>{user.active ? "Deactivate" : "Activate"}</button></div>)}</div>
-      <div className="alarm-panel-card" style={{ marginTop: 12 }}>
+    <SettingsShell active="admin" title="Users" setTab={setTab}>
+      <div className="alarm-hub-list">
+        {users.map((user) => <div className="alarm-hub-row" key={user.id}>
+          <Users size={20} />
+          <div>
+            <strong>{user.name}</strong>
+            <span>{user.email} - {user.role}</span>
+          </div>
+          <span className={`alarm-status-chip ${user.active ? "online" : "offline"}`}>{user.active ? "Active" : "Inactive"}</span>
+          <button className="alarm-icon-btn" onClick={() => toggleUser(user)} aria-label={user.active ? `Deactivate ${user.name}` : `Activate ${user.name}`}>
+            {user.active ? <XCircle size={17} /> : <CheckCircle2 size={17} />}
+          </button>
+        </div>)}
+      </div>
+      <div className="alarm-panel-card alarm-light-card" style={{ marginTop: 12 }}>
         <h3>Add alarm user</h3>
+        <p className="alarm-muted">Alarm-only account. This does not create or modify a Record Base music distribution login.</p>
         <div className="alarm-form-grid">
           <Field label="Name" value={forms.user?.name || ""} set={(v) => setForms({ ...forms, user: { ...(forms.user || {}), name: v } })} />
           <Field label="Email" value={forms.user?.email || ""} set={(v) => setForms({ ...forms, user: { ...(forms.user || {}), email: v } })} />
           <Field label="Temporary password" value={forms.user?.password || ""} set={(v) => setForms({ ...forms, user: { ...(forms.user || {}), password: v } })} />
           <Field label="PIN" value={forms.user?.pin || ""} set={(v) => setForms({ ...forms, user: { ...(forms.user || {}), pin: v } })} />
-          <SelectField label="Role" value={forms.user?.role || "family"} options={["owner", "family", "installer_admin"]} set={(v) => setForms({ ...forms, user: { ...(forms.user || {}), role: v } })} />
+          <Field label="Admin PIN" value={forms.user?.admin_pin || ""} set={(v) => setForms({ ...forms, user: { ...(forms.user || {}), admin_pin: v.replace(/\D/g, "").slice(0, 6) } })} />
+          <SelectField label="Role" value={forms.user?.role || "family"} options={["super_admin", "owner", "family", "installer_admin"]} set={(v) => setForms({ ...forms, user: { ...(forms.user || {}), role: v } })} />
         </div>
         <button className="alarm-btn primary" onClick={addUser}><Plus size={16} /> Add user</button>
       </div>
-    </section>
+    </SettingsShell>
   );
 }
 
