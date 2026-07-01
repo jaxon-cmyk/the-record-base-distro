@@ -54469,6 +54469,16 @@ class AlarmLoginRequest(BaseModel):
     password: str
 
 
+class AlarmSignupRequest(BaseModel):
+    email: EmailStr
+    name: str
+    password: str
+    confirm_password: str
+    pin: str = "1234"
+    panel_name: str = "SafeBase Panel"
+    location_name: str = "My Home"
+
+
 class AlarmPasswordSetupCheckRequest(BaseModel):
     email: EmailStr
 
@@ -55137,6 +55147,60 @@ async def alarm_demo_login(payload: AlarmDemoLoginRequest, response: Response):
     token = create_alarm_access_token(user)
     set_alarm_access_cookie(response, token)
     return await get_alarm_state_payload(user)
+
+
+@api_router.post("/alarm/auth/signup")
+async def alarm_signup(payload: AlarmSignupRequest, response: Response):
+    email = str(payload.email).strip().lower()
+    name = (payload.name or "").strip()
+    password = payload.password or ""
+    pin = str(payload.pin or "").strip()
+    if email == ALARM_SUPER_ADMIN_EMAIL:
+        raise HTTPException(status_code=409, detail="Use the alarm admin password setup flow for this email")
+    if not name:
+        raise HTTPException(status_code=400, detail="Name is required")
+    if len(password) < 10:
+        raise HTTPException(status_code=400, detail="Password must be at least 10 characters")
+    if password != payload.confirm_password:
+        raise HTTPException(status_code=400, detail="Passwords do not match")
+    if not re.fullmatch(r"\d{4}|\d{6}", pin):
+        raise HTTPException(status_code=400, detail="PIN must be 4 or 6 digits")
+    existing = await db.alarm_users.find_one({"email": email})
+    if existing:
+        raise HTTPException(status_code=409, detail="An alarm account already exists for this email")
+    user = await create_alarm_user_record(email, name, password, "owner", pin, "9999")
+    panel = await ensure_alarm_panel_for_user(user)
+    now = alarm_now_iso()
+    settings = panel.get("settings") or default_alarm_settings()
+    panel_name = (payload.panel_name or "SafeBase Panel").strip() or "SafeBase Panel"
+    location_name = (payload.location_name or "My Home").strip() or "My Home"
+    settings.update({
+        "panel_name": panel_name,
+        "location_name": location_name,
+        "pin_length": len(pin),
+    })
+    await db.alarm_panels.update_one(
+        {"_id": panel["_id"]},
+        {"$set": {
+            "panel_name": panel_name,
+            "location_name": location_name,
+            "settings": settings,
+            "updated_at": now,
+        }},
+    )
+    await db.alarm_users.update_one({"_id": user["_id"]}, {"$set": {"last_login_at": now, "updated_at": now}})
+    refreshed = await db.alarm_users.find_one({"_id": user["_id"]}) or user
+    await create_alarm_event(panel["_id"], refreshed, {
+        "type": "account_created",
+        "title": "Alarm owner account created",
+        "message": "A new SafeBase owner account was created.",
+        "severity": "info",
+        "category": "system",
+        "status": "resolved",
+    })
+    token = create_alarm_access_token(refreshed)
+    set_alarm_access_cookie(response, token)
+    return await get_alarm_state_payload(refreshed)
 
 
 @api_router.post("/alarm/auth/login")

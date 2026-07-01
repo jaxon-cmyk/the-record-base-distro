@@ -466,12 +466,13 @@ function useAlarmAudio(settings, addLocalEvent) {
   }), [countdownBeep, init, mute, playLoop, previewAlarm, speak, stopLoop, tone, unmute]);
 }
 
-function Landing({ onDemo, onLogin }) {
+function Landing({ onDemo, onLogin, onSignup }) {
   return (
     <div className="alarm-shell alarm-landing">
       <header className="alarm-topbar">
         <div className="alarm-brand"><span className="alarm-logo"><Shield size={24} /></span><span>TRB Alarm / SafeBase Panel</span></div>
         <div className="alarm-actions">
+          <button className="alarm-btn ghost" onClick={onSignup}><UserCog size={18} /> Create Account</button>
           <button className="alarm-btn ghost" onClick={onLogin}><Lock size={18} /> Login</button>
           <button className="alarm-btn primary" onClick={onDemo}><PanelTop size={18} /> Open Demo Panel</button>
         </div>
@@ -485,6 +486,7 @@ function Landing({ onDemo, onLogin }) {
           <div className="alarm-actions" style={{ marginTop: 18 }}>
             <button className="alarm-btn primary" onClick={onDemo}><PanelTop size={18} /> Open Demo Panel</button>
             <button className="alarm-btn ghost" onClick={onLogin}><Lock size={18} /> Alarm Login</button>
+            <button className="alarm-btn ghost" onClick={onSignup}><UserCog size={18} /> Create Account</button>
           </div>
           <div className="alarm-feature-grid" style={{ marginTop: 18 }}>
             {featureCards.map(([title, text]) => <div className="alarm-card" key={title}><h3>{title}</h3><p className="alarm-muted">{text}</p></div>)}
@@ -518,7 +520,7 @@ function Landing({ onDemo, onLogin }) {
   );
 }
 
-function Login({ onDemo, onAuthenticated }) {
+function Login({ onDemo, onSignup, onAuthenticated }) {
   const [email, setEmail] = useState("jaxon@jaxonwestmusic.com");
   const [password, setPassword] = useState("");
   const [loginPasswordReady, setLoginPasswordReady] = useState(false);
@@ -615,7 +617,77 @@ function Login({ onDemo, onAuthenticated }) {
         <div className="alarm-actions">
           <button className="alarm-btn primary" disabled={busy} type="submit"><Lock size={18} /> {setupMode ? "Set password" : loginPasswordReady ? "Login" : "Continue"}</button>
           {!setupMode && <button className="alarm-btn ghost" type="button" disabled={busy} onClick={onDemo}><PanelTop size={18} /> Demo Login</button>}
+          {!setupMode && <button className="alarm-btn ghost" type="button" disabled={busy} onClick={onSignup}><UserCog size={18} /> Create Account</button>}
           {setupMode && <button className="alarm-btn ghost" type="button" disabled={busy} onClick={() => { setSetupMode(false); setLoginPasswordReady(false); setNewPassword(""); setConfirmPassword(""); }}><X size={18} /> Back</button>}
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function Signup({ onLogin, onAuthenticated }) {
+  const [form, setForm] = useState({
+    name: "",
+    email: "",
+    password: "",
+    confirm_password: "",
+    pin: "1234",
+    panel_name: "SafeBase Panel",
+    location_name: "My Home",
+  });
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const set = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
+
+  async function submit(event) {
+    event.preventDefault();
+    setError("");
+    if (!form.name.trim()) {
+      setError("Name is required.");
+      return;
+    }
+    if (form.password.length < 10) {
+      setError("Password must be at least 10 characters.");
+      return;
+    }
+    if (form.password !== form.confirm_password) {
+      setError("Passwords do not match.");
+      return;
+    }
+    if (!/^\d{4}$|^\d{6}$/.test(form.pin)) {
+      setError("PIN must be 4 or 6 digits.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { data } = await apiClient().post("/auth/signup", form);
+      onAuthenticated(data);
+    } catch (err) {
+      setError(err?.response?.data?.detail || err?.response?.data?.message || "Could not create alarm account.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="alarm-shell alarm-login">
+      <form className="alarm-panel-card alarm-login-card" onSubmit={submit}>
+        <div className="alarm-brand"><span className="alarm-logo"><Shield size={24} /></span><span>Create SafeBase Account</span></div>
+        <p className="alarm-muted">Create a separate TRB Alarm account. This does not use Record Base music distribution accounts.</p>
+        <div className="alarm-form-grid">
+          <Field label="Name" value={form.name} set={(value) => set("name", value)} />
+          <Field label="Email" value={form.email} set={(value) => set("email", value)} />
+          <Field label="Password" type="password" value={form.password} set={(value) => set("password", value)} />
+          <Field label="Confirm password" type="password" value={form.confirm_password} set={(value) => set("confirm_password", value)} />
+          <Field label="Panel name" value={form.panel_name} set={(value) => set("panel_name", value)} />
+          <Field label="Home/location" value={form.location_name} set={(value) => set("location_name", value)} />
+          <Field label="User PIN" value={form.pin} set={(value) => set("pin", value.replace(/\D/g, "").slice(0, 6))} />
+        </div>
+        {error && <div className="alarm-demo-banner">{error}</div>}
+        <div className="alarm-actions">
+          <button className="alarm-btn primary" disabled={busy} type="submit"><UserCog size={18} /> Create Account</button>
+          <button className="alarm-btn ghost" type="button" disabled={busy} onClick={onLogin}><Lock size={18} /> Back to Login</button>
         </div>
       </form>
     </div>
@@ -804,7 +876,18 @@ function Field({ label, value, set, type = "text" }) {
 }
 
 function SelectField({ label, value, options, set }) {
-  return <div className="alarm-field"><label>{label}</label><select value={value} onChange={(e) => set(e.target.value)}>{options.map((option) => <option key={option} value={option}>{option}</option>)}</select></div>;
+  return (
+    <div className="alarm-field">
+      <label>{label}</label>
+      <select value={value} onChange={(e) => set(e.target.value)}>
+        {options.map((option) => {
+          const optionValue = typeof option === "object" ? option.value : option;
+          const optionLabel = typeof option === "object" ? option.label : option;
+          return <option key={optionValue || "blank"} value={optionValue}>{optionLabel || "Select..."}</option>;
+        })}
+      </select>
+    </div>
+  );
 }
 
 function DashboardApp({ initialState, onLogout }) {
@@ -1192,6 +1275,20 @@ function OperatorDashboard({ state, forms, setForms, sendAlarmMessage, startTalk
   const activeAlarms = events.filter((event) => CRITICAL_STATUSES.has(event.type) && event.status !== "resolved").slice(0, 8);
   const operator = forms.operator || {};
   const canActivateTalk = state.user?.role === "super_admin";
+  const userOptions = [
+    { value: "", label: "Select panel user" },
+    ...users.map((user) => ({
+      value: user.id,
+      label: `${user.name || "Unnamed user"}${user.email ? ` - ${user.email}` : ""}`,
+    })),
+  ];
+  const cameraOptions = [
+    { value: "", label: "Select camera" },
+    ...cameras.map((camera) => ({
+      value: camera.id,
+      label: `${camera.name || "Camera"}${camera.room ? ` - ${camera.room}` : ""}`,
+    })),
+  ];
 
   async function sendText(direction = "from_operator") {
     const body = operator.message || "";
@@ -1313,8 +1410,8 @@ function OperatorDashboard({ state, forms, setForms, sendAlarmMessage, startTalk
             </div>
           </div>
           <div className="alarm-form-grid">
-            <SelectField label="Panel user" value={operator.target_user_id || ""} options={["", ...users.map((user) => user.id)]} set={(v) => setForms({ ...forms, operator: { ...operator, target_user_id: v } })} />
-            <SelectField label="Camera" value={operator.camera_id || ""} options={["", ...cameras.map((camera) => camera.id)]} set={(v) => setForms({ ...forms, operator: { ...operator, camera_id: v } })} />
+            <SelectField label="Panel user" value={operator.target_user_id || ""} options={userOptions} set={(v) => setForms({ ...forms, operator: { ...operator, target_user_id: v } })} />
+            <SelectField label="Camera" value={operator.camera_id || ""} options={cameraOptions} set={(v) => setForms({ ...forms, operator: { ...operator, camera_id: v } })} />
           </div>
           <Field label="Message" value={operator.message || ""} set={(v) => setForms({ ...forms, operator: { ...operator, message: v } })} />
           <div className="alarm-actions">
@@ -1756,7 +1853,7 @@ export default function SafeBasePanel() {
       setState(data);
       setMode("app");
     } catch {
-      setMode(window.location.pathname.includes("/login") ? "login" : "landing");
+      setMode(window.location.pathname.includes("/signup") ? "signup" : window.location.pathname.includes("/login") ? "login" : "landing");
     }
   }, []);
 
@@ -1770,7 +1867,8 @@ export default function SafeBasePanel() {
   }
 
   if (mode === "loading") return <div className="alarm-shell alarm-login"><div className="alarm-panel-card"><h2>Loading SafeBase Panel...</h2></div></div>;
-  if (mode === "landing") return <Landing onDemo={demoLogin} onLogin={() => { setMode("login"); window.history.replaceState(null, "", "/alarm/login"); }} />;
-  if (mode === "login") return <Login onDemo={demoLogin} onAuthenticated={(data) => { setState(data); setMode("app"); window.history.replaceState(null, "", alarmPathForTab(getAlarmInitialTab(data.user))); }} />;
+  if (mode === "landing") return <Landing onDemo={demoLogin} onLogin={() => { setMode("login"); window.history.replaceState(null, "", "/alarm/login"); }} onSignup={() => { setMode("signup"); window.history.replaceState(null, "", "/alarm/signup"); }} />;
+  if (mode === "login") return <Login onDemo={demoLogin} onSignup={() => { setMode("signup"); window.history.replaceState(null, "", "/alarm/signup"); }} onAuthenticated={(data) => { setState(data); setMode("app"); window.history.replaceState(null, "", alarmPathForTab(getAlarmInitialTab(data.user))); }} />;
+  if (mode === "signup") return <Signup onLogin={() => { setMode("login"); window.history.replaceState(null, "", "/alarm/login"); }} onAuthenticated={(data) => { setState(data); setMode("app"); window.history.replaceState(null, "", alarmPathForTab(getAlarmInitialTab(data.user))); }} />;
   return <DashboardApp initialState={state} onLogout={() => { setState(null); setMode("landing"); window.history.replaceState(null, "", "/alarm"); }} />;
 }
