@@ -493,8 +493,10 @@ function Landing({ onDemo, onLogin }) {
 function Login({ onDemo, onAuthenticated }) {
   const [email, setEmail] = useState("jaxon@jaxonwestmusic.com");
   const [password, setPassword] = useState("");
+  const [loginPasswordReady, setLoginPasswordReady] = useState(false);
   const [setupMode, setSetupMode] = useState(false);
   const [setupEmail, setSetupEmail] = useState("");
+  const [setupName, setSetupName] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
@@ -505,15 +507,34 @@ function Login({ onDemo, onAuthenticated }) {
     setBusy(true);
     setError("");
     try {
+      if (!loginPasswordReady) {
+        const { data } = await apiClient().post("/auth/password-setup-check", { email });
+        if (data.setup_required) {
+          setSetupMode(true);
+          setSetupEmail(data.email || email);
+          setSetupName(data.name || "");
+          setError("");
+          return;
+        }
+        setLoginPasswordReady(true);
+        setError("Welcome back. Enter your password to login.");
+        return;
+      }
       const { data } = await apiClient().post("/auth/login", { email, password });
       onAuthenticated(data);
     } catch (err) {
       if (err?.response?.status === 409 && err?.response?.data?.code === "password_setup_required") {
         setSetupMode(true);
         setSetupEmail(err.response.data.email || email);
+        setSetupName(err.response.data.name || "");
         setError("");
       } else {
-        setError(err?.response?.data?.detail || err?.response?.data?.message || "Could not sign in to TRB Alarm.");
+        if (!loginPasswordReady && err?.response?.status === 404) {
+          setLoginPasswordReady(true);
+          setError("Enter your password to login.");
+        } else {
+          setError(err?.response?.data?.detail || err?.response?.data?.message || "Could not sign in to TRB Alarm.");
+        }
       }
     } finally {
       setBusy(false);
@@ -535,7 +556,6 @@ function Login({ onDemo, onAuthenticated }) {
     try {
       const { data } = await apiClient().post("/auth/complete-password-setup", {
         email: setupEmail || email,
-        current_password: password,
         new_password: newPassword,
       });
       onAuthenticated(data);
@@ -550,25 +570,24 @@ function Login({ onDemo, onAuthenticated }) {
     <div className="alarm-shell alarm-login">
       <form className="alarm-panel-card alarm-login-card" onSubmit={setupMode ? completeSetup : submit}>
         <div className="alarm-brand"><span className="alarm-logo"><Shield size={24} /></span><span>SafeBase Owner/Admin Login</span></div>
-        <p className="alarm-muted">{setupMode ? "Set your alarm super-admin password. This one-time step will not show again after it is saved." : "Separate TRB Alarm login. This does not use Record Base music distribution accounts."}</p>
+        <p className="alarm-muted">{setupMode ? `Welcome${setupName ? `, ${setupName}` : ""}. Set your new alarm admin password.` : loginPasswordReady ? "Enter your alarm admin password." : "Enter your alarm admin email to continue."}</p>
         {!setupMode ? (
           <>
-            <div className="alarm-field"><label>Email</label><input value={email} onChange={(e) => setEmail(e.target.value)} /></div>
-            <div className="alarm-field"><label>Password</label><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></div>
+            <div className="alarm-field"><label>Email</label><input value={email} onChange={(e) => { setEmail(e.target.value); setLoginPasswordReady(false); setPassword(""); setError(""); }} /></div>
+            {loginPasswordReady && <div className="alarm-field"><label>Password</label><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></div>}
           </>
         ) : (
           <>
             <div className="alarm-field"><label>Email</label><input value={setupEmail || email} readOnly /></div>
-            <div className="alarm-field"><label>Temporary setup password</label><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></div>
-            <div className="alarm-field"><label>New admin password</label><input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} /></div>
+            <div className="alarm-field"><label>New password</label><input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} /></div>
             <div className="alarm-field"><label>Confirm new password</label><input type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} /></div>
           </>
         )}
         {error && <div className="alarm-demo-banner">{error}</div>}
         <div className="alarm-actions">
-          <button className="alarm-btn primary" disabled={busy} type="submit"><Lock size={18} /> {setupMode ? "Set password" : "Login"}</button>
+          <button className="alarm-btn primary" disabled={busy} type="submit"><Lock size={18} /> {setupMode ? "Set password" : loginPasswordReady ? "Login" : "Continue"}</button>
           {!setupMode && <button className="alarm-btn ghost" type="button" disabled={busy} onClick={onDemo}><PanelTop size={18} /> Demo Login</button>}
-          {setupMode && <button className="alarm-btn ghost" type="button" disabled={busy} onClick={() => { setSetupMode(false); setNewPassword(""); setConfirmPassword(""); }}><X size={18} /> Back</button>}
+          {setupMode && <button className="alarm-btn ghost" type="button" disabled={busy} onClick={() => { setSetupMode(false); setLoginPasswordReady(false); setNewPassword(""); setConfirmPassword(""); }}><X size={18} /> Back</button>}
         </div>
       </form>
     </div>

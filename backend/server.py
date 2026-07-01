@@ -54469,9 +54469,12 @@ class AlarmLoginRequest(BaseModel):
     password: str
 
 
+class AlarmPasswordSetupCheckRequest(BaseModel):
+    email: EmailStr
+
+
 class AlarmPasswordSetupRequest(BaseModel):
     email: EmailStr
-    current_password: str
     new_password: str
 
 
@@ -55156,6 +55159,17 @@ async def alarm_login(payload: AlarmLoginRequest, response: Response):
     return await get_alarm_state_payload(user)
 
 
+@api_router.post("/alarm/auth/password-setup-check")
+async def alarm_password_setup_check(payload: AlarmPasswordSetupCheckRequest):
+    email = str(payload.email).strip().lower()
+    if email != ALARM_SUPER_ADMIN_EMAIL:
+        raise HTTPException(status_code=404, detail="No password setup is available for this email")
+    user = await ensure_alarm_super_admin_user()
+    if not user.get("password_setup_required"):
+        return {"setup_required": False, "email": email, "message": "Password setup has already been completed"}
+    return {"setup_required": True, "email": email, "name": user.get("name") or "Jaxon"}
+
+
 @api_router.post("/alarm/auth/complete-password-setup")
 async def alarm_complete_password_setup(payload: AlarmPasswordSetupRequest, response: Response):
     email = str(payload.email).strip().lower()
@@ -55166,8 +55180,6 @@ async def alarm_complete_password_setup(payload: AlarmPasswordSetupRequest, resp
     user = await ensure_alarm_super_admin_user()
     if not user.get("password_setup_required"):
         raise HTTPException(status_code=409, detail="Password setup has already been completed")
-    if not verify_password(payload.current_password, user.get("password_hash") or ""):
-        raise HTTPException(status_code=401, detail="Invalid temporary setup password")
     now = alarm_now_iso()
     await db.alarm_users.update_one(
         {"_id": user["_id"]},
