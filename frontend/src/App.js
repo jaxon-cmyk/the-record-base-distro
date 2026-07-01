@@ -74,6 +74,7 @@ import LabelBrandingFeature from "./pages/features/LabelBrandingFeature";
 import BulkUploadFeature from "./pages/features/BulkUploadFeature";
 import SupportStatusFeature from "./pages/features/SupportStatusFeature";
 const B2BApp = lazy(() => import("./b2b/App"));
+const SafeBasePanel = lazy(() => import("./alarm/SafeBasePanel"));
 
 // Onboarding
 import OnboardingPlan from "./pages/onboarding/Plan";
@@ -209,6 +210,7 @@ const NOINDEX_PATH_PREFIXES = [
   '/support/tickets/',
   '/verification/',
   '/music/',
+  '/alarm',
 ];
 
 function upsertRobotsMeta(content) {
@@ -405,6 +407,9 @@ function App() {
   const isB2BHost =
     typeof window !== 'undefined' &&
     window.location.hostname.toLowerCase().startsWith('b2b.');
+  const isAlarmPath =
+    typeof window !== 'undefined' &&
+    window.location.pathname.startsWith('/alarm');
 
   useEffect(() => {
     let active = true;
@@ -476,6 +481,18 @@ function App() {
       <BrowserRouter>
         <Suspense fallback={<RouteLoadingFallback />}>
           <B2BApp />
+        </Suspense>
+      </BrowserRouter>
+    );
+  }
+
+  if (isAlarmPath) {
+    return (
+      <BrowserRouter>
+        <ScrollToTop />
+        <RouteSeoPolicy />
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <SafeBasePanel />
         </Suspense>
       </BrowserRouter>
     );
@@ -580,6 +597,7 @@ function App() {
           <Route path="/award/:awardId" element={<AwardDisplay />} />
           <Route path="/awards/wall" element={<AwardWall />} />
           <Route path="/award-wall" element={<Navigate to="/awards/wall" replace />} />
+          <Route path="/alarm/*" element={<SafeBasePanel />} />
           <Route path="/:affiliateSlug" element={<PublicSlugLanding />} />
 
           {/* Onboarding Routes */}

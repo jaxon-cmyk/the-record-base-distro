@@ -24814,6 +24814,14 @@ STARTUP_INDEX_SPECS = [
     ("store_releases", "artist_id", {}),
     ("store_tracks", "store_release_id", {}),
     ("pre_save_signups", "release_id", {}),
+    ("alarm_users", "email", {"unique": True}),
+    ("alarm_users", "panel_id", {}),
+    ("alarm_sessions", "user_id", {}),
+    ("alarm_panels", "owner_user_id", {}),
+    ("alarm_devices", "panel_id", {}),
+    ("alarm_events", [("panel_id", 1), ("created_at", -1)], {}),
+    ("alarm_contacts", "panel_id", {}),
+    ("alarm_notifications", [("panel_id", 1), ("created_at", -1)], {}),
 ]
 
 
@@ -24951,6 +24959,7 @@ async def robots_txt():
         "Disallow: /cmgadmin",
         "Disallow: /support/new",
         "Disallow: /support/tickets/",
+        "Disallow: /alarm",
         f"Sitemap: {FRONTEND_URL}/sitemap.xml",
         "",
     ])
@@ -24969,6 +24978,7 @@ async def csrf_protection_middleware(request: Request, call_next):
         auth_cookie_names = {
             "access_token",
             "refresh_token",
+            "alarm_access_token",
             OWNER_VAULT_ACCESS_COOKIE,
             OWNER_VAULT_FILE_ACCESS_COOKIE,
         }
@@ -54441,6 +54451,732 @@ async def delete_staff(user_id: str, request: Request):
     
     await db.users.delete_one({"_id": ObjectId(user_id)})
     return {"message": "Staff member deleted"}
+
+# TRB Alarm / SafeBase Panel isolated API
+ALARM_ACCESS_COOKIE = "alarm_access_token"
+ALARM_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("ALARM_ACCESS_TOKEN_TTL_SECONDS", str(60 * 60 * 12)) or (60 * 60 * 12)))
+ALARM_DEMO_DISCLAIMER = "Demo alert only. Real emergency dispatch requires licensed monitoring integration."
+ALARM_CRITICAL_EVENT_TYPES = {"alarm_triggered", "fire_alert", "panic_alert", "medical_alert", "emergency_alert"}
+ALARM_EMAIL_EVENT_TYPES = ALARM_CRITICAL_EVENT_TYPES | {"wrong_pin", "device_issue", "armed_stay", "armed_away", "disarmed"}
+
+
+class AlarmLoginRequest(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class AlarmDemoLoginRequest(BaseModel):
+    email: Optional[EmailStr] = None
+    name: Optional[str] = None
+
+
+class AlarmPinVerifyRequest(BaseModel):
+    pin: str
+    kind: str = "user"
+
+
+class AlarmSetupRequest(BaseModel):
+    panel_name: str = "SafeBase Panel"
+    location_name: str = "Demo Home"
+    pin_length: int = 4
+    user_pin: str = "1234"
+    admin_pin: str = "9999"
+    rooms: List[str] = Field(default_factory=lambda: ["Front Entrance", "Living Room", "Garage", "Hallway"])
+    contacts: List[dict] = Field(default_factory=list)
+    sound_settings: dict = Field(default_factory=dict)
+    commercial_mode: bool = False
+
+
+class AlarmStateUpdateRequest(BaseModel):
+    status: Optional[str] = None
+    target_status: Optional[str] = None
+    countdown_type: Optional[str] = None
+    countdown_seconds: Optional[int] = None
+    active_alert: Optional[dict] = None
+    muted: Optional[bool] = None
+    event: Optional[dict] = None
+
+
+class AlarmSettingsUpdateRequest(BaseModel):
+    settings: dict = Field(default_factory=dict)
+
+
+class AlarmDeviceCreateRequest(BaseModel):
+    name: str
+    type: str = "Custom"
+    room: str = "Unassigned"
+    status: str = "Normal"
+    online: bool = True
+    battery: str = "100%"
+    signal: str = "Strong"
+    custom: bool = True
+
+
+class AlarmDeviceUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    type: Optional[str] = None
+    room: Optional[str] = None
+    status: Optional[str] = None
+    online: Optional[bool] = None
+    battery: Optional[str] = None
+    signal: Optional[str] = None
+
+
+class AlarmEventCreateRequest(BaseModel):
+    type: str
+    title: str
+    message: Optional[str] = None
+    device_id: Optional[str] = None
+    device_name: Optional[str] = None
+    severity: str = "info"
+    status: str = "active"
+    category: str = "system"
+    metadata: dict = Field(default_factory=dict)
+    notify: bool = False
+
+
+class AlarmContactRequest(BaseModel):
+    name: str
+    role: str = "Family"
+    phone: Optional[str] = None
+    email: Optional[EmailStr] = None
+    type: str = "Family"
+
+
+class AlarmUserCreateRequest(BaseModel):
+    email: EmailStr
+    name: str
+    password: str
+    role: str = "family"
+    pin: str = "1234"
+    admin_pin: Optional[str] = None
+    active: bool = True
+
+
+class AlarmUserUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    role: Optional[str] = None
+    active: Optional[bool] = None
+    password: Optional[str] = None
+    pin: Optional[str] = None
+    admin_pin: Optional[str] = None
+
+
+def alarm_now_iso() -> str:
+    return utc_now().isoformat()
+
+
+def normalize_alarm_role(role: Optional[str]) -> str:
+    normalized = (role or "family").strip().lower().replace(" ", "_")
+    return normalized if normalized in {"owner", "family", "installer_admin"} else "family"
+
+
+def normalize_alarm_status(status: Optional[str]) -> str:
+    normalized = (status or "disarmed").strip().lower().replace(" ", "_").replace("-", "_")
+    allowed = {
+        "disarmed", "armed_stay", "armed_away", "entry_delay", "exit_delay",
+        "alarm_triggered", "fire_alert", "panic_alert", "medical_alert", "emergency_alert",
+    }
+    return normalized if normalized in allowed else "disarmed"
+
+
+def serialize_alarm_doc(doc: Optional[dict]) -> Optional[dict]:
+    if not doc:
+        return None
+    serialized = {}
+    for key, value in doc.items():
+        if key.endswith("_hash") or key in {"password_hash", "pin_hash", "admin_pin_hash"}:
+            continue
+        if isinstance(value, ObjectId):
+            serialized[key] = str(value)
+        elif isinstance(value, datetime):
+            serialized[key] = value.isoformat()
+        else:
+            serialized[key] = value
+    if "_id" in doc:
+        serialized["id"] = str(doc["_id"])
+    return serialized
+
+
+def serialize_alarm_user(user: dict) -> dict:
+    payload = serialize_alarm_doc(user) or {}
+    payload.pop("refresh_token_jti", None)
+    return payload
+
+
+def get_alarm_object_id(value: Any, label: str = "id") -> ObjectId:
+    if isinstance(value, ObjectId):
+        return value
+    if not ObjectId.is_valid(str(value or "")):
+        raise HTTPException(status_code=400, detail=f"Invalid {label}")
+    return ObjectId(str(value))
+
+
+def set_alarm_access_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        key=ALARM_ACCESS_COOKIE,
+        value=token,
+        httponly=True,
+        secure=COOKIE_SECURE,
+        samesite=COOKIE_SAMESITE,
+        path="/",
+        max_age=ALARM_TOKEN_TTL_SECONDS,
+    )
+
+
+def clear_alarm_access_cookie(response: Response) -> None:
+    response.delete_cookie(ALARM_ACCESS_COOKIE, path="/", secure=COOKIE_SECURE, samesite=COOKIE_SAMESITE)
+
+
+def create_alarm_access_token(user: dict) -> str:
+    return create_signed_token(
+        {
+            "sub": str(user.get("_id")),
+            "email": user.get("email"),
+            "type": "alarm_access",
+            "panel_id": str(user.get("panel_id") or ""),
+            "role": user.get("role") or "family",
+        },
+        ttl_seconds=ALARM_TOKEN_TTL_SECONDS,
+    )
+
+
+async def require_alarm_user(request: Request) -> dict:
+    token = request.cookies.get(ALARM_ACCESS_COOKIE)
+    if not token:
+        raise HTTPException(status_code=401, detail="TRB Alarm login required")
+    try:
+        payload = jwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="TRB Alarm login required")
+    if payload.get("type") != "alarm_access":
+        raise HTTPException(status_code=401, detail="Invalid TRB Alarm session")
+    user_id = get_alarm_object_id(payload.get("sub"), "user id")
+    user = await db.alarm_users.find_one({"_id": user_id})
+    if not user or not user.get("active", True):
+        raise HTTPException(status_code=401, detail="TRB Alarm user inactive or not found")
+    return user
+
+
+def require_alarm_admin(user: dict) -> None:
+    if normalize_alarm_role(user.get("role")) not in {"owner", "installer_admin"}:
+        raise HTTPException(status_code=403, detail="TRB Alarm admin access required")
+
+
+def default_alarm_settings() -> dict:
+    return {
+        "panel_name": "SafeBase Panel",
+        "location_name": "Demo Home",
+        "exit_delay_seconds": 45,
+        "entry_delay_seconds": 30,
+        "pin_length": 4,
+        "sound_enabled": True,
+        "siren_enabled": True,
+        "keypad_beeps": True,
+        "countdown_beeps": True,
+        "emergency_sounds": True,
+        "alarm_volume": 75,
+        "demo_mode": True,
+        "theme": "dark",
+        "kiosk_mode": True,
+        "push_notifications": False,
+        "email_alerts": True,
+        "sms_alerts": False,
+        "home_assistant_url": "",
+        "home_assistant_token_configured": False,
+        "monitoring_provider": "Placeholder/demo only",
+        "rooms": ["Front Entrance", "Living Room", "Garage", "Hallway", "Office", "Gym", "Storage Room", "Lobby", "Back Door"],
+        "commercial_mode": False,
+        "zones": ["Front Entrance", "Main Hall", "Office", "Gym", "Storage Room", "Lobby", "Back Door"],
+        "bypassed_zones": [],
+    }
+
+
+def default_alarm_devices(panel_id: ObjectId) -> List[dict]:
+    now = alarm_now_iso()
+    base = [
+        ("Front Door Sensor", "Door Sensor", "Front Entrance", "Closed"),
+        ("Back Door Sensor", "Door Sensor", "Back Door", "Closed"),
+        ("Garage Door Sensor", "Door Sensor", "Garage", "Closed"),
+        ("Living Room Motion Sensor", "Motion Sensor", "Living Room", "Clear"),
+        ("Hallway Motion Sensor", "Motion Sensor", "Hallway", "Clear"),
+        ("Glass Break Sensor", "Glass Break", "Living Room", "Normal"),
+        ("Smoke Detector", "Smoke Detector", "Hallway", "Normal"),
+        ("Carbon Monoxide Detector", "CO Detector", "Hallway", "Normal"),
+        ("Water Leak Sensor", "Water Leak", "Utility", "Normal"),
+        ("Siren", "Siren", "Hallway", "Online"),
+        ("Front Camera", "Camera", "Front Entrance", "Online"),
+        ("Driveway Camera", "Camera", "Driveway", "Online"),
+        ("Smart Lock", "Smart Lock", "Front Entrance", "Locked"),
+        ("Keypad Panel", "Keypad", "Front Entrance", "Online"),
+        ("Backup Battery", "Battery", "Panel", "Normal"),
+        ("Wi-Fi Module", "Network", "Panel", "Online"),
+    ]
+    return [
+        {
+            "panel_id": panel_id,
+            "name": name,
+            "type": device_type,
+            "room": room,
+            "status": status,
+            "online": True,
+            "battery": "92%",
+            "signal": "Strong",
+            "custom": False,
+            "created_at": now,
+            "updated_at": now,
+        }
+        for name, device_type, room, status in base
+    ]
+
+
+async def create_alarm_event(panel_id: ObjectId, user: Optional[dict], payload: dict) -> dict:
+    now = alarm_now_iso()
+    event_type = (payload.get("type") or "system").strip().lower()
+    severity = (payload.get("severity") or ("critical" if event_type in ALARM_CRITICAL_EVENT_TYPES else "info")).strip().lower()
+    event = {
+        "panel_id": panel_id,
+        "type": event_type,
+        "title": payload.get("title") or event_type.replace("_", " ").title(),
+        "message": payload.get("message") or "",
+        "device_id": payload.get("device_id"),
+        "device_name": payload.get("device_name"),
+        "user_id": user.get("_id") if user else None,
+        "user_name": user.get("name") if user else None,
+        "severity": severity if severity in {"info", "warning", "critical"} else "info",
+        "status": payload.get("status") or ("active" if severity == "critical" else "resolved"),
+        "category": payload.get("category") or "system",
+        "metadata": payload.get("metadata") or {},
+        "demo_disclaimer": ALARM_DEMO_DISCLAIMER,
+        "created_at": now,
+        "updated_at": now,
+    }
+    result = await db.alarm_events.insert_one(event)
+    event["_id"] = result.inserted_id
+    if payload.get("notify") or event_type in ALARM_EMAIL_EVENT_TYPES:
+        await send_alarm_event_emails(panel_id, event)
+    return event
+
+
+async def send_alarm_event_emails(panel_id: ObjectId, event: dict) -> None:
+    panel = await db.alarm_panels.find_one({"_id": panel_id}) or {}
+    contacts = await db.alarm_contacts.find({"panel_id": panel_id, "email": {"$nin": [None, ""]}}).to_list(100)
+    users = await db.alarm_users.find({"panel_id": panel_id, "active": True, "email": {"$nin": [None, ""]}}).to_list(100)
+    recipients = []
+    for item in contacts + users:
+        email = (item.get("email") or "").strip().lower()
+        if email and email not in recipients:
+            recipients.append(email)
+    if not recipients:
+        return
+    subject = f"TRB Alarm: {event.get('title') or 'Alarm Event'}"
+    panel_name = escape(panel.get("panel_name") or "SafeBase Panel")
+    location_name = escape(panel.get("location_name") or "Demo Location")
+    html = f"""
+    <div style="max-width:640px;margin:0 auto;background:#090b10;color:#f8fafc;padding:28px;border-radius:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
+      <p style="color:#93c5fd;text-transform:uppercase;letter-spacing:.12em;font-size:12px;margin:0 0 10px 0;">TRB Alarm / SafeBase Panel</p>
+      <h1 style="font-size:26px;margin:0 0 14px 0;">{escape(event.get('title') or 'Alarm Event')}</h1>
+      <p style="font-size:15px;line-height:1.6;color:#d1d5db;margin:0 0 18px 0;">{escape(event.get('message') or 'An alarm panel event was recorded.')}</p>
+      <div style="background:#111827;border:1px solid #263244;border-radius:12px;padding:16px;margin:18px 0;">
+        <p style="margin:0 0 8px 0;"><strong>Panel:</strong> {panel_name}</p>
+        <p style="margin:0 0 8px 0;"><strong>Location:</strong> {location_name}</p>
+        <p style="margin:0 0 8px 0;"><strong>Severity:</strong> {escape(event.get('severity') or 'info')}</p>
+        <p style="margin:0;"><strong>Recorded:</strong> {escape(event.get('created_at') or '')}</p>
+      </div>
+      <p style="background:#3b1010;border:1px solid #7f1d1d;color:#fecaca;border-radius:12px;padding:14px;margin:18px 0 0 0;">
+        Demo alert only. No 911, police, fire, medical, or monitoring dispatch was contacted. Real emergency dispatch requires licensed monitoring integration.
+      </p>
+    </div>
+    """
+    for recipient in recipients:
+        result = await send_notification_email(recipient, subject, html)
+        await db.alarm_notifications.insert_one({
+            "panel_id": panel_id,
+            "event_id": event.get("_id"),
+            "recipient": recipient,
+            "subject": subject,
+            "sent": bool(result),
+            "provider_result": result,
+            "created_at": alarm_now_iso(),
+        })
+
+
+async def ensure_alarm_panel_for_user(user: dict) -> dict:
+    panel_id = user.get("panel_id")
+    panel = None
+    if panel_id:
+        panel = await db.alarm_panels.find_one({"_id": get_alarm_object_id(panel_id, "panel id")})
+    if panel:
+        return panel
+    now = alarm_now_iso()
+    panel_doc = {
+        "owner_user_id": user["_id"],
+        "panel_name": "SafeBase Panel",
+        "location_name": "Demo Home",
+        "status": "disarmed",
+        "target_status": None,
+        "countdown_type": None,
+        "countdown_seconds": 0,
+        "active_alert": None,
+        "muted": False,
+        "settings": default_alarm_settings(),
+        "setup_complete": False,
+        "created_at": now,
+        "updated_at": now,
+    }
+    result = await db.alarm_panels.insert_one(panel_doc)
+    panel_doc["_id"] = result.inserted_id
+    await db.alarm_users.update_one({"_id": user["_id"]}, {"$set": {"panel_id": result.inserted_id, "updated_at": now}})
+    await db.alarm_devices.insert_many(default_alarm_devices(result.inserted_id))
+    return panel_doc
+
+
+async def create_alarm_user_record(email: str, name: str, password: str, role: str = "owner", pin: str = "1234", admin_pin: Optional[str] = "9999", panel_id: Optional[ObjectId] = None) -> dict:
+    now = alarm_now_iso()
+    role = normalize_alarm_role(role)
+    user_doc = {
+        "email": email.strip().lower(),
+        "name": name.strip() or email,
+        "role": role,
+        "panel_id": panel_id,
+        "password_hash": hash_password(password),
+        "pin_hash": hash_password(pin),
+        "admin_pin_hash": hash_password(admin_pin or pin),
+        "active": True,
+        "created_at": now,
+        "updated_at": now,
+        "last_login_at": None,
+    }
+    result = await db.alarm_users.insert_one(user_doc)
+    user_doc["_id"] = result.inserted_id
+    if not panel_id:
+        panel = await ensure_alarm_panel_for_user(user_doc)
+        user_doc["panel_id"] = panel["_id"]
+    return user_doc
+
+
+async def ensure_default_alarm_demo_user(email: Optional[str] = None, name: Optional[str] = None) -> dict:
+    resolved_email = (email or os.environ.get("ALARM_DEMO_EMAIL") or "alarm-demo@therecordbase.com").strip().lower()
+    user = await db.alarm_users.find_one({"email": resolved_email})
+    if user:
+        await ensure_alarm_panel_for_user(user)
+        return user
+    default_password = os.environ.get("ALARM_DEMO_PASSWORD") or "SafeBaseDemo!2026"
+    return await create_alarm_user_record(resolved_email, name or "SafeBase Owner", default_password, "owner", "1234", "9999")
+
+
+async def get_alarm_state_payload(user: dict) -> dict:
+    panel = await ensure_alarm_panel_for_user(user)
+    panel_id = panel["_id"]
+    devices = await db.alarm_devices.find({"panel_id": panel_id}).sort("name", 1).to_list(500)
+    events = await db.alarm_events.find({"panel_id": panel_id}).sort("created_at", -1).to_list(250)
+    contacts = await db.alarm_contacts.find({"panel_id": panel_id}).sort("name", 1).to_list(100)
+    users = await db.alarm_users.find({"panel_id": panel_id}).sort("created_at", 1).to_list(100)
+    return {
+        "user": serialize_alarm_user(user),
+        "panel": serialize_alarm_doc(panel),
+        "settings": panel.get("settings") or default_alarm_settings(),
+        "devices": [serialize_alarm_doc(device) for device in devices],
+        "events": [serialize_alarm_doc(event) for event in events],
+        "contacts": [serialize_alarm_doc(contact) for contact in contacts],
+        "users": [serialize_alarm_user(item) for item in users],
+        "demo_disclaimer": ALARM_DEMO_DISCLAIMER,
+        "home_assistant_placeholders": {
+            "getStates": "Future GET /api/states call goes here.",
+            "getAlarmState": "Future Home Assistant alarm entity state lookup goes here.",
+            "armStay": "Future POST /api/services/alarm_control_panel/alarm_arm_home call goes here.",
+            "armAway": "Future POST /api/services/alarm_control_panel/alarm_arm_away call goes here.",
+            "disarm": "Future POST /api/services/alarm_control_panel/alarm_disarm call goes here.",
+            "getDevices": "Future Home Assistant device/state mapping goes here.",
+            "getCameras": "Future camera entity lookup goes here.",
+            "testConnection": "Future Home Assistant token/URL validation goes here.",
+        },
+    }
+
+
+@api_router.post("/alarm/auth/demo")
+async def alarm_demo_login(payload: AlarmDemoLoginRequest, response: Response):
+    user = await ensure_default_alarm_demo_user(str(payload.email) if payload.email else None, payload.name)
+    await db.alarm_users.update_one({"_id": user["_id"]}, {"$set": {"last_login_at": alarm_now_iso()}})
+    token = create_alarm_access_token(user)
+    set_alarm_access_cookie(response, token)
+    return await get_alarm_state_payload(user)
+
+
+@api_router.post("/alarm/auth/login")
+async def alarm_login(payload: AlarmLoginRequest, response: Response):
+    user = await db.alarm_users.find_one({"email": str(payload.email).strip().lower()})
+    if not user or not verify_password(payload.password, user.get("password_hash") or ""):
+        raise HTTPException(status_code=401, detail="Invalid TRB Alarm email or password")
+    if not user.get("active", True):
+        raise HTTPException(status_code=403, detail="TRB Alarm user is inactive")
+    await ensure_alarm_panel_for_user(user)
+    await db.alarm_users.update_one({"_id": user["_id"]}, {"$set": {"last_login_at": alarm_now_iso()}})
+    token = create_alarm_access_token(user)
+    set_alarm_access_cookie(response, token)
+    return await get_alarm_state_payload(user)
+
+
+@api_router.post("/alarm/auth/logout")
+async def alarm_logout(response: Response):
+    clear_alarm_access_cookie(response)
+    return {"ok": True}
+
+
+@api_router.get("/alarm/auth/me")
+async def alarm_me(user: dict = Depends(require_alarm_user)):
+    return await get_alarm_state_payload(user)
+
+
+@api_router.post("/alarm/setup")
+async def alarm_complete_setup(payload: AlarmSetupRequest, user: dict = Depends(require_alarm_user)):
+    panel = await ensure_alarm_panel_for_user(user)
+    panel_id = panel["_id"]
+    pin_length = 6 if int(payload.pin_length or 4) == 6 else 4
+    if len(payload.user_pin or "") not in {4, 6} or not str(payload.user_pin).isdigit():
+        raise HTTPException(status_code=400, detail="User PIN must be 4 or 6 digits")
+    if len(payload.admin_pin or "") not in {4, 6} or not str(payload.admin_pin).isdigit():
+        raise HTTPException(status_code=400, detail="Admin PIN must be 4 or 6 digits")
+    settings = {**default_alarm_settings(), **(panel.get("settings") or {}), **payload.sound_settings}
+    settings.update({
+        "panel_name": payload.panel_name,
+        "location_name": payload.location_name,
+        "pin_length": pin_length,
+        "rooms": payload.rooms or settings["rooms"],
+        "commercial_mode": bool(payload.commercial_mode),
+    })
+    now = alarm_now_iso()
+    await db.alarm_users.update_one(
+        {"_id": user["_id"]},
+        {"$set": {"pin_hash": hash_password(payload.user_pin), "admin_pin_hash": hash_password(payload.admin_pin), "updated_at": now}},
+    )
+    await db.alarm_panels.update_one(
+        {"_id": panel_id},
+        {"$set": {
+            "panel_name": payload.panel_name,
+            "location_name": payload.location_name,
+            "settings": settings,
+            "setup_complete": True,
+            "updated_at": now,
+        }},
+    )
+    if payload.contacts:
+        await db.alarm_contacts.delete_many({"panel_id": panel_id})
+        for contact in payload.contacts:
+            if contact.get("name"):
+                contact_doc = {
+                    "panel_id": panel_id,
+                    "name": contact.get("name"),
+                    "role": contact.get("role") or contact.get("relationship") or "Family",
+                    "phone": contact.get("phone") or "",
+                    "email": contact.get("email") or "",
+                    "type": contact.get("type") or "Family",
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                await db.alarm_contacts.insert_one(contact_doc)
+    await create_alarm_event(panel_id, user, {"type": "setup_complete", "title": "Setup wizard completed", "severity": "info", "status": "resolved"})
+    refreshed = await db.alarm_users.find_one({"_id": user["_id"]})
+    return await get_alarm_state_payload(refreshed or user)
+
+
+@api_router.get("/alarm/state")
+async def alarm_state(user: dict = Depends(require_alarm_user)):
+    return await get_alarm_state_payload(user)
+
+
+@api_router.put("/alarm/state")
+async def alarm_update_state(payload: AlarmStateUpdateRequest, user: dict = Depends(require_alarm_user)):
+    panel = await ensure_alarm_panel_for_user(user)
+    panel_id = panel["_id"]
+    update = {"updated_at": alarm_now_iso()}
+    if payload.status is not None:
+        update["status"] = normalize_alarm_status(payload.status)
+    if payload.target_status is not None:
+        update["target_status"] = normalize_alarm_status(payload.target_status)
+    if payload.countdown_type is not None:
+        update["countdown_type"] = payload.countdown_type
+    if payload.countdown_seconds is not None:
+        update["countdown_seconds"] = max(0, int(payload.countdown_seconds))
+    if payload.active_alert is not None:
+        update["active_alert"] = payload.active_alert
+    if payload.muted is not None:
+        update["muted"] = bool(payload.muted)
+    await db.alarm_panels.update_one({"_id": panel_id}, {"$set": update})
+    if payload.event:
+        await create_alarm_event(panel_id, user, payload.event)
+    return await get_alarm_state_payload(user)
+
+
+@api_router.post("/alarm/pin/verify")
+async def alarm_verify_pin(payload: AlarmPinVerifyRequest, user: dict = Depends(require_alarm_user)):
+    pin = str(payload.pin or "")
+    kind = (payload.kind or "user").strip().lower()
+    hash_key = "admin_pin_hash" if kind in {"admin", "settings"} else "pin_hash"
+    ok = bool(pin) and verify_password(pin, user.get(hash_key) or "")
+    panel = await ensure_alarm_panel_for_user(user)
+    if not ok:
+        await create_alarm_event(panel["_id"], user, {"type": "wrong_pin", "title": "Wrong PIN attempt", "severity": "warning", "category": "security", "status": "resolved", "notify": True})
+        raise HTTPException(status_code=403, detail="Wrong PIN")
+    return {"ok": True, "kind": kind}
+
+
+@api_router.put("/alarm/settings")
+async def alarm_update_settings(payload: AlarmSettingsUpdateRequest, user: dict = Depends(require_alarm_user)):
+    require_alarm_admin(user)
+    panel = await ensure_alarm_panel_for_user(user)
+    current = {**default_alarm_settings(), **(panel.get("settings") or {})}
+    next_settings = {**current, **(payload.settings or {})}
+    await db.alarm_panels.update_one({"_id": panel["_id"]}, {"$set": {"settings": next_settings, "panel_name": next_settings.get("panel_name", panel.get("panel_name")), "location_name": next_settings.get("location_name", panel.get("location_name")), "updated_at": alarm_now_iso()}})
+    await create_alarm_event(panel["_id"], user, {"type": "settings_changed", "title": "Settings changed", "severity": "info", "category": "system", "status": "resolved"})
+    return await get_alarm_state_payload(user)
+
+
+@api_router.post("/alarm/events")
+async def alarm_create_event(payload: AlarmEventCreateRequest, user: dict = Depends(require_alarm_user)):
+    panel = await ensure_alarm_panel_for_user(user)
+    event = await create_alarm_event(panel["_id"], user, payload.model_dump())
+    return serialize_alarm_doc(event)
+
+
+@api_router.get("/alarm/events/export.csv")
+async def alarm_export_events_csv(user: dict = Depends(require_alarm_user)):
+    panel = await ensure_alarm_panel_for_user(user)
+    events = await db.alarm_events.find({"panel_id": panel["_id"]}).sort("created_at", -1).to_list(5000)
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["timestamp", "type", "title", "device", "user", "severity", "status", "message"])
+    for event in events:
+        writer.writerow([
+            event.get("created_at"),
+            event.get("type"),
+            event.get("title"),
+            event.get("device_name"),
+            event.get("user_name"),
+            event.get("severity"),
+            event.get("status"),
+            event.get("message"),
+        ])
+    data = output.getvalue().encode("utf-8")
+    return StreamingResponse(io.BytesIO(data), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=safebase-events.csv"})
+
+
+@api_router.post("/alarm/devices")
+async def alarm_create_device(payload: AlarmDeviceCreateRequest, user: dict = Depends(require_alarm_user)):
+    panel = await ensure_alarm_panel_for_user(user)
+    now = alarm_now_iso()
+    doc = payload.model_dump()
+    doc.update({"panel_id": panel["_id"], "custom": True, "created_at": now, "updated_at": now})
+    result = await db.alarm_devices.insert_one(doc)
+    doc["_id"] = result.inserted_id
+    await create_alarm_event(panel["_id"], user, {"type": "device_added", "title": f"Device added: {doc['name']}", "category": "device", "severity": "info", "status": "resolved"})
+    return serialize_alarm_doc(doc)
+
+
+@api_router.put("/alarm/devices/{device_id}")
+async def alarm_update_device(device_id: str, payload: AlarmDeviceUpdateRequest, user: dict = Depends(require_alarm_user)):
+    panel = await ensure_alarm_panel_for_user(user)
+    update = {key: value for key, value in payload.model_dump(exclude_unset=True).items() if value is not None}
+    if not update:
+        return await get_alarm_state_payload(user)
+    update["updated_at"] = alarm_now_iso()
+    device_oid = get_alarm_object_id(device_id, "device id")
+    existing = await db.alarm_devices.find_one({"_id": device_oid, "panel_id": panel["_id"]})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Alarm device not found")
+    await db.alarm_devices.update_one({"_id": device_oid, "panel_id": panel["_id"]}, {"$set": update})
+    status = update.get("status")
+    event_payload = {"type": "device_status_changed", "title": f"Device updated: {update.get('name') or existing.get('name')}", "device_id": device_id, "device_name": update.get("name") or existing.get("name"), "category": "device", "severity": "info", "status": "resolved"}
+    if status in {"Smoke Detected", "CO Detected", "Leaking", "Open", "Motion"}:
+        event_payload.update({"severity": "warning", "notify": status in {"Smoke Detected", "CO Detected", "Leaking"}})
+    await create_alarm_event(panel["_id"], user, event_payload)
+    return await get_alarm_state_payload(user)
+
+
+@api_router.delete("/alarm/devices/{device_id}")
+async def alarm_delete_device(device_id: str, user: dict = Depends(require_alarm_user)):
+    panel = await ensure_alarm_panel_for_user(user)
+    device_oid = get_alarm_object_id(device_id, "device id")
+    device = await db.alarm_devices.find_one({"_id": device_oid, "panel_id": panel["_id"]})
+    if not device:
+        raise HTTPException(status_code=404, detail="Alarm device not found")
+    if not device.get("custom"):
+        raise HTTPException(status_code=400, detail="Only custom demo devices can be deleted")
+    await db.alarm_devices.delete_one({"_id": device_oid, "panel_id": panel["_id"]})
+    await create_alarm_event(panel["_id"], user, {"type": "device_deleted", "title": f"Device deleted: {device.get('name')}", "category": "device", "severity": "info", "status": "resolved"})
+    return await get_alarm_state_payload(user)
+
+
+@api_router.post("/alarm/contacts")
+async def alarm_create_contact(payload: AlarmContactRequest, user: dict = Depends(require_alarm_user)):
+    panel = await ensure_alarm_panel_for_user(user)
+    now = alarm_now_iso()
+    doc = payload.model_dump()
+    doc.update({"panel_id": panel["_id"], "created_at": now, "updated_at": now})
+    result = await db.alarm_contacts.insert_one(doc)
+    doc["_id"] = result.inserted_id
+    await create_alarm_event(panel["_id"], user, {"type": "contact_added", "title": f"Emergency contact added: {doc['name']}", "severity": "info", "status": "resolved"})
+    return serialize_alarm_doc(doc)
+
+
+@api_router.put("/alarm/contacts/{contact_id}")
+async def alarm_update_contact(contact_id: str, payload: AlarmContactRequest, user: dict = Depends(require_alarm_user)):
+    panel = await ensure_alarm_panel_for_user(user)
+    contact_oid = get_alarm_object_id(contact_id, "contact id")
+    update = payload.model_dump()
+    update["updated_at"] = alarm_now_iso()
+    result = await db.alarm_contacts.update_one({"_id": contact_oid, "panel_id": panel["_id"]}, {"$set": update})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Alarm contact not found")
+    return await get_alarm_state_payload(user)
+
+
+@api_router.delete("/alarm/contacts/{contact_id}")
+async def alarm_delete_contact(contact_id: str, user: dict = Depends(require_alarm_user)):
+    panel = await ensure_alarm_panel_for_user(user)
+    contact_oid = get_alarm_object_id(contact_id, "contact id")
+    await db.alarm_contacts.delete_one({"_id": contact_oid, "panel_id": panel["_id"]})
+    return await get_alarm_state_payload(user)
+
+
+@api_router.post("/alarm/users")
+async def alarm_create_user(payload: AlarmUserCreateRequest, user: dict = Depends(require_alarm_user)):
+    require_alarm_admin(user)
+    panel = await ensure_alarm_panel_for_user(user)
+    existing = await db.alarm_users.find_one({"email": str(payload.email).strip().lower()})
+    if existing:
+        raise HTTPException(status_code=409, detail="Alarm user already exists")
+    doc = await create_alarm_user_record(str(payload.email), payload.name, payload.password, payload.role, payload.pin, payload.admin_pin or payload.pin, panel["_id"])
+    await db.alarm_users.update_one({"_id": doc["_id"]}, {"$set": {"active": bool(payload.active)}})
+    await create_alarm_event(panel["_id"], user, {"type": "user_added", "title": f"Alarm user added: {payload.name}", "severity": "info", "status": "resolved"})
+    return await get_alarm_state_payload(user)
+
+
+@api_router.put("/alarm/users/{alarm_user_id}")
+async def alarm_update_user(alarm_user_id: str, payload: AlarmUserUpdateRequest, user: dict = Depends(require_alarm_user)):
+    require_alarm_admin(user)
+    panel = await ensure_alarm_panel_for_user(user)
+    target_id = get_alarm_object_id(alarm_user_id, "alarm user id")
+    target = await db.alarm_users.find_one({"_id": target_id, "panel_id": panel["_id"]})
+    if not target:
+        raise HTTPException(status_code=404, detail="Alarm user not found")
+    update = {"updated_at": alarm_now_iso()}
+    if payload.name is not None:
+        update["name"] = payload.name
+    if payload.role is not None:
+        update["role"] = normalize_alarm_role(payload.role)
+    if payload.active is not None:
+        update["active"] = bool(payload.active)
+    if payload.password:
+        update["password_hash"] = hash_password(payload.password)
+    if payload.pin:
+        update["pin_hash"] = hash_password(payload.pin)
+    if payload.admin_pin:
+        update["admin_pin_hash"] = hash_password(payload.admin_pin)
+    await db.alarm_users.update_one({"_id": target_id, "panel_id": panel["_id"]}, {"$set": update})
+    await create_alarm_event(panel["_id"], user, {"type": "user_updated", "title": f"Alarm user updated: {target.get('name')}", "severity": "info", "status": "resolved"})
+    return await get_alarm_state_payload(user)
+
 
 # Health check
 @api_router.api_route("/", methods=["GET", "HEAD"])
