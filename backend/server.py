@@ -54461,7 +54461,7 @@ ALARM_MAINTENANCE_PIN = os.environ.get("ALARM_MAINTENANCE_PIN", "2203").strip() 
 ALARM_SUPER_ADMIN_EMAIL = os.environ.get("ALARM_SUPER_ADMIN_EMAIL", "jaxon@jaxonwestmusic.com").strip().lower()
 ALARM_SUPER_ADMIN_TEMP_PASSWORD = os.environ.get("ALARM_SUPER_ADMIN_TEMP_PASSWORD", "2203")
 ALARM_CRITICAL_EVENT_TYPES = {"alarm_triggered", "fire_alert", "panic_alert", "medical_alert", "emergency_alert"}
-ALARM_EMAIL_EVENT_TYPES = ALARM_CRITICAL_EVENT_TYPES | {"wrong_pin", "device_issue", "armed_stay", "armed_away", "disarmed"}
+ALARM_EMAIL_EVENT_TYPES = ALARM_CRITICAL_EVENT_TYPES
 
 
 class AlarmLoginRequest(BaseModel):
@@ -54821,7 +54821,7 @@ async def create_alarm_event(panel_id: ObjectId, user: Optional[dict], payload: 
     }
     result = await db.alarm_events.insert_one(event)
     event["_id"] = result.inserted_id
-    if payload.get("notify") or event_type in ALARM_EMAIL_EVENT_TYPES:
+    if event_type in ALARM_EMAIL_EVENT_TYPES:
         await send_alarm_event_emails(panel_id, event)
     return event
 
@@ -54874,10 +54874,14 @@ async def record_alarm_wrong_pin_attempt(panel_id: ObjectId, user: dict, kind: s
 
 
 async def send_alarm_event_emails(panel_id: ObjectId, event: dict) -> None:
+    if (event.get("type") or "").strip().lower() not in ALARM_EMAIL_EVENT_TYPES:
+        return
     panel = await db.alarm_panels.find_one({"_id": panel_id}) or {}
     contacts = await db.alarm_contacts.find({"panel_id": panel_id, "email": {"$nin": [None, ""]}}).to_list(100)
     users = await db.alarm_users.find({"panel_id": panel_id, "active": True, "email": {"$nin": [None, ""]}}).to_list(100)
     recipients = []
+    if ALARM_SUPER_ADMIN_EMAIL:
+        recipients.append(ALARM_SUPER_ADMIN_EMAIL)
     for item in contacts + users:
         email = (item.get("email") or "").strip().lower()
         if email and email not in recipients:
@@ -55568,7 +55572,6 @@ async def alarm_create_user(payload: AlarmUserCreateRequest, user: dict = Depend
     await db.alarm_users.update_one({"_id": doc["_id"]}, {"$set": {"active": bool(payload.active)}})
     doc["active"] = bool(payload.active)
     await create_alarm_event(panel["_id"], user, {"type": "user_added", "title": f"Alarm user added: {payload.name}", "severity": "info", "status": "resolved"})
-    await send_alarm_activation_email(panel, doc, payload.password)
     return await get_alarm_state_payload(user)
 
 

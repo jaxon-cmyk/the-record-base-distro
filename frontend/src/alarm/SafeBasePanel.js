@@ -136,6 +136,11 @@ function alarmPathForTab(tab) {
   return `/alarm/${tab || "panel"}`;
 }
 
+function getVisibleAlarmNavItems(role) {
+  if (role !== "super_admin") return navItems;
+  return navItems.filter(([key]) => !["panel", "emergency"].includes(key));
+}
+
 function HelpIcon(props) {
   return <MonitorCog {...props} />;
 }
@@ -818,13 +823,15 @@ function DashboardApp({ initialState, onLogout }) {
   const panel = state?.panel || {};
   const status = panel.status || "disarmed";
   const currentRole = state?.user?.role || "family";
+  const isSuperAdmin = currentRole === "super_admin";
 
   const setTab = useCallback((nextTab) => {
-    setTabState(nextTab);
+    const resolvedTab = currentRole === "super_admin" && ["panel", "emergency"].includes(nextTab) ? "operator" : nextTab;
+    setTabState(resolvedTab);
     if (typeof window !== "undefined") {
-      window.history.replaceState(null, "", alarmPathForTab(nextTab));
+      window.history.replaceState(null, "", alarmPathForTab(resolvedTab));
     }
-  }, []);
+  }, [currentRole]);
 
   useEffect(() => {
     if (didInitialRoleRedirect.current || state?.user?.role !== "super_admin") return;
@@ -921,7 +928,6 @@ function DashboardApp({ initialState, onLogout }) {
         severity: "info",
         category: "security",
         status: "resolved",
-        notify: true,
       },
     });
   }, [audio, updateState]);
@@ -1003,7 +1009,7 @@ function DashboardApp({ initialState, onLogout }) {
         countdown_seconds: 0,
         active_alert: null,
         muted: false,
-        event: { type: "disarmed", title: "System disarmed", message: "Alarm system is now disarmed.", severity: "info", category: "security", status: "resolved", notify: true },
+        event: { type: "disarmed", title: "System disarmed", message: "Alarm system is now disarmed.", severity: "info", category: "security", status: "resolved" },
       });
       setPinAction(null);
     } });
@@ -1125,6 +1131,7 @@ function DashboardApp({ initialState, onLogout }) {
   const deviceTypes = ["all", ...Array.from(new Set((state.devices || []).map((device) => device.type)))];
   const visibleDevices = (state.devices || []).filter((device) => deviceFilter === "all" || device.type === deviceFilter);
   const editableSettings = forms.settings || settings;
+  const visibleNavItems = getVisibleAlarmNavItems(currentRole);
 
   const utilityTabs = new Set(["devices", "admin", "settings", "health", "commercial", "operator"]);
 
@@ -1133,24 +1140,24 @@ function DashboardApp({ initialState, onLogout }) {
       <aside className="alarm-sidebar">
         <div className="alarm-brand"><span className="alarm-logo"><Shield size={22} /></span><span>SafeBase</span></div>
         <div className="alarm-demo-banner">No emergency dispatch is connected. Licensed monitoring integration is required for dispatch.</div>
-        <nav className="alarm-nav">{navItems.map(([key, label, Icon]) => <button key={key} className={`alarm-btn ghost ${tab === key ? "active" : ""}`} onClick={() => setTab(key)}><Icon size={17} /> {label}</button>)}</nav>
+        <nav className="alarm-nav">{visibleNavItems.map(([key, label, Icon]) => <button key={key} className={`alarm-btn ghost ${tab === key ? "active" : ""}`} onClick={() => setTab(key)}><Icon size={17} /> {label}</button>)}</nav>
         <button className="alarm-btn ghost" onClick={logout}><LogOut size={17} /> Logout</button>
       </aside>
       <main className="alarm-main">
-        {tab === "panel" && <PanelView panel={panel} settings={settings} now={now} requestArm={requestArm} completeArming={completeArming} disarm={disarm} setTab={setTab} audio={audio} tabletMode={tabletMode} />}
+        {!isSuperAdmin && tab === "panel" && <PanelView panel={panel} settings={settings} now={now} requestArm={requestArm} completeArming={completeArming} disarm={disarm} setTab={setTab} audio={audio} tabletMode={tabletMode} />}
         {tab === "operator" && <OperatorDashboard state={state} forms={forms} setForms={setForms} sendAlarmMessage={sendAlarmMessage} startTalkSession={startTalkSession} setTab={setTab} />}
         {tab === "devices" && <DevicesView devices={visibleDevices} deviceTypes={deviceTypes} filter={deviceFilter} setFilter={setDeviceFilter} updateDevice={updateDevice} deleteDevice={deleteDevice} forms={forms} setForms={setForms} createDevice={createDevice} maintenanceUnlocked={maintenanceUnlocked} requestMaintenanceUnlock={requestMaintenanceUnlock} setTab={setTab} currentRole={currentRole} />}
         {tab === "cameras" && <CamerasView devices={state.devices || []} addLocalEvent={addLocalEvent} forms={forms} setForms={setForms} createCamera={createCamera} maintenanceUnlocked={maintenanceUnlocked} requestMaintenanceUnlock={requestMaintenanceUnlock} currentRole={currentRole} />}
         {tab === "alerts" && <AlertsView events={visibleEvents} filter={filter} setFilter={setFilter} />}
-        {tab === "emergency" && <EmergencyView triggerAlert={triggerAlert} disarm={disarm} contacts={state.contacts || []} />}
+        {!isSuperAdmin && tab === "emergency" && <EmergencyView triggerAlert={triggerAlert} disarm={disarm} contacts={state.contacts || []} />}
         {tab === "contacts" && <ContactsView contacts={state.contacts || []} forms={forms} setForms={setForms} addContact={addContact} />}
         {tab === "health" && <HealthView devices={state.devices || []} settings={settings} />}
         {tab === "commercial" && <CommercialView settings={editableSettings} setSettings={(next) => setForms({ ...forms, settings: next })} saveSettings={saveSettings} events={state.events || []} />}
         {tab === "settings" && <SettingsView settings={editableSettings} setSettings={(next) => setForms({ ...forms, settings: next })} saveSettings={() => setPinAction({ title: "Enter admin PIN to save settings", kind: "admin", onSuccess: () => { setPinAction(null); saveSettings(); } })} audio={audio} />}
         {tab === "admin" && <AdminView users={state.users || []} forms={forms} setForms={setForms} addUser={addUser} toggleUser={toggleUser} setTab={setTab} />}
       </main>
-      <TabletDock setTab={setTab} audio={audio} />
-      {CRITICAL_STATUSES.has(status) && <AlertScreen panel={panel} disarm={disarm} mute={() => { audio.mute(); updateState({ muted: true, event: { type: "sound_muted", title: "Alert sound muted", severity: "warning", category: "sound", status: "resolved" } }); }} />}
+      {!isSuperAdmin && <TabletDock setTab={setTab} audio={audio} />}
+      {!isSuperAdmin && CRITICAL_STATUSES.has(status) && <AlertScreen panel={panel} disarm={disarm} mute={() => { audio.mute(); updateState({ muted: true, event: { type: "sound_muted", title: "Alert sound muted", severity: "warning", category: "sound", status: "resolved" } }); }} />}
       {pinAction && <PinModal title={pinAction.title} kind={pinAction.kind} length={pinAction.kind === "maintenance" ? 4 : settings.pin_length} allowPassword={pinAction.allowPassword} onCancel={() => setPinAction(null)} onSuccess={pinAction.onSuccess} onLockout={refresh} audio={audio} />}
     </div>
   );
@@ -1182,7 +1189,7 @@ function OperatorDashboard({ state, forms, setForms, sendAlarmMessage, startTalk
   const users = state.users || [];
   const messages = state.messages || [];
   const cameras = (state.devices || []).filter((device) => String(device.type || "").toLowerCase().includes("camera"));
-  const activeAlarms = events.filter((event) => event.severity === "critical" || event.status === "active").slice(0, 8);
+  const activeAlarms = events.filter((event) => CRITICAL_STATUSES.has(event.type) && event.status !== "resolved").slice(0, 8);
   const operator = forms.operator || {};
   const canActivateTalk = state.user?.role === "super_admin";
 
@@ -1262,8 +1269,8 @@ function OperatorDashboard({ state, forms, setForms, sendAlarmMessage, startTalk
     <section className="alarm-operator-screen">
       <div className="alarm-section-title">
         <div>
-          <h2>Alarms</h2>
-          <p className="alarm-muted">Super admin operations for alarm accounts, contacts, messages, voice notes, and two-way talk.</p>
+          <h2>Alarm Monitoring</h2>
+          <p className="alarm-muted">Operator-only view for alarms, contacts, messages, voice notes, and two-way talk.</p>
         </div>
         <button className="alarm-btn ghost" onClick={() => setTab("admin")}><UserCog size={16} /> User access</button>
       </div>
@@ -1272,9 +1279,19 @@ function OperatorDashboard({ state, forms, setForms, sendAlarmMessage, startTalk
           <span className={`alarm-status-chip ${CRITICAL_STATUSES.has(panel.status) ? "offline" : "online"}`}>{STATUS_LABELS[panel.status] || panel.status}</span>
           <h3>{panel.panel_name}</h3>
           <p>{panel.location_name}</p>
-          <div className="alarm-actions">
-            <button className="alarm-btn danger" onClick={() => setTab("alerts")}><Bell size={16} /> Review alarms</button>
-            <button className="alarm-btn ghost" onClick={() => setTab("contacts")}><Users size={16} /> Contacts</button>
+          <div className="alarm-operator-stats">
+            <button type="button" onClick={() => setTab("alerts")}>
+              <strong>{activeAlarms.length}</strong>
+              <span>Active alarms</span>
+            </button>
+            <button type="button" onClick={() => setTab("contacts")}>
+              <strong>{contacts.length}</strong>
+              <span>Contacts</span>
+            </button>
+            <button type="button" onClick={() => setTab("devices")}>
+              <strong>{cameras.length}</strong>
+              <span>Cameras</span>
+            </button>
           </div>
         </div>
         <div className="alarm-panel-card alarm-light-card">
@@ -1288,20 +1305,13 @@ function OperatorDashboard({ state, forms, setForms, sendAlarmMessage, startTalk
             )) : <p className="alarm-muted">No active alarms right now.</p>}
           </div>
         </div>
-        <div className="alarm-panel-card alarm-light-card">
-          <h3>Contacts</h3>
-          <div className="alarm-mini-list">
-            {contacts.slice(0, 6).map((contact) => (
-              <button className="alarm-mini-row" key={contact.id} onClick={() => setForms({ ...forms, operator: { ...operator, contact_id: contact.id } })}>
-                <Mail size={16} />
-                <span><strong>{contact.name}</strong><small>{contact.email || contact.phone || contact.type}</small></span>
-              </button>
-            ))}
-            {!contacts.length && <p className="alarm-muted">No contacts yet.</p>}
-          </div>
-        </div>
         <div className="alarm-panel-card alarm-light-card alarm-message-console">
-          <h3>Message center</h3>
+          <div className="alarm-section-title compact">
+            <div>
+              <h3>Communications</h3>
+              <p className="alarm-muted">Send messages, voice notes, or start two-way talk when needed.</p>
+            </div>
+          </div>
           <div className="alarm-form-grid">
             <SelectField label="Panel user" value={operator.target_user_id || ""} options={["", ...users.map((user) => user.id)]} set={(v) => setForms({ ...forms, operator: { ...operator, target_user_id: v } })} />
             <SelectField label="Camera" value={operator.camera_id || ""} options={["", ...cameras.map((camera) => camera.id)]} set={(v) => setForms({ ...forms, operator: { ...operator, camera_id: v } })} />
@@ -1322,7 +1332,7 @@ function OperatorDashboard({ state, forms, setForms, sendAlarmMessage, startTalk
           </div>
         </div>
         <div className="alarm-panel-card alarm-light-card alarm-thread-card">
-          <h3>Messages and voice</h3>
+          <h3>Recent messages</h3>
           <div className="alarm-message-thread">
             {messages.length ? messages.map((message) => (
               <div className={`alarm-message-bubble ${message.direction}`} key={message.id}>
@@ -1332,6 +1342,18 @@ function OperatorDashboard({ state, forms, setForms, sendAlarmMessage, startTalk
                 <small>{message.from_user_name || "Alarm system"} - {formatDate(message.created_at)}</small>
               </div>
             )) : <p className="alarm-muted">No operator messages yet.</p>}
+          </div>
+        </div>
+        <div className="alarm-panel-card alarm-light-card alarm-contact-strip">
+          <h3>Contacts</h3>
+          <div className="alarm-mini-list">
+            {contacts.slice(0, 4).map((contact) => (
+              <button className="alarm-mini-row" key={contact.id} onClick={() => setForms({ ...forms, operator: { ...operator, contact_id: contact.id } })}>
+                <Mail size={16} />
+                <span><strong>{contact.name}</strong><small>{contact.email || contact.phone || contact.type}</small></span>
+              </button>
+            ))}
+            {!contacts.length && <p className="alarm-muted">No contacts yet.</p>}
           </div>
         </div>
       </div>
