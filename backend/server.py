@@ -54458,6 +54458,8 @@ ALARM_ACCESS_COOKIE = "alarm_access_token"
 ALARM_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("ALARM_ACCESS_TOKEN_TTL_SECONDS", str(60 * 60 * 12)) or (60 * 60 * 12)))
 ALARM_DEMO_DISCLAIMER = "Demo alert only. Real emergency dispatch requires licensed monitoring integration."
 ALARM_MAINTENANCE_PIN = os.environ.get("ALARM_MAINTENANCE_PIN", "2203").strip() or "2203"
+ALARM_SUPER_ADMIN_EMAIL = os.environ.get("ALARM_SUPER_ADMIN_EMAIL", "jaxon@jaxonwestmusic.com").strip().lower()
+ALARM_SUPER_ADMIN_TEMP_PASSWORD = os.environ.get("ALARM_SUPER_ADMIN_TEMP_PASSWORD", "2203")
 ALARM_CRITICAL_EVENT_TYPES = {"alarm_triggered", "fire_alert", "panic_alert", "medical_alert", "emergency_alert"}
 ALARM_EMAIL_EVENT_TYPES = ALARM_CRITICAL_EVENT_TYPES | {"wrong_pin", "device_issue", "armed_stay", "armed_away", "disarmed"}
 
@@ -54465,6 +54467,12 @@ ALARM_EMAIL_EVENT_TYPES = ALARM_CRITICAL_EVENT_TYPES | {"wrong_pin", "device_iss
 class AlarmLoginRequest(BaseModel):
     email: EmailStr
     password: str
+
+
+class AlarmPasswordSetupRequest(BaseModel):
+    email: EmailStr
+    current_password: str
+    new_password: str
 
 
 class AlarmDemoLoginRequest(BaseModel):
@@ -54692,6 +54700,10 @@ def user_has_alarm_admin_role(user: dict) -> bool:
     return normalize_alarm_role(user.get("role")) in {"owner", "installer_admin", "super_admin"}
 
 
+def user_has_alarm_super_admin_role(user: dict) -> bool:
+    return normalize_alarm_role(user.get("role")) == "super_admin"
+
+
 async def alarm_secret_matches_admin(panel_id: ObjectId, secret: str) -> bool:
     if not secret:
         return False
@@ -54709,7 +54721,7 @@ async def alarm_secret_matches_admin(panel_id: ObjectId, secret: str) -> bool:
 
 
 def verify_alarm_maintenance_access(user: dict, maintenance_pin: Optional[str]) -> None:
-    if user_has_alarm_admin_role(user):
+    if user_has_alarm_super_admin_role(user):
         return
     if str(maintenance_pin or "").strip() == ALARM_MAINTENANCE_PIN:
         return
@@ -55046,6 +55058,40 @@ async def ensure_default_alarm_demo_user(email: Optional[str] = None, name: Opti
     return await create_alarm_user_record(resolved_email, name or "SafeBase Owner", default_password, "owner", "1234", "9999")
 
 
+async def ensure_alarm_super_admin_user() -> dict:
+    existing = await db.alarm_users.find_one({"email": ALARM_SUPER_ADMIN_EMAIL})
+    if existing:
+        updates = {}
+        if normalize_alarm_role(existing.get("role")) != "super_admin":
+            updates["role"] = "super_admin"
+        needs_initial_setup = not existing.get("password_setup_completed_at") and (
+            existing.get("password_setup_required") or "password_setup_required" not in existing
+        )
+        if needs_initial_setup:
+            updates["password_setup_required"] = True
+            updates["password_hash"] = hash_password(ALARM_SUPER_ADMIN_TEMP_PASSWORD)
+        if updates:
+            updates["updated_at"] = alarm_now_iso()
+            await db.alarm_users.update_one({"_id": existing["_id"]}, {"$set": updates})
+            existing.update(updates)
+        await ensure_alarm_panel_for_user(existing)
+        return existing
+    user = await create_alarm_user_record(
+        ALARM_SUPER_ADMIN_EMAIL,
+        "Jaxon West",
+        ALARM_SUPER_ADMIN_TEMP_PASSWORD,
+        "super_admin",
+        "1234",
+        "9999",
+    )
+    await db.alarm_users.update_one(
+        {"_id": user["_id"]},
+        {"$set": {"password_setup_required": True, "updated_at": alarm_now_iso()}},
+    )
+    user["password_setup_required"] = True
+    return user
+
+
 async def get_alarm_state_payload(user: dict) -> dict:
     panel = await ensure_alarm_panel_for_user(user)
     panel_id = panel["_id"]
@@ -55088,16 +55134,66 @@ async def alarm_demo_login(payload: AlarmDemoLoginRequest, response: Response):
 
 @api_router.post("/alarm/auth/login")
 async def alarm_login(payload: AlarmLoginRequest, response: Response):
-    user = await db.alarm_users.find_one({"email": str(payload.email).strip().lower()})
+    email = str(payload.email).strip().lower()
+    user = await ensure_alarm_super_admin_user() if email == ALARM_SUPER_ADMIN_EMAIL else await db.alarm_users.find_one({"email": email})
     if not user or not verify_password(payload.password, user.get("password_hash") or ""):
         raise HTTPException(status_code=401, detail="Invalid TRB Alarm email or password")
     if not user.get("active", True):
         raise HTTPException(status_code=403, detail="TRB Alarm user is inactive")
+    if user.get("password_setup_required"):
+        return JSONResponse(
+            status_code=409,
+            content={
+                "code": "password_setup_required",
+                "message": "Set a new TRB Alarm admin password to continue.",
+                "email": email,
+            },
+        )
     await ensure_alarm_panel_for_user(user)
     await db.alarm_users.update_one({"_id": user["_id"]}, {"$set": {"last_login_at": alarm_now_iso()}})
     token = create_alarm_access_token(user)
     set_alarm_access_cookie(response, token)
     return await get_alarm_state_payload(user)
+
+
+@api_router.post("/alarm/auth/complete-password-setup")
+async def alarm_complete_password_setup(payload: AlarmPasswordSetupRequest, response: Response):
+    email = str(payload.email).strip().lower()
+    if email != ALARM_SUPER_ADMIN_EMAIL:
+        raise HTTPException(status_code=403, detail="Password setup is not available for this account")
+    if len(payload.new_password or "") < 10:
+        raise HTTPException(status_code=400, detail="New password must be at least 10 characters")
+    user = await ensure_alarm_super_admin_user()
+    if not user.get("password_setup_required"):
+        raise HTTPException(status_code=409, detail="Password setup has already been completed")
+    if not verify_password(payload.current_password, user.get("password_hash") or ""):
+        raise HTTPException(status_code=401, detail="Invalid temporary setup password")
+    now = alarm_now_iso()
+    await db.alarm_users.update_one(
+        {"_id": user["_id"]},
+        {"$set": {
+            "password_hash": hash_password(payload.new_password),
+            "password_setup_required": False,
+            "password_setup_completed_at": now,
+            "last_login_at": now,
+            "active": True,
+            "role": "super_admin",
+            "updated_at": now,
+        }},
+    )
+    refreshed = await db.alarm_users.find_one({"_id": user["_id"]}) or user
+    panel = await ensure_alarm_panel_for_user(refreshed)
+    await create_alarm_event(panel["_id"], refreshed, {
+        "type": "admin_password_setup",
+        "title": "Super admin password set",
+        "message": "The TRB Alarm super admin password was set.",
+        "severity": "info",
+        "category": "security",
+        "status": "resolved",
+    })
+    token = create_alarm_access_token(refreshed)
+    set_alarm_access_cookie(response, token)
+    return await get_alarm_state_payload(refreshed)
 
 
 @api_router.post("/alarm/auth/logout")
@@ -55199,7 +55295,7 @@ async def alarm_verify_pin(payload: AlarmPinVerifyRequest, user: dict = Depends(
     panel = await ensure_alarm_panel_for_user(user)
     panel_id = panel["_id"]
     if kind == "maintenance":
-        ok = pin == ALARM_MAINTENANCE_PIN or user_has_alarm_admin_role(user)
+        ok = pin == ALARM_MAINTENANCE_PIN or user_has_alarm_super_admin_role(user)
     elif kind in {"admin", "settings"}:
         ok = bool(pin) and (verify_password(pin, user.get("admin_pin_hash") or "") or await alarm_secret_matches_admin(panel_id, pin))
     elif kind in {"disarm", "cancel"}:
@@ -55405,7 +55501,8 @@ async def alarm_create_message(payload: AlarmMessageCreateRequest, user: dict = 
 
 @api_router.post("/alarm/talk-sessions")
 async def alarm_create_talk_session(payload: AlarmTalkSessionRequest, user: dict = Depends(require_alarm_user)):
-    require_alarm_admin(user)
+    if not user_has_alarm_super_admin_role(user):
+        raise HTTPException(status_code=403, detail="Only the alarm company super admin can start two-way talk")
     panel = await ensure_alarm_panel_for_user(user)
     now = alarm_now_iso()
     camera_id = get_alarm_object_id(payload.camera_id, "camera id") if payload.camera_id else None

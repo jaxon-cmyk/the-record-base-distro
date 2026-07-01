@@ -1522,3 +1522,410 @@ button.alarm-smart-tile {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* Monochrome alarm-company theme: keep the app primarily black and white. */
+.alarm-shell,
+.alarm-landing,
+.alarm-app,
+.alarm-app-light,
+.alarm-camera-screen,
+.alarm-emergency-screen,
+.alarm-operator-screen,
+.alarm-login {
+  background: #000;
+  color: #fff;
+}
+
+.alarm-sidebar,
+.alarm-app-light .alarm-sidebar,
+.alarm-panel-card,
+.alarm-card,
+.alarm-preview,
+.alarm-modal,
+.alarm-settings-menu,
+.alarm-settings-aside,
+.alarm-light-card,
+.alarm-hub-list,
+.alarm-hub-row,
+.alarm-camera-event-card,
+.alarm-message-bubble,
+.alarm-tablet-dock,
+.alarm-demo-banner,
+.alarm-alert-screen {
+  background: #fff;
+  color: #000;
+  border-color: #000;
+}
+
+.alarm-main,
+.alarm-app-light .alarm-main,
+.alarm-settings-screen,
+.alarm-settings-content {
+  background: #000;
+  color: #fff;
+}
+
+.alarm-logo,
+.alarm-btn,
+.alarm-btn.primary,
+.alarm-btn.safe,
+.alarm-btn.warning,
+.alarm-btn.danger,
+.alarm-btn.ghost,
+.alarm-pill,
+.alarm-status-chip,
+.alarm-icon-btn,
+.alarm-smart-tile,
+.alarm-mini-row,
+.alarm-tablet-dock button {
+  background: #000;
+  color: #fff;
+  border-color: #fff;
+}
+
+.alarm-btn:hover,
+.alarm-nav button.active,
+.alarm-settings-menu button.active,
+.alarm-settings-menu button:hover {
+  background: #fff;
+  color: #000;
+  border-color: #000;
+}
+
+.alarm-muted,
+.alarm-app-light .alarm-muted,
+.alarm-camera-meta p,
+.alarm-message-bubble small,
+.alarm-hub-row span,
+.alarm-mini-row small,
+.alarm-field label,
+.alarm-app-light .alarm-field label,
+.alarm-settings-screen .alarm-field label {
+  color: currentColor;
+  opacity: .72;
+}
+
+.alarm-field input,
+.alarm-field select,
+.alarm-field textarea,
+.alarm-app-light .alarm-field input,
+.alarm-app-light .alarm-field select,
+.alarm-settings-screen .alarm-field input,
+.alarm-settings-screen .alarm-field select {
+  background: #fff;
+  color: #000;
+  border-color: #000;
+}
+
+.alarm-status-panel,
+.alarm-status-panel.armed,
+.alarm-status-panel.delay,
+.alarm-status-panel.critical,
+.alarm-dashboard-tablet .alarm-status-panel,
+.alarm-dashboard-tablet .alarm-status-panel.armed,
+.alarm-dashboard-tablet .alarm-status-panel.delay,
+.alarm-dashboard-tablet .alarm-status-panel.critical {
+  background: #fff;
+  color: #000;
+  border-color: #000;
+}
+
+.alarm-status-text,
+.alarm-dashboard-tablet .alarm-status-text,
+.alarm-dashboard-tablet .alarm-kicker,
+.alarm-dashboard-tablet .alarm-tablet-ready-text,
+.alarm-dashboard-tablet .alarm-muted,
+.alarm-dashboard-tablet .alarm-status-panel > span.alarm-muted {
+  color: #000;
+  text-shadow: none;
+}
+
+.alarm-dashboard-tablet .alarm-tablet-status-orb,
+.alarm-dashboard-tablet .alarm-tablet-ambient span {
+  background: #000;
+  color: #fff;
+  box-shadow: none;
+}
+
+.alarm-camera-preview {
+  background: #000;
+  color: #fff;
+}
+
+.alarm-camera-preview em,
+.alarm-camera-meta strong,
+.alarm-hub-add strong,
+.alarm-countdown p,
+.alarm-countdown-readout span,
+.alarm-emergency-grid .alarm-hold,
+.alarm-emergency-grid .alarm-hold:nth-child(1),
+.alarm-emergency-grid .alarm-hold:nth-child(2),
+.alarm-emergency-grid .alarm-hold:nth-child(3),
+.alarm-emergency-grid .alarm-hold:nth-child(4),
+.alarm-message-bubble.from_operator,
+.alarm-message-bubble.from_panel_user,
+.alarm-message-bubble.two_way,
+.alarm-message-bubble.internal,
+.alarm-status-chip.online,
+.alarm-status-chip.offline {
+  background: #000;
+  color: #fff;
+  border-color: #fff;
+}
+
+.alarm-countdown-track,
+.alarm-countdown-track span,
+.alarm-countdown.urgent .alarm-countdown-track span,
+.alarm-severity,
+.alarm-severity.warning,
+.alarm-severity.critical {
+  background: #000;
+  border-color: #fff;
+}
+
+.alarm-alert-screen {
+  background: #000;
+  color: #fff;
+}
+
+.alarm-alert-screen .alarm-panel-card,
+.alarm-alert-screen .alarm-demo-banner {
+  background: #fff;
+  color: #000;
+}
+
+/* Signed-in wall panel face inspired by the provided Vivint-style reference. */
+.alarm-panel-tab.alarm-tablet-mode {
+  background: #050505;
+}
+
+.alarm-panel-tab.alarm-tablet-mode .alarm-sidebar {
+  display: none;
+}
+
+.alarm-panel-tab.alarm-tablet-mode .alarm-main {
+  padding: 0 0 70px;
+  background: #050505;
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet {
+  min-height: calc(100vh - 70px);
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-header {
+  position: absolute;
+  inset: 24px auto auto 28px;
+  z-index: 4;
+  color: #fff;
+  display: grid;
+  gap: 4px;
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-header h1 {
+  font-size: clamp(17px, 2.6vw, 28px);
+  font-weight: 700;
+  color: #fff;
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-kicker {
+  color: rgba(255, 255, 255, .82);
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-time-card {
+  position: fixed;
+  left: 24px;
+  bottom: 92px;
+  z-index: 5;
+  background: transparent;
+  color: #fff;
+  border: 0;
+  text-align: left;
+  min-width: 0;
+  padding: 0;
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-time-card strong {
+  font-size: clamp(17px, 2.8vw, 26px);
+  font-weight: 750;
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-time-card .alarm-muted {
+  color: rgba(255, 255, 255, .78);
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-state {
+  min-height: calc(100vh - 70px);
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-state > .alarm-panel-card {
+  display: none;
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-status-panel,
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-status-panel.armed {
+  min-height: calc(100vh - 70px);
+  border: 0;
+  border-radius: 0;
+  background:
+    linear-gradient(0deg, rgba(75, 183, 126, .86), rgba(75, 183, 126, .86)),
+    radial-gradient(circle at 30% 34%, rgba(255, 255, 255, .32), transparent 24%),
+    #4bb77e;
+  color: #fff;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 16px;
+  padding: 58px 96px 44px;
+  overflow: hidden;
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-status-panel::before,
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-status-panel::after {
+  content: "";
+  position: absolute;
+  opacity: .28;
+  filter: blur(.5px);
+  border-radius: 3px;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .45), rgba(255, 255, 255, .08)),
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, .12) 0 10px, transparent 10px 22px);
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-status-panel::before {
+  width: min(30vw, 310px);
+  height: min(22vw, 210px);
+  left: 6%;
+  bottom: 18%;
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-status-panel::after {
+  width: min(28vw, 300px);
+  height: min(20vw, 190px);
+  right: 12%;
+  top: 14%;
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-status-panel.delay {
+  background: #fff;
+  color: #000;
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-status-panel.critical {
+  background: #000;
+  color: #fff;
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-tablet-ambient {
+  display: grid;
+  position: absolute;
+  left: 24px;
+  top: 86px;
+  gap: 16px;
+  z-index: 5;
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-tablet-ambient span {
+  width: 34px;
+  height: 34px;
+  background: transparent;
+  color: #fff;
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-status-panel.delay .alarm-tablet-ambient span,
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-status-panel.delay .alarm-tablet-ready-text,
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-status-panel.delay .alarm-status-text,
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-status-panel.delay .alarm-muted {
+  color: #000;
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-status-panel > span.alarm-muted {
+  display: none;
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-tablet-ready-text {
+  position: absolute;
+  left: 24%;
+  bottom: 14%;
+  z-index: 3;
+  max-width: 270px;
+  margin: 0;
+  color: #fff;
+  font-size: clamp(22px, 3.3vw, 34px);
+  font-weight: 750;
+  line-height: 1.16;
+  text-align: left;
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-status-text {
+  position: relative;
+  z-index: 3;
+  color: #fff;
+  font-size: clamp(16px, 2.4vw, 26px);
+  font-weight: 650;
+  text-transform: capitalize;
+  letter-spacing: 0;
+  order: 3;
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-status-text::first-letter {
+  text-transform: uppercase;
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-tablet-status-orb {
+  position: relative;
+  z-index: 4;
+  width: clamp(116px, 16vw, 168px);
+  background: rgba(255, 255, 255, .94);
+  color: #467967;
+  box-shadow: 0 0 0 18px rgba(255, 255, 255, .22);
+  order: 2;
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-countdown {
+  z-index: 4;
+  color: inherit;
+}
+
+.alarm-panel-tab .alarm-tablet-dock {
+  bottom: 0;
+  width: min(620px, 100%);
+  min-height: 70px;
+  border-radius: 0;
+  border: 0;
+  background: #fff;
+  color: #000;
+  box-shadow: none;
+}
+
+.alarm-panel-tab .alarm-tablet-dock button {
+  background: #fff;
+  color: #000;
+  border-color: #d7d7d7;
+}
+
+.alarm-panel-tab .alarm-tablet-dock button:hover {
+  background: #000;
+  color: #fff;
+}
+
+@media (orientation: portrait) and (min-width: 600px) {
+  .alarm-panel-tab .alarm-dashboard-tablet .alarm-header {
+    position: absolute;
+    inset: 24px auto auto 28px;
+    margin: 0;
+  }
+
+  .alarm-panel-tab .alarm-dashboard-tablet .alarm-status-panel {
+    min-height: calc(100vh - 70px);
+  }
+
+  .alarm-panel-tab .alarm-dashboard-tablet .alarm-tablet-ready-text {
+    left: 18%;
+    right: 18%;
+    bottom: 18%;
+    max-width: none;
+    text-align: center;
+  }
+}

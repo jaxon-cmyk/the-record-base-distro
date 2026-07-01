@@ -155,6 +155,16 @@ function eventCategory(event) {
   return event?.category || "system";
 }
 
+function describeDeviceTrigger(status) {
+  const normalized = String(status || "").toLowerCase();
+  if (normalized === "open") return "opened";
+  if (normalized === "motion") return "detected motion";
+  if (normalized === "smoke detected") return "detected smoke";
+  if (normalized === "co detected") return "detected carbon monoxide";
+  if (normalized === "leaking") return "reported a leak";
+  return normalized || "triggered";
+}
+
 function detectTabletPanelDevice() {
   if (typeof window === "undefined" || typeof navigator === "undefined") return false;
   const width = window.innerWidth || 0;
@@ -188,6 +198,7 @@ function useAlarmAudio(settings, addLocalEvent) {
   const loopRef = useRef(null);
   const previewStopRef = useRef(null);
   const mutedRef = useRef(false);
+  const lastVoiceRef = useRef({ text: "", at: 0 });
 
   const init = useCallback(() => {
     if (!ctxRef.current && typeof window !== "undefined") {
@@ -383,6 +394,19 @@ function useAlarmAudio(settings, addLocalEvent) {
     loopRef.current = window.setInterval(() => playAlarmPattern(kind), intervalMs);
   }, [playAlarmPattern, settings, stopLoop]);
 
+  const speak = useCallback((text, { interrupt = false, rate = 0.92 } = {}) => {
+    if (!settings?.sound_enabled || mutedRef.current || !text || typeof window === "undefined" || !window.speechSynthesis) return;
+    const now = Date.now();
+    if (!interrupt && lastVoiceRef.current.text === text && now - lastVoiceRef.current.at < 3500) return;
+    lastVoiceRef.current = { text, at: now };
+    if (interrupt) window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.rate = rate;
+    utterance.pitch = 0.78;
+    utterance.volume = Math.max(0.45, Math.min(1, Number(settings?.alarm_volume || 75) / 100));
+    window.speechSynthesis.speak(utterance);
+  }, [settings]);
+
   const previewAlarm = useCallback((kind) => {
     playLoop(kind);
     previewStopRef.current = window.setTimeout(stopLoop, 2600);
@@ -391,6 +415,7 @@ function useAlarmAudio(settings, addLocalEvent) {
   const mute = useCallback(() => {
     mutedRef.current = true;
     stopLoop();
+    if (typeof window !== "undefined" && window.speechSynthesis) window.speechSynthesis.cancel();
     addLocalEvent?.("sound_muted", "Alarm sound muted", "warning", "sound");
   }, [addLocalEvent, stopLoop]);
 
@@ -406,10 +431,11 @@ function useAlarmAudio(settings, addLocalEvent) {
     countdownBeep,
     playLoop,
     previewAlarm,
+    speak,
     stopLoop,
     mute,
     unmute,
-  }), [countdownBeep, init, mute, playLoop, previewAlarm, stopLoop, tone, unmute]);
+  }), [countdownBeep, init, mute, playLoop, previewAlarm, speak, stopLoop, tone, unmute]);
 }
 
 function Landing({ onDemo, onLogin }) {
@@ -465,8 +491,12 @@ function Landing({ onDemo, onLogin }) {
 }
 
 function Login({ onDemo, onAuthenticated }) {
-  const [email, setEmail] = useState("alarm-demo@therecordbase.com");
-  const [password, setPassword] = useState("SafeBaseDemo!2026");
+  const [email, setEmail] = useState("jaxon@jaxonwestmusic.com");
+  const [password, setPassword] = useState("");
+  const [setupMode, setSetupMode] = useState(false);
+  const [setupEmail, setSetupEmail] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -478,7 +508,39 @@ function Login({ onDemo, onAuthenticated }) {
       const { data } = await apiClient().post("/auth/login", { email, password });
       onAuthenticated(data);
     } catch (err) {
-      setError(err?.response?.data?.detail || "Could not sign in to TRB Alarm.");
+      if (err?.response?.status === 409 && err?.response?.data?.code === "password_setup_required") {
+        setSetupMode(true);
+        setSetupEmail(err.response.data.email || email);
+        setError("");
+      } else {
+        setError(err?.response?.data?.detail || err?.response?.data?.message || "Could not sign in to TRB Alarm.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function completeSetup(event) {
+    event.preventDefault();
+    setError("");
+    if (newPassword.length < 10) {
+      setError("New password must be at least 10 characters.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError("New passwords do not match.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { data } = await apiClient().post("/auth/complete-password-setup", {
+        email: setupEmail || email,
+        current_password: password,
+        new_password: newPassword,
+      });
+      onAuthenticated(data);
+    } catch (err) {
+      setError(err?.response?.data?.detail || err?.response?.data?.message || "Could not set admin password.");
     } finally {
       setBusy(false);
     }
@@ -486,15 +548,27 @@ function Login({ onDemo, onAuthenticated }) {
 
   return (
     <div className="alarm-shell alarm-login">
-      <form className="alarm-panel-card alarm-login-card" onSubmit={submit}>
+      <form className="alarm-panel-card alarm-login-card" onSubmit={setupMode ? completeSetup : submit}>
         <div className="alarm-brand"><span className="alarm-logo"><Shield size={24} /></span><span>SafeBase Owner/Admin Login</span></div>
-        <p className="alarm-muted">Separate TRB Alarm login. This does not use Record Base music distribution accounts.</p>
-        <div className="alarm-field"><label>Email</label><input value={email} onChange={(e) => setEmail(e.target.value)} /></div>
-        <div className="alarm-field"><label>Password</label><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></div>
+        <p className="alarm-muted">{setupMode ? "Set your alarm super-admin password. This one-time step will not show again after it is saved." : "Separate TRB Alarm login. This does not use Record Base music distribution accounts."}</p>
+        {!setupMode ? (
+          <>
+            <div className="alarm-field"><label>Email</label><input value={email} onChange={(e) => setEmail(e.target.value)} /></div>
+            <div className="alarm-field"><label>Password</label><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></div>
+          </>
+        ) : (
+          <>
+            <div className="alarm-field"><label>Email</label><input value={setupEmail || email} readOnly /></div>
+            <div className="alarm-field"><label>Temporary setup password</label><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></div>
+            <div className="alarm-field"><label>New admin password</label><input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} /></div>
+            <div className="alarm-field"><label>Confirm new password</label><input type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} /></div>
+          </>
+        )}
         {error && <div className="alarm-demo-banner">{error}</div>}
         <div className="alarm-actions">
-          <button className="alarm-btn primary" disabled={busy} type="submit"><Lock size={18} /> Login</button>
-          <button className="alarm-btn ghost" type="button" disabled={busy} onClick={onDemo}><PanelTop size={18} /> Demo Login</button>
+          <button className="alarm-btn primary" disabled={busy} type="submit"><Lock size={18} /> {setupMode ? "Set password" : "Login"}</button>
+          {!setupMode && <button className="alarm-btn ghost" type="button" disabled={busy} onClick={onDemo}><PanelTop size={18} /> Demo Login</button>}
+          {setupMode && <button className="alarm-btn ghost" type="button" disabled={busy} onClick={() => { setSetupMode(false); setNewPassword(""); setConfirmPassword(""); }}><X size={18} /> Back</button>}
         </div>
       </form>
     </div>
@@ -700,6 +774,7 @@ function DashboardApp({ initialState, onLogout }) {
   const settings = state?.settings || {};
   const panel = state?.panel || {};
   const status = panel.status || "disarmed";
+  const currentRole = state?.user?.role || "family";
 
   const addLocalEvent = useCallback((type, title, severity = "info", category = "system", extra = {}) => {
     setState((prev) => ({
@@ -767,6 +842,7 @@ function DashboardApp({ initialState, onLogout }) {
       },
     });
     audio.playLoop(tone);
+    audio.speak(`${title}. ${message}`, { interrupt: true, rate: 0.88 });
   }, [audio, updateState]);
 
   const completeArming = useCallback((targetStatus) => {
@@ -810,13 +886,23 @@ function DashboardApp({ initialState, onLogout }) {
         const seconds = Math.max(0, Number(prev?.panel?.countdown_seconds || 0) - 1);
         const next = { ...prev, panel: { ...prev.panel, countdown_seconds: seconds } };
         audio.countdownBeep(seconds, prev.panel.status === "entry_delay" ? "entry" : "exit");
+        if (prev.panel.status === "entry_delay" && [20, 10, 5].includes(seconds)) {
+          audio.speak(`Disarm system now. ${seconds} seconds remaining.`, { rate: 0.95 });
+        }
         if (seconds === 0) {
           window.clearInterval(interval);
           if (prev.panel.status === "exit_delay") {
             const target = prev.panel.target_status || "armed_stay";
             completeArming(target);
           } else {
-            triggerAlert("alarm_triggered", "Entry delay expired", "Security siren triggered after entry delay.");
+            const sourceName = prev.panel.active_alert?.device_name || "Entry sensor";
+            const sourceStatus = describeDeviceTrigger(prev.panel.active_alert?.device_status || "Open");
+            triggerAlert(
+              "alarm_triggered",
+              `Alarm sounding from ${sourceName}`,
+              `${sourceName} ${sourceStatus}. Entry delay expired and the security alarm is sounding.`,
+              { id: prev.panel.active_alert?.device_id, name: sourceName },
+            );
           }
         }
         return next;
@@ -872,11 +958,30 @@ function DashboardApp({ initialState, onLogout }) {
     const isDoor = type.includes("door");
     const isMotion = type.includes("motion");
     if ((status === "armed_away" && (isDoor || isMotion)) || (status === "armed_stay" && isDoor)) {
+      const triggerDescription = describeDeviceTrigger(nextStatus);
+      audio.speak(`Disarm system now. ${device.name} ${triggerDescription}.`, { interrupt: true, rate: 0.9 });
       updateState({
         status: "entry_delay",
         countdown_type: "entry",
         countdown_seconds: Number(settings.entry_delay_seconds || 30),
-        event: { type: "entry_delay_started", title: `Entry delay started by ${device.name}`, device_id: device.id, device_name: device.name, severity: "warning", category: "security", status: "active" },
+        active_alert: {
+          title: `Entry delay started by ${device.name}`,
+          message: `${device.name} ${triggerDescription}. DISARM SYSTEM NOW.`,
+          device_id: device.id,
+          device_name: device.name,
+          device_status: nextStatus,
+          disclaimer: DISCLAIMER,
+        },
+        event: {
+          type: "entry_delay_started",
+          title: `Entry delay started by ${device.name}`,
+          message: `${device.name} ${triggerDescription}. DISARM SYSTEM NOW.`,
+          device_id: device.id,
+          device_name: device.name,
+          severity: "warning",
+          category: "security",
+          status: "active",
+        },
       });
     }
   }
@@ -965,7 +1070,7 @@ function DashboardApp({ initialState, onLogout }) {
   const utilityTabs = new Set(["devices", "admin", "settings", "health", "commercial", "operator"]);
 
   return (
-    <div className={`alarm-shell alarm-app ${utilityTabs.has(tab) ? "alarm-app-light" : ""} ${tabletMode ? "alarm-tablet-mode" : ""}`} onPointerDown={audio.init}>
+    <div className={`alarm-shell alarm-app ${utilityTabs.has(tab) ? "alarm-app-light" : ""} ${tabletMode ? "alarm-tablet-mode" : ""} ${tab === "panel" ? "alarm-panel-tab" : ""}`} onPointerDown={audio.init}>
       <aside className="alarm-sidebar">
         <div className="alarm-brand"><span className="alarm-logo"><Shield size={22} /></span><span>SafeBase</span></div>
         <div className="alarm-demo-banner">No emergency dispatch is connected. Licensed monitoring integration is required for dispatch.</div>
@@ -975,8 +1080,8 @@ function DashboardApp({ initialState, onLogout }) {
       <main className="alarm-main">
         {tab === "panel" && <PanelView panel={panel} settings={settings} now={now} requestArm={requestArm} completeArming={completeArming} disarm={disarm} setTab={setTab} audio={audio} tabletMode={tabletMode} />}
         {tab === "operator" && <OperatorDashboard state={state} forms={forms} setForms={setForms} sendAlarmMessage={sendAlarmMessage} startTalkSession={startTalkSession} setTab={setTab} />}
-        {tab === "devices" && <DevicesView devices={visibleDevices} deviceTypes={deviceTypes} filter={deviceFilter} setFilter={setDeviceFilter} updateDevice={updateDevice} deleteDevice={deleteDevice} forms={forms} setForms={setForms} createDevice={createDevice} maintenanceUnlocked={maintenanceUnlocked} requestMaintenanceUnlock={requestMaintenanceUnlock} setTab={setTab} />}
-        {tab === "cameras" && <CamerasView devices={state.devices || []} addLocalEvent={addLocalEvent} forms={forms} setForms={setForms} createCamera={createCamera} maintenanceUnlocked={maintenanceUnlocked} requestMaintenanceUnlock={requestMaintenanceUnlock} />}
+        {tab === "devices" && <DevicesView devices={visibleDevices} deviceTypes={deviceTypes} filter={deviceFilter} setFilter={setDeviceFilter} updateDevice={updateDevice} deleteDevice={deleteDevice} forms={forms} setForms={setForms} createDevice={createDevice} maintenanceUnlocked={maintenanceUnlocked} requestMaintenanceUnlock={requestMaintenanceUnlock} setTab={setTab} currentRole={currentRole} />}
+        {tab === "cameras" && <CamerasView devices={state.devices || []} addLocalEvent={addLocalEvent} forms={forms} setForms={setForms} createCamera={createCamera} maintenanceUnlocked={maintenanceUnlocked} requestMaintenanceUnlock={requestMaintenanceUnlock} currentRole={currentRole} />}
         {tab === "alerts" && <AlertsView events={visibleEvents} filter={filter} setFilter={setFilter} />}
         {tab === "emergency" && <EmergencyView triggerAlert={triggerAlert} disarm={disarm} contacts={state.contacts || []} />}
         {tab === "contacts" && <ContactsView contacts={state.contacts || []} forms={forms} setForms={setForms} addContact={addContact} />}
@@ -1020,6 +1125,7 @@ function OperatorDashboard({ state, forms, setForms, sendAlarmMessage, startTalk
   const cameras = (state.devices || []).filter((device) => String(device.type || "").toLowerCase().includes("camera"));
   const activeAlarms = events.filter((event) => event.severity === "critical" || event.status === "active").slice(0, 8);
   const operator = forms.operator || {};
+  const canActivateTalk = state.user?.role === "super_admin";
 
   async function sendText(direction = "from_operator") {
     const body = operator.message || "";
@@ -1075,6 +1181,10 @@ function OperatorDashboard({ state, forms, setForms, sendAlarmMessage, startTalk
   }
 
   async function beginTalk() {
+    if (!canActivateTalk) {
+      window.alert("Only the alarm company super admin can activate two-way talk.");
+      return;
+    }
     if (navigator.mediaDevices?.getUserMedia) {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       stream.getTracks().forEach((track) => track.stop());
@@ -1148,7 +1258,8 @@ function OperatorDashboard({ state, forms, setForms, sendAlarmMessage, startTalk
           </div>
           <div className="alarm-talk-box">
             <Field label="Talk note" value={operator.talk_note || ""} set={(v) => setForms({ ...forms, operator: { ...operator, talk_note: v } })} />
-            <button className={`alarm-btn ${talkActive ? "safe" : "primary"}`} onClick={beginTalk}><PhoneCall size={16} /> {talkActive ? "Talk channel active" : "Start two-way talk"}</button>
+            <button className={`alarm-btn ${talkActive ? "safe" : "primary"}`} disabled={!canActivateTalk} onClick={beginTalk}><PhoneCall size={16} /> {talkActive ? "Talk channel active" : "Start two-way talk"}</button>
+            {!canActivateTalk && <p className="alarm-muted">Only the alarm company super admin can activate live two-way talk.</p>}
           </div>
         </div>
         <div className="alarm-panel-card alarm-light-card alarm-thread-card">
@@ -1172,12 +1283,20 @@ function OperatorDashboard({ state, forms, setForms, sendAlarmMessage, startTalk
 function PanelView({ panel, settings, now, requestArm, completeArming, disarm, setTab, audio, tabletMode = false }) {
   const status = panel.status || "disarmed";
   const isDelay = DELAY_STATUSES.has(status);
+  const displayStatusLabel = tabletMode
+    ? (STATUS_LABELS[status] || status).toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase())
+    : (STATUS_LABELS[status] || status);
   const countdownSeconds = Math.max(0, Number(panel.countdown_seconds || 0));
   const countdownTotal = getDelayTotalSeconds(status, settings);
   const countdownProgress = countdownTotal > 0 ? Math.max(0, Math.min(100, (countdownSeconds / countdownTotal) * 100)) : 0;
   const countdownCaption = status === "entry_delay"
-    ? "Disarm before the entry delay expires."
+    ? "DISARM SYSTEM NOW"
     : `Exit now. Arming ${STATUS_LABELS[panel.target_status] || "system"} when the timer reaches zero.`;
+  const tabletStatusMessage = status === "entry_delay"
+    ? "DISARM SYSTEM NOW"
+    : status === "disarmed"
+      ? "Everything looks good. Your home is ready to arm."
+      : "Panel is monitoring your home.";
   return (
     <div className={`alarm-dashboard ${tabletMode ? "alarm-dashboard-tablet" : ""}`}>
       <div className="alarm-header">
@@ -1192,8 +1311,8 @@ function PanelView({ panel, settings, now, requestArm, completeArming, disarm, s
             <span><ShieldCheck size={18} /></span>
           </div>
           <span className="alarm-muted">System status</span>
-          {tabletMode && <p className="alarm-tablet-ready-text">{status === "disarmed" ? "Everything looks good. Your home is ready to arm." : "Panel is monitoring your home."}</p>}
-          <div className="alarm-status-text">{STATUS_LABELS[status] || status}</div>
+          {tabletMode && <p className="alarm-tablet-ready-text">{tabletStatusMessage}</p>}
+          <div className="alarm-status-text">{displayStatusLabel}</div>
           {tabletMode && !isDelay && <div className="alarm-tablet-status-orb"><ShieldCheck size={48} /></div>}
           {isDelay && (
             <div className={`alarm-countdown ${countdownSeconds <= 10 ? "urgent" : ""}`}>
@@ -1258,14 +1377,15 @@ function PanelView({ panel, settings, now, requestArm, completeArming, disarm, s
   );
 }
 
-function MaintenanceNotice({ unlocked, onUnlock }) {
+function MaintenanceNotice({ unlocked, onUnlock, currentRole }) {
   if (unlocked) {
     return <div className="alarm-maintenance-banner unlocked"><CheckCircle2 size={18} /> Maintenance access unlocked. You can add or edit cameras, sensors, and devices.</div>;
   }
+  const canIssueCode = currentRole === "super_admin";
   return (
     <div className="alarm-maintenance-banner">
       <Lock size={18} />
-      Maintenance controls are locked. Enter maintenance PIN <strong>2203</strong> to add or edit cameras, sensors, or devices.
+      Maintenance controls are locked. {canIssueCode ? "Issue the maintenance code only to approved technicians." : "Ask the alarm company super admin for the maintenance code."}
       <button className="alarm-btn warning" onClick={onUnlock}>Unlock Maintenance</button>
     </div>
   );
@@ -1295,11 +1415,11 @@ function SettingsShell({ active, title, children, aside, setTab }) {
   );
 }
 
-function DevicesView({ devices, deviceTypes, filter, setFilter, updateDevice, deleteDevice, forms, setForms, createDevice, maintenanceUnlocked, requestMaintenanceUnlock, setTab }) {
+function DevicesView({ devices, deviceTypes, filter, setFilter, updateDevice, deleteDevice, forms, setForms, createDevice, maintenanceUnlocked, requestMaintenanceUnlock, setTab, currentRole }) {
   const statusOptions = ["Closed", "Open", "Clear", "Motion", "Online", "Offline", "Locked", "Unlocked", "Smoke Detected", "CO Detected", "Leaking", "Normal", "Low Battery"];
   return (
     <SettingsShell active="devices" title="Devices" setTab={setTab} aside={<SelectField label="Filter" value={filter} options={deviceTypes} set={setFilter} />}>
-      <MaintenanceNotice unlocked={maintenanceUnlocked} onUnlock={requestMaintenanceUnlock} />
+      <MaintenanceNotice unlocked={maintenanceUnlocked} onUnlock={requestMaintenanceUnlock} currentRole={currentRole} />
       <div className="alarm-hub-list">
         <button className="alarm-hub-row alarm-hub-add" onClick={() => maintenanceUnlocked ? createDevice() : requestMaintenanceUnlock()}>
           <Plus size={20} />
@@ -1333,12 +1453,12 @@ function DevicesView({ devices, deviceTypes, filter, setFilter, updateDevice, de
   );
 }
 
-function CamerasView({ devices, addLocalEvent, forms, setForms, createCamera, maintenanceUnlocked, requestMaintenanceUnlock }) {
+function CamerasView({ devices, addLocalEvent, forms, setForms, createCamera, maintenanceUnlocked, requestMaintenanceUnlock, currentRole }) {
   const cameras = devices.filter((device) => String(device.type || "").toLowerCase().includes("camera"));
   return (
     <section className="alarm-camera-screen">
       <div className="alarm-section-title"><h2>View all events</h2><span className="alarm-pill">Camera previews are placeholders</span></div>
-      <MaintenanceNotice unlocked={maintenanceUnlocked} onUnlock={requestMaintenanceUnlock} />
+      <MaintenanceNotice unlocked={maintenanceUnlocked} onUnlock={requestMaintenanceUnlock} currentRole={currentRole} />
       <div className="alarm-camera-event-grid">
         {(cameras.length ? cameras : [{ id: "front", name: "Front Camera" }, { id: "driveway", name: "Driveway Camera" }]).map((camera) => (
           <div className="alarm-camera-event-card" key={camera.id}>
