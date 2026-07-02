@@ -3787,7 +3787,7 @@ def test_enterprise_catalog_includes_uncapped_results_and_real_artist_groups(mon
     assert "Label Bucket That Should Not Group" not in artist_names
 
 
-def test_mark_release_distributed_succeeds_when_post_actions_fail(monkeypatch):
+def test_mark_release_distributed_sends_release_to_pending_distribution(monkeypatch):
     class UpdateableCollection(FakeCollection):
         async def find_one(self, query, projection=None):
             for doc in self.docs:
@@ -3825,18 +3825,10 @@ def test_mark_release_distributed_succeeds_when_post_actions_fail(monkeypatch):
     async def fake_log_audit_event(**_kwargs):
         return None
 
-    async def fake_attempt_spotify(_release):
-        raise RuntimeError("spotify downstream unavailable")
-
-    async def fake_notify_live(_release):
-        raise RuntimeError("email downstream unavailable")
-
     monkeypatch.setattr(server, "db", fake_db)
     monkeypatch.setattr(server, "get_current_user", fake_current_user)
     monkeypatch.setattr(server, "log_activity_event", fake_log_activity_event)
     monkeypatch.setattr(server, "log_audit_event", fake_log_audit_event)
-    monkeypatch.setattr(server, "attempt_spotify_presaves_for_release", fake_attempt_spotify)
-    monkeypatch.setattr(server, "notify_pre_save_signups_release_live", fake_notify_live)
 
     result = asyncio.run(
         server.mark_release_distributed(
@@ -3846,11 +3838,12 @@ def test_mark_release_distributed_succeeds_when_post_actions_fail(monkeypatch):
         )
     )
 
-    assert result["message"] == "Release marked as distributed"
-    assert len(result["warnings"]) == 2
+    assert result["message"] == "Release sent to distribution"
+    assert result["warnings"] == []
     updated_release = fake_db.releases.docs[0]
-    assert updated_release["status"] == "distributed"
+    assert updated_release["status"] == "pending_distribution"
     assert updated_release["is_exported"] is True
+    assert updated_release["distributed_at"] is None
     assert updated_release["upc"] == "123456789012"
     assert updated_release["isrc"] == "USABC2400001"
 
@@ -3895,18 +3888,10 @@ def test_mark_release_distributed_preserves_existing_codes_when_form_is_blank(mo
     async def fake_log_audit_event(**_kwargs):
         return None
 
-    async def fake_attempt_spotify(_release):
-        return {"configured": False, "album_found": False, "saved_count": 0}
-
-    async def fake_notify_live(_release):
-        return 0
-
     monkeypatch.setattr(server, "db", fake_db)
     monkeypatch.setattr(server, "get_current_user", fake_current_user)
     monkeypatch.setattr(server, "log_activity_event", fake_log_activity_event)
     monkeypatch.setattr(server, "log_audit_event", fake_log_audit_event)
-    monkeypatch.setattr(server, "attempt_spotify_presaves_for_release", fake_attempt_spotify)
-    monkeypatch.setattr(server, "notify_pre_save_signups_release_live", fake_notify_live)
 
     result = asyncio.run(
         server.mark_release_distributed(
@@ -3916,8 +3901,9 @@ def test_mark_release_distributed_preserves_existing_codes_when_form_is_blank(mo
         )
     )
 
-    assert result["message"] == "Release marked as distributed"
+    assert result["message"] == "Release sent to distribution"
     updated_release = fake_db.releases.docs[0]
+    assert updated_release["status"] == "pending_distribution"
     assert updated_release["upc"] == "123456789012"
     assert updated_release["isrc"] == "USABC2400001"
 
@@ -3960,18 +3946,10 @@ def test_mark_release_distributed_allows_force_override(monkeypatch):
     async def fake_log_audit_event(**_kwargs):
         return None
 
-    async def fake_attempt_spotify(_release):
-        return {"configured": False, "album_found": False, "saved_count": 0}
-
-    async def fake_notify_live(_release):
-        return 0
-
     monkeypatch.setattr(server, "db", fake_db)
     monkeypatch.setattr(server, "get_current_user", fake_current_user)
     monkeypatch.setattr(server, "log_activity_event", fake_log_activity_event)
     monkeypatch.setattr(server, "log_audit_event", fake_log_audit_event)
-    monkeypatch.setattr(server, "attempt_spotify_presaves_for_release", fake_attempt_spotify)
-    monkeypatch.setattr(server, "notify_pre_save_signups_release_live", fake_notify_live)
 
     result = asyncio.run(
         server.mark_release_distributed(
@@ -3983,7 +3961,7 @@ def test_mark_release_distributed_allows_force_override(monkeypatch):
 
     assert result["override_used"] is True
     updated_release = fake_db.releases.docs[0]
-    assert updated_release["status"] == "distributed"
+    assert updated_release["status"] == "pending_distribution"
     assert updated_release["distribution_override"] is True
     assert updated_release["distribution_override_by"] == "admin-1"
 

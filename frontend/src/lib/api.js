@@ -674,10 +674,6 @@ export const adminAPI = {
   getBoardroom: () => api.get('/admin/boardroom'),
   getPresaves: () => api.get('/admin/presaves'),
   updatePresaveLinks: (id, data) => api.patch(`/admin/presaves/${id}`, data),
-  autoFindPresaveSpotifyLinks: (options = {}) => api.post('/admin/presaves/spotify/auto-find', {
-    limit: options.limit || 1,
-    release_id: options.releaseId || undefined,
-  }, { timeout: 120000 }),
   fetchChromaprintCatalog: () => api.post('/admin/boardroom/chromaprint/fetch'),
   getChromaprintCatalog: (limit = 50000) => api.get('/admin/boardroom/chromaprint', { params: { limit } }),
   previewChromaprintImport: (csvFile, audioArchive) => {

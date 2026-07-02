@@ -221,6 +221,7 @@ export default function AdminExport() {
             {
               upc: release.upc && release.upc !== 'Not Assigned' ? release.upc : '',
               isrc: release.isrc && release.isrc !== 'Not Assigned' ? release.isrc : '',
+              external_pre_save_url: release.external_pre_save_url || '',
             },
           ])
         )
@@ -238,7 +239,7 @@ export default function AdminExport() {
     loadPageData();
   }, []);
 
-  const selectedForm = selectedRelease ? formState[selectedRelease.id] || { upc: '', isrc: '', trackIsrcs: {} } : { upc: '', isrc: '', trackIsrcs: {} };
+  const selectedForm = selectedRelease ? formState[selectedRelease.id] || { upc: '', isrc: '', external_pre_save_url: '', trackIsrcs: {} } : { upc: '', isrc: '', external_pre_save_url: '', trackIsrcs: {} };
 
   const updateReleaseInState = (updatedRelease) => {
     if (!updatedRelease?.id) return;
@@ -631,6 +632,7 @@ export default function AdminExport() {
       const { data } = await adminAPI.markDistributed(release.id, {
         upc: form.upc || release.upc || '',
         isrc: form.isrc || release.isrc || (tracks.length === 1 ? tracks[0].isrc : '') || '',
+        external_pre_save_url: form.external_pre_save_url || '',
         force,
         tracks,
       });
@@ -676,6 +678,7 @@ export default function AdminExport() {
           return adminAPI.markDistributed(releaseId, {
             upc: form.upc || release?.upc || '',
             isrc: form.isrc || release?.isrc || (tracks.length === 1 ? tracks[0].isrc : '') || '',
+            external_pre_save_url: form.external_pre_save_url || '',
             tracks,
           });
         })
@@ -1185,6 +1188,19 @@ export default function AdminExport() {
                       className="bg-surface-elevated border-white/10 text-white"
                     />
                   </div>
+                </div>
+
+                <div>
+                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Pre-save Link</p>
+                  <Input
+                    value={selectedForm.external_pre_save_url || ''}
+                    onChange={(e) => updateCode(selectedRelease.id, 'external_pre_save_url', e.target.value)}
+                    placeholder="Paste external pre-save URL"
+                    className="bg-surface-elevated border-white/10 text-white"
+                  />
+                  <p className="mt-2 text-xs text-gray-500">
+                    This stays blank unless you paste a real pre-save link. TRB will not auto-generate one during export.
+                  </p>
                 </div>
 
                 <div className="flex flex-col sm:flex-row gap-3">

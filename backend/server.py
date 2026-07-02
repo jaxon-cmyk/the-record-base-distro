@@ -21857,6 +21857,7 @@ class VevoChannelSignupUpdate(BaseModel):
 class MarkDistributedRequest(BaseModel):
     upc: Optional[str] = None
     isrc: Optional[str] = None
+    external_pre_save_url: Optional[str] = None
     force: bool = False
     tracks: List[AdminReleaseCodesTrackUpdate] = []
 
@@ -21906,11 +21907,6 @@ class AdminPreSaveLinkUpdate(BaseModel):
     external_pre_save_url: Optional[str] = Field(default=None, max_length=1000)
     pre_save_url: Optional[str] = Field(default=None, max_length=1000)
     spotify_release_url: Optional[str] = Field(default=None, max_length=1000)
-
-
-class AdminPreSaveSpotifyAutoFindRequest(BaseModel):
-    limit: int = Field(default=1, ge=1, le=25)
-    release_id: Optional[str] = Field(default=None, max_length=80)
 
 
 class SmartLinkRefreshRequest(BaseModel):
@@ -39627,10 +39623,49 @@ async def get_admin_presaves(request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "presaves")
 
+    today = datetime.now(timezone.utc).date().isoformat()
     releases = await db.releases.find(
         {
-            "status": {"$nin": ["deleted"]},
+            "status": {"$nin": [
+                "deleted",
+                "rejected",
+                "takedown_requested",
+                "takedown_completed",
+                "pending_takedown",
+                "takedown_pending",
+                "taken_down",
+                "removed",
+            ]},
             "distribution_mode": {"$ne": "video"},
+            "release_date": {"$gte": today},
+            "$and": [
+                {"$or": [
+                    {"external_pre_save_url": {"$exists": False}},
+                    {"external_pre_save_url": None},
+                    {"external_pre_save_url": ""},
+                ]},
+                {"$or": [
+                    {"pre_save_external_url": {"$exists": False}},
+                    {"pre_save_external_url": None},
+                    {"pre_save_external_url": ""},
+                ]},
+                {"$or": [
+                    {"presave_external_url": {"$exists": False}},
+                    {"presave_external_url": None},
+                    {"presave_external_url": ""},
+                ]},
+                {"$or": [
+                    {"presave_link_url": {"$exists": False}},
+                    {"presave_link_url": None},
+                    {"presave_link_url": ""},
+                ]},
+                {"$or": [
+                    {"pre_save_url": {"$exists": False}},
+                    {"pre_save_url": None},
+                    {"pre_save_url": ""},
+                    {"pre_save_url": {"$regex": "/pre-save/"}},
+                ]},
+            ],
         },
         {"_id": 0},
     ).sort("release_date", 1).to_list(2000)
@@ -39671,168 +39706,10 @@ async def get_admin_presaves(request: Request):
             "open_campaigns": sum(1 for item in items if item.get("pre_save_eligible")),
             "total_signups": sum(int(item.get("pre_save_count") or 0) for item in items),
             "spotify_links": sum(1 for item in items if (item.get("spotify_release_url") or "").strip()),
-            "presave_links": sum(1 for item in items if (item.get("external_pre_save_url") or "").strip()),
+            "presave_links": 0,
+            "missing_presave_links": len(items),
+            "date_floor": today,
         },
-    }
-
-
-@api_router.post("/admin/presaves/spotify/auto-find")
-async def auto_find_admin_presave_spotify_links(payload: AdminPreSaveSpotifyAutoFindRequest, request: Request):
-    user = await get_current_user(request)
-    require_admin_panel_access(user, "presaves")
-
-    release_query = {
-        "status": {"$nin": ["deleted", "rejected", "takedown_requested", "takedown_completed"]},
-        "distribution_mode": {"$ne": "video"},
-        "$or": [
-            {"spotify_release_url": {"$exists": False}},
-            {"spotify_release_url": None},
-            {"spotify_release_url": ""},
-        ],
-    }
-    if payload.release_id:
-        release_query["id"] = payload.release_id
-
-    releases = await db.releases.find(release_query, {"_id": 0}).sort("release_date", 1).to_list(1 if payload.release_id else payload.limit)
-
-    release_ids = [release.get("id") for release in releases if release.get("id")]
-    content_id_acrcloud_matches_by_release = {}
-    if release_ids and getattr(db, "youtube_content_id_cases", None) is not None:
-        content_id_cases = await db.youtube_content_id_cases.find(
-            {
-                "release_id": {"$in": release_ids},
-                "content_id_acrcloud_matches": {"$exists": True, "$ne": []},
-            },
-            {"_id": 0, "release_id": 1, "content_id_acrcloud_matches": 1},
-        ).to_list(len(release_ids))
-        for case in content_id_cases:
-            release_id = case.get("release_id")
-            if release_id and release_id not in content_id_acrcloud_matches_by_release:
-                content_id_acrcloud_matches_by_release[release_id] = case.get("content_id_acrcloud_matches") or []
-
-    now = datetime.now(timezone.utc).isoformat()
-    results = []
-    found_count = 0
-    not_found_count = 0
-    no_upc_count = 0
-    error_count = 0
-
-    for release in releases:
-        release_id = release.get("id")
-        normalized_upc = sanitize_export_code(release.get("upc"))
-        base_result = {
-            "release_id": release_id,
-            "title": release.get("title") or "Untitled Release",
-            "artist_text": ", ".join(extract_artist_names(release)),
-            "upc": normalized_upc,
-        }
-        release_date = release.get("release_date")
-        if release_date and is_release_live_by_date(release_date):
-            not_found_count += 1
-            results.append({**base_result, "status": "closed", "message": "Release is live; release-day email handles this scan"})
-            continue
-
-        acrcloud_match = await find_release_spotify_link_from_acrcloud(release, scan_audio=True)
-        if not acrcloud_match:
-            acrcloud_match = extract_spotify_url_from_acrcloud_payload(content_id_acrcloud_matches_by_release.get(release_id))
-        if acrcloud_match and acrcloud_match.get("url"):
-            spotify_url = acrcloud_match["url"]
-            if not is_spotify_album_url(spotify_url):
-                acrcloud_match = None
-            else:
-                await db.releases.update_one(
-                    {"id": release_id},
-                    {"$set": {
-                        "spotify_release_url": spotify_url,
-                        "updated_at": now,
-                        "presave_links_updated_at": now,
-                        "presave_links_updated_by": str(user.get("_id") or user.get("email") or ""),
-                        "presave_spotify_auto_found_at": now,
-                        "presave_spotify_auto_found_by": str(user.get("_id") or user.get("email") or ""),
-                        "presave_spotify_auto_found_source": "acrcloud",
-                        "presave_spotify_auto_found_match": _json_safe_value(acrcloud_match),
-                    }},
-                )
-                await notify_release_owner_presave_link_available({
-                    **release,
-                    "spotify_release_url": spotify_url,
-                    "presave_links_updated_at": now,
-                })
-                found_count += 1
-                results.append({
-                    **base_result,
-                    "status": "found",
-                    "message": "ACRCloud Spotify album link saved",
-                    "source": "acrcloud",
-                    "spotify_release_url": spotify_url,
-                    "spotify_album_name": acrcloud_match.get("release_title"),
-                    "spotify_artist_text": acrcloud_match.get("artist_text"),
-                })
-                continue
-
-        if not normalized_upc:
-            no_upc_count += 1
-            results.append({**base_result, "status": "no_upc", "message": "No ACRCloud Spotify link or UPC on release"})
-            continue
-
-        if not spotify_is_configured():
-            not_found_count += 1
-            results.append({**base_result, "status": "not_found", "message": "No ACRCloud Spotify link found, and Spotify UPC lookup is not configured"})
-            continue
-
-        try:
-            album = await spotify_find_album_by_upc(normalized_upc)
-        except Exception as exc:
-            error_count += 1
-            logger.error("Spotify pre-save auto-find failed for release %s: %s", release_id, exc)
-            results.append({**base_result, "status": "error", "message": str(exc)})
-            continue
-
-        spotify_url = (album or {}).get("url")
-        if not spotify_url:
-            not_found_count += 1
-            results.append({**base_result, "status": "not_found", "message": "Spotify did not return a UPC match"})
-            continue
-
-        await db.releases.update_one(
-            {"id": release_id},
-            {"$set": {
-                "spotify_release_url": spotify_url,
-                "updated_at": now,
-                "presave_links_updated_at": now,
-                "presave_links_updated_by": str(user.get("_id") or user.get("email") or ""),
-                "presave_spotify_auto_found_at": now,
-                "presave_spotify_auto_found_by": str(user.get("_id") or user.get("email") or ""),
-                "presave_spotify_auto_found_source": "spotify_upc",
-                "presave_spotify_auto_found_album": _json_safe_value(album),
-            }},
-        )
-        await notify_release_owner_presave_link_available({
-            **release,
-            "spotify_release_url": spotify_url,
-            "presave_links_updated_at": now,
-        })
-        found_count += 1
-        results.append({
-            **base_result,
-            "status": "found",
-            "message": "Spotify UPC link saved",
-            "source": "spotify_upc",
-            "spotify_release_url": spotify_url,
-            "spotify_album_id": album.get("id"),
-            "spotify_album_name": album.get("name"),
-            "spotify_artist_text": album.get("artist_text"),
-        })
-
-    return {
-        "summary": {
-            "scanned": len(releases),
-            "found": found_count,
-            "not_found": not_found_count,
-            "no_upc": no_upc_count,
-            "errors": error_count,
-        },
-        "results": results,
     }
 
 
@@ -45454,9 +45331,12 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
             owner = await db.users.find_one({"_id": owner_key}, {"password_hash": 0})
         except Exception:
             owner = None
-    distributed_at = datetime.now(timezone.utc).isoformat()
+    exported_at = datetime.now(timezone.utc).isoformat()
     submitted_upc = sanitize_export_code(payload.upc)
     submitted_isrc = sanitize_export_code(payload.isrc)
+    submitted_pre_save_url = str(payload.external_pre_save_url or "").strip()
+    if submitted_pre_save_url and not is_supported_external_url(submitted_pre_save_url):
+        raise HTTPException(status_code=422, detail="Pre-save link must be a supported http(s) URL")
     existing_upc = sanitize_export_code(release.get("upc")) or None
     existing_isrc = sanitize_export_code(release.get("isrc")) or None
     tracks = copy.deepcopy(release.get("tracks") or [])
@@ -45481,21 +45361,28 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
     if len(tracks) == 1:
         final_isrc = sanitize_export_code((tracks[0] if tracks else {}).get("isrc")) or final_isrc
     update_fields = {
-        "status": "distributed",
+        "status": "pending_distribution",
         "edit_pending_review": False,
         "is_exported": True,
-        "exported_at": distributed_at,
-        "distributed_at": distributed_at,
-        "updated_at": distributed_at,
+        "exported_at": exported_at,
+        "distributed_at": None,
+        "updated_at": exported_at,
         "upc": final_upc,
         "isrc": final_isrc,
     }
     if tracks_changed:
         update_fields["tracks"] = tracks
+    if submitted_pre_save_url:
+        update_fields.update({
+            "external_pre_save_url": submitted_pre_save_url,
+            "pre_save_url": submitted_pre_save_url,
+            "presave_links_updated_at": exported_at,
+            "presave_links_updated_by": str(user.get("_id") or user.get("email") or ""),
+        })
     if override_used:
         update_fields.update({
             "distribution_override": True,
-            "distribution_override_at": distributed_at,
+            "distribution_override_at": exported_at,
             "distribution_override_by": str(user.get("_id") or ""),
         })
 
@@ -45504,41 +45391,31 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
     warnings = []
     store_sync = None
     try:
-        store_sync = await ensure_release_in_store(updated_release, source="release_manager_marked_distributed", actor=user)
+        store_sync = await ensure_release_in_store(updated_release, source="release_manager_sent_to_distribution", actor=user)
     except Exception as exc:
         logger.warning("Failed TRB Store sync while marking %s distributed: %s", release_id, exc)
     await log_activity_event(
-        action="release_marked_distributed",
-        message=f'Marked "{release.get("title", "Untitled Release")}" as distributed.',
+        action="release_sent_to_distribution",
+        message=f'Sent "{release.get("title", "Untitled Release")}" to distribution.',
         actor=user,
         release=updated_release,
-        metadata={"status": "distributed", "override_used": override_used, "moderation_status": moderation_status},
+        metadata={"status": "pending_distribution", "override_used": override_used, "moderation_status": moderation_status},
     )
     await log_audit_event(
         actor_user=user,
         action="authorized",
         subject=f"Release {release.get('title', 'Untitled Release')}",
-        note="Marked distributed by override" if override_used else "Marked distributed",
+        note="Sent to distribution by override" if override_used else "Sent to distribution",
         department="Distribution",
         occurred_at=datetime.now(timezone.utc),
     )
-    try:
-        await attempt_spotify_presaves_for_release(updated_release)
-    except Exception as exc:
-        logger.error("Failed manual distributed Spotify pre-save sync for %s: %s", release_id, exc)
-        warnings.append({"step": "spotify_presaves", "message": str(exc)})
-    try:
-        await notify_pre_save_signups_release_live(updated_release)
-    except Exception as exc:
-        logger.error("Failed manual distributed release-live notification send for %s: %s", release_id, exc)
-        warnings.append({"step": "pre_save_notifications", "message": str(exc)})
     first_release_award = None
     if owner:
         try:
             first_release_award = await evaluate_first_release_award_for_release(
                 updated_release,
                 owner,
-                source="release_manager_marked_distributed",
+                source="release_manager_sent_to_distribution",
                 send_automatic_emails=True,
             )
         except Exception as exc:
@@ -45546,9 +45423,9 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
             warnings.append({"step": "first_release_award", "message": str(exc)})
     refreshed_release = await db.releases.find_one({"id": release_id}, {"_id": 0}) or updated_release
     return {
-        "message": "Release marked as distributed",
-        "exported_at": distributed_at,
-        "distributed_at": distributed_at,
+        "message": "Release sent to distribution",
+        "exported_at": exported_at,
+        "distributed_at": None,
         "override_used": override_used,
         "store_sync": store_sync,
         "first_release_award": first_release_award,
@@ -46393,7 +46270,7 @@ async def export_csv(request: Request):
         "release_date", "upc", "isrc", "label_name", "p_line", "c_line",
         "spotify_uri", "apple_uri", "is_new_artist", "is_explicit",
         "audio_url", "artwork_url",
-        "instagram_handle", "artist_socials"
+        "instagram_handle", "artist_socials", "pre_save_link"
     ])
     
     release_ids = []
@@ -46449,7 +46326,8 @@ async def export_csv(request: Request):
             build_export_audio_url(r),
             build_export_artwork_url(r),
             ", ".join(dict.fromkeys(filter(None, instagram_handles))),
-            "; ".join(artist_socials_parts)
+            "; ".join(artist_socials_parts),
+            get_external_pre_save_url(r) or ""
         ])
     
     # Stamp exported releases
@@ -47736,14 +47614,6 @@ async def sync_live_catalog_distribution_statuses(decoded_csv: str, actor_user: 
             except Exception as exc:
                 logger.warning("Failed TRB Store sync for live catalog release %s: %s", release_id, exc)
             if str(release.get("status") or "").strip().lower() != "distributed":
-                try:
-                    await attempt_spotify_presaves_for_release(updated_release)
-                except Exception as exc:
-                    logger.error("Failed live-catalog Spotify pre-save sync for %s: %s", release_id, exc)
-                try:
-                    await notify_pre_save_signups_release_live(updated_release)
-                except Exception as exc:
-                    logger.error("Failed live-catalog release-live notification send for %s: %s", release_id, exc)
                 try:
                     owner = await get_release_owner(updated_release)
                     award = await evaluate_first_release_award_for_release(

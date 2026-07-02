@@ -5,7 +5,7 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Textarea } from '../../components/ui/textarea';
 import { toast } from '../../components/ui/sonner';
-import { CalendarClock, CheckCircle2, Copy, ExternalLink, FileInput, Loader2, Music2, RefreshCw, Save, Search, Sparkles, Users } from 'lucide-react';
+import { CalendarClock, Copy, ExternalLink, FileInput, Loader2, Music2, RefreshCw, Save, Search, Users } from 'lucide-react';
 
 const statusLabels = {
   draft: 'Draft',
@@ -75,13 +75,8 @@ export default function AdminPresaves() {
   const [drafts, setDrafts] = useState({});
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState('');
-  const [autoFinding, setAutoFinding] = useState(false);
-  const [autoFindingId, setAutoFindingId] = useState('');
-  const [autoFindProgress, setAutoFindProgress] = useState(null);
-  const [autoFindResult, setAutoFindResult] = useState(null);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState('open');
   const [bulkImportText, setBulkImportText] = useState('');
   const [bulkImporting, setBulkImporting] = useState(false);
   const [bulkImportResult, setBulkImportResult] = useState(null);
@@ -109,10 +104,6 @@ export default function AdminPresaves() {
   const filteredItems = useMemo(() => {
     const needle = search.trim().toLowerCase();
     return items.filter((item) => {
-      const savedPresaveUrl = getSavedPresaveUrl(item);
-      if (filter === 'open' && !item.pre_save_eligible) return false;
-      if (filter === 'missing' && savedPresaveUrl) return false;
-      if (filter === 'linked' && !savedPresaveUrl) return false;
       if (!needle) return true;
       return [
         item.title,
@@ -123,7 +114,7 @@ export default function AdminPresaves() {
         item.status,
       ].some((value) => String(value || '').toLowerCase().includes(needle));
     });
-  }, [filter, items, search]);
+  }, [items, search]);
 
   const saveRelease = async (release) => {
     setSavingId(release.id);
@@ -147,89 +138,6 @@ export default function AdminPresaves() {
     } finally {
       setSavingId('');
     }
-  };
-
-  const applyAutoFindResult = (data) => {
-    const foundResults = (data?.results || []).filter((result) => result.status === 'found' && result.spotify_release_url);
-    if (!foundResults.length) return;
-    setItems((current) => current.map((item) => {
-      const result = foundResults.find((candidate) => candidate.release_id === item.id);
-      return result ? { ...item, spotify_release_url: result.spotify_release_url } : item;
-    }));
-    setDrafts((current) => ({
-      ...current,
-      ...Object.fromEntries(foundResults.map((result) => [result.release_id, result.spotify_release_url])),
-    }));
-    setSummary((current) => ({
-      ...current,
-      spotify_links: Number(current.spotify_links || 0) + foundResults.length,
-    }));
-  };
-
-  const autoFindOneRelease = async (release, { quiet = false } = {}) => {
-    if (!release?.id) return null;
-    setAutoFindingId(release.id);
-    try {
-      const { data } = await adminAPI.autoFindPresaveSpotifyLinks({ releaseId: release.id });
-      applyAutoFindResult(data);
-      const found = Number(data?.summary?.found || 0);
-      if (!quiet) {
-        toast.success(found ? 'Spotify link found and saved.' : 'No Spotify link found for that song.');
-      }
-      return data;
-    } catch (err) {
-      const message = err.response?.data?.detail || 'Could not auto-find that song.';
-      if (!quiet) toast.error(message);
-      return {
-        summary: { scanned: 1, found: 0, not_found: 0, no_upc: 0, errors: 1 },
-        results: [{
-          release_id: release.id,
-          title: release.title || 'Untitled Release',
-          artist_text: getArtistText(release),
-          upc: release.upc,
-          status: 'error',
-          message,
-        }],
-      };
-    } finally {
-      setAutoFindingId('');
-    }
-  };
-
-  const autoFindSpotifyLinks = async () => {
-    const targets = filteredItems.filter((item) => item.pre_save_eligible && !item.spotify_release_url);
-    if (!targets.length) {
-      toast.success('No songs need Spotify helper links in this view.');
-      return;
-    }
-
-    setAutoFinding(true);
-    setAutoFindResult(null);
-    setAutoFindProgress({ current: 0, total: targets.length, title: '' });
-
-    const combined = {
-      summary: { scanned: 0, found: 0, not_found: 0, no_upc: 0, errors: 0 },
-      results: [],
-    };
-
-    for (let index = 0; index < targets.length; index += 1) {
-      const release = targets[index];
-      setAutoFindProgress({ current: index + 1, total: targets.length, title: release.title || 'Untitled Release' });
-      const data = await autoFindOneRelease(release, { quiet: true });
-      if (data) {
-        combined.results.push(...(data.results || []));
-        Object.keys(combined.summary).forEach((key) => {
-          combined.summary[key] += Number(data.summary?.[key] || 0);
-        });
-        setAutoFindResult({ ...combined, results: [...combined.results] });
-      }
-    }
-
-    await loadPresaves();
-    const found = Number(combined.summary.found || 0);
-    toast.success(found ? `Found and saved ${found} Spotify link${found === 1 ? '' : 's'}.` : 'Auto-find finished. No new Spotify links found yet.');
-    setAutoFinding(false);
-    setAutoFindProgress(null);
   };
 
   const matchBulkImportRow = (row, usedReleaseIds, urlOnlyIndexRef) => {
@@ -348,23 +256,14 @@ export default function AdminPresaves() {
             <p className="text-sm uppercase tracking-[0.22em] text-[#66a8ff]">Admin</p>
             <h1 className="mt-2 font-unbounded text-3xl font-black text-white">Presaves</h1>
             <p className="mt-3 max-w-2xl text-sm leading-7 text-gray-400">
-              Manage every pre-save campaign and paste the external FFM links as they become available.
+              Paste external FFM/pre-save links for upcoming releases that do not have one yet.
             </p>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
             <Button
               type="button"
-              onClick={autoFindSpotifyLinks}
-              disabled={autoFinding || loading}
-              className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
-            >
-              {autoFinding ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
-              {autoFindProgress ? `Scanning ${autoFindProgress.current}/${autoFindProgress.total}` : 'Auto-Find One By One'}
-            </Button>
-            <Button
-              type="button"
               onClick={loadPresaves}
-              disabled={loading || autoFinding}
+              disabled={loading}
               variant="outline"
               className="border-white/10 bg-white/5 text-white hover:bg-white/10"
             >
@@ -376,10 +275,10 @@ export default function AdminPresaves() {
 
         <div className="mb-6 grid gap-4 md:grid-cols-4">
           {[
-            { label: 'Open Campaigns', value: summary.open_campaigns || 0, icon: CalendarClock },
-            { label: 'Total Releases', value: summary.total_releases || 0, icon: Music2 },
+            { label: 'Needs Link', value: summary.missing_presave_links || summary.total_releases || 0, icon: CalendarClock },
+            { label: 'Upcoming Releases', value: summary.total_releases || 0, icon: Music2 },
             { label: 'Pre-saves', value: summary.total_signups || 0, icon: Users },
-            { label: 'External Links', value: summary.presave_links || 0, icon: CheckCircle2 },
+            { label: 'From Date', value: summary.date_floor || 'Today', icon: CalendarClock },
           ].map((stat) => {
             const Icon = stat.icon;
             return (
@@ -388,7 +287,9 @@ export default function AdminPresaves() {
                   <p className="text-xs uppercase tracking-[0.2em] text-gray-500">{stat.label}</p>
                   <Icon className="h-4 w-4 text-[#66a8ff]" />
                 </div>
-                <p className="mt-3 font-unbounded text-2xl text-white">{Number(stat.value || 0).toLocaleString()}</p>
+                <p className="mt-3 font-unbounded text-2xl text-white">
+                  {typeof stat.value === 'number' ? Number(stat.value || 0).toLocaleString() : stat.value}
+                </p>
               </div>
             );
           })}
@@ -400,7 +301,7 @@ export default function AdminPresaves() {
               <p className="text-xs uppercase tracking-[0.2em] text-[#9cc7ff]">Import pre-save links</p>
               <h2 className="mt-2 font-unbounded text-xl text-white">Paste external pre-save links in bulk</h2>
               <p className="mt-2 max-w-3xl text-sm leading-6 text-gray-300">
-                Use one line per release. Include a release ID, UPC, ISRC, or title next to each FFM/pre-save URL. If you paste only links, they attach top-to-bottom to the currently filtered missing releases.
+                Use one line per release. Include a release ID, UPC, ISRC, or title next to each FFM/pre-save URL. If you paste only links, they attach top-to-bottom to the current missing-release list.
               </p>
             </div>
             <Button
@@ -454,7 +355,7 @@ export default function AdminPresaves() {
         </div>
 
         <div className="mb-6 rounded-2xl border border-white/10 bg-surface p-4">
-          <div className="grid gap-3 lg:grid-cols-[1fr_auto] lg:items-center">
+          <div className="grid gap-3 lg:items-center">
             <label className="relative block">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-500" />
               <Input
@@ -464,85 +365,12 @@ export default function AdminPresaves() {
                 className="border-white/10 bg-black/30 pl-10 text-white"
               />
             </label>
-            <div className="flex flex-wrap gap-2">
-              {[
-                ['open', 'Open'],
-                ['missing', 'Needs Link'],
-                ['linked', 'Linked'],
-                ['all', 'All'],
-              ].map(([key, label]) => (
-                <Button
-                  key={key}
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setFilter(key)}
-                  className={filter === key
-                    ? 'border-[#0070f3] bg-[#0070f3] text-white hover:bg-[#328bf6]'
-                    : 'border-white/10 bg-white/5 text-gray-200 hover:bg-white/10'}
-                >
-                  {label}
-                </Button>
-              ))}
-            </div>
           </div>
         </div>
 
         {error && (
           <div className="mb-6 rounded-2xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-200">
             {error}
-          </div>
-        )}
-
-        {autoFindResult && (
-          <div className="mb-6 rounded-2xl border border-[#0070f3]/20 bg-[#0070f3]/10 p-5">
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-              <div>
-                <p className="text-xs uppercase tracking-[0.2em] text-[#9cc7ff]">Spotify auto-find results</p>
-                <p className="mt-2 text-sm text-gray-300">
-                  Scanned {Number(autoFindResult.summary?.scanned || 0).toLocaleString()} release{Number(autoFindResult.summary?.scanned || 0) === 1 ? '' : 's'}:
-                  {' '}{Number(autoFindResult.summary?.found || 0).toLocaleString()} found,
-                  {' '}{Number(autoFindResult.summary?.not_found || 0).toLocaleString()} not found,
-                  {' '}{Number(autoFindResult.summary?.no_upc || 0).toLocaleString()} missing UPC,
-                  {' '}{Number(autoFindResult.summary?.errors || 0).toLocaleString()} errors.
-                </p>
-                {autoFindProgress?.title && (
-                  <p className="mt-1 text-xs text-gray-400">Now scanning: {autoFindProgress.title}</p>
-                )}
-              </div>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setAutoFindResult(null)}
-                className="border-white/10 bg-white/5 text-white hover:bg-white/10"
-              >
-                Dismiss
-              </Button>
-            </div>
-            {!!autoFindResult.results?.length && (
-              <div className="mt-4 max-h-72 overflow-auto rounded-xl border border-white/10 bg-black/20">
-                {autoFindResult.results.slice(0, 30).map((result) => (
-                  <div key={`${result.release_id}-${result.status}`} className="grid gap-2 border-b border-white/10 px-4 py-3 text-sm last:border-b-0 md:grid-cols-[140px_1fr]">
-                    <span className={result.status === 'found' ? 'text-emerald-300' : result.status === 'error' ? 'text-red-300' : 'text-gray-300'}>
-                      {result.status.replace('_', ' ')}
-                    </span>
-                    <span className="text-gray-300">
-                      {result.title} {result.artist_text ? `by ${result.artist_text}` : ''} {result.upc ? `• UPC ${result.upc}` : ''}
-                      {result.source ? ` • ${result.source === 'acrcloud' ? 'ACRCloud' : 'Spotify UPC'}` : ''}
-                      {result.spotify_release_url && (
-                        <>
-                          {' '}•{' '}
-                          <a href={result.spotify_release_url} target="_blank" rel="noreferrer" className="text-[#9cc7ff] underline decoration-[#9cc7ff]/30 underline-offset-4">
-                            Open Spotify
-                          </a>
-                        </>
-                      )}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
         )}
 
@@ -554,7 +382,7 @@ export default function AdminPresaves() {
           <div className="rounded-2xl border border-white/10 bg-surface p-10 text-center">
             <Music2 className="mx-auto h-8 w-8 text-gray-500" />
             <p className="mt-4 font-unbounded text-xl text-white">No matching presaves</p>
-            <p className="mt-2 text-sm text-gray-400">Change the search or filter to see more releases.</p>
+            <p className="mt-2 text-sm text-gray-400">Only upcoming releases missing a pasted pre-save link appear here.</p>
           </div>
         ) : (
           <div className="space-y-4">
@@ -611,26 +439,13 @@ export default function AdminPresaves() {
                         </div>
                       </div>
 
-                      <div className="mt-5 grid gap-3 xl:grid-cols-[1fr_auto_auto_auto]">
+                      <div className="mt-5 grid gap-3 xl:grid-cols-[1fr_auto_auto]">
                         <Input
                           value={draftValue}
                           onChange={(event) => setDrafts((current) => ({ ...current, [release.id]: event.target.value }))}
                           placeholder="Paste external pre-save URL"
                           className="border-white/10 bg-black/30 text-white"
                         />
-                        <Button
-                          type="button"
-                          onClick={async () => {
-                            const data = await autoFindOneRelease(release);
-                            if (data) setAutoFindResult(data);
-                          }}
-                          disabled={autoFinding || autoFindingId === release.id || !release.pre_save_eligible}
-                          variant="outline"
-                          className="border-white/10 bg-white/5 text-white hover:bg-white/10"
-                        >
-                          {autoFindingId === release.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
-                          Find
-                        </Button>
                         <Button
                           type="button"
                           onClick={() => saveRelease(release)}
