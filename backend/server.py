@@ -45400,6 +45400,49 @@ async def dummy_store_reject_delivery(delivery_id: str, payload: RejectReleaseRe
     return {"message": "Dummy store delivery rejected", "delivery": serialize_dummy_store_delivery(updated_delivery, include_snapshots=True)}
 
 
+def admin_export_pending_query() -> dict:
+    return {
+        "ddex_test_release": {"$ne": True},
+        "distribution_mode": {"$ne": "video"},
+        "$or": [
+            {"status": {"$in": ["approved", "dummy_store_accepted"]}, "is_exported": {"$ne": True}},
+            {"status": "manual_override_queue"},
+        ],
+    }
+
+
+@api_router.get("/admin/export/pending-count")
+async def admin_export_pending_count(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+
+    query = admin_export_pending_query()
+    pending_count = await db.releases.count_documents(query)
+    manual_override_count = await db.releases.count_documents({
+        "ddex_test_release": {"$ne": True},
+        "distribution_mode": {"$ne": "video"},
+        "status": "manual_override_queue",
+    })
+    return {
+        "pending_count": pending_count,
+        "manual_override_count": manual_override_count,
+    }
+
+
+@api_router.get("/admin/export/pending")
+async def admin_export_pending_releases(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+
+    releases = await db.releases.find(admin_export_pending_query(), {"_id": 0}).sort([
+        ("manual_override_queued_at", -1),
+        ("approved_at", -1),
+        ("updated_at", -1),
+        ("created_at", -1),
+    ]).to_list(1000)
+    return [serialize_release(release) for release in releases]
+
+
 @api_router.post("/admin/releases/{release_id}/mark-distributed")
 async def mark_release_distributed(release_id: str, payload: MarkDistributedRequest, request: Request):
     user = await get_current_user(request)
