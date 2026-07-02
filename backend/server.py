@@ -39628,6 +39628,7 @@ async def get_admin_presaves(request: Request):
         {
             "status": {"$nin": [
                 "deleted",
+                "draft",
                 "rejected",
                 "takedown_requested",
                 "takedown_completed",
