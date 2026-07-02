@@ -208,8 +208,6 @@ export default function AdminExport() {
   const [selectedIds, setSelectedIds] = useState([]);
   const [rejectDialogRelease, setRejectDialogRelease] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
-  const [tonegridStatus, setTonegridStatus] = useState(null);
-  const [tonegridPanel, setTonegridPanel] = useState({ type: '', data: null });
 
   const loadPageData = async () => {
     setLoading(true);
@@ -221,13 +219,6 @@ export default function AdminExport() {
       setPendingCount(countData.pending_count);
       setManualOverrideCount(countData.manual_override_count || 0);
       setReleases(releasesData);
-      try {
-        const { data: tonegridStatusData } = await adminAPI.getToneGridStatus();
-        setTonegridStatus(tonegridStatusData);
-      } catch (statusErr) {
-        console.warn('ToneGrid distribution status unavailable:', statusErr);
-        setTonegridStatus({ configured: false, error: statusErr.response?.data?.detail || statusErr.message });
-      }
       setSelectedIds((current) => current.filter((id) => releasesData.some((release) => release.id === id)));
       setFormState(
         Object.fromEntries(
@@ -255,8 +246,6 @@ export default function AdminExport() {
 
   const selectedForm = selectedRelease ? formState[selectedRelease.id] || { upc: '', isrc: '', trackIsrcs: {} } : { upc: '', isrc: '', trackIsrcs: {} };
 
-  const selectedTonegridBusy = selectedRelease && String(actionLoading).startsWith(`${selectedRelease.id}:tonegrid`);
-
   const updateReleaseInState = (updatedRelease) => {
     if (!updatedRelease?.id) return;
     setReleases((current) => current.map((release) => (release.id === updatedRelease.id ? { ...release, ...updatedRelease } : release)));
@@ -265,7 +254,6 @@ export default function AdminExport() {
 
   const openReleaseDetail = (release) => {
     setSelectedRelease(release);
-    setTonegridPanel({ type: '', data: null });
   };
 
   const formatJson = (value) => {
@@ -281,97 +269,9 @@ export default function AdminExport() {
     if (!detail) return fallback;
     if (typeof detail === 'string') return detail;
     if (typeof detail?.message === 'string' && detail.message.trim()) {
-      if (Array.isArray(detail.missing_codes) && detail.missing_codes.length > 0) {
-        return `${detail.message}: ${detail.missing_codes.join(', ')}`;
-      }
-      const upstreamBody = detail.body;
-      if (typeof upstreamBody === 'string' && upstreamBody.trim()) {
-        return `${detail.message}: ${upstreamBody}`;
-      }
-      if (Array.isArray(upstreamBody?.errors) && upstreamBody.errors.length > 0) {
-        return `${detail.message}: ${upstreamBody.errors.join(', ')}`;
-      }
-      if (typeof upstreamBody?.error === 'string' && upstreamBody.error.trim()) {
-        return `${detail.message}: ${upstreamBody.error}`;
-      }
       return detail.message;
     }
     return fallback;
-  };
-
-  const summarizeDistributionResult = (type, data) => {
-    if (!data) return null;
-    const release = data.release || {};
-    const body = data.response?.body || data.data || {};
-    const releaseBody = body?.data?.release || body?.release || {};
-    const baseSummary = {
-      message: data.message,
-      status: release.tonegrid_status || body?.status || body?.state,
-      tonegrid_release_id: release.tonegrid_release_uuid || releaseBody.uuid || releaseBody.id || body?.release_id,
-      tonegrid_job_id: release.tonegrid_ingestion_job_id || body?.data?.ingestion_job_id || body?.ingestion_job_id,
-      error: release.tonegrid_last_error || data.detail || body?.error || body?.errors,
-    };
-    const clean = (value) => Object.fromEntries(
-      Object.entries(value).filter(([, entry]) => entry !== undefined && entry !== null && entry !== '')
-    );
-    if (type === 'payload') {
-      return clean({
-        mode: data.mode,
-        release_title: data.payload?.title,
-        release_type: data.payload?.type,
-        release_date: data.payload?.release_date,
-        track_count: Array.isArray(data.payload?.tracks) ? data.payload.tracks.length : undefined,
-        mapped: data.mapping?.mapped,
-        missing: data.mapping?.missing,
-        unsupported: data.mapping?.unsupported,
-        trb_only: data.mapping?.trb_only,
-        payload_hash: data.mapping?.payload_hash,
-      });
-    }
-    if (type === 'ddex-preview' || type === 'ddex-validate') {
-      return clean({
-        dsp: data.dsp,
-        status: body?.status || body?.state || body?.valid,
-        errors: body?.errors,
-        warnings: body?.warnings,
-        result: body,
-      });
-    }
-    if (type === 'deliver') {
-      return clean({
-        ...baseSummary,
-        delivery: body?.data || body,
-      });
-    }
-    if (type === 'bulk-send') {
-      return clean({
-        message: data.message,
-        status: data.status,
-        queued_count: data.queued?.length || 0,
-        review_submitted_count: data.review_submitted?.length || 0,
-        failed_count: data.failed?.length || 0,
-        skipped_count: data.skipped?.length || 0,
-        queued: data.queued,
-        review_submitted: data.review_submitted,
-        failed: data.failed,
-        skipped: data.skipped,
-      });
-    }
-    if (type === 'sync' || type === 'redeliver' || type === 'status' || type === 'purge-preview' || type === 'purge-validate' || type === 'purge') {
-      return clean({
-        ...baseSummary,
-        sync_steps: release.tonegrid_sync_steps,
-        effective_config: release.tonegrid_effective_config,
-        delivery_plan: release.tonegrid_delivery_plan,
-        delivery_statuses: release.tonegrid_delivery_statuses || data.data,
-        companion_sync: data.companion_sync,
-        result: body?.data || body || data.data,
-      });
-    }
-    return clean({
-      ...baseSummary,
-      result: body,
-    });
   };
 
   const buildUploadUrl = (release, type) => {
@@ -667,12 +567,6 @@ export default function AdminExport() {
           ['Artwork Path', selectedRelease.artwork_path],
           ['Exported', selectedRelease.is_exported ? 'YES' : 'NO'],
           ['Exported At', formatDateTime(selectedRelease.exported_at)],
-          ['ToneGrid Status', selectedRelease.tonegrid_status],
-          ['ToneGrid Release ID', selectedRelease.tonegrid_release_uuid],
-          ['ToneGrid Job ID', selectedRelease.tonegrid_ingestion_job_id],
-          ['Last Payload Hash', selectedRelease.tonegrid_last_synced_payload_hash],
-          ['Last Synced Edit Revision', selectedRelease.tonegrid_last_synced_edit_revision],
-          ['ToneGrid Last Error', selectedRelease.tonegrid_last_error ? formatJson(selectedRelease.tonegrid_last_error) : ''],
           ['Moderation Status', selectedRelease.moderation_status],
           ['Moderation Reason', selectedRelease.moderation_reason],
         ],
@@ -743,49 +637,39 @@ export default function AdminExport() {
     });
   };
 
-  const runToneGridAction = async (release, actionKey, requestFn, successText, resultType) => {
+  const handleMarkDistributed = async (release, force = false) => {
     if (!release?.id) return;
-    setActionLoading(`${release.id}:tonegrid:${actionKey}`);
+    const form = formState[release.id] || { upc: '', isrc: '', trackIsrcs: {} };
+    const tracks = (release.tracks || []).map((track, index) => {
+      const trackNumber = getTrackNumber(track, index);
+      return {
+        track_number: trackNumber,
+        isrc: (form.trackIsrcs || {})[trackNumber] || track.isrc || (release.tracks?.length === 1 ? form.isrc : '') || '',
+      };
+    });
+    setActionLoading(release.id);
     setErrorMessage('');
     try {
-      const { data } = await requestFn();
-      if (data?.release) {
-        updateReleaseInState(data.release);
-      }
-      const panelType = resultType || actionKey;
-      setTonegridPanel({ type: panelType, data: summarizeDistributionResult(panelType, data) });
-      setSuccessMessage(data?.message || successText);
-      if (actionKey === 'deliver' || actionKey === 'send-to-stores') {
-        await loadPageData();
-      }
+      const { data } = await adminAPI.markDistributed(release.id, {
+        upc: form.upc || release.upc || '',
+        isrc: form.isrc || release.isrc || (tracks.length === 1 ? tracks[0].isrc : '') || '',
+        force,
+        tracks,
+      });
+      setSuccessMessage(data.message || `${release.title} moved to pending distribution.`);
+      setSelectedRelease(null);
+      setSelectedIds((current) => current.filter((id) => id !== release.id));
+      await loadPageData();
       window.setTimeout(() => setSuccessMessage(''), 3000);
     } catch (err) {
-      console.error(`ToneGrid distribution ${actionKey} failed:`, err);
+      console.error('Failed to mark release distributed:', err);
       const detail = err.response?.data?.detail;
-      const fallbackMessage = err.message || `ToneGrid distribution ${actionKey} failed.`;
+      const fallbackMessage = err.message || 'Failed to move release to distribution.';
       setErrorMessage(formatApiErrorMessage(detail, fallbackMessage));
-      if (detail) {
-        setTonegridPanel({
-          type: 'error',
-          data: summarizeDistributionResult('error', {
-            detail,
-            message: formatApiErrorMessage(detail, fallbackMessage),
-            response: { body: typeof detail === 'object' ? detail.body : detail },
-          }) || detail,
-        });
-      }
     } finally {
       setActionLoading('');
     }
   };
-
-  const handleSendToStores = (release) => runToneGridAction(
-    release,
-    'send-to-stores',
-    () => adminAPI.sendToneGridReleaseToStores(release.id),
-    `${release.title} sent to stores.`,
-    'deliver'
-  );
 
   const buildManualOverridePayload = (release) => {
     const form = formState[release.id] || { upc: '', isrc: '', trackIsrcs: {} };
@@ -866,25 +750,47 @@ export default function AdminExport() {
 
   const handleBulkSendToStores = async () => {
     if (selectedIds.length === 0) return;
-    setActionLoading('bulk:tonegrid:send-to-stores');
+    const eligibleReleaseIds = selectedIds.filter((id) => {
+      const release = releases.find((item) => item.id === id);
+      return release && release.moderation_status === 'CLEARED' && !release.edit_pending_review && !isManualOverrideQueued(release);
+    });
+    if (eligibleReleaseIds.length === 0) {
+      setErrorMessage('Select at least one cleared release before using bulk send.');
+      return;
+    }
+    setActionLoading('bulk-distribute');
     setErrorMessage('');
-    setTonegridPanel({ type: '', data: null });
     try {
-      const { data } = await adminAPI.bulkSendToneGridReleasesToStores(selectedIds);
-      (data.releases || []).forEach(updateReleaseInState);
-      setTonegridPanel({ type: 'bulk-send', data: summarizeDistributionResult('bulk-send', data) });
-      setSuccessMessage(data.message || `${data.queued?.length || 0} release${data.queued?.length === 1 ? '' : 's'} queued for stores.`);
-      setSelectedIds((current) => current.filter((id) => !(data.releases || []).some((release) => release.id === id)));
+      const results = await Promise.all(
+        eligibleReleaseIds.map((releaseId) => {
+          const release = releases.find((item) => item.id === releaseId);
+          const form = formState[releaseId] || { upc: '', isrc: '', trackIsrcs: {} };
+          const tracks = (release?.tracks || []).map((track, index) => {
+            const trackNumber = getTrackNumber(track, index);
+            return {
+              track_number: trackNumber,
+              isrc: (form.trackIsrcs || {})[trackNumber] || track.isrc || (release.tracks?.length === 1 ? form.isrc : '') || '',
+            };
+          });
+          return adminAPI.markDistributed(releaseId, {
+            upc: form.upc || release?.upc || '',
+            isrc: form.isrc || release?.isrc || (tracks.length === 1 ? tracks[0].isrc : '') || '',
+            tracks,
+          });
+        })
+      );
+      results.forEach(({ data }) => {
+        if (data?.release) updateReleaseInState(data.release);
+      });
+      setSuccessMessage(`${eligibleReleaseIds.length} release${eligibleReleaseIds.length === 1 ? '' : 's'} moved to pending distribution.`);
+      setSelectedIds((current) => current.filter((id) => !eligibleReleaseIds.includes(id)));
       await loadPageData();
-      window.setTimeout(() => setSuccessMessage(''), 4000);
+      window.setTimeout(() => setSuccessMessage(''), 3000);
     } catch (err) {
-      console.error('ToneGrid bulk send-to-stores failed:', err);
+      console.error('Bulk send to distribution failed:', err);
       const detail = err.response?.data?.detail;
-      const fallbackMessage = err.message || 'ToneGrid bulk send failed.';
+      const fallbackMessage = err.message || 'Bulk send to distribution failed.';
       setErrorMessage(formatApiErrorMessage(detail, fallbackMessage));
-      if (detail) {
-        setTonegridPanel({ type: 'error', data: detail });
-      }
     } finally {
       setActionLoading('');
     }
@@ -1039,17 +945,6 @@ export default function AdminExport() {
           </div>
         )}
 
-        {tonegridPanel.data && ['bulk-send', 'error'].includes(tonegridPanel.type) && !selectedRelease && (
-          <div className="mb-6 rounded-xl border border-white/10 bg-surface-elevated p-4">
-            <p className="mb-2 text-xs uppercase tracking-[0.2em] text-gray-500">
-              Distribution {tonegridPanel.type.replace(/-/g, ' ')} result
-            </p>
-            <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs text-gray-200">
-              {formatJson(tonegridPanel.data)}
-            </pre>
-          </div>
-        )}
-
         {releases.length > 0 && (
           <div className="mb-4 flex items-center justify-between gap-4">
             <div>
@@ -1057,17 +952,17 @@ export default function AdminExport() {
                 {selectedIds.length > 0 ? `${selectedIds.length} selected` : 'Select releases to apply bulk actions'}
               </p>
               <p className="mt-1 text-xs text-gray-500">
-                Select releases to bulk send, or open one to review details and track delivery status.
+                Select cleared releases to bulk send, or open one to review details before moving it to distribution.
               </p>
             </div>
             <Button
               type="button"
               onClick={handleBulkSendToStores}
-              disabled={selectedIds.length === 0 || !tonegridStatus?.configured || actionLoading === 'bulk:tonegrid:send-to-stores'}
+              disabled={selectedIds.length === 0 || actionLoading === 'bulk-distribute'}
               className="bg-emerald-500 hover:bg-emerald-600 text-white"
             >
-              {actionLoading === 'bulk:tonegrid:send-to-stores' ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
-              Send Selected to Stores
+              {actionLoading === 'bulk-distribute' ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
+              Bulk Send to Distribution
             </Button>
           </div>
         )}
@@ -1185,7 +1080,6 @@ export default function AdminExport() {
         <Dialog open={!!selectedRelease} onOpenChange={(open) => {
           if (!open) {
             setSelectedRelease(null);
-            setTonegridPanel({ type: '', data: null });
           }
         }}>
           <DialogContent className="bg-surface border-white/10 max-w-3xl max-h-[90vh] overflow-y-auto">
@@ -1194,7 +1088,7 @@ export default function AdminExport() {
                 {selectedRelease?.title || 'Submission Data'}
               </DialogTitle>
               <DialogDescription className="sr-only">
-                Review export metadata, download assets, and run ToneGrid distribution actions for the selected release.
+                Review export metadata, download assets, and send or reject the selected release.
               </DialogDescription>
             </DialogHeader>
 
@@ -1430,58 +1324,12 @@ export default function AdminExport() {
                   </div>
                 )}
 
-                <div className="rounded-xl border border-[#0070f3]/20 bg-[#0070f3]/5 p-4">
-                  <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-                    <div>
-                      <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-1">TRB Distribution</p>
-                      <p className="text-sm text-gray-300">
-                        {tonegridStatus?.configured
-                          ? `${tonegridStatus?.env || 'live'} distribution is configured. Send approved releases to ToneGrid, then ship them to stores.`
-                          : 'ToneGrid export is not configured yet. Ask ops to add the API key before sending.'}
-                      </p>
-                      <div className="mt-3 grid gap-2 text-xs text-gray-400 sm:grid-cols-2">
-                        <span>Status: <span className="text-white">{selectedRelease.tonegrid_status || 'not sent'}</span></span>
-                        <span>Env: <span className="text-white">{selectedRelease.tonegrid_env || tonegridStatus?.env || 'live'}</span></span>
-                        <span>ToneGrid Release ID: <span className="text-white break-all">{selectedRelease.tonegrid_release_uuid || '—'}</span></span>
-                        <span>ToneGrid Job ID: <span className="text-white break-all">{selectedRelease.tonegrid_ingestion_job_id || '—'}</span></span>
-                      </div>
-                      {(selectedRelease.edit_pending_review || selectedRelease.edit_change_summary?.length > 0 || selectedRelease.tonegrid_release_uuid) && (
-                        <div className="mt-3 rounded-lg border border-white/10 bg-black/20 p-3 text-xs text-gray-300">
-                          <p className="mb-2 uppercase tracking-[0.18em] text-gray-500">Sync Status</p>
-                          <div className="grid gap-2 sm:grid-cols-2">
-                            <span>Edit Review: <span className="text-white">{selectedRelease.edit_pending_review ? 'pending TRB review' : 'cleared'}</span></span>
-                            <span>Revision: <span className="text-white">{selectedRelease.edit_revision_count || 0}</span></span>
-                            <span>Last Synced Revision: <span className="text-white">{selectedRelease.tonegrid_last_synced_edit_revision ?? '—'}</span></span>
-                            <span>Delivery Plan: <span className="text-white">{selectedRelease.tonegrid_delivery_plan ? 'available' : 'not loaded'}</span></span>
-                          </div>
-                          {selectedRelease.edit_change_summary?.length > 0 && (
-                            <p className="mt-2 text-gray-400">
-                              Approved edits: {selectedRelease.edit_change_summary.map((item) => item.label || item.field || item.key).filter(Boolean).join(', ')}
-                            </p>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {tonegridPanel.data && (
-                    <div className="mt-4 rounded-lg border border-white/10 bg-black/30 p-3">
-                      <p className="mb-2 text-xs uppercase tracking-[0.2em] text-gray-500">
-                        Distribution {tonegridPanel.type.replace(/-/g, ' ')} result
-                      </p>
-                      <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs text-gray-200">
-                        {formatJson(tonegridPanel.data)}
-                      </pre>
-                    </div>
-                  )}
-                </div>
-
                 <div className="flex flex-col sm:flex-row gap-3">
                   <Button
                     type="button"
                     variant="outline"
                     onClick={() => openRejectDialog(selectedRelease)}
-                    disabled={selectedTonegridBusy || actionLoading === selectedRelease.id}
+                    disabled={actionLoading === selectedRelease.id}
                     className="border-red-500/20 text-red-300 hover:bg-red-500/10"
                   >
                     {actionLoading === selectedRelease.id ? (
@@ -1494,7 +1342,7 @@ export default function AdminExport() {
                       type="button"
                       variant="outline"
                       onClick={() => handleQueueManualOverride(selectedRelease)}
-                      disabled={selectedTonegridBusy || actionLoading === `${selectedRelease.id}:manual-override` || selectedRelease.tonegrid_delivered_at}
+                      disabled={actionLoading === `${selectedRelease.id}:manual-override` || selectedRelease.is_exported || selectedRelease.exported_at}
                       className="border-amber-400/30 text-amber-200 hover:bg-amber-500/10"
                     >
                       {actionLoading === `${selectedRelease.id}:manual-override` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
@@ -1505,7 +1353,7 @@ export default function AdminExport() {
                     <Button
                       type="button"
                       onClick={() => handleCompleteManualOverride(selectedRelease)}
-                      disabled={selectedTonegridBusy || actionLoading === `${selectedRelease.id}:manual-override-complete`}
+                      disabled={actionLoading === `${selectedRelease.id}:manual-override-complete`}
                       className="bg-amber-500 hover:bg-amber-600 text-white"
                     >
                       {actionLoading === `${selectedRelease.id}:manual-override-complete` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <CheckCircle2 className="w-4 h-4 mr-2" />}
@@ -1514,17 +1362,29 @@ export default function AdminExport() {
                   )}
                   <Button
                     type="button"
-                    onClick={() => handleSendToStores(selectedRelease)}
-                    disabled={selectedTonegridBusy || isManualOverrideQueued(selectedRelease) || selectedRelease.moderation_status !== 'CLEARED' || selectedRelease.edit_pending_review || !tonegridStatus?.configured || selectedRelease.tonegrid_delivered_at}
+                    onClick={() => handleMarkDistributed(selectedRelease)}
+                    disabled={actionLoading === selectedRelease.id || isManualOverrideQueued(selectedRelease) || selectedRelease.moderation_status !== 'CLEARED' || selectedRelease.edit_pending_review || selectedRelease.is_exported || selectedRelease.exported_at}
                     className="bg-emerald-500 hover:bg-emerald-600 text-white"
                   >
-                    {actionLoading === `${selectedRelease.id}:tonegrid:send-to-stores` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
-                    Send to Stores
+                    {actionLoading === selectedRelease.id ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
+                    Send to Distribution
                   </Button>
+                  {selectedRelease.moderation_status !== 'CLEARED' && !isManualOverrideQueued(selectedRelease) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => handleMarkDistributed(selectedRelease, true)}
+                      disabled={actionLoading === selectedRelease.id || selectedRelease.is_exported || selectedRelease.exported_at}
+                      className="border-amber-400/30 text-amber-200 hover:bg-amber-500/10"
+                    >
+                      {actionLoading === selectedRelease.id ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
+                      Override & Send
+                    </Button>
+                  )}
                 </div>
                 {selectedRelease.moderation_status !== 'CLEARED' && (
                   <p className="text-xs text-amber-200">
-                    This release is not fully cleared. Store delivery is blocked until moderation clears.
+                    This release is not fully cleared. Use the override button only when you intentionally want to bypass moderation.
                   </p>
                 )}
               </div>

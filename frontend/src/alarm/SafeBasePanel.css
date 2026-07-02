@@ -1734,17 +1734,32 @@ button.alarm-smart-tile {
   background: #050505;
 }
 
+.alarm-panel-tab.alarm-app,
+.alarm-panel-tab .alarm-main {
+  background: #050505;
+}
+
+.alarm-panel-tab .alarm-sidebar {
+  display: none;
+}
+
+.alarm-panel-tab .alarm-main {
+  padding: 0 84px 74px 0;
+}
+
 .alarm-panel-tab.alarm-tablet-mode .alarm-sidebar {
   display: none;
 }
 
 .alarm-panel-tab.alarm-tablet-mode .alarm-main {
-  padding: 0 0 70px;
+  padding: 0 84px 74px 0;
   background: #050505;
 }
 
 .alarm-panel-tab .alarm-dashboard-tablet {
-  min-height: calc(100vh - 70px);
+  min-height: calc(100vh - 74px);
+  position: relative;
+  overflow: hidden;
 }
 
 .alarm-panel-tab .alarm-dashboard-tablet .alarm-header {
@@ -1757,19 +1772,36 @@ button.alarm-smart-tile {
 }
 
 .alarm-panel-tab .alarm-dashboard-tablet .alarm-header h1 {
-  font-size: clamp(17px, 2.6vw, 28px);
-  font-weight: 700;
-  color: #fff;
+  display: none;
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-header::after {
+  content: "";
 }
 
 .alarm-panel-tab .alarm-dashboard-tablet .alarm-kicker {
-  color: rgba(255, 255, 255, .82);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: rgba(255, 255, 255, .88);
+  font-size: clamp(13px, 1.8vw, 20px);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-kicker::before {
+  content: "☼";
+  font-size: 1.25em;
+}
+
+.alarm-panel-tab .alarm-dashboard-tablet .alarm-kicker::after {
+  content: "84°";
+  font-weight: 700;
 }
 
 .alarm-panel-tab .alarm-dashboard-tablet .alarm-time-card {
-  position: fixed;
-  left: 24px;
-  bottom: 92px;
+  position: absolute;
+  inset: 24px auto auto 28px;
   z-index: 5;
   background: transparent;
   color: #fff;
@@ -1780,16 +1812,21 @@ button.alarm-smart-tile {
 }
 
 .alarm-panel-tab .alarm-dashboard-tablet .alarm-time-card strong {
-  font-size: clamp(17px, 2.8vw, 26px);
+  display: inline;
+  font-size: clamp(13px, 1.8vw, 20px);
   font-weight: 750;
 }
 
 .alarm-panel-tab .alarm-dashboard-tablet .alarm-time-card .alarm-muted {
-  color: rgba(255, 255, 255, .78);
+  display: inline;
+  margin-left: 10px;
+  color: rgba(255, 255, 255, .88);
+  font-size: clamp(13px, 1.8vw, 20px);
+  opacity: 1;
 }
 
 .alarm-panel-tab .alarm-dashboard-tablet .alarm-state {
-  min-height: calc(100vh - 70px);
+  min-height: calc(100vh - 74px);
   grid-template-columns: minmax(0, 1fr);
   gap: 0;
 }
@@ -1800,19 +1837,19 @@ button.alarm-smart-tile {
 
 .alarm-panel-tab .alarm-dashboard-tablet .alarm-status-panel,
 .alarm-panel-tab .alarm-dashboard-tablet .alarm-status-panel.armed {
-  min-height: calc(100vh - 70px);
+  min-height: calc(100vh - 74px);
   border: 0;
   border-radius: 0;
   background:
-    linear-gradient(0deg, rgba(75, 183, 126, .86), rgba(75, 183, 126, .86)),
-    radial-gradient(circle at 30% 34%, rgba(255, 255, 255, .32), transparent 24%),
-    #4bb77e;
+    linear-gradient(0deg, rgba(75, 183, 126, .84), rgba(75, 183, 126, .84)),
+    linear-gradient(135deg, rgba(255,255,255,.18), transparent 38%),
+    #57bd84;
   color: #fff;
   display: grid;
   place-items: center;
   align-content: center;
-  gap: 16px;
-  padding: 58px 96px 44px;
+  gap: 12px;
+  padding: 58px 40px 44px;
   overflow: hidden;
 }
 
@@ -1820,26 +1857,26 @@ button.alarm-smart-tile {
 .alarm-panel-tab .alarm-dashboard-tablet .alarm-status-panel::after {
   content: "";
   position: absolute;
-  opacity: .28;
-  filter: blur(.5px);
-  border-radius: 3px;
+  opacity: .34;
+  filter: blur(.2px);
+  border-radius: 2px;
   background:
-    linear-gradient(135deg, rgba(255, 255, 255, .45), rgba(255, 255, 255, .08)),
-    repeating-linear-gradient(90deg, rgba(0, 0, 0, .12) 0 10px, transparent 10px 22px);
+    linear-gradient(135deg, rgba(255, 255, 255, .46), rgba(255, 255, 255, .08)),
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, .12) 0 8px, transparent 8px 18px);
 }
 
 .alarm-panel-tab .alarm-dashboard-tablet .alarm-status-panel::before {
-  width: min(30vw, 310px);
-  height: min(22vw, 210px);
-  left: 6%;
-  bottom: 18%;
+  width: min(28vw, 330px);
+  height: min(20vw, 215px);
+  left: 10%;
+  bottom: 13%;
 }
 
 .alarm-panel-tab .alarm-dashboard-tablet .alarm-status-panel::after {
-  width: min(28vw, 300px);
-  height: min(20vw, 190px);
-  right: 12%;
-  top: 14%;
+  width: min(30vw, 350px);
+  height: min(20vw, 220px);
+  right: 9%;
+  top: 7%;
 }
 
 .alarm-panel-tab .alarm-dashboard-tablet .alarm-status-panel.delay {
@@ -1855,17 +1892,18 @@ button.alarm-smart-tile {
 .alarm-panel-tab .alarm-dashboard-tablet .alarm-tablet-ambient {
   display: grid;
   position: absolute;
-  left: 24px;
+  left: 30px;
   top: 86px;
-  gap: 16px;
+  gap: 18px;
   z-index: 5;
 }
 
 .alarm-panel-tab .alarm-dashboard-tablet .alarm-tablet-ambient span {
-  width: 34px;
-  height: 34px;
+  width: 28px;
+  height: 28px;
   background: transparent;
   color: #fff;
+  opacity: .92;
 }
 
 .alarm-panel-tab .alarm-dashboard-tablet .alarm-status-panel.delay .alarm-tablet-ambient span,
@@ -1881,14 +1919,14 @@ button.alarm-smart-tile {
 
 .alarm-panel-tab .alarm-dashboard-tablet .alarm-tablet-ready-text {
   position: absolute;
-  left: 24%;
-  bottom: 14%;
+  left: 23%;
+  bottom: 15%;
   z-index: 3;
-  max-width: 270px;
+  max-width: 340px;
   margin: 0;
   color: #fff;
-  font-size: clamp(22px, 3.3vw, 34px);
-  font-weight: 750;
+  font-size: clamp(20px, 3.1vw, 34px);
+  font-weight: 650;
   line-height: 1.16;
   text-align: left;
 }
@@ -1897,8 +1935,8 @@ button.alarm-smart-tile {
   position: relative;
   z-index: 3;
   color: #fff;
-  font-size: clamp(16px, 2.4vw, 26px);
-  font-weight: 650;
+  font-size: clamp(14px, 2vw, 21px);
+  font-weight: 500;
   text-transform: capitalize;
   letter-spacing: 0;
   order: 3;
@@ -1911,7 +1949,7 @@ button.alarm-smart-tile {
 .alarm-panel-tab .alarm-dashboard-tablet .alarm-tablet-status-orb {
   position: relative;
   z-index: 4;
-  width: clamp(116px, 16vw, 168px);
+  width: clamp(106px, 13vw, 146px);
   background: rgba(255, 255, 255, .94);
   color: #467967;
   box-shadow: 0 0 0 18px rgba(255, 255, 255, .22);
@@ -1925,19 +1963,36 @@ button.alarm-smart-tile {
 
 .alarm-panel-tab .alarm-tablet-dock {
   bottom: 0;
-  width: min(620px, 100%);
-  min-height: 70px;
+  top: 0;
+  right: 0;
+  left: auto;
+  transform: none;
+  width: 84px;
+  height: 100vh;
+  min-height: 100vh;
   border-radius: 0;
   border: 0;
   background: #fff;
   color: #000;
   box-shadow: none;
+  display: grid;
+  grid-template-columns: 1fr;
+  grid-auto-flow: row;
+  place-content: center;
+  gap: 54px;
+  padding: 26px 0;
+  overflow: hidden;
+  backdrop-filter: none;
 }
 
 .alarm-panel-tab .alarm-tablet-dock button {
   background: #fff;
   color: #000;
-  border-color: #d7d7d7;
+  border: 0;
+  border-right: 0;
+  width: 54px;
+  height: 54px;
+  border-radius: 0;
 }
 
 .alarm-panel-tab .alarm-tablet-dock button:hover {

@@ -84,28 +84,7 @@ TOOLOST_SANDBOX_API_BASE_URL=https://api-sandbox.toolost.com/v1
 TOOLOST_SANDBOX_AUTHORIZE_URL=https://sandbox.toolost.com/oauth/authorize
 TOOLOST_SANDBOX_REGISTER_URL=https://sandbox.toolost.com/oauth/register
 TOOLOST_SANDBOX_TOKEN_URL=https://sandbox.toolost.com/oauth/token
-TONEGRID_ENV=sandbox
-TONEGRID_API_BASE_URL=https://api-sandbox.tonegrid.pro/api
-TONEGRID_API_KEY=<your ToneGrid sandbox API key>
-TONEGRID_WEBHOOK_SECRET=<your ToneGrid sandbox webhook signing secret>
-TONEGRID_SANDBOX_API_BASE_URL=https://api-sandbox.tonegrid.pro/api
-TONEGRID_SANDBOX_API_KEY=<your ToneGrid sandbox API key>
-TONEGRID_SANDBOX_WEBHOOK_SECRET=<your ToneGrid sandbox webhook signing secret>
-TONEGRID_LIVE_API_BASE_URL=https://api.tonegrid.pro
-TONEGRID_LIVE_API_KEY=<your ToneGrid live API key>
-TONEGRID_LIVE_WEBHOOK_SECRET=<your ToneGrid live webhook signing secret>
 ```
-
-Keep `TONEGRID_ENV=sandbox`, `TONEGRID_API_BASE_URL=https://api-sandbox.tonegrid.pro/api`, and `TONEGRID_API_KEY=<sandbox key>` while testing. Store the live key now, but do not point `TONEGRID_API_KEY` at the live key until production delivery is intentionally enabled in code and operations.
-
-In ToneGrid, create the sandbox webhook subscription with:
-
-```text
-URL: https://therecordbase.com/api/webhooks/tonegrid
-Events: ingestion.*, release.dsp.*.*
-```
-
-Save the returned sandbox webhook secret into `TONEGRID_WEBHOOK_SECRET` and `TONEGRID_SANDBOX_WEBHOOK_SECRET`.
 
 ### 4. Install and enable the persistent backend service
 

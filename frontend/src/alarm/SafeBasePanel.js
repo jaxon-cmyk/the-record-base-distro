@@ -1273,13 +1273,15 @@ function OperatorDashboard({ state, forms, setForms, sendAlarmMessage, startTalk
   const messages = state.messages || [];
   const cameras = (state.devices || []).filter((device) => String(device.type || "").toLowerCase().includes("camera"));
   const activeAlarms = events.filter((event) => CRITICAL_STATUSES.has(event.type) && event.status !== "resolved").slice(0, 8);
+  const signedUpUsers = users.filter((user) => user.role !== "super_admin");
+  const visibleSignedUpUsers = signedUpUsers.slice(0, 8);
   const operator = forms.operator || {};
   const canActivateTalk = state.user?.role === "super_admin";
   const userOptions = [
     { value: "", label: "Select panel user" },
     ...users.map((user) => ({
       value: user.id,
-      label: `${user.name || "Unnamed user"}${user.email ? ` - ${user.email}` : ""}`,
+      label: `${user.name || "Unnamed user"}${user.email ? ` - ${user.email}` : ""}${user.panel_name ? ` (${user.panel_name})` : ""}`,
     })),
   ];
   const cameraOptions = [
@@ -1381,9 +1383,9 @@ function OperatorDashboard({ state, forms, setForms, sendAlarmMessage, startTalk
               <strong>{activeAlarms.length}</strong>
               <span>Active alarms</span>
             </button>
-            <button type="button" onClick={() => setTab("contacts")}>
-              <strong>{contacts.length}</strong>
-              <span>Contacts</span>
+            <button type="button" onClick={() => setTab("admin")}>
+              <strong>{signedUpUsers.length}</strong>
+              <span>Users</span>
             </button>
             <button type="button" onClick={() => setTab("devices")}>
               <strong>{cameras.length}</strong>
@@ -1397,7 +1399,10 @@ function OperatorDashboard({ state, forms, setForms, sendAlarmMessage, startTalk
             {activeAlarms.length ? activeAlarms.map((event) => (
               <button className="alarm-mini-row" key={event.id} onClick={() => setTab("alerts")}>
                 <AlertTriangle size={16} />
-                <span><strong>{event.title}</strong><small>{formatDate(event.created_at)}</small></span>
+                <span>
+                  <strong>{event.title}</strong>
+                  <small>{event.panel_name || "SafeBase Panel"} - {event.location_name || "Unknown location"} - {formatDate(event.created_at)}</small>
+                </span>
               </button>
             )) : <p className="alarm-muted">No active alarms right now.</p>}
           </div>
@@ -1442,15 +1447,17 @@ function OperatorDashboard({ state, forms, setForms, sendAlarmMessage, startTalk
           </div>
         </div>
         <div className="alarm-panel-card alarm-light-card alarm-contact-strip">
-          <h3>Contacts</h3>
+          <h3>Signed-up users</h3>
           <div className="alarm-mini-list">
-            {contacts.slice(0, 4).map((contact) => (
-              <button className="alarm-mini-row" key={contact.id} onClick={() => setForms({ ...forms, operator: { ...operator, contact_id: contact.id } })}>
-                <Mail size={16} />
-                <span><strong>{contact.name}</strong><small>{contact.email || contact.phone || contact.type}</small></span>
+            {visibleSignedUpUsers.length ? visibleSignedUpUsers.map((user) => (
+              <button className="alarm-mini-row" key={user.id} onClick={() => setForms({ ...forms, operator: { ...operator, target_user_id: user.id } })}>
+                <Users size={16} />
+                <span>
+                  <strong>{user.name || "Unnamed user"}</strong>
+                  <small>{user.email || "No email"} - {user.panel_name || "No panel"} - {STATUS_LABELS[user.panel_status] || user.panel_status || "Unknown"}</small>
+                </span>
               </button>
-            ))}
-            {!contacts.length && <p className="alarm-muted">No contacts yet.</p>}
+            )) : <p className="alarm-muted">No signed-up users yet.</p>}
           </div>
         </div>
       </div>
@@ -1461,9 +1468,7 @@ function OperatorDashboard({ state, forms, setForms, sendAlarmMessage, startTalk
 function PanelView({ panel, settings, now, requestArm, completeArming, disarm, setTab, audio, tabletMode = false }) {
   const status = panel.status || "disarmed";
   const isDelay = DELAY_STATUSES.has(status);
-  const displayStatusLabel = tabletMode
-    ? (STATUS_LABELS[status] || status).toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase())
-    : (STATUS_LABELS[status] || status);
+  const displayStatusLabel = (STATUS_LABELS[status] || status).toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase());
   const countdownSeconds = Math.max(0, Number(panel.countdown_seconds || 0));
   const countdownTotal = getDelayTotalSeconds(status, settings);
   const countdownProgress = countdownTotal > 0 ? Math.max(0, Math.min(100, (countdownSeconds / countdownTotal) * 100)) : 0;
@@ -1476,10 +1481,10 @@ function PanelView({ panel, settings, now, requestArm, completeArming, disarm, s
       ? "Everything looks good. Your home is ready to arm."
       : "Panel is monitoring your home.";
   return (
-    <div className={`alarm-dashboard ${tabletMode ? "alarm-dashboard-tablet" : ""}`}>
+    <div className={`alarm-dashboard alarm-dashboard-tablet ${tabletMode ? "alarm-dashboard-device" : ""}`}>
       <div className="alarm-header">
         <div><p className="alarm-kicker">{panel.location_name || "Demo Home"}</p><h1>{panel.panel_name || "SafeBase Panel"}</h1></div>
-        <div className="alarm-panel-card alarm-time-card"><strong>{now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</strong><p className="alarm-muted">{now.toLocaleDateString()} - Weather placeholder: 72F Clear</p></div>
+        <div className="alarm-panel-card alarm-time-card"><strong>{now.toLocaleDateString([], { month: "short", day: "numeric" })} {now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} |</strong><p className="alarm-muted">☼ 84°</p></div>
       </div>
       <section className="alarm-state">
         <div className={`alarm-status-panel ${statusClass(status)}`}>
@@ -1489,9 +1494,9 @@ function PanelView({ panel, settings, now, requestArm, completeArming, disarm, s
             <span><ShieldCheck size={18} /></span>
           </div>
           <span className="alarm-muted">System status</span>
-          {tabletMode && <p className="alarm-tablet-ready-text">{tabletStatusMessage}</p>}
+          <p className="alarm-tablet-ready-text">{tabletStatusMessage}</p>
           <div className="alarm-status-text">{displayStatusLabel}</div>
-          {tabletMode && !isDelay && <div className="alarm-tablet-status-orb"><ShieldCheck size={48} /></div>}
+          {!isDelay && <div className="alarm-tablet-status-orb">{status === "disarmed" ? <XCircle size={48} /> : <ShieldCheck size={48} />}</div>}
           {isDelay && (
             <div className={`alarm-countdown ${countdownSeconds <= 10 ? "urgent" : ""}`}>
               <div className="alarm-countdown-readout">
