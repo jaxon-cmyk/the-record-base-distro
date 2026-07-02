@@ -585,7 +585,7 @@ export default function AdminExport() {
   }, [selectedRelease]);
 
   const selectableReleaseIds = useMemo(
-    () => releases.filter((release) => !isManualOverrideQueued(release)).map((release) => release.id),
+    () => releases.map((release) => release.id),
     [releases]
   );
 
