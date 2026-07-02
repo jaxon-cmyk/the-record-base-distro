@@ -21858,7 +21858,6 @@ class MarkDistributedRequest(BaseModel):
     upc: Optional[str] = None
     isrc: Optional[str] = None
     force: bool = False
-    manual_override: bool = False
     tracks: List[AdminReleaseCodesTrackUpdate] = []
 
 
@@ -45404,10 +45403,8 @@ def admin_export_pending_query() -> dict:
     return {
         "ddex_test_release": {"$ne": True},
         "distribution_mode": {"$ne": "video"},
-        "$or": [
-            {"status": {"$in": ["approved", "dummy_store_accepted"]}, "is_exported": {"$ne": True}},
-            {"status": "manual_override_queue"},
-        ],
+        "status": {"$in": ["approved", "dummy_store_accepted"]},
+        "is_exported": {"$ne": True},
     }
 
 
@@ -45418,14 +45415,8 @@ async def admin_export_pending_count(request: Request):
 
     query = admin_export_pending_query()
     pending_count = await db.releases.count_documents(query)
-    manual_override_count = await db.releases.count_documents({
-        "ddex_test_release": {"$ne": True},
-        "distribution_mode": {"$ne": "video"},
-        "status": "manual_override_queue",
-    })
     return {
         "pending_count": pending_count,
-        "manual_override_count": manual_override_count,
     }
 
 
@@ -45435,7 +45426,6 @@ async def admin_export_pending_releases(request: Request):
     require_admin_panel_access(user, "export")
 
     releases = await db.releases.find(admin_export_pending_query(), {"_id": 0}).sort([
-        ("manual_override_queued_at", -1),
         ("approved_at", -1),
         ("updated_at", -1),
         ("created_at", -1),
@@ -45457,7 +45447,6 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
         raise HTTPException(status_code=400, detail=release.get("moderation_reason") or "Flagged releases cannot be distributed.")
     if moderation_status != "CLEARED" and not payload.force:
         raise HTTPException(status_code=400, detail="Release moderation has not cleared yet.")
-    manual_completion = bool(payload.manual_override or release.get("status") == "manual_override_queue")
     owner = None
     if release.get("user_id"):
         try:
@@ -45491,25 +45480,6 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
     final_isrc = submitted_isrc or existing_isrc
     if len(tracks) == 1:
         final_isrc = sanitize_export_code((tracks[0] if tracks else {}).get("isrc")) or final_isrc
-    missing_codes = []
-    if manual_completion and not final_upc:
-        missing_codes.append("UPC")
-    if manual_completion:
-        if tracks:
-            for index, track in enumerate(tracks, start=1):
-                track_number = int(track.get("track_number") or index)
-                if not sanitize_export_code(track.get("isrc")):
-                    missing_codes.append(f"Track {track_number} ISRC")
-        elif not final_isrc:
-            missing_codes.append("ISRC")
-    if missing_codes:
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "message": "Manual override requires UPC and ISRC codes before marking distributed",
-                "missing_codes": missing_codes,
-            },
-        )
     update_fields = {
         "status": "distributed",
         "edit_pending_review": False,
@@ -45522,16 +45492,11 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
     }
     if tracks_changed:
         update_fields["tracks"] = tracks
-    if override_used or manual_completion:
+    if override_used:
         update_fields.update({
             "distribution_override": True,
             "distribution_override_at": distributed_at,
             "distribution_override_by": str(user.get("_id") or ""),
-        })
-    if manual_completion:
-        update_fields.update({
-            "manual_override_completed_at": distributed_at,
-            "manual_override_completed_by": str(user.get("_id") or ""),
         })
 
     await db.releases.update_one({"id": release_id}, {"$set": update_fields})
@@ -45539,21 +45504,21 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
     warnings = []
     store_sync = None
     try:
-        store_sync = await ensure_release_in_store(updated_release, source="manual_override_distributed" if manual_completion else "release_manager_marked_distributed", actor=user)
+        store_sync = await ensure_release_in_store(updated_release, source="release_manager_marked_distributed", actor=user)
     except Exception as exc:
         logger.warning("Failed TRB Store sync while marking %s distributed: %s", release_id, exc)
     await log_activity_event(
-        action="manual_override_distributed" if manual_completion else "release_marked_distributed",
+        action="release_marked_distributed",
         message=f'Marked "{release.get("title", "Untitled Release")}" as distributed.',
         actor=user,
         release=updated_release,
-        metadata={"status": "distributed", "override_used": override_used, "manual_override": manual_completion, "moderation_status": moderation_status},
+        metadata={"status": "distributed", "override_used": override_used, "moderation_status": moderation_status},
     )
     await log_audit_event(
         actor_user=user,
         action="authorized",
         subject=f"Release {release.get('title', 'Untitled Release')}",
-        note="Marked distributed by manual override" if manual_completion else ("Marked distributed by override" if override_used else "Marked distributed"),
+        note="Marked distributed by override" if override_used else "Marked distributed",
         department="Distribution",
         occurred_at=datetime.now(timezone.utc),
     )
@@ -45573,7 +45538,7 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
             first_release_award = await evaluate_first_release_award_for_release(
                 updated_release,
                 owner,
-                source="manual_override_distributed" if manual_completion else "release_manager_marked_distributed",
+                source="release_manager_marked_distributed",
                 send_automatic_emails=True,
             )
         except Exception as exc:
@@ -45585,58 +45550,11 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
         "exported_at": distributed_at,
         "distributed_at": distributed_at,
         "override_used": override_used,
-        "manual_override": manual_completion,
         "store_sync": store_sync,
         "first_release_award": first_release_award,
         "warnings": warnings,
         "release": serialize_release(refreshed_release),
     }
-
-
-@api_router.post("/admin/releases/{release_id}/manual-override-queue")
-async def queue_release_manual_override(release_id: str, request: Request):
-    user = await get_current_user(request)
-    require_admin_panel_access(user, "export")
-
-    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
-    if not release:
-        raise HTTPException(status_code=404, detail="Release not found")
-    status = str(release.get("status") or "").strip().lower()
-    if status == "manual_override_queue":
-        return {"message": "Release is already in the Manual Override Queue", "release": serialize_release(release)}
-    if status not in {"approved", "dummy_store_accepted", "pending_distribution"}:
-        raise HTTPException(status_code=400, detail="Only approved releases can be moved to the Manual Override Queue")
-
-    now = datetime.now(timezone.utc).isoformat()
-    update_fields = {
-        "status": "manual_override_queue",
-        "manual_override_queued_at": now,
-        "manual_override_queued_by": str(user.get("_id") or ""),
-        "manual_override_reason": "entered_manually",
-        "is_exported": False,
-        "exported_at": None,
-        "distributed_at": None,
-        "edit_pending_review": False,
-        "updated_at": now,
-    }
-    await db.releases.update_one({"id": release_id}, {"$set": update_fields})
-    updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0}) or {**release, **update_fields}
-    await log_activity_event(
-        action="manual_override_queued",
-        message=f'Moved "{release.get("title", "Untitled Release")}" to the Manual Override Queue.',
-        actor=user,
-        release=updated_release,
-        metadata={"status": "manual_override_queue", "reason": "entered_manually"},
-    )
-    await log_audit_event(
-        actor_user=user,
-        action="authorized",
-        subject=f"Release {release.get('title', 'Untitled Release')}",
-        note="Moved to Manual Override Queue",
-        department="Distribution",
-        occurred_at=datetime.now(timezone.utc),
-    )
-    return {"message": "Release moved to the Manual Override Queue", "release": serialize_release(updated_release)}
 
 
 @api_router.post("/admin/releases/{release_id}/reject-release")
@@ -49024,7 +48942,6 @@ ADMIN_RELEASE_STATUS_OPTIONS = {
     "processing",
     "approved",
     "dummy_store_accepted",
-    "manual_override_queue",
     "pending_distribution",
     "distributed",
     "live",
@@ -49057,20 +48974,13 @@ async def update_admin_release_status(release_id: str, payload: AdminReleaseStat
         "updated_at": now,
     }
 
-    if status in {"draft", "owner_review", "pending", "processing", "manual_override_queue"}:
+    if status in {"draft", "owner_review", "pending", "processing"}:
         update_fields.update({
             "edit_pending_review": status != "draft",
             "is_exported": False,
             "exported_at": None,
         })
-    if status == "manual_override_queue":
-        update_fields.update({
-            "edit_pending_review": False,
-            "manual_override_queued_at": release.get("manual_override_queued_at") or now,
-            "manual_override_queued_by": release.get("manual_override_queued_by") or str(user.get("_id") or ""),
-            "manual_override_reason": release.get("manual_override_reason") or "admin_status_update",
-        })
-    if status in {"owner_review", "pending", "processing", "approved", "dummy_store_accepted", "manual_override_queue", "pending_distribution", "distributed", "live"}:
+    if status in {"owner_review", "pending", "processing", "approved", "dummy_store_accepted", "pending_distribution", "distributed", "live"}:
         update_fields.update({
             "rejection_reason": None,
             "rejected_at": None,
@@ -50853,6 +50763,31 @@ async def seed_help_articles():
     ]
     await db.help_articles.insert_many(articles)
 
+
+async def restore_manual_override_queue_releases_to_export_queue():
+    now = datetime.now(timezone.utc).isoformat()
+    result = await db.releases.update_many(
+        {"status": "manual_override_queue"},
+        {
+            "$set": {
+                "status": "approved",
+                "edit_pending_review": False,
+                "is_exported": False,
+                "exported_at": None,
+                "distributed_at": None,
+                "updated_at": now,
+            },
+            "$unset": {
+                "manual_override_queued_at": "",
+                "manual_override_queued_by": "",
+                "manual_override_reason": "",
+            },
+        },
+    )
+    if result.modified_count:
+        logger.info("Restored %s legacy manual override release(s) to the regular export queue.", result.modified_count)
+
+
 @app.on_event("startup")
 async def startup():
     global _catalog_reconciliation_task, _acrcloud_queue_task, _admin_queue_rescan_task, _billing_trial_reminder_task, _first_release_award_scan_task
@@ -50871,6 +50806,7 @@ async def startup():
         ]},
         {"$set": {"status": "submitted"}},
     )
+    await restore_manual_override_queue_releases_to_export_queue()
     await seed_admin()
     await seed_help_articles()
     await b2b_api.startup_b2b()

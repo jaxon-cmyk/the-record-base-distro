@@ -870,7 +870,6 @@ export const adminAPI = {
   markDummyStoreDeliveryReviewing: (id) => api.post(`/dummy-store/deliveries/${id}/reviewing`),
   acceptDummyStoreDelivery: (id) => api.post(`/dummy-store/deliveries/${id}/accept`),
   rejectDummyStoreDelivery: (id, reason) => api.post(`/dummy-store/deliveries/${id}/reject`, { reason }),
-  queueManualOverride: (id) => api.post(`/admin/releases/${id}/manual-override-queue`),
   markDistributed: (id, data) => api.post(`/admin/releases/${id}/mark-distributed`, data),
   rejectReleaseFromExport: (id, data) => api.post(`/admin/releases/${id}/reject-release`, data),
   // Special Access

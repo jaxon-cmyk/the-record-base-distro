@@ -137,10 +137,6 @@ function getTrackNumber(track, fallbackIndex = 0) {
   return Number(track?.track_number || track?.position || fallbackIndex + 1);
 }
 
-function isManualOverrideQueued(release) {
-  return release?.status === 'manual_override_queue';
-}
-
 function MetadataRow({ label, value, onCopy }) {
   return (
     <div className="flex items-start justify-between gap-4 py-3 border-b border-white/5 last:border-b-0">
@@ -198,7 +194,6 @@ export default function AdminExport() {
   const [loading, setLoading] = useState(true);
   const [toolostExportLoading, setToolostExportLoading] = useState(false);
   const [pendingCount, setPendingCount] = useState(null);
-  const [manualOverrideCount, setManualOverrideCount] = useState(0);
   const [selectedRelease, setSelectedRelease] = useState(null);
   const [formState, setFormState] = useState({});
   const [actionLoading, setActionLoading] = useState('');
@@ -217,7 +212,6 @@ export default function AdminExport() {
         adminAPI.getPendingSubmissions(),
       ]);
       setPendingCount(countData.pending_count);
-      setManualOverrideCount(countData.manual_override_count || 0);
       setReleases(releasesData);
       setSelectedIds((current) => current.filter((id) => releasesData.some((release) => release.id === id)));
       setFormState(
@@ -621,22 +615,6 @@ export default function AdminExport() {
     }));
   };
 
-  const updateTrackIsrc = (releaseId, trackNumber, value) => {
-    setFormState((current) => {
-      const existing = current[releaseId] || { upc: '', isrc: '', trackIsrcs: {} };
-      return {
-        ...current,
-        [releaseId]: {
-          ...existing,
-          trackIsrcs: {
-            ...(existing.trackIsrcs || {}),
-            [trackNumber]: value,
-          },
-        },
-      };
-    });
-  };
-
   const handleMarkDistributed = async (release, force = false) => {
     if (!release?.id) return;
     const form = formState[release.id] || { upc: '', isrc: '', trackIsrcs: {} };
@@ -671,88 +649,11 @@ export default function AdminExport() {
     }
   };
 
-  const buildManualOverridePayload = (release) => {
-    const form = formState[release.id] || { upc: '', isrc: '', trackIsrcs: {} };
-    const tracks = (release.tracks || []).map((track, index) => {
-      const trackNumber = getTrackNumber(track, index);
-      return {
-        track_number: trackNumber,
-        isrc: (form.trackIsrcs || {})[trackNumber] || track.isrc || (release.tracks?.length === 1 ? form.isrc : '') || '',
-      };
-    });
-    return {
-      upc: form.upc || release.upc || '',
-      isrc: form.isrc || release.isrc || (tracks.length === 1 ? tracks[0].isrc : '') || '',
-      force: true,
-      manual_override: true,
-      tracks,
-    };
-  };
-
-  const getManualOverrideMissingCodes = (release) => {
-    const payload = buildManualOverridePayload(release);
-    const missing = [];
-    if (!String(payload.upc || '').trim()) missing.push('UPC');
-    if (payload.tracks.length > 0) {
-      payload.tracks.forEach((track) => {
-        if (!String(track.isrc || '').trim()) {
-          missing.push(`Track ${track.track_number} ISRC`);
-        }
-      });
-    } else if (!String(payload.isrc || '').trim()) {
-      missing.push('ISRC');
-    }
-    return missing;
-  };
-
-  const handleQueueManualOverride = async (release) => {
-    if (!release?.id) return;
-    setActionLoading(`${release.id}:manual-override`);
-    setErrorMessage('');
-    try {
-      const { data } = await adminAPI.queueManualOverride(release.id);
-      if (data?.release) updateReleaseInState(data.release);
-      setSelectedIds((current) => current.filter((id) => id !== release.id));
-      setSuccessMessage(data.message || `${release.title} moved to Manual Override Queue.`);
-      await loadPageData();
-      window.setTimeout(() => setSuccessMessage(''), 3000);
-    } catch (err) {
-      console.error('Failed to queue manual override:', err);
-      setErrorMessage(formatApiErrorMessage(err.response?.data?.detail, err.message || 'Failed to queue manual override.'));
-    } finally {
-      setActionLoading('');
-    }
-  };
-
-  const handleCompleteManualOverride = async (release) => {
-    if (!release?.id) return;
-    const missing = getManualOverrideMissingCodes(release);
-    if (missing.length > 0) {
-      setErrorMessage(`Enter these codes before completing manual override: ${missing.join(', ')}`);
-      return;
-    }
-    setActionLoading(`${release.id}:manual-override-complete`);
-    setErrorMessage('');
-    try {
-      const { data } = await adminAPI.markDistributed(release.id, buildManualOverridePayload(release));
-      if (data?.release) updateReleaseInState(data.release);
-      setSuccessMessage(data.message || `${release.title} marked distributed.`);
-      setSelectedRelease(null);
-      await loadPageData();
-      window.setTimeout(() => setSuccessMessage(''), 3000);
-    } catch (err) {
-      console.error('Failed to complete manual override:', err);
-      setErrorMessage(formatApiErrorMessage(err.response?.data?.detail, err.message || 'Failed to complete manual override.'));
-    } finally {
-      setActionLoading('');
-    }
-  };
-
   const handleBulkSendToStores = async () => {
     if (selectedIds.length === 0) return;
     const eligibleReleaseIds = selectedIds.filter((id) => {
       const release = releases.find((item) => item.id === id);
-      return release && release.moderation_status === 'CLEARED' && !release.edit_pending_review && !isManualOverrideQueued(release);
+      return release && release.moderation_status === 'CLEARED' && !release.edit_pending_review;
     });
     if (eligibleReleaseIds.length === 0) {
       setErrorMessage('Select at least one cleared release before using bulk send.');
@@ -922,7 +823,7 @@ export default function AdminExport() {
                 </p>
                 <p className="text-sm text-gray-400">
                   {pendingCount > 0
-                    ? `${Math.max(0, pendingCount - manualOverrideCount)} approved release${pendingCount - manualOverrideCount === 1 ? '' : 's'} waiting, ${manualOverrideCount} in Manual Override Queue`
+                    ? `${pendingCount} approved release${pendingCount === 1 ? '' : 's'} waiting for distribution`
                     : 'No pending submissions in the bridge queue'}
                 </p>
               </div>
@@ -1013,7 +914,6 @@ export default function AdminExport() {
                   <Checkbox
                     checked={selectedIds.includes(release.id)}
                     onCheckedChange={(checked) => toggleSelected(release.id, Boolean(checked))}
-                    disabled={isManualOverrideQueued(release)}
                     aria-label={`Select ${release.title}`}
                   />
                 </div>
@@ -1026,11 +926,6 @@ export default function AdminExport() {
                     {release.title}
                   </button>
                   <p className="text-xs text-gray-500 truncate">{release.release_date}</p>
-                  {isManualOverrideQueued(release) && (
-                    <p className="mt-1 inline-flex rounded-full border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 text-[10px] uppercase tracking-[0.16em] text-amber-200">
-                      Manual Override Queue
-                    </p>
-                  )}
                 </div>
                 <p className="text-gray-300 text-sm truncate">{release.primary_artists?.join(', ') || 'Unknown artist'}</p>
                 <div>
@@ -1292,38 +1187,6 @@ export default function AdminExport() {
                   </div>
                 </div>
 
-                {isManualOverrideQueued(selectedRelease) && (
-                  <div className="rounded-xl border border-amber-400/20 bg-amber-500/5 p-4">
-                    <div className="mb-4">
-                      <p className="text-xs uppercase tracking-[0.2em] text-amber-200">Manual Override Queue</p>
-                      <p className="mt-1 text-sm text-gray-300">
-                        Enter the UPC and every track ISRC, then complete the override to mark this release distributed.
-                      </p>
-                    </div>
-                    <div className="space-y-3">
-                      {trackRows.length > 0 ? trackRows.map((track, index) => {
-                        const trackNumber = getTrackNumber(track, index);
-                        return (
-                          <div key={`manual-isrc-${track.id || trackNumber}`} className="grid gap-2 sm:grid-cols-[1fr_1.2fr] sm:items-center">
-                            <div>
-                              <p className="text-sm font-medium text-white">Track {trackNumber}: {track.title}</p>
-                              <p className="text-xs text-gray-500">Manual ISRC required</p>
-                            </div>
-                            <Input
-                              value={(selectedForm.trackIsrcs || {})[trackNumber] || ''}
-                              onChange={(e) => updateTrackIsrc(selectedRelease.id, trackNumber, e.target.value)}
-                              placeholder={sanitizeDisplayCode(track.isrc)}
-                              className="bg-surface-elevated border-white/10 text-white"
-                            />
-                          </div>
-                        );
-                      }) : (
-                        <p className="text-sm text-amber-100">No track rows were found, so the release ISRC above will be required.</p>
-                      )}
-                    </div>
-                  </div>
-                )}
-
                 <div className="flex flex-col sm:flex-row gap-3">
                   <Button
                     type="button"
@@ -1337,39 +1200,16 @@ export default function AdminExport() {
                     ) : null}
                     Needs Fixes
                   </Button>
-                  {!isManualOverrideQueued(selectedRelease) && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => handleQueueManualOverride(selectedRelease)}
-                      disabled={actionLoading === `${selectedRelease.id}:manual-override` || selectedRelease.is_exported || selectedRelease.exported_at}
-                      className="border-amber-400/30 text-amber-200 hover:bg-amber-500/10"
-                    >
-                      {actionLoading === `${selectedRelease.id}:manual-override` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
-                      Entered Manually
-                    </Button>
-                  )}
-                  {isManualOverrideQueued(selectedRelease) && (
-                    <Button
-                      type="button"
-                      onClick={() => handleCompleteManualOverride(selectedRelease)}
-                      disabled={actionLoading === `${selectedRelease.id}:manual-override-complete`}
-                      className="bg-amber-500 hover:bg-amber-600 text-white"
-                    >
-                      {actionLoading === `${selectedRelease.id}:manual-override-complete` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <CheckCircle2 className="w-4 h-4 mr-2" />}
-                      Complete Manual Override
-                    </Button>
-                  )}
                   <Button
                     type="button"
                     onClick={() => handleMarkDistributed(selectedRelease)}
-                    disabled={actionLoading === selectedRelease.id || isManualOverrideQueued(selectedRelease) || selectedRelease.moderation_status !== 'CLEARED' || selectedRelease.edit_pending_review || selectedRelease.is_exported || selectedRelease.exported_at}
+                    disabled={actionLoading === selectedRelease.id || selectedRelease.moderation_status !== 'CLEARED' || selectedRelease.edit_pending_review || selectedRelease.is_exported || selectedRelease.exported_at}
                     className="bg-emerald-500 hover:bg-emerald-600 text-white"
                   >
                     {actionLoading === selectedRelease.id ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
                     Send to Distribution
                   </Button>
-                  {selectedRelease.moderation_status !== 'CLEARED' && !isManualOverrideQueued(selectedRelease) && (
+                  {selectedRelease.moderation_status !== 'CLEARED' && (
                     <Button
                       type="button"
                       variant="outline"
