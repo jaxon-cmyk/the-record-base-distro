@@ -16,7 +16,7 @@ export const alarmEntities = {
   ],
 };
 
-export const demoSite = {
+export const siteProfile = {
   name: "Home Site",
-  address: "Demo address only - Private residence sample",
+  address: "Private residence - address managed by account owner",
 };

@@ -25,6 +25,11 @@ export async function loginWithDemoAccount(name = "Monitoring Operator") {
   return data;
 }
 
+export async function linkTrbAccount() {
+  const { data } = await api.post("/auth/link-trb");
+  return data;
+}
+
 export async function logout() {
   const { data } = await api.post("/auth/logout");
   return data;

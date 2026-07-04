@@ -135,14 +135,14 @@
   grid-template-columns: minmax(220px, 1fr) minmax(300px, auto);
   gap: 18px;
   align-items: center;
-  padding: 16px clamp(16px, 3vw, 34px);
+  padding: 12px clamp(16px, 3vw, 34px);
   border-bottom: 1px solid rgba(148, 163, 184, 0.16);
   background: rgba(7, 9, 13, 0.94);
   backdrop-filter: blur(18px);
 }
 
 .sentinel-topbar h1 {
-  font-size: clamp(26px, 4vw, 42px);
+  font-size: clamp(22px, 3vw, 32px);
   line-height: 1;
 }
 
@@ -187,28 +187,29 @@
 }
 
 .sentinel-safety-banner {
-  margin: 14px clamp(16px, 3vw, 34px) 0;
+  margin: 10px clamp(16px, 3vw, 34px) 0;
   display: flex;
   align-items: center;
   gap: 10px;
-  border: 1px solid rgba(250, 204, 21, 0.34);
+  border: 1px solid rgba(148, 163, 184, 0.2);
   border-radius: 8px;
-  background: rgba(113, 63, 18, 0.23);
-  color: #fde68a;
-  padding: 11px 14px;
+  background: rgba(15, 23, 42, 0.62);
+  color: #cbd5e1;
+  padding: 9px 12px;
+  font-size: 13px;
   font-weight: 800;
 }
 
 .sentinel-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.45fr) minmax(320px, 0.72fr);
-  gap: 14px;
-  padding: 14px clamp(16px, 3vw, 34px) 34px;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+  gap: 10px;
+  padding: 10px clamp(16px, 3vw, 34px) 28px;
 }
 
 .sentinel-side-stack {
   display: grid;
-  gap: 14px;
+  gap: 10px;
   align-content: start;
 }
 
@@ -217,7 +218,7 @@
   border-radius: 8px;
   background: #0d131c;
   box-shadow: 0 16px 50px rgba(0, 0, 0, 0.18);
-  padding: 16px;
+  padding: 12px;
   min-width: 0;
 }
 
@@ -234,11 +235,11 @@
   justify-content: space-between;
   align-items: flex-start;
   gap: 14px;
-  margin-bottom: 14px;
+  margin-bottom: 10px;
 }
 
 .sentinel-panel h2 {
-  font-size: 18px;
+  font-size: 16px;
   line-height: 1.2;
 }
 
@@ -331,7 +332,7 @@
   border-left-width: 4px;
   border-radius: 8px;
   background: #101823;
-  padding: 13px;
+  padding: 11px;
 }
 
 .sentinel-incident.critical {
@@ -408,7 +409,7 @@
 }
 
 .sentinel-empty {
-  min-height: 190px;
+  min-height: 150px;
   display: grid;
   place-items: center;
   text-align: center;
@@ -420,7 +421,7 @@
 
 .sentinel-details {
   display: grid;
-  gap: 10px;
+  gap: 8px;
   margin: 0;
 }
 
@@ -429,7 +430,7 @@
   grid-template-columns: 120px 1fr;
   gap: 8px;
   border-bottom: 1px solid rgba(148, 163, 184, 0.1);
-  padding-bottom: 9px;
+  padding-bottom: 7px;
 }
 
 .sentinel-details dt {
@@ -451,8 +452,8 @@
   margin-top: 13px;
   border-radius: 8px;
   background: rgba(15, 23, 42, 0.75);
-  color: #fde68a;
-  padding: 10px;
+  color: #cbd5e1;
+  padding: 9px;
   line-height: 1.45;
   font-size: 13px;
 }
@@ -491,12 +492,12 @@
 }
 
 .sentinel-sensor {
-  min-height: 156px;
+  min-height: 132px;
   border: 1px solid rgba(148, 163, 184, 0.16);
   border-left-width: 4px;
   border-radius: 8px;
   background: #101823;
-  padding: 13px;
+  padding: 11px;
   display: grid;
   gap: 8px;
   align-content: start;

@@ -28,12 +28,13 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import { alarmEntities, demoSite } from "./entities";
+import { useAuth } from "../contexts/AuthContext";
+import { alarmEntities, siteProfile } from "./entities";
 import * as alarmApi from "./homeAssistantService";
 import "./SafeBasePanel.css";
 
 const DISCLAIMER =
-  "Private demo monitoring dashboard only. This system does not contact police, fire, EMS, 911, or emergency services.";
+  "Private self-monitoring dashboard only. This system does not contact police, fire, EMS, 911, or emergency services.";
 
 const statusLabels = {
   disarmed: "Disarmed",
@@ -99,7 +100,7 @@ function eventToIncident(event) {
     sourceId: event.id,
     type,
     priority: event.metadata?.priority || typeMeta[type]?.priority || "Low",
-    site: event.metadata?.site || demoSite.name,
+    site: event.metadata?.site || siteProfile.name,
     sensor: event.device_name || event.metadata?.sensor || "Home Assistant",
     createdAt: event.created_at || nowIso(),
     acknowledgedAt: event.metadata?.acknowledgedAt || null,
@@ -116,14 +117,14 @@ function buildFallbackState() {
     user: { name: "Monitoring Operator", role: "owner" },
     panel: {
       status: "disarmed",
-      panel_name: "Sentinel Home Monitoring Portal",
-      location_name: demoSite.name,
+      panel_name: "TRB Home Monitoring",
+      location_name: siteProfile.name,
       updated_at: nowIso(),
     },
     settings: {
-      panel_name: "Sentinel Home Monitoring Portal",
-      location_name: demoSite.name,
-      demo_mode: true,
+      panel_name: "TRB Home Monitoring",
+      location_name: siteProfile.name,
+      demo_mode: false,
       read_only: false,
       home_assistant_token_configured: false,
     },
@@ -140,10 +141,10 @@ function buildFallbackState() {
     })),
     events: [
       {
-        id: "demo-event-1",
+        id: "local-event-1",
         type: "system",
-        title: "Home Assistant polling fallback ready",
-        message: "Backend-only integration point is ready for configured HA credentials.",
+        title: "Home Assistant connection pending",
+        message: "Backend-only integration is ready for configured Home Assistant credentials.",
         category: "System",
         severity: "info",
         status: "resolved",
@@ -152,7 +153,7 @@ function buildFallbackState() {
         created_at: createdAt,
       },
     ],
-    demo_disclaimer: DISCLAIMER,
+    private_monitoring_notice: DISCLAIMER,
   };
 }
 
@@ -168,7 +169,7 @@ function StatusPill({ children, tone = "neutral" }) {
   return <span className={`sentinel-pill ${tone}`}>{children}</span>;
 }
 
-function LoginScreen({ onLogin, loading, error }) {
+function LoginScreen({ onLogin, onLinkTrb, loading, linking, error, trbUser }) {
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("changeme");
 
@@ -183,8 +184,8 @@ function LoginScreen({ onLogin, loading, error }) {
         <div className="sentinel-brand-mark">
           <ShieldCheck size={30} />
         </div>
-        <p className="sentinel-kicker">Private Home Assistant Monitor</p>
-        <h1>Sentinel Home Monitoring Portal</h1>
+        <p className="sentinel-kicker">Private Account Monitor</p>
+        <h1>TRB Home Monitoring</h1>
         <p className="sentinel-copy">{DISCLAIMER}</p>
         <form onSubmit={submit} className="sentinel-form">
           <label>
@@ -200,20 +201,26 @@ function LoginScreen({ onLogin, loading, error }) {
             {loading ? <RefreshCw size={16} className="sentinel-spin" /> : <Lock size={16} />}
             Sign in
           </Button>
+          {trbUser ? (
+            <Button type="button" onClick={onLinkTrb} disabled={loading || linking}>
+              {linking ? <RefreshCw size={16} className="sentinel-spin" /> : <UserCheck size={16} />}
+              Continue as {trbUser.name || trbUser.email}
+            </Button>
+          ) : null}
         </form>
-        <p className="sentinel-hint">Development login: admin / changeme. Change this before real private use.</p>
+        <p className="sentinel-hint">Signed-in TRB users can link this monitor to their main account. Development fallback: admin / changeme.</p>
       </section>
     </main>
   );
 }
 
-function TopBar({ panel, connection, incidents, sensors, lastEvent, onRefresh, onLogout }) {
+function TopBar({ panel, connection, incidents, sensors, lastEvent, alarmUser, onRefresh, onLogout }) {
   const normalized = normalizeStatus(panel?.status);
   const onlineSensors = sensors.filter((sensor) => sensor.online !== false).length;
   return (
     <header className="sentinel-topbar">
       <div>
-        <p className="sentinel-kicker">Sentinel Home Monitoring Portal</p>
+        <p className="sentinel-kicker">TRB Home Monitoring</p>
         <h1>{statusLabels[normalized]}</h1>
       </div>
       <div className="sentinel-topbar-grid">
@@ -225,6 +232,9 @@ function TopBar({ panel, connection, incidents, sensors, lastEvent, onRefresh, o
         </StatusPill>
         <StatusPill tone={incidents.length ? "danger" : "neutral"}>{incidents.length} active incidents</StatusPill>
         <StatusPill tone="neutral">{onlineSensors}/{sensors.length} sensors online</StatusPill>
+        {alarmUser?.linked_trb_account ? (
+          <StatusPill tone="success"><UserCheck size={14} /> TRB linked</StatusPill>
+        ) : null}
         <StatusPill tone="neutral"><Clock3 size={14} /> {formatTime(lastEvent)}</StatusPill>
         <Button onClick={onRefresh} title="Refresh states"><RefreshCw size={16} /></Button>
         <Button onClick={onLogout} title="Sign out"><LogOut size={16} /></Button>
@@ -238,8 +248,8 @@ function IncidentQueue({ incidents, onWorkflow, onNote }) {
     <section className="sentinel-panel sentinel-queue">
       <div className="sentinel-panel-head">
         <div>
-          <p className="sentinel-kicker">Active Incidents Queue</p>
-          <h2>Operator Workflow</h2>
+          <p className="sentinel-kicker">Signal Queue</p>
+          <h2>Active Incidents</h2>
         </div>
         <StatusPill tone={incidents.length ? "danger" : "success"}>{incidents.length || "No"} active</StatusPill>
       </div>
@@ -279,7 +289,7 @@ function IncidentQueue({ incidents, onWorkflow, onNote }) {
           <div className="sentinel-empty">
             <CheckCircle2 size={28} />
             <strong>No active incidents</strong>
-            <span>Live Home Assistant alarms and internal demo alarms will appear here.</span>
+            <span>Home Assistant alarms and account test signals will appear here.</span>
           </div>
         )}
       </div>
@@ -293,12 +303,12 @@ function SiteCard({ panel, settings, connection }) {
       <div className="sentinel-panel-head">
         <div>
           <p className="sentinel-kicker">Site Card</p>
-          <h2>{settings?.location_name || demoSite.name}</h2>
+          <h2>{settings?.location_name || siteProfile.name}</h2>
         </div>
         <Home size={22} />
       </div>
       <dl className="sentinel-details">
-        <div><dt>Address</dt><dd>{demoSite.address}</dd></div>
+        <div><dt>Address</dt><dd>{siteProfile.address}</dd></div>
         <div><dt>Current mode</dt><dd>{statusLabels[normalizeStatus(panel?.status)]}</dd></div>
         <div><dt>Last check-in</dt><dd>{formatTime(panel?.updated_at)}</dd></div>
         <div><dt>Connection</dt><dd>{connection}</dd></div>
@@ -357,7 +367,7 @@ function AlarmControls({ readOnly, onToggleReadOnly, onAction, busy }) {
         <Button onClick={() => onAction("armed_stay", "Arm Home")} disabled={readOnly || busy}><ShieldCheck size={16} /> Arm Home</Button>
         <Button onClick={() => onAction("armed_away", "Arm Away", true)} disabled={readOnly || busy} tone="warning"><ShieldAlert size={16} /> Arm Away</Button>
         <Button onClick={() => onAction("disarmed", "Disarm", true)} disabled={readOnly || busy} tone="danger"><Lock size={16} /> Disarm</Button>
-        <Button onClick={() => onAction("disarmed", "Reset Demo Alarm", true)} disabled={readOnly || busy}><RefreshCw size={16} /> Reset Demo Alarm</Button>
+        <Button onClick={() => onAction("disarmed", "Reset Alarm", true)} disabled={readOnly || busy}><RefreshCw size={16} /> Reset Alarm</Button>
       </div>
       <label className="sentinel-toggle">
         <input type="checkbox" checked={readOnly} onChange={(event) => onToggleReadOnly(event.target.checked)} />
@@ -368,22 +378,22 @@ function AlarmControls({ readOnly, onToggleReadOnly, onAction, busy }) {
   );
 }
 
-function DemoAlarmButtons({ onTrigger, readOnly }) {
+function TestSignalButtons({ onTrigger, readOnly }) {
   return (
     <section className="sentinel-panel">
       <div className="sentinel-panel-head">
         <div>
-          <p className="sentinel-kicker">Demo Alarm Buttons</p>
-          <h2>Internal Test Incidents</h2>
+          <p className="sentinel-kicker">Signal Tests</p>
+          <h2>Private Test Incidents</h2>
         </div>
         <BellRing size={22} />
       </div>
       <div className="sentinel-control-grid">
-        <Button tone="danger" disabled={readOnly} onClick={() => onTrigger("Fire")}><Flame size={16} /> Trigger Demo Fire</Button>
-        <Button tone="danger" disabled={readOnly} onClick={() => onTrigger("Medical")}><HeartPulse size={16} /> Trigger Demo Medical</Button>
-        <Button tone="danger" disabled={readOnly} onClick={() => onTrigger("Panic")}><Siren size={16} /> Trigger Demo Panic</Button>
+        <Button tone="danger" disabled={readOnly} onClick={() => onTrigger("Fire")}><Flame size={16} /> Test Fire</Button>
+        <Button tone="danger" disabled={readOnly} onClick={() => onTrigger("Medical")}><HeartPulse size={16} /> Test Medical</Button>
+        <Button tone="danger" disabled={readOnly} onClick={() => onTrigger("Panic")}><Siren size={16} /> Test Panic</Button>
       </div>
-      <p className="sentinel-muted">Demo alarms create private incidents only unless you configure backend Home Assistant helpers.</p>
+      <p className="sentinel-muted">Test signals create private incidents only unless backend Home Assistant helpers are configured.</p>
     </section>
   );
 }
@@ -491,8 +501,10 @@ function ConfirmModal({ action, onConfirm, onCancel }) {
 
 export default function SafeBasePanel() {
   const location = useLocation();
+  const { user: trbUser, loading: trbAuthLoading } = useAuth();
   const [state, setState] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [linking, setLinking] = useState(false);
   const [loginError, setLoginError] = useState("");
   const [connection, setConnection] = useState("reconnecting");
   const [readOnly, setReadOnly] = useState(false);
@@ -552,6 +564,26 @@ export default function SafeBasePanel() {
       setLoading(false);
     }
   };
+
+  const linkTrbAccount = useCallback(async () => {
+    if (!trbUser) return;
+    setLoginError("");
+    setLinking(true);
+    try {
+      const payload = await alarmApi.linkTrbAccount();
+      applyState(payload, "online");
+    } catch (error) {
+      setLoginError(error?.response?.data?.detail || "Could not link this monitor to your TRB account.");
+    } finally {
+      setLinking(false);
+      setLoading(false);
+    }
+  }, [applyState, trbUser]);
+
+  useEffect(() => {
+    if (state || loading || trbAuthLoading || !trbUser || linking) return;
+    linkTrbAccount();
+  }, [linkTrbAccount, linking, loading, state, trbAuthLoading, trbUser]);
 
   const sensors = useMemo(() => {
     const incoming = state?.devices?.length ? state.devices : buildFallbackState().devices;
@@ -637,32 +669,32 @@ export default function SafeBasePanel() {
     runPanelAction(status, label);
   };
 
-  const triggerDemo = (type) => {
+  const triggerTestSignal = (type) => {
     const statusMap = { Fire: "fire_alert", Medical: "medical_alert", Panic: "panic_alert" };
     const incident = {
-      id: `demo-${type.toLowerCase()}-${Date.now()}`,
+      id: `test-${type.toLowerCase()}-${Date.now()}`,
       type,
       priority: "Critical",
-      site: demoSite.name,
-      sensor: `${type} Demo Button`,
+      site: siteProfile.name,
+      sensor: `${type} Test Signal`,
       createdAt: nowIso(),
       acknowledgedAt: null,
       resolvedAt: null,
       status: "New",
       notes: [],
-      title: `Demo ${type} alarm`,
+      title: `${type} test signal`,
     };
     setLocalIncidents((current) => [incident, ...current]);
     createLocalEvent({
       type: `${type.toLowerCase()}_alert`,
-      title: `Demo ${type} alarm triggered`,
-      message: "Private demo incident created. No emergency services contacted.",
+      title: `${type} test signal created`,
+      message: "Private test incident created. No emergency services contacted.",
       severity: "critical",
       status: "active",
       category: type.toLowerCase(),
       metadata: { priority: "Critical", sensor: incident.sensor },
     });
-    runPanelAction(statusMap[type], `Demo ${type} Alarm`);
+    runPanelAction(statusMap[type], `${type} Test Signal`);
   };
 
   const updateIncident = (id, status) => {
@@ -715,11 +747,21 @@ export default function SafeBasePanel() {
   }
 
   if (!state) {
-    return <LoginScreen onLogin={login} loading={loading} error={loginError} />;
+    return (
+      <LoginScreen
+        onLogin={login}
+        onLinkTrb={linkTrbAccount}
+        loading={loading}
+        linking={linking}
+        error={loginError}
+        trbUser={trbUser}
+      />
+    );
   }
 
   const isIncidentsPage = route.endsWith("/incidents");
   const isEventsPage = route.endsWith("/events");
+  const isSensorsPage = route.endsWith("/sensors");
 
   return (
     <main className="sentinel-shell">
@@ -729,6 +771,7 @@ export default function SafeBasePanel() {
         incidents={activeIncidents}
         sensors={sensors}
         lastEvent={lastEvent}
+        alarmUser={state.user}
         onRefresh={async () => {
           try {
             applyState(await alarmApi.refreshState(), "online");
@@ -739,8 +782,9 @@ export default function SafeBasePanel() {
         onLogout={signOut}
       />
       <nav className="sentinel-tabs">
-        <Link to="/alarm" className={!isIncidentsPage && !isEventsPage ? "active" : ""}>Dashboard</Link>
+        <Link to="/alarm" className={!isIncidentsPage && !isEventsPage && !isSensorsPage ? "active" : ""}>Dashboard</Link>
         <Link to="/alarm/incidents" className={isIncidentsPage ? "active" : ""}>Incidents</Link>
+        <Link to="/alarm/sensors" className={isSensorsPage ? "active" : ""}>Sensors</Link>
         <Link to="/alarm/events" className={isEventsPage ? "active" : ""}>Events</Link>
         <a href={alarmApi.exportEventsUrl()}><Download size={15} /> Export CSV</a>
       </nav>
@@ -748,6 +792,8 @@ export default function SafeBasePanel() {
       <section className="sentinel-grid">
         {isIncidentsPage ? (
           <IncidentsTable incidents={incidents} />
+        ) : isSensorsPage ? (
+          <SensorGrid sensors={sensors} />
         ) : isEventsPage ? (
           <EventTimeline events={events} activeFilter={filter} onFilter={setFilter} />
         ) : (
@@ -756,10 +802,8 @@ export default function SafeBasePanel() {
             <div className="sentinel-side-stack">
               <SiteCard panel={state.panel} settings={state.settings} connection={connection} />
               <AlarmControls readOnly={readOnly} onToggleReadOnly={setReadOnly} onAction={requestPanelAction} busy={busy} />
-              <DemoAlarmButtons onTrigger={triggerDemo} readOnly={readOnly} />
+              <TestSignalButtons onTrigger={triggerTestSignal} readOnly={readOnly} />
             </div>
-            <SensorGrid sensors={sensors} />
-            <EventTimeline events={events} activeFilter={filter} onFilter={setFilter} />
           </>
         )}
       </section>

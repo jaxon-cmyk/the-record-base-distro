@@ -24516,6 +24516,7 @@ STARTUP_INDEX_SPECS = [
     ("store_tracks", "store_release_id", {}),
     ("pre_save_signups", "release_id", {}),
     ("alarm_users", "email", {"unique": True}),
+    ("alarm_users", "trb_user_id", {"unique": True, "sparse": True}),
     ("alarm_users", "panel_id", {}),
     ("alarm_sessions", "user_id", {}),
     ("alarm_panels", "owner_user_id", {}),
@@ -49195,10 +49196,10 @@ async def delete_staff(user_id: str, request: Request):
     await db.users.delete_one({"_id": ObjectId(user_id)})
     return {"message": "Staff member deleted"}
 
-# TRB Alarm / SafeBase Panel isolated API
+# TRB Alarm isolated API
 ALARM_ACCESS_COOKIE = "alarm_access_token"
 ALARM_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("ALARM_ACCESS_TOKEN_TTL_SECONDS", str(60 * 60 * 12)) or (60 * 60 * 12)))
-ALARM_DEMO_DISCLAIMER = "Demo alert only. Real emergency dispatch requires licensed monitoring integration."
+ALARM_DEMO_DISCLAIMER = "Private self-monitoring only. No police, fire, EMS, 911, or emergency services are contacted."
 ALARM_MAINTENANCE_PIN = os.environ.get("ALARM_MAINTENANCE_PIN", "2203").strip() or "2203"
 ALARM_SUPER_ADMIN_EMAIL = os.environ.get("ALARM_SUPER_ADMIN_EMAIL", "jaxon@jaxonwestmusic.com").strip().lower()
 ALARM_SUPER_ADMIN_TEMP_PASSWORD = os.environ.get("ALARM_SUPER_ADMIN_TEMP_PASSWORD", "2203")
@@ -49217,7 +49218,7 @@ class AlarmSignupRequest(BaseModel):
     password: str
     confirm_password: str
     pin: str = "1234"
-    panel_name: str = "SafeBase Panel"
+    panel_name: str = "TRB Home Monitoring"
     location_name: str = "My Home"
 
 
@@ -49241,8 +49242,8 @@ class AlarmPinVerifyRequest(BaseModel):
 
 
 class AlarmSetupRequest(BaseModel):
-    panel_name: str = "SafeBase Panel"
-    location_name: str = "Demo Home"
+    panel_name: str = "TRB Home Monitoring"
+    location_name: str = "Home Site"
     pin_length: int = 4
     user_pin: str = "1234"
     admin_pin: str = "9999"
@@ -49485,8 +49486,8 @@ def verify_alarm_maintenance_access(user: dict, maintenance_pin: Optional[str]) 
 
 def default_alarm_settings() -> dict:
     return {
-        "panel_name": "SafeBase Panel",
-        "location_name": "Demo Home",
+        "panel_name": "TRB Home Monitoring",
+        "location_name": "Home Site",
         "exit_delay_seconds": 45,
         "entry_delay_seconds": 30,
         "pin_length": 4,
@@ -49496,7 +49497,7 @@ def default_alarm_settings() -> dict:
         "countdown_beeps": True,
         "emergency_sounds": True,
         "alarm_volume": 75,
-        "demo_mode": True,
+        "demo_mode": False,
         "theme": "dark",
         "kiosk_mode": True,
         "push_notifications": False,
@@ -49504,7 +49505,7 @@ def default_alarm_settings() -> dict:
         "sms_alerts": False,
         "home_assistant_url": "",
         "home_assistant_token_configured": False,
-        "monitoring_provider": "Placeholder/demo only",
+        "monitoring_provider": "Private Home Assistant self-monitoring",
         "rooms": ["Front Entrance", "Living Room", "Garage", "Hallway", "Office", "Gym", "Storage Room", "Lobby", "Back Door"],
         "commercial_mode": False,
         "zones": ["Front Entrance", "Main Hall", "Office", "Gym", "Storage Room", "Lobby", "Back Door"],
@@ -49616,7 +49617,7 @@ async def record_alarm_wrong_pin_attempt(panel_id: ObjectId, user: dict, kind: s
         await create_alarm_event(panel_id, user, {
             "type": "alarm_triggered",
             "title": "Alarm triggered by wrong code attempts",
-            "message": "Three wrong PIN/password attempts set off the local demo alarm.",
+            "message": "Three wrong PIN/password attempts triggered the local private alarm.",
             "severity": "critical",
             "category": "security",
             "status": "active",
@@ -49641,11 +49642,11 @@ async def send_alarm_event_emails(panel_id: ObjectId, event: dict) -> None:
     if not recipients:
         return
     subject = f"TRB Alarm: {event.get('title') or 'Alarm Event'}"
-    panel_name = escape(panel.get("panel_name") or "SafeBase Panel")
-    location_name = escape(panel.get("location_name") or "Demo Location")
+    panel_name = escape(panel.get("panel_name") or "TRB Home Monitoring")
+    location_name = escape(panel.get("location_name") or "Home Site")
     html = f"""
     <div style="max-width:640px;margin:0 auto;background:#090b10;color:#f8fafc;padding:28px;border-radius:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
-      <p style="color:#93c5fd;text-transform:uppercase;letter-spacing:.12em;font-size:12px;margin:0 0 10px 0;">TRB Alarm / SafeBase Panel</p>
+      <p style="color:#93c5fd;text-transform:uppercase;letter-spacing:.12em;font-size:12px;margin:0 0 10px 0;">TRB Home Monitoring</p>
       <h1 style="font-size:26px;margin:0 0 14px 0;">{escape(event.get('title') or 'Alarm Event')}</h1>
       <p style="font-size:15px;line-height:1.6;color:#d1d5db;margin:0 0 18px 0;">{escape(event.get('message') or 'An alarm panel event was recorded.')}</p>
       <div style="background:#111827;border:1px solid #263244;border-radius:12px;padding:16px;margin:18px 0;">
@@ -49655,7 +49656,7 @@ async def send_alarm_event_emails(panel_id: ObjectId, event: dict) -> None:
         <p style="margin:0;"><strong>Recorded:</strong> {escape(event.get('created_at') or '')}</p>
       </div>
       <p style="background:#3b1010;border:1px solid #7f1d1d;color:#fecaca;border-radius:12px;padding:14px;margin:18px 0 0 0;">
-        Demo alert only. No 911, police, fire, medical, or monitoring dispatch was contacted. Real emergency dispatch requires licensed monitoring integration.
+        Private self-monitoring alert only. No 911, police, fire, medical, or monitoring dispatch was contacted.
       </p>
     </div>
     """
@@ -49726,9 +49727,9 @@ async def send_alarm_activation_email(panel: dict, new_user: dict, plain_passwor
     subject = "Your TRB Alarm access is active"
     html = f"""
     <div style="max-width:640px;margin:0 auto;background:#0b111a;color:#f8fafc;padding:28px;border-radius:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
-      <p style="color:#67e8f9;text-transform:uppercase;letter-spacing:.12em;font-size:12px;margin:0 0 10px 0;">TRB Alarm / SafeBase Panel</p>
+      <p style="color:#67e8f9;text-transform:uppercase;letter-spacing:.12em;font-size:12px;margin:0 0 10px 0;">TRB Home Monitoring</p>
       <h1 style="font-size:28px;margin:0 0 14px 0;">Your alarm panel access is active</h1>
-      <p style="font-size:15px;line-height:1.6;color:#d1d5db;margin:0 0 18px 0;">{escape(new_user.get('name') or 'You')} has been added to {escape(panel.get('panel_name') or 'SafeBase Panel')} at {escape(panel.get('location_name') or 'the protected location')}.</p>
+      <p style="font-size:15px;line-height:1.6;color:#d1d5db;margin:0 0 18px 0;">{escape(new_user.get('name') or 'You')} has been added to {escape(panel.get('panel_name') or 'TRB Home Monitoring')} at {escape(panel.get('location_name') or 'the protected location')}.</p>
       <div style="background:#111827;border:1px solid #263244;border-radius:12px;padding:16px;margin:18px 0;">
         <p style="margin:0 0 8px 0;"><strong>Login:</strong> <a href="{escape(login_url)}" style="color:#7dd3fc;">{escape(login_url)}</a></p>
         <p style="margin:0 0 8px 0;"><strong>Email:</strong> {escape(to_email)}</p>
@@ -49763,8 +49764,8 @@ async def ensure_alarm_panel_for_user(user: dict) -> dict:
     now = alarm_now_iso()
     panel_doc = {
         "owner_user_id": user["_id"],
-        "panel_name": "SafeBase Panel",
-        "location_name": "Demo Home",
+        "panel_name": "TRB Home Monitoring",
+        "location_name": "Home Site",
         "status": "disarmed",
         "target_status": None,
         "countdown_type": None,
@@ -49805,6 +49806,69 @@ async def create_alarm_user_record(email: str, name: str, password: str, role: s
         panel = await ensure_alarm_panel_for_user(user_doc)
         user_doc["panel_id"] = panel["_id"]
     return user_doc
+
+
+async def ensure_alarm_user_for_trb_user(trb_user: dict) -> dict:
+    trb_user_id = str(trb_user.get("_id") or trb_user.get("id") or "").strip()
+    email = str(trb_user.get("email") or "").strip().lower()
+    if not trb_user_id:
+        raise HTTPException(status_code=400, detail="TRB account id is missing")
+    if not email:
+        raise HTTPException(status_code=400, detail="TRB account email is missing")
+
+    now = alarm_now_iso()
+    name = (
+        str(trb_user.get("name") or "").strip()
+        or str(trb_user.get("legal_name") or "").strip()
+        or str(trb_user.get("artist_name") or "").strip()
+        or email
+    )
+    existing = await db.alarm_users.find_one({"trb_user_id": trb_user_id})
+    if not existing:
+        existing = await db.alarm_users.find_one({"email": email})
+
+    if existing:
+        updates = {
+            "trb_user_id": trb_user_id,
+            "email": email,
+            "name": name,
+            "linked_trb_account": True,
+            "trb_account_role": trb_user.get("role"),
+            "trb_account_plan": trb_user.get("plan"),
+            "last_login_at": now,
+            "updated_at": now,
+        }
+        if normalize_alarm_role(existing.get("role")) == "family":
+            updates["role"] = "owner"
+        await db.alarm_users.update_one({"_id": existing["_id"]}, {"$set": updates})
+        existing.update(updates)
+        await ensure_alarm_panel_for_user(existing)
+        return existing
+
+    random_password = secrets.token_urlsafe(32)
+    user = await create_alarm_user_record(email, name, random_password, "owner", "1234", "9999")
+    updates = {
+        "trb_user_id": trb_user_id,
+        "linked_trb_account": True,
+        "trb_account_role": trb_user.get("role"),
+        "trb_account_plan": trb_user.get("plan"),
+        "password_login_disabled": True,
+        "last_login_at": now,
+        "updated_at": now,
+    }
+    await db.alarm_users.update_one({"_id": user["_id"]}, {"$set": updates})
+    user.update(updates)
+    panel = await ensure_alarm_panel_for_user(user)
+    await create_alarm_event(panel["_id"], user, {
+        "type": "trb_account_linked",
+        "title": "TRB account linked",
+        "message": "The alarm workspace was linked to the signed-in The Record Base account.",
+        "severity": "info",
+        "category": "security",
+        "status": "resolved",
+        "metadata": {"trb_user_id": trb_user_id},
+    })
+    return user
 
 
 async def ensure_default_alarm_demo_user(email: Optional[str] = None, name: Optional[str] = None) -> dict:
@@ -49867,8 +49931,8 @@ async def get_alarm_state_payload(user: dict) -> dict:
             payload = serialize_alarm_doc(doc) or {}
             source_panel = panel_by_id.get(str(doc.get("panel_id") or ""))
             if source_panel:
-                payload["panel_name"] = source_panel.get("panel_name") or "SafeBase Panel"
-                payload["location_name"] = source_panel.get("location_name") or "Demo Home"
+                payload["panel_name"] = source_panel.get("panel_name") or "TRB Home Monitoring"
+                payload["location_name"] = source_panel.get("location_name") or "Home Site"
                 payload["panel_status"] = source_panel.get("status") or "disarmed"
             return payload
 
@@ -49931,6 +49995,15 @@ async def alarm_demo_login(payload: AlarmDemoLoginRequest, response: Response):
     return await get_alarm_state_payload(user)
 
 
+@api_router.post("/alarm/auth/link-trb")
+async def alarm_link_trb_account(request: Request, response: Response):
+    trb_user = await get_current_user(request)
+    user = await ensure_alarm_user_for_trb_user(trb_user)
+    token = create_alarm_access_token(user)
+    set_alarm_access_cookie(response, token)
+    return await get_alarm_state_payload(user)
+
+
 @api_router.post("/alarm/auth/signup")
 async def alarm_signup(payload: AlarmSignupRequest, response: Response):
     email = str(payload.email).strip().lower()
@@ -49954,7 +50027,7 @@ async def alarm_signup(payload: AlarmSignupRequest, response: Response):
     panel = await ensure_alarm_panel_for_user(user)
     now = alarm_now_iso()
     settings = panel.get("settings") or default_alarm_settings()
-    panel_name = (payload.panel_name or "SafeBase Panel").strip() or "SafeBase Panel"
+    panel_name = (payload.panel_name or "TRB Home Monitoring").strip() or "TRB Home Monitoring"
     location_name = (payload.location_name or "My Home").strip() or "My Home"
     settings.update({
         "panel_name": panel_name,
@@ -49975,7 +50048,7 @@ async def alarm_signup(payload: AlarmSignupRequest, response: Response):
     await create_alarm_event(panel["_id"], refreshed, {
         "type": "account_created",
         "title": "Alarm owner account created",
-        "message": "A new SafeBase owner account was created.",
+        "message": "A new TRB Home Monitoring owner account was created.",
         "severity": "info",
         "category": "system",
         "status": "resolved",
@@ -50174,7 +50247,7 @@ async def alarm_verify_pin(payload: AlarmPinVerifyRequest, user: dict = Depends(
         if attempts >= 3:
             raise HTTPException(status_code=423, detail={
                 "code": "wrong_pin_alarm",
-                "message": "Three wrong code attempts triggered the local demo alarm.",
+                "message": "Three wrong code attempts triggered the local private alarm.",
                 "attempts": attempts,
                 "alarm_triggered": True,
             })
@@ -50271,7 +50344,7 @@ async def alarm_delete_device(device_id: str, maintenance_pin: Optional[str] = Q
     if not device:
         raise HTTPException(status_code=404, detail="Alarm device not found")
     if not device.get("custom"):
-        raise HTTPException(status_code=400, detail="Only custom demo devices can be deleted")
+        raise HTTPException(status_code=400, detail="Only custom test devices can be deleted")
     await db.alarm_devices.delete_one({"_id": device_oid, "panel_id": panel["_id"]})
     await create_alarm_event(panel["_id"], user, {"type": "device_deleted", "title": f"Device deleted: {device.get('name')}", "category": "device", "severity": "info", "status": "resolved"})
     return await get_alarm_state_payload(user)
