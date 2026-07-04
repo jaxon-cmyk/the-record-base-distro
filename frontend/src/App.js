@@ -488,13 +488,15 @@ function App() {
 
   if (isAlarmPath) {
     return (
-      <BrowserRouter>
-        <ScrollToTop />
-        <RouteSeoPolicy />
-        <Suspense fallback={<RouteLoadingFallback />}>
-          <SafeBasePanel />
-        </Suspense>
-      </BrowserRouter>
+      <AuthProvider>
+        <BrowserRouter>
+          <ScrollToTop />
+          <RouteSeoPolicy />
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <SafeBasePanel />
+          </Suspense>
+        </BrowserRouter>
+      </AuthProvider>
     );
   }
 
