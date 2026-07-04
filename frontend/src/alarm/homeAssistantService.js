@@ -1,51 +1,50 @@
-// SafeBase Panel is demo-first. Replace these placeholders with Home Assistant
-// REST calls when a real integration is licensed and configured.
-// Future endpoints:
-// GET /api/states
-// POST /api/services/alarm_control_panel/alarm_arm_home
-// POST /api/services/alarm_control_panel/alarm_arm_away
-// POST /api/services/alarm_control_panel/alarm_disarm
+import axios from "axios";
+import { getBackendBaseUrl } from "../lib/backendUrl";
 
-export async function getStates() {
-  return [];
+const api = axios.create({
+  baseURL: `${getBackendBaseUrl()}/api/alarm`,
+  withCredentials: true,
+  timeout: 15000,
+});
+
+export async function getSessionState() {
+  const { data } = await api.get("/auth/me");
+  return data;
 }
 
-export async function getAlarmState() {
-  return "demo";
+export async function loginWithPassword(email, password) {
+  const { data } = await api.post("/auth/login", { email, password });
+  return data;
 }
 
-export async function armStay() {
-  return { ok: true, mode: "demo_arm_home" };
+export async function loginWithDemoAccount(name = "Monitoring Operator") {
+  const { data } = await api.post("/auth/demo", {
+    email: "alarm-demo@therecordbase.com",
+    name,
+  });
+  return data;
 }
 
-export async function armAway() {
-  return { ok: true, mode: "demo_arm_away" };
+export async function logout() {
+  const { data } = await api.post("/auth/logout");
+  return data;
 }
 
-export async function disarm() {
-  return { ok: true, mode: "demo_disarm" };
+export async function refreshState() {
+  const { data } = await api.get("/state");
+  return data;
 }
 
-export async function getDevices() {
-  return [];
+export async function updatePanelState(payload) {
+  const { data } = await api.put("/state", payload);
+  return data;
 }
 
-export async function getCameras() {
-  return [];
+export async function createEvent(payload) {
+  const { data } = await api.post("/events", payload);
+  return data;
 }
 
-export async function getSmokeDetectors() {
-  return [];
-}
-
-export async function getMotionSensors() {
-  return [];
-}
-
-export async function getDoorSensors() {
-  return [];
-}
-
-export async function testConnection() {
-  return { ok: false, message: "Home Assistant connection is a placeholder in demo mode." };
+export function exportEventsUrl() {
+  return `${getBackendBaseUrl()}/api/alarm/events/export.csv`;
 }
