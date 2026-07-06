@@ -2328,9 +2328,12 @@ def test_can_access_release_handles_object_id_owner_records():
 
 
 def test_enterprise_releases_default_to_priority_queue():
+    assert server.get_release_queue_priority_for_user({"plan": "musician_pro"}) == "high"
+    assert server.get_release_queue_priority_for_user({"plan": "api_portal"}) == "high"
     assert server.get_release_queue_priority_for_user({"plan": "enterprise"}) == "high"
-    assert server.get_release_queue_priority_for_user({"plan": "label"}) == "normal"
-    assert server.get_release_queue_priority_for_user({"role": "label_owner"}) == "normal"
+    assert server.get_release_queue_priority_for_user({"plan": "label"}) == "high"
+    assert server.get_release_queue_priority_for_user({"role": "label_owner", "team_id": "team-1"}) == "high"
+    assert server.get_release_queue_priority_for_user({"plan": "musician"}) == "normal"
 
 
 def test_partner_plan_uses_all_store_distribution():

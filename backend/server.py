@@ -21585,9 +21585,14 @@ def normalize_delivery_store_selection(plan_rules: dict, delivery_store_mode: Op
 
 
 def get_release_queue_priority_for_user(user: dict) -> str:
-    if get_user_plan(user) == "enterprise":
+    plan = get_user_entitlement_plan(user)
+    if plan in {"musician_pro", "label", "api_portal", "enterprise"}:
         return "high"
     return "normal"
+
+
+def has_included_asap_release_access(user: Optional[dict]) -> bool:
+    return get_user_entitlement_plan(user or {}) in {"musician_pro", "label", "api_portal", "enterprise"}
 
 
 async def log_legal_consent(*, user_id: str, email: str, request: Request, accepted_terms: str, guardian_name: Optional[str] = None, dob: Optional[str] = None) -> None:
@@ -21680,6 +21685,7 @@ class ReleaseCreate(BaseModel):
     is_explicit: Optional[bool] = Field(default=None, alias="is_explicit")
     is_cover_song: Optional[bool] = False
     cover_song_license_requested: Optional[bool] = False
+    priority_release_requested: Optional[bool] = False
     rights_certified: bool = True
     ai_usage: Optional[str] = "none"
     ai_tools: Optional[List[str]] = []
@@ -28573,6 +28579,10 @@ async def create_release_for_user(
     spotify_uri = None if has_new_artist else normalize_spotify_artist_uri(release_data.spotify_uri)
     apple_uri = None if has_new_artist else normalize_apple_artist_id(release_data.apple_uri)
     
+    priority_release_requested = bool(release_data.priority_release_requested)
+    included_asap_release = has_included_asap_release_access(user)
+    initial_admin_priority = "urgent" if priority_release_requested and included_asap_release else get_release_queue_priority_for_user(user)
+
     release_doc = {
         "id": str(uuid.uuid4()),
         "user_id": resolve_label_finance_owner_id(user),
@@ -28618,6 +28628,9 @@ async def create_release_for_user(
         "cover_song_license_checkout_session_id": None,
         "cover_song_license_amount_total": None,
         "cover_song_license_currency": None,
+        "priority_release_requested": priority_release_requested,
+        "priority_release_payment_status": "included" if priority_release_requested and included_asap_release else None,
+        "priority_release_requested_at": datetime.now(timezone.utc).isoformat() if priority_release_requested else None,
         "rights_certified": True,
         **ai_disclosure_summary,
         "social_media_sound_pack": bool(release_data.social_media_sound_pack),
@@ -28648,7 +28661,7 @@ async def create_release_for_user(
         "delivery_store_mode": delivery_selection["delivery_store_mode"],
         "selected_delivery_stores": delivery_selection["selected_delivery_stores"],
         "limited_distribution_stores": delivery_selection["limited_distribution_stores"],
-        "admin_priority": get_release_queue_priority_for_user(user),
+        "admin_priority": initial_admin_priority,
         "admin_internal_notes": None,
         "marketing_settings": normalize_marketing_settings(release_data.marketing_settings.model_dump() if release_data.marketing_settings else None),
         "owner_approval_required": requires_label_owner_qc(user),

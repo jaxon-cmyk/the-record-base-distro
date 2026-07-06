@@ -32,7 +32,7 @@ import {
 import { motion } from 'framer-motion';
 import { adminAPI, cmgAPI, paymentsAPI, releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, hasBulkUploadAccess, hasEnterprisePortalAccess, hasVideoDistributionAccess, getEntitlementPlan, getPlanComplianceRules } from '../lib/entitlements';
+import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, hasBulkUploadAccess, hasEnterprisePortalAccess, hasVideoDistributionAccess, getEntitlementPlan, getPlanComplianceRules, formatPlanName } from '../lib/entitlements';
 import { format } from 'date-fns';
 import { EnterpriseShell } from '../components/EnterpriseShell';
 import ManualReviewNotice from '../components/ManualReviewNotice';
@@ -72,6 +72,9 @@ const videoAudioSpecs = [
   'Sample rate: 44.1 kHz or 48 kHz.',
   'Bit rate: 320 kbps CBR.',
 ];
+
+const ASAP_RELEASE_INCLUDED_PLANS = new Set(['musician_pro', 'label', 'api_portal', 'enterprise']);
+const ASAP_RELEASE_24_HOUR_PLANS = new Set(['label', 'api_portal', 'enterprise']);
 
 const videoNoGoList = [
   'No social media handles on screen.',
@@ -790,6 +793,9 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const videoUploadUnlocked = canAccessVideoDistribution && videoDistributionPaid && vevoChannelReady;
   const priorityReleaseActive = (existingRelease?.admin_priority || '').trim().toLowerCase() === 'urgent'
     || (existingRelease?.priority_release_payment_status || '').trim().toLowerCase() === 'paid';
+  const asapReleaseIncluded = ASAP_RELEASE_INCLUDED_PLANS.has(entitlementPlan);
+  const asapRelease24HourApproval = ASAP_RELEASE_24_HOUR_PLANS.has(entitlementPlan);
+  const asapReleasePlanLabel = formatPlanName(entitlementPlan || user?.plan || 'artist');
   const priorityReleaseSelected = priorityReleaseActive || priorityReleaseRequested;
   const reviewQueueDetails = getReviewQueueDetails(user?.account_priority_level, priorityReleaseSelected);
   const coverSongLicenseActive = (existingRelease?.cover_song_license_payment_status || '').trim().toLowerCase() === 'paid';
@@ -984,6 +990,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         setRightsCertified(true);
         setIsCoverSong(Boolean(data.is_cover_song));
         setCoverSongLicenseRequested(Boolean(data.cover_song_license_requested));
+        setPriorityReleaseRequested(Boolean(data.priority_release_requested));
 
         if (data.release_date) {
           const parsedDate = new Date(`${data.release_date}T00:00:00`);
@@ -2074,6 +2081,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         tracks: trackPayload,
         is_cover_song: isCoverSong,
         cover_song_license_requested: coverSongLicenseSelected,
+        priority_release_requested: priorityReleaseSelected,
         ...releaseAiDisclosure,
         collaborator_splits: collaboratorSplits
           .filter((split) => split.email.trim() && Number(split.sharePercent) > 0)
@@ -2374,13 +2382,14 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             : 'Successful submission. Your release is now in review and we will email you if action is required.'
       );
 
-      const needsReleaseAddonCheckout = (!priorityReleaseActive && priorityReleaseRequested) || (!coverSongLicenseActive && coverSongLicenseRequested);
+      const billablePriorityReleaseRequested = !asapReleaseIncluded && !priorityReleaseActive && priorityReleaseRequested;
+      const needsReleaseAddonCheckout = billablePriorityReleaseRequested || (!coverSongLicenseActive && coverSongLicenseRequested);
       if (needsReleaseAddonCheckout) {
         setUploadPhase('Starting release add-on checkout...');
         setUploadProgress(95);
         try {
           const { data: addonsCheckout } = await paymentsAPI.createReleaseAddonsCheckout(window.location.origin, releaseId, {
-            priority_release: !priorityReleaseActive && priorityReleaseRequested,
+            priority_release: billablePriorityReleaseRequested,
             cover_song_license: !coverSongLicenseActive && coverSongLicenseRequested,
           });
           if (!addonsCheckout?.url) {
@@ -2790,6 +2799,48 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   data-testid="upload-time"
                 />
               </div>
+            </div>
+
+            <div className="rounded-lg border border-[#0070f3]/25 bg-[#0070f3]/10 p-4">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                <div className="max-w-2xl">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-medium text-white">ASAP Release</h3>
+                    <Badge className={asapReleaseIncluded ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200' : 'border-[#66a8ff]/30 bg-[#0070f3]/10 text-[#9fc8ff]'}>
+                      {asapReleaseIncluded ? 'Included' : '$1 upgrade'}
+                    </Badge>
+                  </div>
+                  <p className="mt-2 text-sm leading-6 text-gray-300">
+                    {asapReleaseIncluded
+                      ? asapRelease24HourApproval
+                        ? 'Label, API Portal, and Enterprise releases are routed for approval within 24 hours.'
+                        : 'Musician Pro releases are routed for approval within the day or next day.'
+                      : 'Artist and Musician plans can add ASAP review for $1 to move this release up to the Musician Pro review level.'}
+                  </p>
+                  <p className="mt-2 text-xs text-gray-500">
+                    Current plan: {asapReleasePlanLabel}. ASAP affects TRB review priority; stores still control their own go-live timing after delivery.
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-3 rounded-lg border border-white/10 bg-black/20 px-3 py-2">
+                  <div className="text-right">
+                    <p className="text-sm font-medium text-white">{asapReleaseIncluded ? 'Use ASAP' : 'Add ASAP'}</p>
+                    <p className="text-xs text-gray-500">{asapReleaseIncluded ? 'No extra charge' : 'Checkout after submit'}</p>
+                  </div>
+                  <Switch
+                    checked={priorityReleaseSelected}
+                    onCheckedChange={(checked) => setPriorityReleaseRequested(Boolean(checked))}
+                    disabled={priorityReleaseActive}
+                    data-testid="asap-release-toggle"
+                  />
+                </div>
+              </div>
+              {priorityReleaseActive ? (
+                <p className="mt-3 text-xs text-emerald-300">ASAP priority is already active on this release.</p>
+              ) : priorityReleaseRequested && !asapReleaseIncluded ? (
+                <p className="mt-3 text-xs text-[#9fc8ff]">You will be sent to Stripe after submission for the $1 ASAP upgrade.</p>
+              ) : priorityReleaseRequested ? (
+                <p className="mt-3 text-xs text-emerald-300">ASAP review is included with your plan and will be applied when you submit.</p>
+              ) : null}
             </div>
 
             {/* Explicit Content Toggle */}
@@ -4531,15 +4582,17 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               <div className="flex items-start justify-between gap-4">
                 <div className="max-w-2xl">
                   <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Queue priority</p>
-                  <h3 className="mt-2 font-semibold text-white">Priority release add-on</h3>
+                  <h3 className="mt-2 font-semibold text-white">ASAP release review</h3>
                   <p className="mt-2 text-sm text-gray-400 leading-6">
-                    Add $1 to flag this submission as urgent. Once the Stripe checkout clears, we mark the release as priority, move it to the top of the review queue, and email Jaxon for approval.
+                    {asapReleaseIncluded
+                      ? 'ASAP review is included with your plan. Select it to route this release into the priority review lane when you submit.'
+                      : 'Add $1 to route this release into the Musician Pro review lane. Once checkout clears, we mark the release as priority and email Jaxon for approval.'}
                   </p>
                 </div>
                 <div className="flex items-center gap-3 rounded-lg border border-white/10 bg-black/20 px-3 py-2">
                   <div className="text-right">
-                    <p className="text-sm font-medium text-white">$1 add-on</p>
-                    <p className="text-xs text-gray-500">Moves to the top of queue</p>
+                    <p className="text-sm font-medium text-white">{asapReleaseIncluded ? 'Included' : '$1 add-on'}</p>
+                    <p className="text-xs text-gray-500">{asapReleaseIncluded ? 'No extra charge' : 'Moves to priority review'}</p>
                   </div>
                   <Switch
                     checked={priorityReleaseSelected}
@@ -4555,7 +4608,9 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 </p>
               ) : (
                 <p className="mt-3 text-xs text-gray-500">
-                  You will be sent to Stripe after submission. If you cancel the checkout, the release still stays in the normal queue.
+                  {asapReleaseIncluded
+                    ? 'Included ASAP review applies only when this switch is on.'
+                    : 'You will be sent to Stripe after submission. If you cancel the checkout, the release still stays in the normal queue.'}
                 </p>
               )}
             </div>
