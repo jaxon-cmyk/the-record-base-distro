@@ -7,9 +7,7 @@ const copyrightedUploadTermsBody = 'Uploading copyrighted songs, recordings, bea
 const planTermsBody = [
   `${PLAN_CATALOG.artist.label} (${PLAN_CATALOG.artist.price}): 90% royalties, 1 artist, The Record Base label line, limited Spotify, Apple Music, and YouTube/YouTube Music delivery.`,
   `${PLAN_CATALOG.musician.label} (${PLAN_CATALOG.musician.price}): 100% royalties, 1 artist, The Record Base label line, all-store delivery.`,
-  `${PLAN_CATALOG.trb_core.label} (${PLAN_CATALOG.trb_core.price}): 100% royalties, unlimited artists, TRB Select label line, all-store delivery, and selective program access.`,
-  `${PLAN_CATALOG.trb_grow.label} (${PLAN_CATALOG.trb_grow.price}): 100% royalties, unlimited artists, TRB Select label line, all-store delivery, priority handling, and selective program access.`,
-  `${PLAN_CATALOG.trb_select.label} (${PLAN_CATALOG.trb_select.price}): 100% royalties, unlimited artists, TRB Select label line, priority handling, Select roster support, and selective program access.`,
+  `${PLAN_CATALOG.trb_select.label} (${PLAN_CATALOG.trb_select.price}): selective Core, Grow, and Select levels with 100% royalties, unlimited artists, TRB Select label line, all-store delivery, priority options, and roster support.`,
   `${PLAN_CATALOG.musician_pro.label} (${PLAN_CATALOG.musician_pro.price}): 100% royalties, 5 artists, custom label name, all-store delivery.`,
   `${PLAN_CATALOG.label.label} (${PLAN_CATALOG.label.price}): 100% royalties, unlimited artists, custom label name, all-store delivery.`,
   `${PLAN_CATALOG.api_portal.label} (${PLAN_CATALOG.api_portal.price}): 100% royalties, 5 artists, 1 primary label node, API keys, and ingestion rails.`,
@@ -51,7 +49,7 @@ const defaultPage = {
     },
     {
       title: 'Delivery Targets by Plan',
-      body: `${planTermsBody}\n\nArtist plan releases are limited to Spotify, Apple Music, and YouTube/YouTube Music delivery. Musician, TRB Core, TRB Grow, TRB Select, Musician Pro, Label, API Portal, Enterprise, and Partner releases are eligible for all-store delivery, subject to store rules, content review, plan limits, partner availability, release type, territory, and rights restrictions.`,
+      body: `${planTermsBody}\n\nArtist plan releases are limited to Spotify, Apple Music, and YouTube/YouTube Music delivery. Musician, TRB Select program levels, Musician Pro, Label, API Portal, Enterprise, and Partner releases are eligible for all-store delivery, subject to store rules, content review, plan limits, partner availability, release type, territory, and rights restrictions.`,
     },
     {
       title: 'Store Selection',
@@ -59,7 +57,7 @@ const defaultPage = {
     },
     {
       title: 'Subscriptions, Checkout, and Plan Changes',
-      body: 'Musician, Musician Pro, Label, and API Portal are self-serve Stripe subscriptions from the Pricing page. TRB Core, TRB Grow, and TRB Select are selective TRB Select program tiers and do not start Stripe checkout. Enterprise requires approval before checkout. Paid subscriptions renew on the billing interval shown for the active plan unless canceled or changed according to the billing tools available in your account. Downgrades may require support assistance when a lower plan would conflict with roster size, branding, API access, delivery access, or Enterprise portal features. Grandfathered plans such as Partner, Artist+, or Growth are legacy access types and are not available for new public checkout unless we separately approve them in writing.',
+      body: 'Musician, Musician Pro, Label, and API Portal are self-serve Stripe subscriptions from the Pricing page. TRB Select is a selective program with Core, Grow, and Select levels and does not start Stripe checkout. Enterprise requires approval before checkout. Paid subscriptions renew on the billing interval shown for the active plan unless canceled or changed according to the billing tools available in your account. Downgrades may require support assistance when a lower plan would conflict with roster size, branding, API access, delivery access, or Enterprise portal features. Grandfathered plans such as Partner, Artist+, or Growth are legacy access types and are not available for new public checkout unless we separately approve them in writing.',
     },
     {
       title: 'Royalties, Statements, and Payment Timing',

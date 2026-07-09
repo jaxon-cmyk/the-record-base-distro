@@ -10,9 +10,7 @@ const CURRENT_AGREEMENT_LAST_UPDATED = 'Version 6.0 - Effective June 4, 2026';
 const planSummary = [
   `- ${PLAN_CATALOG.artist.label} (${PLAN_CATALOG.artist.price}): 90% royalties, 1 artist, The Record Base label line, limited Spotify, Apple Music, and YouTube delivery.`,
   `- ${PLAN_CATALOG.musician.label} (${PLAN_CATALOG.musician.price}): 100% royalties, 1 artist, The Record Base label line, all-store delivery.`,
-  `- ${PLAN_CATALOG.trb_core.label} (${PLAN_CATALOG.trb_core.price}): 100% royalties, unlimited artists, TRB Select label line, all-store delivery, and selective program access.`,
-  `- ${PLAN_CATALOG.trb_grow.label} (${PLAN_CATALOG.trb_grow.price}): 100% royalties, unlimited artists, TRB Select label line, all-store delivery, priority handling, and selective program access.`,
-  `- ${PLAN_CATALOG.trb_select.label} (${PLAN_CATALOG.trb_select.price}): 100% royalties, unlimited artists, TRB Select label line, priority handling, Select roster support, and selective program access.`,
+  `- ${PLAN_CATALOG.trb_select.label} (${PLAN_CATALOG.trb_select.price}): selective Core, Grow, and Select levels with 100% royalties, unlimited artists, TRB Select label line, all-store delivery, priority options, and roster support.`,
   `- ${PLAN_CATALOG.musician_pro.label} (${PLAN_CATALOG.musician_pro.price}): 100% royalties, 5 artists, custom label name, all-store delivery.`,
   `- ${PLAN_CATALOG.label.label} (${PLAN_CATALOG.label.price}): 100% royalties, unlimited artists, custom label name, all-store delivery.`,
   `- ${PLAN_CATALOG.api_portal.label} (${PLAN_CATALOG.api_portal.price}): 100% royalties, 5 artists, 1 primary label node, API keys, and ingestion rails.`,

@@ -3,8 +3,8 @@ const PORTAL_SUPER_ADMIN_EMAILS = new Set(['jaxon@therecordbase.com']);
 export const PLAN_CATALOG = {
   artist: { label: 'Artist', price: '$0/year', royaltySplit: 90, artistLimit: 1, customBranding: false },
   musician: { label: 'Musician', price: '$10.99/year', royaltySplit: 100, artistLimit: 1, customBranding: false },
-  trb_core: { label: 'TRB Core', price: 'Selective', royaltySplit: 100, artistLimit: null, customBranding: false, imprintName: 'TRB Select' },
-  trb_grow: { label: 'TRB Grow', price: 'Selective', royaltySplit: 100, artistLimit: null, customBranding: false, imprintName: 'TRB Select' },
+  trb_core: { label: 'TRB Select - Core', price: 'Selective', royaltySplit: 100, artistLimit: null, customBranding: false, imprintName: 'TRB Select' },
+  trb_grow: { label: 'TRB Select - Grow', price: 'Selective', royaltySplit: 100, artistLimit: null, customBranding: false, imprintName: 'TRB Select' },
   trb_select: { label: 'TRB Select', price: 'Selective', royaltySplit: 100, artistLimit: null, customBranding: false, imprintName: 'TRB Select' },
   musician_pro: { label: 'Musician Pro', price: '$25.99/year', royaltySplit: 100, artistLimit: 5, customBranding: true },
   label: { label: 'Label', price: '$30.99/year', royaltySplit: 100, artistLimit: null, customBranding: true },

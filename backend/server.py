@@ -175,7 +175,7 @@ PLAN_CATALOG = {
         "self_serve_checkout": True,
     },
     "trb_core": {
-        "display_name": "TRB Core",
+        "display_name": "TRB Select - Core",
         "price": "Selective",
         "artist_limit": None,
         "royalty_split": 100,
@@ -185,7 +185,7 @@ PLAN_CATALOG = {
         "imprint_name": "TRB Select",
     },
     "trb_grow": {
-        "display_name": "TRB Grow",
+        "display_name": "TRB Select - Grow",
         "price": "Selective",
         "artist_limit": None,
         "royalty_split": 100,
@@ -3599,16 +3599,14 @@ def get_plan_terms_body() -> str:
     return "\n".join([
         f"{PLAN_CATALOG['artist']['display_name']} ({PLAN_CATALOG['artist']['price']}): 90% royalties, 1 artist, The Record Base label line, limited Spotify, Apple Music, and YouTube/YouTube Music delivery.",
         f"{PLAN_CATALOG['musician']['display_name']} ({PLAN_CATALOG['musician']['price']}): 100% royalties, 1 artist, The Record Base label line, all-store delivery.",
-        f"{PLAN_CATALOG['trb_core']['display_name']} ({PLAN_CATALOG['trb_core']['price']}): 100% royalties, unlimited artists, TRB Select label line, all-store delivery, and selective program access.",
-        f"{PLAN_CATALOG['trb_grow']['display_name']} ({PLAN_CATALOG['trb_grow']['price']}): 100% royalties, unlimited artists, TRB Select label line, all-store delivery, priority handling, and selective program access.",
-        f"{PLAN_CATALOG['trb_select']['display_name']} ({PLAN_CATALOG['trb_select']['price']}): 100% royalties, unlimited artists, TRB Select label line, priority handling, Select roster support, and selective program access.",
+        f"{PLAN_CATALOG['trb_select']['display_name']} ({PLAN_CATALOG['trb_select']['price']}): selective Core, Grow, and Select levels with 100% royalties, unlimited artists, TRB Select label line, all-store delivery, priority options, and roster support.",
         f"{PLAN_CATALOG['musician_pro']['display_name']} ({PLAN_CATALOG['musician_pro']['price']}): 100% royalties, 5 artists, custom label name, all-store delivery.",
         f"{PLAN_CATALOG['label']['display_name']} ({PLAN_CATALOG['label']['price']}): 100% royalties, unlimited artists, custom label name, all-store delivery.",
         f"{PLAN_CATALOG['api_portal']['display_name']} ({PLAN_CATALOG['api_portal']['price']}): 100% royalties, 5 artists, 1 primary label node, API keys, and ingestion rails.",
         f"{PLAN_CATALOG['enterprise']['display_name']} ({PLAN_CATALOG['enterprise']['price']}): 100% royalties, unlimited artists, full white-label matrix, private portal, dedicated queue, and 10 included seats. Additional Enterprise seats may be billed at $2/month per seat unless a separate written order says otherwise.",
         "Partner (Legacy): 95% royalties, 1 artist, priority review, and all-store delivery for artists signed to our distribution service.",
         "",
-        "Artist plan releases are limited to Spotify, Apple Music, and YouTube/YouTube Music delivery. Musician, TRB Core, TRB Grow, TRB Select, Musician Pro, Label, API Portal, Enterprise, and Partner releases are eligible for all-store delivery, subject to store rules, content review, plan limits, partner availability, release type, territory, and rights restrictions.",
+        "Artist plan releases are limited to Spotify, Apple Music, and YouTube/YouTube Music delivery. Musician, TRB Select program levels, Musician Pro, Label, API Portal, Enterprise, and Partner releases are eligible for all-store delivery, subject to store rules, content review, plan limits, partner availability, release type, territory, and rights restrictions.",
         "",
         "Plan prices are the public United States list prices shown on the Pricing page and may exclude taxes, payment processor fees, chargebacks, refunds, currency conversion costs, and store or platform deductions. We pay the royalty share described for your active plan from Net Receipts actually received and cleared by us. No payments are released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.",
     ])
@@ -3682,7 +3680,7 @@ SUPPORTED_DELIVERY_STORE_IDS = {
 }
 
 SUBSCRIPTION_PLAN_CHANGE_TERMS_BODY = (
-    "Musician, Musician Pro, Label, and API Portal are self-serve Stripe subscriptions from the Pricing page. TRB Core, TRB Grow, and TRB Select are selective TRB Select program tiers and do not start Stripe checkout. Enterprise requires approval before checkout. "
+    "Musician, Musician Pro, Label, and API Portal are self-serve Stripe subscriptions from the Pricing page. TRB Select is a selective program with Core, Grow, and Select levels and does not start Stripe checkout. Enterprise requires approval before checkout. "
     "Paid subscriptions renew on the billing interval shown for the active plan unless canceled or changed according to the billing tools available in your account. "
     "Downgrades may require support assistance when a lower plan would conflict with roster size, branding, API access, or Enterprise portal features. "
     "Grandfathered plans such as Partner, Artist+, or Growth are legacy access types and are not available for new public checkout unless we separately approve them in writing."
@@ -16909,8 +16907,8 @@ ADMIN_PLAN_LABELS = {
     "enterprise": "Enterprise",
     "label": "Label",
     "trb_select": "TRB Select",
-    "trb_grow": "TRB Grow",
-    "trb_core": "TRB Core",
+    "trb_grow": "TRB Select - Grow",
+    "trb_core": "TRB Select - Core",
     "growth": "Growth",
     "manager": "Artist+",
     "partner": "Partner",
@@ -50740,7 +50738,7 @@ async def seed_help_articles():
             "slug": "release-delivery-timelines",
             "category": "delivery",
             "summary": "How long delivery usually takes by plan and release state.",
-            "body": "Artist plan: standard review and limited Spotify, Apple Music, and YouTube delivery. Musician, TRB Core, TRB Grow, TRB Select, Musician Pro, Label, API Portal, Enterprise, and Partner plans include all-store distribution according to each plan's roster, branding, and portal limits. Final store timing can still vary by platform and release complexity.",
+            "body": "Artist plan: standard review and limited Spotify, Apple Music, and YouTube delivery. Musician, TRB Select program levels, Musician Pro, Label, API Portal, Enterprise, and Partner plans include all-store distribution according to each plan's roster, branding, and portal limits. Final store timing can still vary by platform and release complexity.",
             "audience": "all",
             "published": True,
             "created_by": "system",

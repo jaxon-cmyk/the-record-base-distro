@@ -415,8 +415,8 @@ export default function AdminAffiliates() {
                   <SelectContent className="bg-surface border-white/10">
                     <SelectItem value="artist" className="text-white">Artist</SelectItem>
                     <SelectItem value="musician" className="text-white">Musician</SelectItem>
-                    <SelectItem value="trb_core" className="text-white">TRB Core</SelectItem>
-                    <SelectItem value="trb_grow" className="text-white">TRB Grow</SelectItem>
+                    <SelectItem value="trb_core" className="text-white">TRB Select - Core</SelectItem>
+                    <SelectItem value="trb_grow" className="text-white">TRB Select - Grow</SelectItem>
                     <SelectItem value="trb_select" className="text-white">TRB Select</SelectItem>
                     <SelectItem value="musician_pro" className="text-white">Musician Pro</SelectItem>
                     <SelectItem value="label" className="text-white">Label</SelectItem>
