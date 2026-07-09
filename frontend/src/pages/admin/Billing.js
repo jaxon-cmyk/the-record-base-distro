@@ -17,9 +17,9 @@ import { Loader2, Search, Crown, CreditCard, Users2, Check, RefreshCw, Ban, Shie
 const planOptions = [
   { value: 'artist', label: 'Artist', color: 'text-gray-300', bg: 'bg-gray-500/20' },
   { value: 'musician', label: 'Musician', color: 'text-sky-300', bg: 'bg-sky-500/20' },
-  { value: 'trb_core', label: 'TRB Select - Core', color: 'text-emerald-300', bg: 'bg-emerald-500/20' },
-  { value: 'trb_grow', label: 'TRB Select - Grow', color: 'text-lime-300', bg: 'bg-lime-500/20' },
-  { value: 'trb_select', label: 'TRB Select', color: 'text-emerald-300', bg: 'bg-emerald-500/20' },
+  { value: 'trb_core', label: 'TRB Core', color: 'text-emerald-300', bg: 'bg-emerald-500/20' },
+  { value: 'trb_grow', label: 'TRB Grow', color: 'text-lime-300', bg: 'bg-lime-500/20' },
+  { value: 'trb_select', label: 'TRB Select', color: 'text-[#9fc8ff]', bg: 'bg-[#0070f3]/20' },
   { value: 'musician_pro', label: 'Musician Pro', color: 'text-violet-300', bg: 'bg-violet-500/20' },
   { value: 'label', label: 'Label', color: 'text-[#0070f3]', bg: 'bg-[#0070f3]/20' },
   { value: 'api_portal', label: 'API Portal', color: 'text-cyan-300', bg: 'bg-cyan-500/20' },

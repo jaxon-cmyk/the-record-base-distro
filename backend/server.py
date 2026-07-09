@@ -175,7 +175,7 @@ PLAN_CATALOG = {
         "self_serve_checkout": True,
     },
     "trb_core": {
-        "display_name": "TRB Select - Core",
+        "display_name": "TRB Core",
         "price": "Selective",
         "artist_limit": None,
         "royalty_split": 100,
@@ -185,7 +185,7 @@ PLAN_CATALOG = {
         "imprint_name": "TRB Select",
     },
     "trb_grow": {
-        "display_name": "TRB Select - Grow",
+        "display_name": "TRB Grow",
         "price": "Selective",
         "artist_limit": None,
         "royalty_split": 100,
@@ -16907,8 +16907,8 @@ ADMIN_PLAN_LABELS = {
     "enterprise": "Enterprise",
     "label": "Label",
     "trb_select": "TRB Select",
-    "trb_grow": "TRB Select - Grow",
-    "trb_core": "TRB Select - Core",
+    "trb_grow": "TRB Grow",
+    "trb_core": "TRB Core",
     "growth": "Growth",
     "manager": "Artist+",
     "partner": "Partner",

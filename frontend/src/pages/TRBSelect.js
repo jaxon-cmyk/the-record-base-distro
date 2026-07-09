@@ -20,7 +20,7 @@ const navLinks = [
 const levels = [
   {
     id: 'trb_core',
-    name: 'Core',
+    name: 'TRB Core',
     eyebrow: 'Imprint access',
     accent: 'from-[#0070f3] to-teal-300',
     summary: 'For independent artists and emerging labels that fit the TRB Select imprint and need clean all-store delivery.',
@@ -28,7 +28,7 @@ const levels = [
   },
   {
     id: 'trb_grow',
-    name: 'Grow',
+    name: 'TRB Grow',
     eyebrow: 'Campaign support',
     accent: 'from-teal-300 to-emerald-300',
     summary: 'For artists or labels with stronger audience signals, active releases, or momentum that needs more campaign support.',
@@ -36,7 +36,7 @@ const levels = [
   },
   {
     id: 'trb_select',
-    name: 'Select',
+    name: 'TRB Select',
     eyebrow: 'Roster support',
     accent: 'from-[#0070f3] to-[#9fc8ff]',
     summary: 'For stronger independent artists, labels, and rosters with clear catalog activity, audience traction, or operational needs.',
@@ -118,7 +118,9 @@ const initialForm = {
   description: '',
 };
 
-function TRBSelectMap() {
+function TRBSelectMap({ selectedLevel, onSelectLevel }) {
+  const selectedLevelMeta = levels.find((level) => level.id === selectedLevel) || levels[2];
+
   return (
     <div className="rounded-3xl border border-teal-300/20 bg-black/30 p-5 shadow-2xl shadow-teal-950/30">
       <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
@@ -129,15 +131,35 @@ function TRBSelectMap() {
           </div>
           <BadgeCheck className="h-8 w-8 text-teal-300" />
         </div>
+        <div className={`mt-5 rounded-2xl bg-gradient-to-br ${selectedLevelMeta.accent} p-[1px]`}>
+          <div className="rounded-2xl bg-black/70 p-4">
+            <p className="text-xs uppercase tracking-[0.22em] text-white/65">Selected role</p>
+            <p className="mt-2 font-unbounded text-3xl font-black text-white">{selectedLevelMeta.name}</p>
+            <p className="mt-2 text-xs leading-5 text-white/70">{selectedLevelMeta.eyebrow}</p>
+          </div>
+        </div>
         <div className="mt-5 grid gap-3">
           {levels.map((level) => (
-            <div key={level.id} className="rounded-xl border border-white/10 bg-black/30 p-4">
+            <button
+              key={level.id}
+              type="button"
+              onMouseEnter={() => onSelectLevel(level.id)}
+              onFocus={() => onSelectLevel(level.id)}
+              onClick={() => onSelectLevel(level.id)}
+              className={`rounded-xl border p-4 text-left transition-colors ${
+                selectedLevel === level.id ? 'border-[#0070f3]/70 bg-[#0070f3]/10' : 'border-white/10 bg-black/30 hover:border-[#0070f3]/40'
+              }`}
+            >
               <p className="text-xs uppercase tracking-[0.18em] text-[#9fc8ff]">{level.eyebrow}</p>
               <div className="mt-2 flex items-center justify-between gap-4">
                 <p className="font-unbounded text-xl text-white">{level.name}</p>
-                <span className="rounded-full border border-teal-300/25 bg-teal-300/10 px-3 py-1 text-xs text-teal-100">Selective</span>
+                <span className={`rounded-full border px-3 py-1 text-xs ${
+                  selectedLevel === level.id ? 'border-teal-300/35 bg-teal-300/10 text-teal-100' : 'border-white/10 text-gray-400'
+                }`}>
+                  {selectedLevel === level.id ? 'Active' : 'Selective'}
+                </span>
               </div>
-            </div>
+            </button>
           ))}
         </div>
       </div>
@@ -210,7 +232,7 @@ export default function TRBSelect() {
       primaryCta={{ to: '#request', label: 'Request Info' }}
       secondaryCta={{ to: '/pricing', label: 'Back to Pricing' }}
       navLinks={navLinks}
-      heroAside={<TRBSelectMap />}
+      heroAside={<TRBSelectMap selectedLevel={selectedLevel} onSelectLevel={selectLevel} />}
     >
       <section className="relative overflow-hidden border-y border-white/10 bg-[#06080d] text-white">
         <div className="absolute inset-0 opacity-60 [background-image:radial-gradient(circle_at_50%_0%,rgba(0,112,243,0.22),transparent_34%),radial-gradient(circle_at_80%_80%,rgba(20,184,166,0.16),transparent_28%)]" />
@@ -257,7 +279,7 @@ export default function TRBSelect() {
           <div className="mt-6 grid gap-4 rounded-3xl border border-white/10 bg-black/30 p-6 lg:grid-cols-[0.85fr_1.15fr]">
             <div>
               <p className="text-xs uppercase tracking-[0.24em] text-teal-200">Current selection</p>
-              <h3 className="mt-2 font-unbounded text-3xl text-white">TRB Select: {selectedLevelMeta.name}</h3>
+              <h3 className="mt-2 font-unbounded text-3xl text-white">{selectedLevelMeta.name}</h3>
               <p className="mt-4 text-sm leading-7 text-gray-300">{selectedStage.headline}</p>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">

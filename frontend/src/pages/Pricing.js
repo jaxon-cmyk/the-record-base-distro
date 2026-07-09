@@ -23,8 +23,8 @@ import { PLAN_CATALOG, PUBLIC_PAID_PLANS, formatPlanName } from '../lib/entitlem
 const planComparisonOrder = ['artist', 'musician', 'trb_core', 'trb_grow', 'trb_select', 'musician_pro', 'label', 'api_portal', 'enterprise'];
 const suiteLayerOrder = ['launch', 'operations', 'team'];
 const trbSelectLevelLabels = {
-  trb_core: 'Core',
-  trb_grow: 'Grow',
+  trb_core: 'TRB Core',
+  trb_grow: 'TRB Grow',
   trb_select: 'Select',
 };
 
@@ -284,8 +284,8 @@ const pricingShowcasePlans = [
     bestFor: 'Independent artists, managers, labels, and rosters that should release under the TRB Select imprint',
     solves: 'Keeps releases credited under TRB Select while audience and roster signals help decide the support level.',
     levels: [
-      { name: 'Core', text: 'TRB Select imprint, all-store delivery, unlimited artists.' },
-      { name: 'Grow', text: 'Core plus priority release handling and growth prep.' },
+      { name: 'TRB Core', text: 'TRB Select imprint, all-store delivery, unlimited artists.' },
+      { name: 'TRB Grow', text: 'Core plus priority release handling and growth prep.' },
       { name: 'Select', text: 'Grow plus deeper roster support, team workflow, and catalog visibility.' },
     ],
     features: planPerks.trb_select,
