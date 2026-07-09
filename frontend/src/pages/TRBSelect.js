@@ -22,6 +22,7 @@ const levels = [
     id: 'trb_core',
     name: 'Core',
     eyebrow: 'Imprint access',
+    accent: 'from-[#0070f3] to-teal-300',
     summary: 'For independent artists and emerging labels that fit the TRB Select imprint and need clean all-store delivery.',
     features: ['Independent artists or labels', 'Unlimited artists', 'All-store distribution', 'TRB Select label line', '100% royalties'],
   },
@@ -29,6 +30,7 @@ const levels = [
     id: 'trb_grow',
     name: 'Grow',
     eyebrow: 'Campaign support',
+    accent: 'from-teal-300 to-emerald-300',
     summary: 'For artists or labels with stronger audience signals, active releases, or momentum that needs more campaign support.',
     features: ['Everything in Core', 'Listener and activity signals reviewed', 'Priority release handling', 'Growth checklist', 'Campaign prep notes'],
   },
@@ -36,6 +38,7 @@ const levels = [
     id: 'trb_select',
     name: 'Select',
     eyebrow: 'Roster support',
+    accent: 'from-[#0070f3] to-[#9fc8ff]',
     summary: 'For stronger independent artists, labels, and rosters with clear catalog activity, audience traction, or operational needs.',
     features: ['Everything in Grow', 'Independent artist or label roster support', 'Team workflow', 'Catalog visibility', 'Shared release process'],
   },
@@ -66,6 +69,7 @@ const reviewSignals = [
 const stageDetails = [
   {
     id: 'trb_core_detail',
+    planId: 'trb_core',
     level: 'Core',
     headline: 'For independent artists and labels with a clear trajectory.',
     body: 'Core is the entry lane into TRB Select. It is for artists or labels building listeners, catalog quality, and a story that fits the Select imprint.',
@@ -78,6 +82,7 @@ const stageDetails = [
   },
   {
     id: 'trb_grow_detail',
+    planId: 'trb_grow',
     level: 'Grow',
     headline: 'For artists and labels showing stronger momentum.',
     body: 'Grow is for projects that have more audience signal, more consistent release activity, or a campaign that needs closer handling.',
@@ -90,6 +95,7 @@ const stageDetails = [
   },
   {
     id: 'trb_select_detail',
+    planId: 'trb_select',
     level: 'Select',
     headline: 'For stronger independent artists, labels, and rosters.',
     body: 'Select is the deeper support lane for accounts with meaningful audience traction, label activity, or roster operations that need more structure.',
@@ -147,6 +153,10 @@ export default function TRBSelect() {
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const selectedLevelMeta = useMemo(() => levels.find((level) => level.id === selectedLevel) || levels[2], [selectedLevel]);
+  const selectedStage = useMemo(() => stageDetails.find((stage) => stage.planId === selectedLevel) || stageDetails[2], [selectedLevel]);
+  const selectLevel = (levelId) => {
+    setSelectedLevel(levelId);
+  };
 
   useDocumentMeta({
     title: 'TRB Select | The Record Base',
@@ -202,35 +212,61 @@ export default function TRBSelect() {
       navLinks={navLinks}
       heroAside={<TRBSelectMap />}
     >
-      <section className="relative overflow-hidden bg-[#0b0b0e] text-white">
-        <div className="absolute inset-0 opacity-40 [background-image:radial-gradient(circle_at_50%_100%,rgba(45,212,191,0.22),transparent_34%),radial-gradient(circle_at_80%_20%,rgba(99,102,241,0.18),transparent_28%)]" />
+      <section className="relative overflow-hidden border-y border-white/10 bg-[#06080d] text-white">
+        <div className="absolute inset-0 opacity-60 [background-image:radial-gradient(circle_at_50%_0%,rgba(0,112,243,0.22),transparent_34%),radial-gradient(circle_at_80%_80%,rgba(20,184,166,0.16),transparent_28%)]" />
         <div className="relative mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8">
           <div className="mx-auto max-w-4xl text-center">
-            <p className="text-sm uppercase tracking-[0.28em] text-teal-200">How It Works</p>
+            <p className="text-sm uppercase tracking-[0.28em] text-[#9fc8ff]">How It Works</p>
             <h2 className="mt-4 font-unbounded text-4xl font-black sm:text-5xl">No size fits all.</h2>
             <p className="mt-6 text-lg leading-9 text-gray-300">
               TRB Select is designed to build long-term careers for independent artists and labels, with different levels at different stages.
             </p>
           </div>
 
-          <div className="mt-16 grid gap-8 lg:grid-cols-3">
+          <div className="mt-16 grid gap-4 lg:grid-cols-3">
             {levels.map((level, index) => (
-              <div key={level.id} className={index === 1 ? 'text-white' : 'text-gray-500'}>
-                <h3 className="font-unbounded text-2xl">{level.name}</h3>
-                <p className="mt-4 max-w-sm text-xl font-semibold leading-8">{level.summary}</p>
-                <div className="mt-6 h-36 border-l border-white/25" />
-              </div>
+              <button
+                key={level.id}
+                type="button"
+                onMouseEnter={() => selectLevel(level.id)}
+                onFocus={() => selectLevel(level.id)}
+                onClick={() => selectLevel(level.id)}
+                className={`group rounded-3xl border p-6 text-left transition-all duration-200 ${
+                  selectedLevel === level.id
+                    ? 'border-[#0070f3]/70 bg-[#0070f3]/10 shadow-[0_24px_90px_rgba(0,112,243,0.22)]'
+                    : 'border-white/10 bg-surface/80 hover:border-[#0070f3]/45 hover:bg-surface-elevated'
+                }`}
+              >
+                <div className={`h-1.5 rounded-full bg-gradient-to-r ${level.accent}`} />
+                <div className="mt-5 flex items-start justify-between gap-4">
+                  <div>
+                    <p className="text-xs uppercase tracking-[0.22em] text-[#9fc8ff]">{level.eyebrow}</p>
+                    <h3 className="mt-2 font-unbounded text-2xl text-white">{level.name}</h3>
+                  </div>
+                  <span className={`rounded-full border px-3 py-1 text-xs ${
+                    selectedLevel === level.id ? 'border-teal-300/35 bg-teal-300/10 text-teal-100' : 'border-white/10 text-gray-400'
+                  }`}>
+                    {selectedLevel === level.id ? 'Selected' : `0${index + 1}`}
+                  </span>
+                </div>
+                <p className="mt-5 text-sm leading-7 text-gray-300">{level.summary}</p>
+              </button>
             ))}
           </div>
 
-          <div className="mt-6 grid h-56 grid-cols-9 items-end gap-2 md:gap-4">
-            {[16, 20, 24, 42, 48, 52, 68, 76, 92].map((height, index) => (
-              <div
-                key={height}
-                className={`bg-white/35 ${index >= 3 && index <= 5 ? 'bg-white/85' : ''} ${index >= 6 ? 'bg-white/45' : ''}`}
-                style={{ height: `${height}%` }}
-              />
-            ))}
+          <div className="mt-6 grid gap-4 rounded-3xl border border-white/10 bg-black/30 p-6 lg:grid-cols-[0.85fr_1.15fr]">
+            <div>
+              <p className="text-xs uppercase tracking-[0.24em] text-teal-200">Current selection</p>
+              <h3 className="mt-2 font-unbounded text-3xl text-white">TRB Select: {selectedLevelMeta.name}</h3>
+              <p className="mt-4 text-sm leading-7 text-gray-300">{selectedStage.headline}</p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {selectedLevelMeta.features.map((feature) => (
+                <div key={feature} className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3 text-sm text-gray-200">
+                  {feature}
+                </div>
+              ))}
+            </div>
           </div>
 
           <div className="mt-16 text-center">
@@ -250,23 +286,27 @@ export default function TRBSelect() {
       </section>
 
       {stageDetails.map((stage, index) => (
-        <section key={stage.id} className="bg-[#f1f0f5] text-[#20202a]">
+        <section key={stage.id} className="border-t border-white/10 bg-background text-white">
           <div className="mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8">
             <div className="mx-auto max-w-5xl text-center">
-              <h2 className="font-unbounded text-5xl font-black sm:text-6xl">TRB Select {stage.level}</h2>
-              <p className="mx-auto mt-8 max-w-4xl text-3xl font-black leading-tight">
+              <p className="text-sm uppercase tracking-[0.24em] text-[#9fc8ff]">Level {index + 1}</p>
+              <h2 className="mt-3 font-unbounded text-4xl font-black sm:text-5xl">TRB Select: {stage.level}</h2>
+              <p className="mx-auto mt-8 max-w-4xl text-2xl font-black leading-tight text-gray-100">
                 {stage.headline}
               </p>
             </div>
 
-            <div className={`mx-auto mt-16 grid max-w-6xl gap-8 p-8 md:grid-cols-[0.8fr_1.2fr] ${
-              index === 0 ? 'bg-teal-700' : index === 1 ? 'bg-lime-700' : 'bg-indigo-900'
-            }`}>
-              <div className="min-h-80 bg-black/25" />
-              <div className="flex items-center justify-center text-center text-white">
+            <div className="mx-auto mt-16 grid max-w-6xl gap-8 rounded-3xl border border-white/10 bg-surface p-6 shadow-[0_24px_90px_rgba(0,0,0,0.28)] md:grid-cols-[0.75fr_1.25fr]">
+              <div className={`min-h-80 rounded-2xl bg-gradient-to-br ${levels[index]?.accent || 'from-[#0070f3] to-teal-300'} p-5`}>
+                <div className="flex h-full flex-col justify-between rounded-2xl border border-white/20 bg-black/20 p-5">
+                  <p className="text-xs uppercase tracking-[0.22em] text-white/70">TRB Select</p>
+                  <p className="font-unbounded text-5xl font-black text-white">{stage.level}</p>
+                </div>
+              </div>
+              <div className="flex items-center justify-center text-center">
                 <div>
-                  <p className="text-sm font-black uppercase tracking-[0.2em] text-white/55">Milestone signals</p>
-                  <p className="mt-8 font-unbounded text-4xl font-black leading-tight">
+                  <p className="text-sm font-black uppercase tracking-[0.2em] text-teal-200">Milestone signals</p>
+                  <p className="mt-8 font-unbounded text-3xl font-black leading-tight text-white">
                     {stage.determines}
                   </p>
                 </div>
@@ -274,16 +314,16 @@ export default function TRBSelect() {
             </div>
 
             <div className="mx-auto mt-20 max-w-4xl text-center">
-              <p className="text-3xl font-black leading-tight">
+              <p className="text-2xl font-black leading-tight text-gray-100">
                 {stage.body} Once you are in, support can include:
               </p>
-              <div className="mx-auto my-14 h-44 w-px bg-[#20202a]" />
-              <div className="space-y-16">
+              <div className="mx-auto my-14 h-28 w-px bg-white/20" />
+              <div className="grid gap-4">
                 {stage.support.map((item) => (
-                  <div key={item.title}>
-                    <p className="text-sm font-black uppercase tracking-[0.2em]">{item.title}</p>
-                    <h3 className="mt-5 font-unbounded text-4xl font-black">{item.title}</h3>
-                    <p className="mx-auto mt-8 max-w-3xl text-xl leading-9 text-[#34343f]">{item.body}</p>
+                  <div key={item.title} className="rounded-3xl border border-white/10 bg-surface p-6">
+                    <p className="text-sm font-black uppercase tracking-[0.2em] text-[#9fc8ff]">{item.title}</p>
+                    <h3 className="mt-4 font-unbounded text-2xl font-black">{item.title}</h3>
+                    <p className="mx-auto mt-4 max-w-3xl text-base leading-8 text-gray-300">{item.body}</p>
                   </div>
                 ))}
               </div>
@@ -292,23 +332,23 @@ export default function TRBSelect() {
         </section>
       ))}
 
-      <section className="bg-[#f1f0f5] text-[#20202a]">
+      <section className="border-t border-white/10 bg-background text-white">
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-16 sm:px-6 lg:grid-cols-2 lg:px-8">
-          <div className="border border-[#20202a]/10 bg-white p-8">
-            <Music className="h-8 w-8" />
+          <div className="rounded-3xl border border-white/10 bg-surface p-8">
+            <Music className="h-8 w-8 text-[#9fc8ff]" />
             <h2 className="mt-5 font-unbounded text-3xl font-black">Release identity</h2>
-            <p className="mt-4 text-lg leading-8 text-[#34343f]">
+            <p className="mt-4 text-lg leading-8 text-gray-300">
               TRB Select releases are meant to read as part of the Select imprint. That means release metadata can use TRB Select as the locked imprint line instead of a custom label name.
             </p>
             <p className="mt-8 font-unbounded text-3xl font-black">Provided to YouTube by TRB Select</p>
           </div>
-          <div className="border border-[#20202a]/10 bg-white p-8">
-            <ShieldCheck className="h-8 w-8" />
+          <div className="rounded-3xl border border-white/10 bg-surface p-8">
+            <ShieldCheck className="h-8 w-8 text-teal-300" />
             <h2 className="mt-5 font-unbounded text-3xl font-black">Review signals</h2>
             <ul className="mt-6 grid gap-3">
               {reviewSignals.map((signal) => (
-                <li key={signal} className="flex items-start gap-3 text-lg text-[#34343f]">
-                  <BadgeCheck className="mt-1 h-5 w-5 shrink-0 text-teal-700" />
+                <li key={signal} className="flex items-start gap-3 text-lg text-gray-300">
+                  <BadgeCheck className="mt-1 h-5 w-5 shrink-0 text-teal-300" />
                   {signal}
                 </li>
               ))}
@@ -330,11 +370,13 @@ export default function TRBSelect() {
                 <button
                   key={level.id}
                   type="button"
-                  onClick={() => setSelectedLevel(level.id)}
+                  onMouseEnter={() => selectLevel(level.id)}
+                  onFocus={() => selectLevel(level.id)}
+                  onClick={() => selectLevel(level.id)}
                   className={`rounded-2xl border p-4 text-left transition-colors ${
                     selectedLevel === level.id
-                      ? 'border-teal-300 bg-teal-300/10'
-                      : 'border-white/10 bg-surface hover:border-white/25'
+                      ? 'border-[#0070f3] bg-[#0070f3]/10'
+                      : 'border-white/10 bg-surface hover:border-[#0070f3]/35'
                   }`}
                 >
                   <p className="font-unbounded text-lg text-white">{level.name}</p>
