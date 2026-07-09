@@ -3751,7 +3751,7 @@ def test_gpt_support_escalation_creates_ticket_and_emails_jaxon(monkeypatch):
         tickets=InsertableCollection([]),
         ticket_messages=InsertableCollection([]),
     )
-    sent = {}
+    sent = []
 
     async def fake_next_ticket_number():
         return 412
@@ -3784,6 +3784,7 @@ def test_gpt_support_escalation_creates_ticket_and_emails_jaxon(monkeypatch):
     assert result["email_sent"] is True
     assert result["staff_email_sent"] is True
     assert result["customer_email_sent"] is True
+    assert result["ticket_lookup_token"]
     assert len(sent) == 2
     staff_message, customer_message = sent
     assert staff_message["to_email"] == "jaxon@jaxonwestmusic.com"
@@ -3794,9 +3795,70 @@ def test_gpt_support_escalation_creates_ticket_and_emails_jaxon(monkeypatch):
     assert customer_message["reply_to_email"] == "jaxon@jaxonwestmusic.com"
     assert "#412" in customer_message["subject"]
     assert "Your support request was received" in customer_message["html"]
+    assert result["ticket_lookup_token"] in customer_message["html"]
+    assert result["ticket_lookup_token"] not in staff_message["html"]
+    assert "Keep this token private" in customer_message["html"]
     assert fake_db.tickets.docs[0]["source"] == "trb_desk_ai"
     assert fake_db.tickets.docs[0]["customer_confirmed_escalation"] is True
+    assert fake_db.tickets.docs[0]["gpt_lookup_token_hash"] != result["ticket_lookup_token"]
     assert fake_db.ticket_messages.docs[0]["ticket_id"] == fake_db.tickets.docs[0]["id"]
+
+
+def test_gpt_support_escalation_fetches_customer_visible_updates(monkeypatch):
+    lookup_token = "private-ticket-token"
+    ticket = {
+        "id": "ticket-412",
+        "ticket_number": 412,
+        "subject": "Release rejected on launch day",
+        "category": "store_rejection",
+        "status": "waiting_on_artist",
+        "customer_status": "waiting_on_you",
+        "source": "trb_desk_ai",
+        "created_at": "2026-07-09T12:00:00+00:00",
+        "updated_at": "2026-07-09T13:00:00+00:00",
+        "gpt_lookup_token_hash": server.hashlib.sha256(lookup_token.encode("utf-8")).hexdigest(),
+        "internal_status": "trust_review",
+        "assigned_to": "staff-1",
+    }
+    messages = [
+        {
+            "id": "message-1",
+            "ticket_id": "ticket-412",
+            "message": "Please send the rejection notice.",
+            "created_at": "2026-07-09T13:00:00+00:00",
+            "is_admin_reply": True,
+        }
+    ]
+    fake_db = SimpleNamespace(
+        tickets=FakeCollection([ticket]),
+        ticket_messages=FakeCollection(messages),
+    )
+    monkeypatch.setenv("TRB_GPT_ACTION_API_KEY", "test-gpt-key")
+    monkeypatch.setattr(server, "db", fake_db)
+
+    result = asyncio.run(server.get_gpt_support_escalation_update(
+        "412",
+        server.GptSupportEscalationLookup(ticket_lookup_token=lookup_token),
+        x_trb_gpt_key="test-gpt-key",
+    ))
+
+    assert result["ticket_label"] == "#412"
+    assert result["status"] == "waiting_on_you"
+    assert result["messages"] == [{
+        "sender": "trb_support",
+        "message": "Please send the rejection notice.",
+        "created_at": "2026-07-09T13:00:00+00:00",
+    }]
+    assert "internal_status" not in result
+    assert "assigned_to" not in result
+
+    with pytest.raises(server.HTTPException) as invalid_token:
+        asyncio.run(server.get_gpt_support_escalation_update(
+            "412",
+            server.GptSupportEscalationLookup(ticket_lookup_token="wrong-token-long-enough"),
+            x_trb_gpt_key="test-gpt-key",
+        ))
+    assert invalid_token.value.status_code == 404
 
 
 def test_gpt_support_escalation_requires_key_and_customer_consent(monkeypatch):

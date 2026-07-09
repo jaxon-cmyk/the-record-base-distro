@@ -32,6 +32,39 @@ paths:
           description: The GPT Action API key is invalid.
         "503":
           description: The GPT Action has not been configured on the server.
+  /gpt/support-escalations/{ticket_id}/lookup:
+    post:
+      operationId: getSupportEscalationUpdate
+      summary: Fetch the latest customer-visible update for a GPT-created ticket
+      description: Use the ticket ID and private lookup token returned when the escalation was created. Never reveal the lookup token to the customer.
+      security:
+        - trbGptKey: []
+      parameters:
+        - name: ticket_id
+          in: path
+          required: true
+          description: Ticket UUID or ticket number returned by createSupportEscalation.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SupportEscalationLookupRequest"
+      responses:
+        "200":
+          description: Latest customer-visible ticket status and messages.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SupportEscalationUpdate"
+        "401":
+          description: The GPT Action API key is invalid.
+        "404":
+          description: Ticket not found or the per-ticket lookup token is invalid.
+        "503":
+          description: The GPT Action has not been configured on the server.
 components:
   schemas:
     SupportEscalationRequest:
@@ -114,6 +147,63 @@ components:
           type: boolean
         customer_email_sent:
           type: boolean
+        ticket_lookup_token:
+          type: string
+          description: Private token for fetching this ticket later. Never display it to the customer.
+    SupportEscalationUpdate:
+      type: object
+      properties:
+        ticket_id:
+          type: string
+        ticket_number:
+          type: integer
+        ticket_label:
+          type: string
+        subject:
+          type: string
+        category:
+          type: string
+        status:
+          type: string
+          enum:
+            - waiting_on_trb
+            - waiting_on_you
+            - waiting_on_store
+            - escalated
+            - resolved
+            - closed
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/SupportTicketMessage"
+    SupportEscalationLookupRequest:
+      type: object
+      required:
+        - ticket_lookup_token
+      properties:
+        ticket_lookup_token:
+          type: string
+          description: Private per-ticket token returned by createSupportEscalation. Never display it to the customer.
+      additionalProperties: false
+    SupportTicketMessage:
+      type: object
+      properties:
+        sender:
+          type: string
+          enum:
+            - customer
+            - trb_support
+        message:
+          type: string
+        created_at:
+          type: string
+          format: date-time
   securitySchemes:
     trbGptKey:
       type: apiKey

@@ -1,0 +1,311 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "TRB Support Escalation API",
+    "version": "1.0.0",
+    "description": "Creates a TRB Desk ticket and alerts TRB Support after customer confirmation."
+  },
+  "servers": [
+    {
+      "url": "https://therecordbase.com/api"
+    }
+  ],
+  "paths": {
+    "/gpt/support-escalations": {
+      "post": {
+        "operationId": "createSupportEscalation",
+        "summary": "Escalate a customer issue to TRB Support",
+        "description": "Call only after the customer confirms that their escalation details may be emailed to TRB Support.",
+        "security": [
+          {
+            "trbGptKey": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupportEscalationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Escalation ticket created and email notifications attempted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportEscalationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Customer consent is missing or the request is invalid."
+          },
+          "401": {
+            "description": "The GPT Action API key is invalid."
+          },
+          "503": {
+            "description": "The GPT Action has not been configured on the server."
+          }
+        }
+      }
+    },
+    "/gpt/support-escalations/{ticket_id}/lookup": {
+      "post": {
+        "operationId": "getSupportEscalationUpdate",
+        "summary": "Fetch the latest customer-visible update for a GPT-created ticket",
+        "description": "Use the ticket ID and private lookup token returned when the escalation was created. Never reveal the lookup token to the customer.",
+        "security": [
+          {
+            "trbGptKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "description": "Ticket UUID or ticket number returned by createSupportEscalation.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupportEscalationLookupRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Latest customer-visible ticket status and messages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportEscalationUpdate"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The GPT Action API key is invalid."
+          },
+          "404": {
+            "description": "Ticket not found or the per-ticket lookup token is invalid."
+          },
+          "503": {
+            "description": "The GPT Action has not been configured on the server."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "SupportEscalationRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "email",
+          "category",
+          "subject",
+          "summary",
+          "consent_to_email"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Customer name."
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "description": "Customer email address."
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "release_review",
+              "store_rejection",
+              "payouts",
+              "billing",
+              "content_id",
+              "youtube_oac",
+              "lyrics",
+              "account_access",
+              "migration",
+              "label_enterprise",
+              "general"
+            ]
+          },
+          "subject": {
+            "type": "string",
+            "description": "Short title for the support issue."
+          },
+          "summary": {
+            "type": "string",
+            "description": "Clear summary of the customer issue."
+          },
+          "release_title": {
+            "type": "string",
+            "description": "Affected release title, when relevant."
+          },
+          "upc": {
+            "type": "string",
+            "description": "Release UPC, when available."
+          },
+          "store_name": {
+            "type": "string",
+            "description": "Affected store or platform."
+          },
+          "external_link": {
+            "type": "string",
+            "format": "uri",
+            "description": "Relevant release, claim, or error link."
+          },
+          "urgency": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "high",
+              "urgent",
+              "release_blocking"
+            ],
+            "default": "normal"
+          },
+          "consent_to_email": {
+            "type": "boolean",
+            "description": "Must be true only after the customer explicitly confirms the escalation."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SupportEscalationResponse": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "type": "string"
+          },
+          "ticket_number": {
+            "type": "integer"
+          },
+          "ticket_label": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "email_sent": {
+            "type": "boolean"
+          },
+          "staff_email_sent": {
+            "type": "boolean"
+          },
+          "customer_email_sent": {
+            "type": "boolean"
+          },
+          "ticket_lookup_token": {
+            "type": "string",
+            "description": "Private token for fetching this ticket later. Never display it to the customer."
+          }
+        }
+      },
+      "SupportEscalationUpdate": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string"
+          },
+          "ticket_number": {
+            "type": "integer"
+          },
+          "ticket_label": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "waiting_on_trb",
+              "waiting_on_you",
+              "waiting_on_store",
+              "escalated",
+              "resolved",
+              "closed"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SupportTicketMessage"
+            }
+          }
+        }
+      },
+      "SupportEscalationLookupRequest": {
+        "type": "object",
+        "required": [
+          "ticket_lookup_token"
+        ],
+        "properties": {
+          "ticket_lookup_token": {
+            "type": "string",
+            "description": "Private per-ticket token returned by createSupportEscalation. Never display it to the customer."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SupportTicketMessage": {
+        "type": "object",
+        "properties": {
+          "sender": {
+            "type": "string",
+            "enum": [
+              "customer",
+              "trb_support"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "trbGptKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-TRB-GPT-Key"
+      }
+    }
+  }
+}

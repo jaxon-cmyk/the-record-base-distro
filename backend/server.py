@@ -15952,6 +15952,7 @@ def serialize_ticket(ticket: dict, messages: Optional[List[dict]] = None) -> dic
     serialized = dict(ticket)
     if "_id" in serialized:
         serialized.pop("_id", None)
+    serialized.pop("gpt_lookup_token_hash", None)
     for key in ("handled_by", "assigned_by", "assigned_to"):
         if serialized.get(key) is not None:
             serialized[key] = str(serialized.get(key))
@@ -23570,6 +23571,10 @@ class GptSupportEscalationCreate(BaseModel):
     external_link: Optional[str] = Field(default=None, max_length=1000)
     urgency: str = Field(default="normal", max_length=40)
     consent_to_email: bool
+
+
+class GptSupportEscalationLookup(BaseModel):
+    ticket_lookup_token: str = Field(min_length=20, max_length=200)
 
 
 class TicketReplyCreate(BaseModel):
@@ -34290,6 +34295,7 @@ async def create_gpt_support_escalation(
         raise HTTPException(status_code=400, detail="Customer confirmation is required before escalation")
 
     created_at = datetime.now(timezone.utc).isoformat()
+    ticket_lookup_token = secrets.token_urlsafe(32)
     category = normalize_ticket_category(escalation.category)
     department = normalize_ticket_department(None, category)
     priority = normalize_ticket_priority(escalation.urgency, category)
@@ -34347,6 +34353,7 @@ async def create_gpt_support_escalation(
         "status_history": status_history,
         "customer_confirmed_escalation": True,
         "customer_confirmed_escalation_at": created_at,
+        "gpt_lookup_token_hash": hashlib.sha256(ticket_lookup_token.encode("utf-8")).hexdigest(),
     }
     await db.tickets.insert_one(ticket_doc)
     await db.ticket_messages.insert_one({
@@ -34402,6 +34409,11 @@ async def create_gpt_support_escalation(
                 <p><strong style="color: #ffffff;">Status:</strong> Waiting on TRB</p>
                 <p style="white-space: pre-wrap;"><strong style="color: #ffffff;">Summary:</strong><br>{escape(escalation.summary.strip())}</p>
             </div>
+            <div style="background: #101820; border: 1px solid #28445f; border-radius: 8px; padding: 20px; color: #d1d5db; margin-top: 16px;">
+                <p style="margin: 0 0 8px 0;"><strong style="color: #ffffff;">Private ticket lookup token</strong></p>
+                <p style="font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; color: #ffffff; overflow-wrap: anywhere; margin: 0 0 10px 0;">{escape(ticket_lookup_token)}</p>
+                <p style="color: #9ca3af; font-size: 13px; line-height: 1.5; margin: 0;">Keep this token private. It authorizes ChatGPT to retrieve customer-visible updates for {escape(ticket_label)}. TRB Support will never ask for your password, payment details, or login code.</p>
+            </div>
             <p style="color: #9ca3af; line-height: 1.6; margin-top: 20px;">Keep {escape(ticket_label)} for your records. The support team will reply using this email address when there is an update.</p>
             <p style="margin: 24px 0 0 0;">
                 <a href="{customer_support_url}" style="display: inline-block; background: #0070f3; color: #ffffff; text-decoration: none; padding: 12px 20px; border-radius: 8px; font-weight: 600;">Open Support Center</a>
@@ -34419,6 +34431,54 @@ async def create_gpt_support_escalation(
         "email_sent": bool(staff_email_result and customer_email_result),
         "staff_email_sent": bool(staff_email_result),
         "customer_email_sent": bool(customer_email_result),
+        "ticket_lookup_token": ticket_lookup_token,
+    }
+
+
+@api_router.post("/gpt/support-escalations/{ticket_id}/lookup")
+async def get_gpt_support_escalation_update(
+    ticket_id: str,
+    lookup: GptSupportEscalationLookup,
+    x_trb_gpt_key: Optional[str] = Header(default=None, alias="X-TRB-GPT-Key"),
+):
+    expected_key = (os.environ.get("TRB_GPT_ACTION_API_KEY") or "").strip()
+    supplied_key = (x_trb_gpt_key or "").strip()
+    if not expected_key:
+        raise HTTPException(status_code=503, detail="TRB GPT escalation action is not configured")
+    if not supplied_key or not secrets.compare_digest(expected_key, supplied_key):
+        raise HTTPException(status_code=401, detail="Invalid TRB GPT action key")
+
+    ticket = await db.tickets.find_one(build_ticket_lookup(ticket_id), {"_id": 0})
+    stored_token_hash = (ticket or {}).get("gpt_lookup_token_hash") or ""
+    supplied_token_hash = hashlib.sha256(lookup.ticket_lookup_token.strip().encode("utf-8")).hexdigest()
+    if (
+        not ticket
+        or ticket.get("source") != "trb_desk_ai"
+        or not stored_token_hash
+        or not secrets.compare_digest(stored_token_hash, supplied_token_hash)
+    ):
+        raise HTTPException(status_code=404, detail="Ticket not found or lookup token is invalid")
+
+    ticket = await ensure_ticket_number(ticket)
+    messages = await get_ticket_thread(ticket)
+    customer_status = ticket.get("customer_status") or get_ticket_customer_status(ticket.get("status"))
+    return {
+        "ticket_id": ticket.get("id"),
+        "ticket_number": ticket.get("ticket_number"),
+        "ticket_label": f"#{ticket.get('ticket_number')}" if ticket.get("ticket_number") else "#pending",
+        "subject": ticket.get("subject"),
+        "category": normalize_ticket_category(ticket.get("category")),
+        "status": customer_status,
+        "created_at": ticket.get("created_at"),
+        "updated_at": ticket.get("updated_at"),
+        "messages": [
+            {
+                "sender": "trb_support" if message.get("is_admin_reply") else "customer",
+                "message": message.get("message"),
+                "created_at": message.get("created_at"),
+            }
+            for message in messages
+        ],
     }
 
 
