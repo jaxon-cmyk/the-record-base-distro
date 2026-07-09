@@ -3,6 +3,9 @@ const PORTAL_SUPER_ADMIN_EMAILS = new Set(['jaxon@therecordbase.com']);
 export const PLAN_CATALOG = {
   artist: { label: 'Artist', price: '$0/year', royaltySplit: 90, artistLimit: 1, customBranding: false },
   musician: { label: 'Musician', price: '$10.99/year', royaltySplit: 100, artistLimit: 1, customBranding: false },
+  trb_core: { label: 'TRB Core', price: 'No charge', royaltySplit: 100, artistLimit: 1, customBranding: false, imprintName: 'TRB Select' },
+  trb_grow: { label: 'TRB Grow', price: 'No charge', royaltySplit: 100, artistLimit: 1, customBranding: false, imprintName: 'TRB Select' },
+  trb_select: { label: 'TRB Select', price: 'No charge', royaltySplit: 100, artistLimit: 5, customBranding: false, imprintName: 'TRB Select' },
   musician_pro: { label: 'Musician Pro', price: '$25.99/year', royaltySplit: 100, artistLimit: 5, customBranding: true },
   label: { label: 'Label', price: '$30.99/year', royaltySplit: 100, artistLimit: null, customBranding: true },
   api_portal: { label: 'API Portal', price: '$30.99/month', royaltySplit: 100, artistLimit: 5, customBranding: true, apiAccess: true },
@@ -14,10 +17,10 @@ export const PLAN_CATALOG = {
 
 export const PUBLIC_PAID_PLANS = ['musician', 'musician_pro', 'label', 'api_portal'];
 const SELF_SERVE_PAID_PLANS = new Set([...PUBLIC_PAID_PLANS, 'manager', 'growth', 'enterprise']);
-const TEAM_ENABLED_PLANS = new Set(['musician_pro', 'label', 'api_portal', 'enterprise', 'manager']);
-const ROSTER_ENABLED_PLANS = new Set(['artist', 'musician', 'musician_pro', 'label', 'api_portal', 'enterprise', 'manager']);
+const TEAM_ENABLED_PLANS = new Set(['trb_select', 'musician_pro', 'label', 'api_portal', 'enterprise', 'manager']);
+const ROSTER_ENABLED_PLANS = new Set(['artist', 'musician', 'trb_core', 'trb_grow', 'trb_select', 'musician_pro', 'label', 'api_portal', 'enterprise', 'manager']);
 const BRANDING_ENABLED_PLANS = new Set(['musician_pro', 'label', 'api_portal', 'enterprise']);
-const PLAN_SORT_ORDER = ['enterprise', 'api_portal', 'label', 'musician_pro', 'musician', 'growth', 'manager', 'partner', 'artist'];
+const PLAN_SORT_ORDER = ['enterprise', 'api_portal', 'label', 'musician_pro', 'trb_select', 'trb_grow', 'trb_core', 'musician', 'growth', 'manager', 'partner', 'artist'];
 export const TRB_VIDEO_AVAILABLE = false;
 
 export function formatPlanName(plan) {
@@ -55,11 +58,13 @@ export function getEntitlementPlan(user) {
 export function getPlanComplianceRules(user) {
   const plan = getEntitlementPlan(user);
   const catalog = PLAN_CATALOG[plan] || PLAN_CATALOG.artist;
+  const imprintName = catalog.imprintName || 'The Record Base';
   return {
     royaltySplit: catalog.royaltySplit,
     priorityUploadQueue: ['partner', 'api_portal', 'enterprise'].includes(plan),
     multiArtistProfiles: catalog.artistLimit !== 1,
     customPlines: Boolean(catalog.customBranding),
+    imprintName,
   };
 }
 
@@ -91,7 +96,7 @@ export function hasTeamAccess(user) {
   if (['label_owner', 'label_manager'].includes(user?.role)) return true;
   if (user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner) return true;
   if (!TEAM_ENABLED_PLANS.has(plan)) return false;
-  if (plan === 'label') return true;
+  if (['trb_select', 'label', 'api_portal'].includes(plan)) return true;
   if (SELF_SERVE_PAID_PLANS.has(plan)) {
     return hasPaidSubscription(user) && user?.active_paid_plan === plan;
   }

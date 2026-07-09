@@ -73,7 +73,7 @@ const videoAudioSpecs = [
   'Bit rate: 320 kbps CBR.',
 ];
 
-const ASAP_RELEASE_INCLUDED_PLANS = new Set(['musician_pro', 'label', 'api_portal', 'enterprise']);
+const ASAP_RELEASE_INCLUDED_PLANS = new Set(['trb_grow', 'trb_select', 'musician_pro', 'label', 'api_portal', 'enterprise']);
 const ASAP_RELEASE_24_HOUR_PLANS = new Set(['label', 'api_portal', 'enterprise']);
 
 const videoNoGoList = [
@@ -753,13 +753,14 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const hasLimitedDeliveryPlan = entitlementPlan === 'artist';
   const planRules = getPlanComplianceRules(user);
   const canCustomizePlines = planRules.customPlines;
+  const lockedImprintName = planRules.imprintName || 'The Record Base';
   const complianceStatus = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING') || 'PENDING').toUpperCase();
   const selectedCMGLabel = cmgLabels.find((label) => label.id === cmgLabelId) || null;
   const activeBrandName = cmgMode
     ? (selectedCMGLabel?.name || 'Christian Music Group')
     : canUseReleaseBranding && sublabelName.trim()
     ? sublabelName.trim()
-    : (user?.label_name || user?.artist_name);
+    : lockedImprintName;
   const [rightsCertified, setRightsCertified] = useState(false);
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
   const [assignedArtistKey, setAssignedArtistKey] = useState('');
@@ -4629,10 +4630,10 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   </p>
                 )}
                 <p className="text-gray-400">
-                  P-Line: <span className="text-white font-mono">{cmgMode ? `℗ ${new Date().getFullYear()} ${activeBrandName}` : canCustomizePlines ? (pLine || `℗ ${new Date().getFullYear()} ${user?.label_name || 'Your Label'}`) : `℗ ${new Date().getFullYear()} The Record Base`}</span>
+                  P-Line: <span className="text-white font-mono">{cmgMode ? `℗ ${new Date().getFullYear()} ${activeBrandName}` : canCustomizePlines ? (pLine || `℗ ${new Date().getFullYear()} ${user?.label_name || 'Your Label'}`) : `℗ ${new Date().getFullYear()} ${lockedImprintName}`}</span>
                 </p>
                 <p className="text-gray-400">
-                  C-Line: <span className="text-white font-mono">{cmgMode ? `© ${new Date().getFullYear()} ${activeBrandName}` : canCustomizePlines ? (cLine || `© ${new Date().getFullYear()} ${user?.label_name || 'Your Label'}`) : `© ${new Date().getFullYear()} The Record Base`}</span>
+                  C-Line: <span className="text-white font-mono">{cmgMode ? `© ${new Date().getFullYear()} ${activeBrandName}` : canCustomizePlines ? (cLine || `© ${new Date().getFullYear()} ${user?.label_name || 'Your Label'}`) : `© ${new Date().getFullYear()} ${lockedImprintName}`}</span>
                 </p>
                 <p className="text-gray-400 mt-4 text-xs">
                   Your releases will show "Provided to YouTube by {activeBrandName}"
@@ -4661,7 +4662,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 </div>
               ) : (
                 <p className="mt-4 text-xs text-gray-500">
-                  P-Line and C-Line remain locked to The Record Base on this plan.
+                  P-Line and C-Line remain locked to {lockedImprintName} on this plan.
                 </p>
               )}
             </div>

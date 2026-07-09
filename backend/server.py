@@ -174,6 +174,36 @@ PLAN_CATALOG = {
         "distribution_target": "all_stores",
         "self_serve_checkout": True,
     },
+    "trb_core": {
+        "display_name": "TRB Core",
+        "price": "No charge",
+        "artist_limit": 1,
+        "royalty_split": 100,
+        "custom_branding": False,
+        "distribution_target": "all_stores",
+        "self_serve_checkout": False,
+        "imprint_name": "TRB Select",
+    },
+    "trb_grow": {
+        "display_name": "TRB Grow",
+        "price": "No charge",
+        "artist_limit": 1,
+        "royalty_split": 100,
+        "custom_branding": False,
+        "distribution_target": "all_stores",
+        "self_serve_checkout": False,
+        "imprint_name": "TRB Select",
+    },
+    "trb_select": {
+        "display_name": "TRB Select",
+        "price": "No charge",
+        "artist_limit": 5,
+        "royalty_split": 100,
+        "custom_branding": False,
+        "distribution_target": "all_stores",
+        "self_serve_checkout": False,
+        "imprint_name": "TRB Select",
+    },
     "musician_pro": {
         "display_name": "Musician Pro",
         "price": "$25.99/year",
@@ -242,10 +272,11 @@ LEGACY_PAID_PLAN_CONFIG = {
 }
 
 PAID_PLAN_CONFIG = {
-    **{key: value for key, value in PLAN_CATALOG.items() if value.get("price_id")},
+    **{key: value for key, value in PLAN_CATALOG.items() if value.get("price_id") or value.get("amount_cents")},
     **LEGACY_PAID_PLAN_CONFIG,
 }
 PUBLIC_SELF_SERVE_PAID_PLANS = {"musician", "musician_pro", "label", "api_portal"}
+TRB_SELECT_PROGRAM_PLANS = {"trb_core", "trb_grow", "trb_select"}
 LEGACY_PAID_PLANS = {"manager", "growth"}
 GRANDFATHERED_PLAN_SLUGS = LEGACY_PAID_PLANS | {"partner"}
 LIMITED_DISTRIBUTION_STORES = ["spotify", "apple_music", "youtube"]
@@ -348,7 +379,7 @@ def get_paid_plan_config(plan: str) -> dict:
     config = PAID_PLAN_CONFIG.get(normalized)
     if not config:
         raise HTTPException(status_code=400, detail="Unsupported paid plan")
-    if not config.get("price_id"):
+    if not config.get("price_id") and not (config.get("amount_cents") and config.get("interval")):
         raise HTTPException(status_code=500, detail=f"Stripe price is not configured for the {plan} plan")
     return config
 
@@ -1679,9 +1710,19 @@ async def require_owner_vault_file_access(request: Request) -> dict:
 
 
 def get_release_brand_name(user: dict) -> str:
+    plan = get_user_plan(user)
+    catalog = get_plan_catalog_entry(plan)
+    if catalog.get("imprint_name"):
+        return catalog["imprint_name"]
     if has_branding_access(user) and user.get("label_name"):
         return user["label_name"]
     return "The Record Base"
+
+
+def get_locked_plan_imprint_name(user: dict) -> str:
+    plan = get_user_entitlement_plan(user or {})
+    catalog = get_plan_catalog_entry(plan)
+    return catalog.get("imprint_name") or "The Record Base"
 
 
 ARTIST_ROSTER_STATUSES = {"needs_links", "ready", "active"}
@@ -2104,7 +2145,7 @@ def has_team_access(user: dict) -> bool:
         return True
     if plan not in TEAM_ENABLED_PLANS:
         return False
-    if plan in {"label", "api_portal"}:
+    if plan in {"trb_select", "label", "api_portal"}:
         return True
     if plan in SELF_SERVE_PAID_PLANS:
         return bool(user.get("has_paid_subscription") and user.get("active_paid_plan") == plan)
@@ -2299,7 +2340,7 @@ def has_artist_roster_access(user: dict) -> bool:
     if user.get("role") in {"label_owner", "label_manager"}:
         return True
     plan = get_user_plan(user)
-    if plan not in {"artist", "musician", "musician_pro", "label", "api_portal", "enterprise", "manager"}:
+    if plan not in {"artist", "musician", "trb_core", "trb_grow", "trb_select", "musician_pro", "label", "api_portal", "enterprise", "manager"}:
         return False
     if plan in SELF_SERVE_PAID_PLANS:
         return bool(user.get("has_paid_subscription") and user.get("active_paid_plan") == plan)
@@ -3558,13 +3599,16 @@ def get_plan_terms_body() -> str:
     return "\n".join([
         f"{PLAN_CATALOG['artist']['display_name']} ({PLAN_CATALOG['artist']['price']}): 90% royalties, 1 artist, The Record Base label line, limited Spotify, Apple Music, and YouTube/YouTube Music delivery.",
         f"{PLAN_CATALOG['musician']['display_name']} ({PLAN_CATALOG['musician']['price']}): 100% royalties, 1 artist, The Record Base label line, all-store delivery.",
+        f"{PLAN_CATALOG['trb_core']['display_name']} ({PLAN_CATALOG['trb_core']['price']}): 100% royalties, 1 artist, TRB Select label line, all-store delivery.",
+        f"{PLAN_CATALOG['trb_grow']['display_name']} ({PLAN_CATALOG['trb_grow']['price']}): 100% royalties, 1 artist, TRB Select label line, all-store delivery, and priority handling.",
+        f"{PLAN_CATALOG['trb_select']['display_name']} ({PLAN_CATALOG['trb_select']['price']}): 100% royalties, 5 artists, TRB Select label line, priority handling, and Select roster support.",
         f"{PLAN_CATALOG['musician_pro']['display_name']} ({PLAN_CATALOG['musician_pro']['price']}): 100% royalties, 5 artists, custom label name, all-store delivery.",
         f"{PLAN_CATALOG['label']['display_name']} ({PLAN_CATALOG['label']['price']}): 100% royalties, unlimited artists, custom label name, all-store delivery.",
         f"{PLAN_CATALOG['api_portal']['display_name']} ({PLAN_CATALOG['api_portal']['price']}): 100% royalties, 5 artists, 1 primary label node, API keys, and ingestion rails.",
         f"{PLAN_CATALOG['enterprise']['display_name']} ({PLAN_CATALOG['enterprise']['price']}): 100% royalties, unlimited artists, full white-label matrix, private portal, dedicated queue, and 10 included seats. Additional Enterprise seats may be billed at $2/month per seat unless a separate written order says otherwise.",
         "Partner (Legacy): 95% royalties, 1 artist, priority review, and all-store delivery for artists signed to our distribution service.",
         "",
-        "Artist plan releases are limited to Spotify, Apple Music, and YouTube/YouTube Music delivery. Musician, Musician Pro, Label, API Portal, Enterprise, and Partner releases are eligible for all-store delivery, subject to store rules, content review, plan limits, partner availability, release type, territory, and rights restrictions.",
+        "Artist plan releases are limited to Spotify, Apple Music, and YouTube/YouTube Music delivery. Musician, TRB Core, TRB Grow, TRB Select, Musician Pro, Label, API Portal, Enterprise, and Partner releases are eligible for all-store delivery, subject to store rules, content review, plan limits, partner availability, release type, territory, and rights restrictions.",
         "",
         "Plan prices are the public United States list prices shown on the Pricing page and may exclude taxes, payment processor fees, chargebacks, refunds, currency conversion costs, and store or platform deductions. We pay the royalty share described for your active plan from Net Receipts actually received and cleared by us. No payments are released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.",
     ])
@@ -3638,7 +3682,7 @@ SUPPORTED_DELIVERY_STORE_IDS = {
 }
 
 SUBSCRIPTION_PLAN_CHANGE_TERMS_BODY = (
-    "Musician, Musician Pro, Label, and API Portal are self-serve Stripe subscriptions from the Pricing page. Enterprise requires approval before checkout. "
+    "Musician, Musician Pro, Label, and API Portal are self-serve Stripe subscriptions from the Pricing page. TRB Core, TRB Grow, and TRB Select are no-charge Select program tiers and do not start Stripe checkout. Enterprise requires approval before checkout. "
     "Paid subscriptions renew on the billing interval shown for the active plan unless canceled or changed according to the billing tools available in your account. "
     "Downgrades may require support assistance when a lower plan would conflict with roster size, branding, API access, or Enterprise portal features. "
     "Grandfathered plans such as Partner, Artist+, or Growth are legacy access types and are not available for new public checkout unless we separately approve them in writing."
@@ -8691,7 +8735,7 @@ def resolve_affiliate_image_url(image_url: Optional[str]) -> Optional[str]:
 
 def normalize_affiliate_plan(value: Optional[str]) -> str:
     normalized = (value or "artist").strip().lower()
-    if normalized not in {"artist", "musician", "musician_pro", "label", "api_portal", "enterprise", "partner", "manager", "growth"}:
+    if normalized not in {"artist", "musician", "trb_core", "trb_grow", "trb_select", "musician_pro", "label", "api_portal", "enterprise", "partner", "manager", "growth"}:
         return "artist"
     return normalized
 
@@ -16763,7 +16807,7 @@ INTERNAL_ROLES = [
 PORTAL_SUPER_ADMIN_EMAILS = {"jaxon@therecordbase.com"}
 EXTERNAL_ROLES = ["label_owner", "label_manager", "artist", "viewer"]
 ALL_ROLES = INTERNAL_ROLES + EXTERNAL_ROLES
-TEAM_ENABLED_PLANS = {"musician_pro", "label", "api_portal", "enterprise", "manager"}
+TEAM_ENABLED_PLANS = {"trb_select", "musician_pro", "label", "api_portal", "enterprise", "manager"}
 BRANDING_ENABLED_PLANS = {"musician_pro", "label", "api_portal", "enterprise"}
 SELF_SERVE_PAID_PLANS = PUBLIC_SELF_SERVE_PAID_PLANS | LEGACY_PAID_PLANS | {"enterprise"}
 TRIAL_OFFER_DAYS = 7
@@ -16773,10 +16817,13 @@ PAID_SUBSCRIPTION_DAYS = 365
 PAID_PLAN_UPGRADE_ORDER = {
     "artist": 0,
     "musician": 1,
-    "musician_pro": 2,
-    "label": 3,
-    "api_portal": 4,
-    "enterprise": 5,
+    "trb_core": 2,
+    "trb_grow": 3,
+    "trb_select": 4,
+    "musician_pro": 5,
+    "label": 6,
+    "api_portal": 7,
+    "enterprise": 8,
     "manager": 1,
     "growth": 2,
 }
@@ -16850,14 +16897,20 @@ ROLE_DEPARTMENTS = {
 ADMIN_PLAN_ORDER = {
     "enterprise": 0,
     "label": 1,
-    "growth": 2,
-    "manager": 3,
-    "partner": 4,
-    "artist": 5,
+    "trb_select": 2,
+    "trb_grow": 3,
+    "trb_core": 4,
+    "growth": 5,
+    "manager": 6,
+    "partner": 7,
+    "artist": 8,
 }
 ADMIN_PLAN_LABELS = {
     "enterprise": "Enterprise",
     "label": "Label",
+    "trb_select": "TRB Select",
+    "trb_grow": "TRB Grow",
+    "trb_core": "TRB Core",
     "growth": "Growth",
     "manager": "Artist+",
     "partner": "Partner",
@@ -21586,13 +21639,13 @@ def normalize_delivery_store_selection(plan_rules: dict, delivery_store_mode: Op
 
 def get_release_queue_priority_for_user(user: dict) -> str:
     plan = get_user_entitlement_plan(user)
-    if plan in {"musician_pro", "label", "api_portal", "enterprise"}:
+    if plan in {"trb_grow", "trb_select", "musician_pro", "label", "api_portal", "enterprise"}:
         return "high"
     return "normal"
 
 
 def has_included_asap_release_access(user: Optional[dict]) -> bool:
-    return get_user_entitlement_plan(user or {}) in {"musician_pro", "label", "api_portal", "enterprise"}
+    return get_user_entitlement_plan(user or {}) in {"trb_grow", "trb_select", "musician_pro", "label", "api_portal", "enterprise"}
 
 
 async def log_legal_consent(*, user_id: str, email: str, request: Request, accepted_terms: str, guardian_name: Optional[str] = None, dob: Optional[str] = None) -> None:
@@ -27692,9 +27745,9 @@ async def set_plan(plan_data: OnboardingPlan, request: Request):
     user = await get_current_user(request)
     require_not_manual_review(user, "change plan selection")
     normalized_plan = (plan_data.plan or "").strip().lower()
-    if normalized_plan != "artist":
-        if normalized_plan not in PUBLIC_SELF_SERVE_PAID_PLANS and normalized_plan != "enterprise":
-            raise HTTPException(status_code=400, detail="Invalid onboarding plan. Use the pricing page for paid plans.")
+    if normalized_plan not in {"artist"} | TRB_SELECT_PROGRAM_PLANS | PUBLIC_SELF_SERVE_PAID_PLANS | {"enterprise"}:
+        raise HTTPException(status_code=400, detail="Invalid onboarding plan.")
+    if normalized_plan in PUBLIC_SELF_SERVE_PAID_PLANS or normalized_plan == "enterprise":
         if not (user.get("has_paid_subscription") and user.get("active_paid_plan") == normalized_plan):
             raise HTTPException(status_code=400, detail="Please complete checkout before selecting this paid plan.")
     await db.users.update_one({"_id": ObjectId(user["_id"])}, {"$set": {"plan": normalized_plan}})
@@ -27974,7 +28027,7 @@ async def create_developer_sandbox_test_user(payload: DeveloperSandboxTestUserCr
     requested_role = (payload.role or "artist").strip().lower()
     role = requested_role if requested_role in {"artist", "label_owner", "label_manager"} else "artist"
     requested_plan = (payload.plan or ("label" if role != "artist" else "artist")).strip().lower()
-    plan = requested_plan if requested_plan in {"artist", "musician", "musician_pro", "label", "api_portal", "enterprise"} else "artist"
+    plan = requested_plan if requested_plan in {"artist", "musician", "trb_core", "trb_grow", "trb_select", "musician_pro", "label", "api_portal", "enterprise"} else "artist"
     scopes = normalize_developer_api_scopes(payload.scopes or list(DEVELOPER_API_DEFAULT_SCOPES))
     sandbox_id = f"sandbox_{uuid.uuid4().hex[:16]}"
     email = (payload.email or f"{sandbox_id}@therecordbase.test").strip().lower()
@@ -28687,8 +28740,8 @@ async def create_release_for_user(
         "verification_response_message": None,
         "is_exported": False,
         "exported_at": None,
-        "p_line": (release_data.p_line or "").strip() if plan_rules["custom_pline_cline"] else f"℗ {datetime.now().year} The Record Base",
-        "c_line": (release_data.c_line or "").strip() if plan_rules["custom_pline_cline"] else f"© {datetime.now().year} The Record Base",
+        "p_line": (release_data.p_line or "").strip() if plan_rules["custom_pline_cline"] else f"℗ {datetime.now().year} {get_locked_plan_imprint_name(user)}",
+        "c_line": (release_data.c_line or "").strip() if plan_rules["custom_pline_cline"] else f"© {datetime.now().year} {get_locked_plan_imprint_name(user)}",
         "streams": 0,
         "revenue": 0.0,
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -30292,7 +30345,7 @@ def user_has_paid_verification_eligibility(user: dict) -> bool:
     plan = (user.get("active_paid_plan") or user.get("plan") or "").strip().lower()
     if user.get("has_paid_subscription") and plan:
         return plan != "artist"
-    return plan in {"musician", "musician_pro", "label", "api_portal", "enterprise", "manager", "growth", "partner"}
+    return plan in {"musician", "trb_core", "trb_grow", "trb_select", "musician_pro", "label", "api_portal", "enterprise", "manager", "growth", "partner"}
 
 
 def user_is_verified(user: Optional[dict]) -> bool:
@@ -32307,8 +32360,8 @@ async def update_release(
         update_dict["sublabel_name"] = sublabel_name
         update_dict["label_name"] = brand_name
         if not plan_rules["custom_pline_cline"]:
-            update_dict["p_line"] = f"℗ {datetime.now().year} The Record Base"
-            update_dict["c_line"] = f"© {datetime.now().year} The Record Base"
+            update_dict["p_line"] = f"℗ {datetime.now().year} {get_locked_plan_imprint_name(user)}"
+            update_dict["c_line"] = f"© {datetime.now().year} {get_locked_plan_imprint_name(user)}"
 
     if "p_line" in update_dict or "c_line" in update_dict:
         if plan_rules["custom_pline_cline"]:
@@ -32317,8 +32370,8 @@ async def update_release(
             if "c_line" in update_dict:
                 update_dict["c_line"] = (update_dict.get("c_line") or "").strip() or release.get("c_line") or f"© {datetime.now().year} {release.get('label_name') or get_release_brand_name(user)}"
         else:
-            update_dict["p_line"] = f"℗ {datetime.now().year} The Record Base"
-            update_dict["c_line"] = f"© {datetime.now().year} The Record Base"
+            update_dict["p_line"] = f"℗ {datetime.now().year} {get_locked_plan_imprint_name(user)}"
+            update_dict["c_line"] = f"© {datetime.now().year} {get_locked_plan_imprint_name(user)}"
 
     if "assigned_artist_key" in update_dict:
         update_dict["assigned_artist_key"] = (update_dict.get("assigned_artist_key") or "").strip() or None
@@ -43336,7 +43389,7 @@ async def update_user(user_id: str, request: Request):
         raise HTTPException(status_code=404, detail="User not found")
     require_safe_admin_user_update(admin, target, user_id, body)
     
-    allowed_plans = ["artist", "musician", "musician_pro", "label", "api_portal", "enterprise", "partner", "manager", "growth"]
+    allowed_plans = ["artist", "musician", "trb_core", "trb_grow", "trb_select", "musician_pro", "label", "api_portal", "enterprise", "partner", "manager", "growth"]
     allowed_roles = [
         "label_owner", "label_manager", "artist", "viewer",
         "owner", "coo", "cao", "aceo", "acoo", "cmo", "cto", "cfo", "cro", "cco",
@@ -48499,7 +48552,8 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
                 continue
 
             if field_name in {"p_line", "c_line"} and not plan_rules["custom_pline_cline"]:
-                default_line = f"℗ {datetime.now().year} The Record Base" if field_name == "p_line" else f"© {datetime.now().year} The Record Base"
+                imprint_name = get_locked_plan_imprint_name(user)
+                default_line = f"℗ {datetime.now().year} {imprint_name}" if field_name == "p_line" else f"© {datetime.now().year} {imprint_name}"
                 if default_line != (release.get(field_name) or ""):
                     update_fields[field_name] = default_line
                     updated_fields.append(field_name)
@@ -50684,7 +50738,7 @@ async def seed_help_articles():
             "slug": "release-delivery-timelines",
             "category": "delivery",
             "summary": "How long delivery usually takes by plan and release state.",
-            "body": "Artist plan: standard review and limited Spotify, Apple Music, and YouTube delivery. Musician, Musician Pro, Label, API Portal, Enterprise, and Partner plans include all-store distribution according to each plan's roster, branding, and portal limits. Final store timing can still vary by platform and release complexity.",
+            "body": "Artist plan: standard review and limited Spotify, Apple Music, and YouTube delivery. Musician, TRB Core, TRB Grow, TRB Select, Musician Pro, Label, API Portal, Enterprise, and Partner plans include all-store distribution according to each plan's roster, branding, and portal limits. Final store timing can still vary by platform and release complexity.",
             "audience": "all",
             "published": True,
             "created_by": "system",

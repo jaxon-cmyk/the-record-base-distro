@@ -87,6 +87,14 @@ class FakeCheckoutRequest:
 
 def test_new_plan_price_ids_and_legacy_configs_are_available():
     assert server.get_paid_plan_config("musician")["price_id"] == "price_1TbpB1FsKFZProJ1Allixg6F"
+    assert server.PLAN_CATALOG["trb_core"]["price"] == "No charge"
+    assert server.PLAN_CATALOG["trb_grow"]["price"] == "No charge"
+    assert server.PLAN_CATALOG["trb_select"]["price"] == "No charge"
+    assert "amount_cents" not in server.PLAN_CATALOG["trb_core"]
+    assert "price_id" not in server.PLAN_CATALOG["trb_core"]
+    with pytest.raises(HTTPException) as exc_info:
+        server.get_paid_plan_config("trb_core")
+    assert exc_info.value.status_code == 400
     assert server.get_paid_plan_config("musician_pro")["price_id"] == "price_1TbpBhFsKFZProJ1e5vM9yik"
     assert server.get_paid_plan_config("label")["price_id"] == "price_1TbpCvFsKFZProJ187vquy9F"
     assert server.get_paid_plan_config("label")["amount_cents"] == 3099
@@ -110,6 +118,16 @@ def test_plan_compliance_rules_match_new_catalog():
     assert musician_rules["distribution_target"] == "all_stores"
     assert musician_rules["custom_pline_cline"] is False
 
+    trb_core_rules = server.get_plan_compliance_rules("trb_core")
+    assert trb_core_rules["royalty_split"] == 100
+    assert trb_core_rules["artist_limit"] == 1
+    assert trb_core_rules["distribution_target"] == "all_stores"
+    assert trb_core_rules["custom_pline_cline"] is False
+
+    trb_select_rules = server.get_plan_compliance_rules("trb_select")
+    assert trb_select_rules["artist_limit"] == 5
+    assert trb_select_rules["custom_pline_cline"] is False
+
     musician_pro_rules = server.get_plan_compliance_rules("musician_pro")
     assert musician_pro_rules["artist_limit"] == 5
     assert musician_pro_rules["custom_pline_cline"] is True
@@ -128,7 +146,7 @@ def test_plan_compliance_rules_match_new_catalog():
 def test_roster_limits_block_artist_and_musician_after_one_profile(monkeypatch):
     monkeypatch.setattr(server, "db", SimpleNamespace(artist_profiles=FakeArtistProfiles(1)))
 
-    for plan in ("artist", "musician"):
+    for plan in ("artist", "musician", "trb_core", "trb_grow"):
         user = {"_id": "user-1", "role": "artist", "plan": plan, "active_paid_plan": plan}
         with pytest.raises(HTTPException) as exc_info:
             asyncio.run(server.enforce_artist_roster_limit(user, additional_count=1))
@@ -200,6 +218,19 @@ def test_branding_access_forced_for_artist_and_musician_allowed_pro_plus():
     }) is False
     assert server.has_branding_access({
         "role": "artist",
+        "plan": "trb_core",
+        "active_paid_plan": "trb_core",
+        "has_paid_subscription": True,
+    }) is False
+    assert server.get_release_brand_name({
+        "role": "artist",
+        "plan": "trb_core",
+        "active_paid_plan": "trb_core",
+        "has_paid_subscription": True,
+        "label_name": "Ignored Label",
+    }) == "TRB Select"
+    assert server.has_branding_access({
+        "role": "artist",
         "plan": "musician_pro",
         "active_paid_plan": "musician_pro",
         "has_paid_subscription": True,
@@ -250,8 +281,40 @@ def test_api_portal_checkout_uses_new_price_and_legacy_checkout_is_hidden(monkey
     with pytest.raises(HTTPException) as exc_info:
         asyncio.run(server.create_checkout(FakeCheckoutRequest({
             "origin_url": "https://therecordbase.com",
+            "plan": "trb_core",
+        })))
+    assert exc_info.value.status_code == 400
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(server.create_checkout(FakeCheckoutRequest({
+            "origin_url": "https://therecordbase.com",
             "plan": "manager",
         })))
+    assert exc_info.value.status_code == 400
+
+
+def test_trb_select_program_plan_can_be_selected_without_checkout(monkeypatch):
+    users = FakeUsers()
+
+    async def fake_current_user(_request):
+        return {
+            "_id": "64f000000000000000000001",
+            "role": "artist",
+            "email": "artist@example.com",
+            "plan": "artist",
+            "has_paid_subscription": False,
+        }
+
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "db", SimpleNamespace(users=users))
+
+    result = asyncio.run(server.set_plan(server.OnboardingPlan(plan="trb_select"), SimpleNamespace()))
+
+    assert result == {"message": "Plan selected", "plan": "trb_select"}
+    assert users.updated[0][1]["$set"]["plan"] == "trb_select"
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(server.set_plan(server.OnboardingPlan(plan="musician_pro"), SimpleNamespace()))
     assert exc_info.value.status_code == 400
 
 

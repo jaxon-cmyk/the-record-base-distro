@@ -48,7 +48,7 @@ const defaultPage = {
     },
     {
       title: 'Delivery Targets by Plan',
-      body: `${planTermsBody}\n\nArtist plan releases are limited to Spotify, Apple Music, and YouTube/YouTube Music delivery. Musician, Musician Pro, Label, API Portal, Enterprise, and Partner releases are eligible for all-store delivery, subject to store rules, content review, plan limits, partner availability, release type, territory, and rights restrictions.`,
+      body: `${planTermsBody}\n\nArtist plan releases are limited to Spotify, Apple Music, and YouTube/YouTube Music delivery. Musician, TRB Core, TRB Grow, TRB Select, Musician Pro, Label, API Portal, Enterprise, and Partner releases are eligible for all-store delivery, subject to store rules, content review, plan limits, partner availability, release type, territory, and rights restrictions.`,
     },
     {
       title: 'Store Selection',
@@ -56,7 +56,7 @@ const defaultPage = {
     },
     {
       title: 'Subscriptions, Checkout, and Plan Changes',
-      body: 'Musician, Musician Pro, Label, and API Portal are self-serve Stripe subscriptions from the Pricing page. Enterprise requires approval before checkout. Paid subscriptions renew on the billing interval shown for the active plan unless canceled or changed according to the billing tools available in your account. Downgrades may require support assistance when a lower plan would conflict with roster size, branding, API access, delivery access, or Enterprise portal features. Grandfathered plans such as Partner, Artist+, or Growth are legacy access types and are not available for new public checkout unless we separately approve them in writing.',
+      body: 'Musician, Musician Pro, Label, and API Portal are self-serve Stripe subscriptions from the Pricing page. TRB Core, TRB Grow, and TRB Select are no-charge Select program tiers and do not start Stripe checkout. Enterprise requires approval before checkout. Paid subscriptions renew on the billing interval shown for the active plan unless canceled or changed according to the billing tools available in your account. Downgrades may require support assistance when a lower plan would conflict with roster size, branding, API access, delivery access, or Enterprise portal features. Grandfathered plans such as Partner, Artist+, or Growth are legacy access types and are not available for new public checkout unless we separately approve them in writing.',
     },
     {
       title: 'Royalties, Statements, and Payment Timing',

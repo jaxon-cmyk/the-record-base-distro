@@ -2328,6 +2328,9 @@ def test_can_access_release_handles_object_id_owner_records():
 
 
 def test_enterprise_releases_default_to_priority_queue():
+    assert server.get_release_queue_priority_for_user({"plan": "trb_core"}) == "normal"
+    assert server.get_release_queue_priority_for_user({"plan": "trb_grow"}) == "high"
+    assert server.get_release_queue_priority_for_user({"plan": "trb_select"}) == "high"
     assert server.get_release_queue_priority_for_user({"plan": "musician_pro"}) == "high"
     assert server.get_release_queue_priority_for_user({"plan": "api_portal"}) == "high"
     assert server.get_release_queue_priority_for_user({"plan": "enterprise"}) == "high"

@@ -9,9 +9,12 @@ import { PLAN_CATALOG as SHARED_PLAN_CATALOG, PUBLIC_PAID_PLANS, formatPlanName 
 import ManualReviewNotice from '../components/ManualReviewNotice';
 import { isManualReviewActive } from '../lib/manualReview';
 
-const PAID_PLAN_ORDER = ['musician', 'musician_pro', 'label', 'api_portal'];
+const PAID_PLAN_ORDER = ['musician', 'trb_core', 'trb_grow', 'trb_select', 'musician_pro', 'label', 'api_portal'];
 const PLAN_DESCRIPTIONS = {
   musician: '1 artist, all stores, 100% royalties, and The Record Base label line.',
+  trb_core: '1 artist, all stores, 100% royalties, and the TRB Select label line.',
+  trb_grow: 'TRB Core plus priority handling and growth prep.',
+  trb_select: '5 artists, TRB Select label line, priority handling, and Select roster support.',
   musician_pro: '5 roster artists, custom label branding, all stores, and 100% royalties.',
   label: 'Unlimited roster artists, custom branding, team tools, split tools, and all stores.',
   api_portal: '5 roster artists, 1 primary label node, direct API keys, and ingestion rails.',

@@ -20,7 +20,7 @@ import { createBreadcrumbSchema } from '../lib/seo';
 import { publicTestimonials, trustStats } from '../lib/publicProof';
 import { PLAN_CATALOG, PUBLIC_PAID_PLANS, formatPlanName } from '../lib/entitlements';
 
-const planComparisonOrder = ['artist', 'musician', 'musician_pro', 'label', 'api_portal', 'enterprise'];
+const planComparisonOrder = ['artist', 'musician', 'trb_core', 'trb_grow', 'trb_select', 'musician_pro', 'label', 'api_portal', 'enterprise'];
 const suiteLayerOrder = ['launch', 'operations', 'team'];
 
 function getPlanPriceParts(planId) {
@@ -42,10 +42,10 @@ const audienceGuides = [
   },
   {
     eyebrow: 'Growing creators',
-    title: 'Go all stores',
-    body: 'Use Musician or Musician Pro when you need all-store distribution, 100% royalties, and more roster control.',
-    planId: 'musician_pro',
-    cta: 'Jump to Musician Pro',
+    title: 'Join TRB Select',
+    body: 'Use TRB Core, Grow, or Select when you want an AWAL-style imprint lane with all-store delivery and the TRB Select label line.',
+    planId: 'trb_core',
+    cta: 'Jump to TRB Select tiers',
   },
   {
     eyebrow: 'Labels and teams',
@@ -82,6 +82,61 @@ const planPerks = {
     'Forced label: The Record Base',
     'Unlimited releases',
     'Unlimited lyrics',
+    'Smart links and pre-save pages',
+    'Fan capture tools',
+    'Spotify for Artists access',
+    'Apple Music artist access',
+    'YouTube Official Artist Channel access',
+    'Bank withdrawals',
+    'Email support',
+  ],
+  trb_core: [
+    '1 artist',
+    'All-store distribution',
+    '100% royalties',
+    'TRB Select imprint',
+    'Provided to YouTube by TRB Select',
+    'Locked P-Line and C-Line under TRB Select',
+    'Unlimited releases',
+    'Unlimited lyrics',
+    'Smart links and pre-save pages',
+    'Fan capture tools',
+    'Spotify for Artists access',
+    'Apple Music artist access',
+    'YouTube Official Artist Channel access',
+    'Bank withdrawals',
+    'Email support',
+  ],
+  trb_grow: [
+    'Everything in TRB Core',
+    '1 artist',
+    'All-store distribution',
+    '100% royalties',
+    'TRB Select imprint',
+    'Provided to YouTube by TRB Select',
+    'Priority release handling',
+    'Growth checklist and campaign prep',
+    'Smart links and pre-save pages',
+    'Fan capture tools',
+    'Spotify for Artists access',
+    'Apple Music artist access',
+    'YouTube Official Artist Channel access',
+    'Bank withdrawals',
+    'Email support',
+  ],
+  trb_select: [
+    'Everything in TRB Grow',
+    '5 roster artists',
+    'All-store distribution',
+    '100% royalties',
+    'TRB Select imprint',
+    'Provided to YouTube by TRB Select',
+    'Select roster support',
+    'Priority release handling',
+    'Team management for staff and artists',
+    'Release scheduling',
+    'Centralized catalog visibility',
+    'Shared release workflow',
     'Smart links and pre-save pages',
     'Fan capture tools',
     'Spotify for Artists access',
@@ -203,6 +258,54 @@ const pricingShowcasePlans = [
     features: planPerks.musician,
   },
   {
+    id: 'trb_core',
+    name: PLAN_CATALOG.trb_core.label,
+    ...getPlanPriceParts('trb_core'),
+    badge: 'Imprint',
+    badgeTone: 'border-emerald-400/30 text-emerald-200 bg-emerald-400/10',
+    surface: 'bg-[#0d1a18]',
+    buttonClass: 'bg-emerald-400 hover:bg-emerald-300 text-black',
+    description: 'One artist, all stores, 100% royalties, with releases credited under TRB Select. No checkout required.',
+    cta: 'Start TRB Core',
+    ctaAction: 'trb_core',
+    layer: 'operations',
+    bestFor: 'Independent artists who want the TRB Select imprint',
+    solves: 'Move into the Select program without managing a custom label.',
+    features: planPerks.trb_core,
+  },
+  {
+    id: 'trb_grow',
+    name: PLAN_CATALOG.trb_grow.label,
+    ...getPlanPriceParts('trb_grow'),
+    badge: 'Growth',
+    badgeTone: 'border-lime-400/30 text-lime-200 bg-lime-400/10',
+    surface: 'bg-[#121b12]',
+    buttonClass: 'bg-lime-400 hover:bg-lime-300 text-black',
+    description: 'A no-charge Select program tier for artists who want priority handling and campaign prep.',
+    cta: 'Start TRB Grow',
+    ctaAction: 'trb_grow',
+    layer: 'operations',
+    bestFor: 'Artists building momentum around active releases',
+    solves: 'Adds priority handling and growth support while keeping the TRB Select label line.',
+    features: planPerks.trb_grow,
+  },
+  {
+    id: 'trb_select',
+    name: PLAN_CATALOG.trb_select.label,
+    ...getPlanPriceParts('trb_select'),
+    badge: 'Select',
+    badgeTone: 'border-teal-400/30 text-teal-200 bg-teal-400/10',
+    surface: 'bg-[#0b1b1a]',
+    buttonClass: 'bg-teal-400 hover:bg-teal-300 text-black',
+    description: 'The no-charge Select tier for small rosters that want label-style support under TRB Select.',
+    cta: 'Start TRB Select',
+    ctaAction: 'trb_select',
+    layer: 'team',
+    bestFor: 'Small labels, managers, and serious artist rosters',
+    solves: 'Adds roster capacity and Select support while releases stay credited under TRB Select.',
+    features: planPerks.trb_select,
+  },
+  {
     id: 'musician_pro',
     name: PLAN_CATALOG.musician_pro.label,
     ...getPlanPriceParts('musician_pro'),
@@ -215,7 +318,7 @@ const pricingShowcasePlans = [
     ctaAction: 'musician_pro_checkout',
     layer: 'operations',
     bestFor: 'Creators managing a small roster',
-    solves: 'Add artist slots and label identity without jumping into unlimited label operations.',
+    solves: 'Add artist slots and your own label identity without jumping into unlimited label operations.',
     features: planPerks.musician_pro,
   },
   {
@@ -300,51 +403,55 @@ const inquiryContent = {
 const pricingShowcaseFeatures = [
   {
     label: 'Unlimited releases',
-    values: { artist: true, musician: true, musician_pro: true, label: true, api_portal: true, enterprise: true },
+    values: { artist: true, musician: true, trb_core: true, trb_grow: true, trb_select: true, musician_pro: true, label: true, api_portal: true, enterprise: true },
   },
   {
     label: 'Unlimited lyrics',
-    values: { artist: true, musician: true, musician_pro: true, label: true, api_portal: true, enterprise: true },
+    values: { artist: true, musician: true, trb_core: true, trb_grow: true, trb_select: true, musician_pro: true, label: true, api_portal: true, enterprise: true },
   },
   {
     label: 'All-store distribution',
-    values: { artist: false, musician: true, musician_pro: true, label: true, api_portal: true, enterprise: true },
+    values: { artist: false, musician: true, trb_core: true, trb_grow: true, trb_select: true, musician_pro: true, label: true, api_portal: true, enterprise: true },
   },
   {
     label: 'Spotify, Apple Music, and YouTube artist access',
-    values: { artist: true, musician: true, musician_pro: true, label: true, api_portal: true, enterprise: true },
+    values: { artist: true, musician: true, trb_core: true, trb_grow: true, trb_select: true, musician_pro: true, label: true, api_portal: true, enterprise: true },
   },
   {
     label: 'Bank withdrawals',
-    values: { artist: true, musician: true, musician_pro: true, label: true, api_portal: true, enterprise: true },
+    values: { artist: true, musician: true, trb_core: true, trb_grow: true, trb_select: true, musician_pro: true, label: true, api_portal: true, enterprise: true },
   },
   {
     label: 'Forced TRB label',
-    values: { artist: true, musician: true, musician_pro: false, label: false, api_portal: false, enterprise: false },
+    values: { artist: true, musician: true, trb_core: false, trb_grow: false, trb_select: false, musician_pro: false, label: false, api_portal: false, enterprise: false },
+  },
+  {
+    label: 'TRB Select label line',
+    values: { artist: false, musician: false, trb_core: true, trb_grow: true, trb_select: true, musician_pro: false, label: false, api_portal: false, enterprise: false },
   },
   {
     label: 'Custom label name',
-    values: { artist: false, musician: false, musician_pro: true, label: true, api_portal: true, enterprise: true },
+    values: { artist: false, musician: false, trb_core: false, trb_grow: false, trb_select: false, musician_pro: true, label: true, api_portal: true, enterprise: true },
   },
   {
     label: '5+ artist roster',
-    values: { artist: false, musician: false, musician_pro: true, label: true, api_portal: true, enterprise: true },
+    values: { artist: false, musician: false, trb_core: false, trb_grow: false, trb_select: true, musician_pro: true, label: true, api_portal: true, enterprise: true },
   },
   {
     label: 'Team collaboration tools',
-    values: { artist: false, musician: false, musician_pro: false, label: true, api_portal: false, enterprise: true },
+    values: { artist: false, musician: false, trb_core: false, trb_grow: false, trb_select: true, musician_pro: false, label: true, api_portal: false, enterprise: true },
   },
   {
     label: 'API keys',
-    values: { artist: false, musician: false, musician_pro: false, label: false, api_portal: true, enterprise: true },
+    values: { artist: false, musician: false, trb_core: false, trb_grow: false, trb_select: false, musician_pro: false, label: false, api_portal: true, enterprise: true },
   },
   {
     label: 'Royalty split tools',
-    values: { artist: false, musician: false, musician_pro: false, label: true, api_portal: false, enterprise: true },
+    values: { artist: false, musician: false, trb_core: false, trb_grow: false, trb_select: false, musician_pro: false, label: true, api_portal: false, enterprise: true },
   },
   {
     label: 'Custom onboarding and migration',
-    values: { artist: false, musician: false, musician_pro: false, label: false, api_portal: false, enterprise: true },
+    values: { artist: false, musician: false, trb_core: false, trb_grow: false, trb_select: false, musician_pro: false, label: false, api_portal: false, enterprise: true },
   },
 ];
 
@@ -411,6 +518,9 @@ function getPlanCtaAction(planId) {
   return {
     artist: 'signup',
     musician: 'musician_checkout',
+    trb_core: 'trb_core',
+    trb_grow: 'trb_grow',
+    trb_select: 'trb_select',
     musician_pro: 'musician_pro_checkout',
     label: 'label',
     api_portal: 'api_portal_checkout',
@@ -540,6 +650,19 @@ export default function Pricing() {
         break;
       case 'book_demo':
         navigate('/book-demo');
+        break;
+      case 'trb_core':
+      case 'trb_grow':
+      case 'trb_select':
+        if (!user) {
+          navigate(`/signup${referralQuery}`, {
+            state: { plan: action },
+          });
+          return;
+        }
+        navigate(`/onboarding/plan${referralQuery}`, {
+          state: { selectedPlan: action },
+        });
         break;
       case 'musician_checkout':
       case 'musician_pro_checkout':
@@ -763,7 +886,7 @@ export default function Pricing() {
               <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">Plan logic</p>
               <h2 className="mt-2 font-unbounded text-3xl font-bold text-white">Each upgrade should solve a more serious release problem.</h2>
               <p className="mt-4 text-sm leading-7 text-gray-400">
-                Artist keeps free releases limited. Musician opens all stores. Musician Pro adds roster slots and label identity. Label goes unlimited. API Portal adds ingestion rails. Enterprise adds white-label operations.
+                Artist keeps free releases limited. Musician opens all stores. TRB Core starts the Select imprint, TRB Grow adds priority support, and TRB Select adds roster capacity. Musician Pro adds custom label identity. Label goes unlimited. API Portal adds ingestion rails. Enterprise adds white-label operations.
               </p>
               <div className="mt-6">
                 <Link to="/product-suite">
@@ -830,7 +953,7 @@ export default function Pricing() {
               </p>
             </div>
 
-            <div className="grid gap-4 px-4 pb-4 sm:px-6 xl:grid-cols-3 2xl:grid-cols-6 2xl:gap-0 2xl:px-0">
+            <div className="grid gap-4 px-4 pb-4 sm:px-6 xl:grid-cols-3 2xl:grid-cols-9 2xl:gap-0 2xl:px-0">
                 {pricingShowcasePlans.map((plan, index) => (
                   <motion.div
                     key={plan.id}
@@ -905,7 +1028,7 @@ export default function Pricing() {
               </div>
 
               <div className="border-t border-white/10">
-                <div className="grid grid-cols-[1.4fr_repeat(6,minmax(0,1fr))] bg-black/20 text-xs font-semibold uppercase tracking-[0.18em] text-gray-400">
+                <div className="grid grid-cols-[1.4fr_repeat(9,minmax(0,1fr))] bg-black/20 text-xs font-semibold uppercase tracking-[0.18em] text-gray-400">
                   <div className="px-4 py-4 sm:px-6">Recommended for</div>
                   {planComparisonOrder.map((planId) => (
                     <div
@@ -920,7 +1043,7 @@ export default function Pricing() {
                 {pricingShowcaseFeatures.map((feature, index) => (
                   <div
                     key={feature.label}
-                    className={`grid grid-cols-[1.4fr_repeat(6,minmax(0,1fr))] border-t border-white/10 ${
+                    className={`grid grid-cols-[1.4fr_repeat(9,minmax(0,1fr))] border-t border-white/10 ${
                       index % 2 === 0 ? 'bg-surface' : 'bg-surface-elevated/70'
                     }`}
                   >
@@ -1006,7 +1129,7 @@ export default function Pricing() {
                 Label, API Portal, and Enterprise carry more of the load, so lower tiers stay simple.
               </h3>
               <p className="mt-4 text-sm leading-7 text-gray-400">
-                Artist stays free and limited, Musician opens all stores, Musician Pro adds more roster control, Label goes unlimited, API Portal adds direct ingestion, and Enterprise adds private white-label operations.
+                Artist stays free and limited, Musician opens all stores, the TRB Select tiers add Core, Grow, and Select support under one imprint, Musician Pro adds custom label control, Label goes unlimited, API Portal adds direct ingestion, and Enterprise adds private white-label operations.
               </p>
               <div className="mt-6 space-y-3">
                 {[
@@ -1105,8 +1228,8 @@ export default function Pricing() {
                 a: 'Yes. Artist is completely free for one artist, pays 90% royalties, and routes releases to Spotify, Apple Music, and YouTube with The Record Base as the label.',
               },
               {
-                q: "What's the difference between Musician, Musician Pro, Label, and API Portal?",
-                a: 'Musician keeps one artist but unlocks all stores and 100% royalties. Musician Pro adds five artist profiles and custom label branding. Label adds unlimited artists. API Portal is monthly and adds direct API keys plus ingestion rails for technical workflows.',
+                q: "What's the difference between Musician, TRB Core, TRB Grow, TRB Select, Musician Pro, Label, and API Portal?",
+                a: 'Musician keeps one artist but unlocks all stores and 100% royalties. TRB Core adds the TRB Select label line. TRB Grow adds priority handling and growth prep. TRB Select adds a five-artist roster under the Select imprint. Musician Pro adds five artist profiles with custom label branding. Label adds unlimited artists. API Portal is monthly and adds direct API keys plus ingestion rails for technical workflows.',
               },
               {
                 q: 'What does the Label plan include?',
@@ -1118,7 +1241,7 @@ export default function Pricing() {
               },
               {
                 q: 'Can I upgrade later?',
-                a: 'Yes. You can start on Artist and move into Musician, Musician Pro, Label, API Portal, or Enterprise as your operation grows.',
+                a: 'Yes. You can start on Artist and move into Musician, TRB Core, TRB Grow, TRB Select, Musician Pro, Label, API Portal, or Enterprise as your operation grows.',
               }
             ].map((faq, i) => (
               <div key={i} className="border-b border-white/10 pb-6" data-testid={`faq-${i}`}>
