@@ -110,6 +110,10 @@ components:
           type: string
         email_sent:
           type: boolean
+        staff_email_sent:
+          type: boolean
+        customer_email_sent:
+          type: boolean
   securitySchemes:
     trbGptKey:
       type: apiKey

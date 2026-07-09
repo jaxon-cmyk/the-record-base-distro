@@ -34362,7 +34362,7 @@ async def create_gpt_support_escalation(
     staff_email = (os.environ.get("TRB_GPT_ESCALATION_EMAIL") or "jaxon@jaxonwestmusic.com").strip() or "jaxon@jaxonwestmusic.com"
     ticket_label = f"#{ticket_number}"
     admin_ticket_url = f"{ADMIN_FRONTEND_URL}/admin/tickets"
-    email_result = await send_notification_email(
+    staff_email_result = await send_notification_email(
         staff_email,
         f"TRB Desk AI escalation {ticket_label}: {escalation.subject.strip()}",
         f"""
@@ -34387,13 +34387,38 @@ async def create_gpt_support_escalation(
         """,
         reply_to_email=customer_email,
     )
+    customer_support_url = f"{FRONTEND_URL}/support"
+    customer_email_result = await send_notification_email(
+        customer_email,
+        f"TRB Support request received {ticket_label}",
+        f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <p style="color: #9cc7ff; font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em;">TRB Desk</p>
+            <h2 style="color: #ffffff; margin: 8px 0 12px 0;">Your support request was received</h2>
+            <p style="color: #d1d5db; line-height: 1.6;">Hi {escape(escalation.name.strip())}, your request has been sent to The Record Base support team.</p>
+            <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; color: #d1d5db; margin-top: 20px;">
+                <p><strong style="color: #ffffff;">Ticket:</strong> {escape(ticket_label)}</p>
+                <p><strong style="color: #ffffff;">Subject:</strong> {escape(escalation.subject.strip())}</p>
+                <p><strong style="color: #ffffff;">Status:</strong> Waiting on TRB</p>
+                <p style="white-space: pre-wrap;"><strong style="color: #ffffff;">Summary:</strong><br>{escape(escalation.summary.strip())}</p>
+            </div>
+            <p style="color: #9ca3af; line-height: 1.6; margin-top: 20px;">Keep {escape(ticket_label)} for your records. The support team will reply using this email address when there is an update.</p>
+            <p style="margin: 24px 0 0 0;">
+                <a href="{customer_support_url}" style="display: inline-block; background: #0070f3; color: #ffffff; text-decoration: none; padding: 12px 20px; border-radius: 8px; font-weight: 600;">Open Support Center</a>
+            </p>
+        </div>
+        """,
+        reply_to_email=staff_email,
+    )
     return {
         "message": "Escalation created",
         "ticket_id": ticket_id,
         "ticket_number": ticket_number,
         "ticket_label": ticket_label,
         "status": initial_status,
-        "email_sent": bool(email_result),
+        "email_sent": bool(staff_email_result and customer_email_result),
+        "staff_email_sent": bool(staff_email_result),
+        "customer_email_sent": bool(customer_email_result),
     }
 
 

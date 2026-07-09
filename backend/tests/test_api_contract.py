@@ -3553,7 +3553,7 @@ def test_priority_release_alert_email_uses_admin_inbox(monkeypatch):
                 "primary_artists": ["Artist One"],
             }
 
-    sent = {}
+    sent = []
 
     async def fake_send_notification_email(to_email, subject, html):
         sent["to_email"] = to_email
@@ -3757,7 +3757,7 @@ def test_gpt_support_escalation_creates_ticket_and_emails_jaxon(monkeypatch):
         return 412
 
     async def fake_send_email(to_email, subject, html, reply_to_email=None):
-        sent.update({"to_email": to_email, "subject": subject, "html": html, "reply_to_email": reply_to_email})
+        sent.append({"to_email": to_email, "subject": subject, "html": html, "reply_to_email": reply_to_email})
         return {"sent": True}
 
     monkeypatch.setenv("TRB_GPT_ACTION_API_KEY", "test-gpt-key")
@@ -3782,10 +3782,18 @@ def test_gpt_support_escalation_creates_ticket_and_emails_jaxon(monkeypatch):
 
     assert result["ticket_label"] == "#412"
     assert result["email_sent"] is True
-    assert sent["to_email"] == "jaxon@jaxonwestmusic.com"
-    assert sent["reply_to_email"] == "artist@example.com"
-    assert 'href="mailto:artist@example.com"' in sent["html"]
-    assert "artist@example.com" in sent["html"]
+    assert result["staff_email_sent"] is True
+    assert result["customer_email_sent"] is True
+    assert len(sent) == 2
+    staff_message, customer_message = sent
+    assert staff_message["to_email"] == "jaxon@jaxonwestmusic.com"
+    assert staff_message["reply_to_email"] == "artist@example.com"
+    assert 'href="mailto:artist@example.com"' in staff_message["html"]
+    assert "artist@example.com" in staff_message["html"]
+    assert customer_message["to_email"] == "artist@example.com"
+    assert customer_message["reply_to_email"] == "jaxon@jaxonwestmusic.com"
+    assert "#412" in customer_message["subject"]
+    assert "Your support request was received" in customer_message["html"]
     assert fake_db.tickets.docs[0]["source"] == "trb_desk_ai"
     assert fake_db.tickets.docs[0]["customer_confirmed_escalation"] is True
     assert fake_db.ticket_messages.docs[0]["ticket_id"] == fake_db.tickets.docs[0]["id"]
