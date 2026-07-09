@@ -663,7 +663,7 @@ export default function Pricing() {
       case 'trb_core':
       case 'trb_grow':
       case 'trb_select':
-        openInquiry(action);
+        navigate('/trb-select', { state: { selectedLevel: action } });
         break;
       case 'musician_checkout':
       case 'musician_pro_checkout':
@@ -701,7 +701,7 @@ export default function Pricing() {
       default:
         navigate('/signup');
     }
-  }, [navigate, openInquiry, promoCodeInput, referralQuery, referralSlug, user]);
+  }, [navigate, promoCodeInput, referralQuery, referralSlug, user]);
 
   useEffect(() => {
     if (autoCheckoutStartedRef.current || !requestedCheckoutPlan) return;

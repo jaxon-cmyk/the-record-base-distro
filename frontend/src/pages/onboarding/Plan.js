@@ -42,7 +42,7 @@ const plans = [
     selectiveOnly: true,
     disabledMessage: 'Request more info from the Pricing page',
     ctaLabel: 'Learn More',
-    ctaHref: '/pricing',
+    ctaHref: '/trb-select',
   },
   {
     id: 'musician_pro',

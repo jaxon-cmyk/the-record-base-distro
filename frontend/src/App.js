@@ -12,6 +12,7 @@ import { isWhiteLabelArtistPortalUser } from "./lib/entitlements";
 // Public Pages
 const Home = lazy(() => import("./pages/Home"));
 const Pricing = lazy(() => import("./pages/Pricing"));
+const TRBSelect = lazy(() => import("./pages/TRBSelect"));
 const Giveaway = lazy(() => import("./pages/Giveaway"));
 import MusicNoteBadge from "./pages/MusicNoteBadge";
 import Compare from "./pages/Compare";
@@ -511,6 +512,8 @@ function App() {
           {/* Public Routes */}
           <Route path="/" element={<HomeRoute />} />
           <Route path="/pricing" element={<Pricing />} />
+          <Route path="/trb-select" element={<TRBSelect />} />
+          <Route path="/select" element={<Navigate to="/trb-select" replace />} />
           <Route path="/giveaway" element={<Giveaway />} />
           <Route path="/compare" element={<Compare />} />
           <Route path="/music-note-badge" element={<MusicNoteBadge />} />

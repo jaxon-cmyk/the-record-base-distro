@@ -1,0 +1,357 @@
+import { useMemo, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { ArrowRight, BadgeCheck, Check, Loader2, Music, ShieldCheck } from 'lucide-react';
+import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
+import { Label } from '../components/ui/label';
+import { Textarea } from '../components/ui/textarea';
+import { PublicPageShell } from '../components/PublicPageShell';
+import { useDocumentMeta } from '../components/useDocumentMeta';
+import { createBreadcrumbSchema } from '../lib/seo';
+import { planInquiryAPI } from '../lib/api';
+import { toast } from '../components/ui/sonner';
+
+const navLinks = [
+  { to: '/pricing', label: 'Pricing' },
+  { to: '/compare', label: 'Compare' },
+  { to: '/contact', label: 'Contact' },
+];
+
+const levels = [
+  {
+    id: 'trb_core',
+    name: 'Core',
+    eyebrow: 'Imprint access',
+    summary: 'For artists and small rosters that should release under TRB Select with clean all-store delivery.',
+    features: ['Unlimited artists', 'All-store distribution', 'TRB Select label line', '100% royalties', 'Standard release review'],
+  },
+  {
+    id: 'trb_grow',
+    name: 'Grow',
+    eyebrow: 'Campaign support',
+    summary: 'For active artists who need the Select imprint plus priority release handling and growth prep.',
+    features: ['Everything in Core', 'Priority release handling', 'Growth checklist', 'Campaign prep notes', 'Release timing support'],
+  },
+  {
+    id: 'trb_select',
+    name: 'Select',
+    eyebrow: 'Roster support',
+    summary: 'For stronger rosters that need the Select imprint, priority support, team workflow, and catalog visibility.',
+    features: ['Everything in Grow', 'Roster support', 'Team workflow', 'Centralized catalog visibility', 'Shared release process'],
+  },
+];
+
+const structureSteps = [
+  {
+    title: 'One public program',
+    body: 'Artists apply to TRB Select. The public-facing brand is TRB Select, not three separate label names.',
+  },
+  {
+    title: 'Three internal levels',
+    body: 'Core, Grow, and Select describe the amount of support, priority, and roster workflow attached to the account.',
+  },
+  {
+    title: 'One imprint line',
+    body: 'Accepted releases stay credited under TRB Select for delivery metadata, including the YouTube provided-by line.',
+  },
+];
+
+const reviewSignals = [
+  'Release quality and metadata readiness',
+  'Artist or roster activity',
+  'Catalog fit for the TRB Select imprint',
+  'Rights clarity and account standing',
+  'How much support the workflow needs',
+];
+
+const initialForm = {
+  contactName: '',
+  contactEmail: '',
+  artistOrCompany: '',
+  website: '',
+  rosterSize: '',
+  monthlyListeners: '',
+  description: '',
+};
+
+function TRBSelectMap() {
+  return (
+    <div className="rounded-3xl border border-teal-300/20 bg-black/30 p-5 shadow-2xl shadow-teal-950/30">
+      <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <p className="text-xs uppercase tracking-[0.22em] text-teal-200">Program</p>
+            <h2 className="mt-1 font-unbounded text-2xl text-white">TRB Select</h2>
+          </div>
+          <BadgeCheck className="h-8 w-8 text-teal-300" />
+        </div>
+        <div className="mt-5 grid gap-3">
+          {levels.map((level) => (
+            <div key={level.id} className="rounded-xl border border-white/10 bg-black/30 p-4">
+              <p className="text-xs uppercase tracking-[0.18em] text-[#9fc8ff]">{level.eyebrow}</p>
+              <div className="mt-2 flex items-center justify-between gap-4">
+                <p className="font-unbounded text-xl text-white">{level.name}</p>
+                <span className="rounded-full border border-teal-300/25 bg-teal-300/10 px-3 py-1 text-xs text-teal-100">Selective</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function TRBSelect() {
+  const location = useLocation();
+  const requestedLevel = location.state?.selectedLevel || location.state?.plan || 'trb_select';
+  const [selectedLevel, setSelectedLevel] = useState(levels.some((level) => level.id === requestedLevel) ? requestedLevel : 'trb_select');
+  const [form, setForm] = useState(initialForm);
+  const [loading, setLoading] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+  const selectedLevelMeta = useMemo(() => levels.find((level) => level.id === selectedLevel) || levels[2], [selectedLevel]);
+
+  useDocumentMeta({
+    title: 'TRB Select | The Record Base',
+    description: 'Learn how TRB Select works, including Core, Grow, and Select levels, selective access, unlimited artists, and the TRB Select imprint structure.',
+    canonicalPath: '/trb-select',
+    structuredData: createBreadcrumbSchema([
+      { name: 'Home', path: '/' },
+      { name: 'Pricing', path: '/pricing' },
+      { name: 'TRB Select', path: '/trb-select' },
+    ]),
+  });
+
+  const updateForm = (field, value) => {
+    setForm((current) => ({ ...current, [field]: value }));
+  };
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    if (!form.description.trim()) {
+      toast.error('Tell us what you need from TRB Select.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await planInquiryAPI.create({
+        plan_type: selectedLevel,
+        contact_name: form.contactName || null,
+        contact_email: form.contactEmail || null,
+        company_name: form.artistOrCompany || null,
+        website: form.website || null,
+        roster_size: form.rosterSize ? parseInt(form.rosterSize, 10) : null,
+        monthly_listeners: form.monthlyListeners ? parseInt(form.monthlyListeners, 10) : null,
+        description: form.description,
+      });
+      setSubmitted(true);
+      setForm(initialForm);
+      toast.success('TRB Select request sent.');
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || 'Could not send the TRB Select request.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <PublicPageShell
+      eyebrow="TRB Select"
+      title={<>A selective imprint program with Core, Grow, and Select levels.</>}
+      description="TRB Select is for artists and rosters that should release under the TRB Select imprint. It is not a checkout plan. Access is reviewed, the artist limit is unlimited, and the level determines how much priority, growth, and roster support is attached."
+      primaryCta={{ to: '#request', label: 'Request Info' }}
+      secondaryCta={{ to: '/pricing', label: 'Back to Pricing' }}
+      navLinks={navLinks}
+      heroAside={<TRBSelectMap />}
+    >
+      <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+        <div className="mb-10 max-w-3xl">
+          <p className="text-sm uppercase tracking-[0.24em] text-teal-200">Structure</p>
+          <h2 className="mt-2 font-unbounded text-3xl font-black text-white">One program, three levels.</h2>
+          <p className="mt-4 text-sm leading-7 text-gray-400">
+            The public-facing name is TRB Select. Core, Grow, and Select are internal access levels that decide how much support the account receives.
+          </p>
+        </div>
+
+        <div className="grid gap-5 lg:grid-cols-3">
+          {levels.map((level) => (
+            <div key={level.id} className="rounded-3xl border border-white/10 bg-surface p-6">
+              <p className="text-xs uppercase tracking-[0.22em] text-[#9fc8ff]">{level.eyebrow}</p>
+              <h3 className="mt-3 font-unbounded text-3xl text-white">{level.name}</h3>
+              <p className="mt-3 min-h-24 text-sm leading-7 text-gray-400">{level.summary}</p>
+              <ul className="mt-6 space-y-3">
+                {level.features.map((feature) => (
+                  <li key={feature} className="flex items-start gap-3 text-sm text-gray-200">
+                    <Check className="mt-0.5 h-4 w-4 shrink-0 text-teal-300" />
+                    {feature}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="border-y border-white/10 bg-white/[0.02]">
+        <div className="mx-auto grid max-w-7xl gap-8 px-4 py-16 sm:px-6 lg:grid-cols-[0.9fr_1.1fr] lg:px-8">
+          <div>
+            <p className="text-sm uppercase tracking-[0.24em] text-teal-200">How it works</p>
+            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">What changes when an artist is in TRB Select?</h2>
+            <p className="mt-4 text-sm leading-7 text-gray-400">
+              The account still uses The Record Base tools, but the release identity and review lane shift into the TRB Select program.
+            </p>
+          </div>
+          <div className="grid gap-4">
+            {structureSteps.map((step, index) => (
+              <div key={step.title} className="rounded-2xl border border-white/10 bg-surface p-5">
+                <div className="flex items-start gap-4">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-300 text-sm font-black text-black">
+                    {index + 1}
+                  </div>
+                  <div>
+                    <h3 className="font-unbounded text-xl text-white">{step.title}</h3>
+                    <p className="mt-2 text-sm leading-7 text-gray-400">{step.body}</p>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+        <div className="grid gap-8 lg:grid-cols-2">
+          <div className="rounded-3xl border border-white/10 bg-surface p-6">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#0070f3]/15">
+              <Music className="h-6 w-6 text-[#8cc2ff]" />
+            </div>
+            <h2 className="mt-5 font-unbounded text-3xl text-white">Release identity</h2>
+            <p className="mt-4 text-sm leading-7 text-gray-400">
+              TRB Select releases are meant to read as part of the Select imprint. That means release metadata can use TRB Select as the locked imprint line instead of a custom label name.
+            </p>
+            <div className="mt-6 rounded-2xl border border-white/10 bg-black/25 p-4">
+              <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Example store credit</p>
+              <p className="mt-2 font-unbounded text-2xl text-white">Provided to YouTube by TRB Select</p>
+            </div>
+          </div>
+
+          <div className="rounded-3xl border border-white/10 bg-surface p-6">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-300/15">
+              <ShieldCheck className="h-6 w-6 text-teal-200" />
+            </div>
+            <h2 className="mt-5 font-unbounded text-3xl text-white">Review signals</h2>
+            <p className="mt-4 text-sm leading-7 text-gray-400">
+              TRB Select is selective because the imprint should stay clean. The review is about fit, readiness, and whether the artist or roster needs this lane.
+            </p>
+            <ul className="mt-6 grid gap-3">
+              {reviewSignals.map((signal) => (
+                <li key={signal} className="flex items-start gap-3 rounded-xl border border-white/10 bg-black/20 p-3 text-sm text-gray-200">
+                  <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0 text-teal-300" />
+                  {signal}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="request" className="border-t border-white/10 bg-[radial-gradient(circle_at_bottom,rgba(20,184,166,0.16),transparent_34%)]">
+        <div className="mx-auto grid max-w-7xl gap-8 px-4 py-16 sm:px-6 lg:grid-cols-[0.9fr_1.1fr] lg:px-8">
+          <div>
+            <p className="text-sm uppercase tracking-[0.24em] text-teal-200">Request info</p>
+            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Tell us which level fits.</h2>
+            <p className="mt-4 text-sm leading-7 text-gray-400">
+              Pick the level you think matches the artist or roster. We can move it up or down during review if another level makes more sense.
+            </p>
+            <div className="mt-6 grid gap-3">
+              {levels.map((level) => (
+                <button
+                  key={level.id}
+                  type="button"
+                  onClick={() => setSelectedLevel(level.id)}
+                  className={`rounded-2xl border p-4 text-left transition-colors ${
+                    selectedLevel === level.id
+                      ? 'border-teal-300 bg-teal-300/10'
+                      : 'border-white/10 bg-surface hover:border-white/25'
+                  }`}
+                >
+                  <p className="font-unbounded text-lg text-white">{level.name}</p>
+                  <p className="mt-1 text-sm text-gray-400">{level.eyebrow}</p>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <form onSubmit={handleSubmit} className="rounded-3xl border border-white/10 bg-surface p-6">
+            {submitted && (
+              <div className="mb-5 rounded-2xl border border-emerald-300/25 bg-emerald-300/10 p-4 text-sm text-emerald-100">
+                Request sent. We will review the fit and follow up by email.
+              </div>
+            )}
+            <div className="mb-5 rounded-2xl border border-teal-300/20 bg-teal-300/10 p-4">
+              <p className="text-xs uppercase tracking-[0.22em] text-teal-100">Selected level</p>
+              <p className="mt-1 font-unbounded text-2xl text-white">{selectedLevelMeta.name}</p>
+              <p className="mt-2 text-sm text-gray-300">{selectedLevelMeta.summary}</p>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <Label className="text-gray-300">Name</Label>
+                <Input value={form.contactName} onChange={(event) => updateForm('contactName', event.target.value)} className="mt-2 border-white/10 bg-black/20 text-white" />
+              </div>
+              <div>
+                <Label className="text-gray-300">Email</Label>
+                <Input type="email" value={form.contactEmail} onChange={(event) => updateForm('contactEmail', event.target.value)} className="mt-2 border-white/10 bg-black/20 text-white" />
+              </div>
+              <div>
+                <Label className="text-gray-300">Artist / company</Label>
+                <Input value={form.artistOrCompany} onChange={(event) => updateForm('artistOrCompany', event.target.value)} className="mt-2 border-white/10 bg-black/20 text-white" />
+              </div>
+              <div>
+                <Label className="text-gray-300">Website or profile</Label>
+                <Input value={form.website} onChange={(event) => updateForm('website', event.target.value)} placeholder="https://..." className="mt-2 border-white/10 bg-black/20 text-white" />
+              </div>
+              <div>
+                <Label className="text-gray-300">Roster size</Label>
+                <Input type="number" min="0" value={form.rosterSize} onChange={(event) => updateForm('rosterSize', event.target.value)} className="mt-2 border-white/10 bg-black/20 text-white" />
+              </div>
+              <div>
+                <Label className="text-gray-300">Monthly listeners</Label>
+                <Input type="number" min="0" value={form.monthlyListeners} onChange={(event) => updateForm('monthlyListeners', event.target.value)} className="mt-2 border-white/10 bg-black/20 text-white" />
+              </div>
+            </div>
+
+            <div className="mt-4">
+              <Label className="text-gray-300">What should we know? *</Label>
+              <Textarea
+                value={form.description}
+                onChange={(event) => updateForm('description', event.target.value)}
+                placeholder="Tell us about the artist, roster, release plans, catalog, and why TRB Select is the right lane."
+                className="mt-2 min-h-32 resize-none border-white/10 bg-black/20 text-white"
+              />
+            </div>
+
+            <Button type="submit" disabled={loading} className="mt-5 w-full bg-teal-300 font-semibold text-black hover:bg-teal-200">
+              {loading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Sending...</> : <>Send TRB Select Request <ArrowRight className="ml-2 h-4 w-4" /></>}
+            </Button>
+          </form>
+        </div>
+      </section>
+
+      <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
+        <div className="flex flex-col items-start justify-between gap-4 rounded-3xl border border-white/10 bg-surface p-6 sm:flex-row sm:items-center">
+          <div>
+            <p className="text-sm uppercase tracking-[0.22em] text-[#9fc8ff]">Still comparing?</p>
+            <h2 className="mt-2 font-unbounded text-2xl text-white">See how TRB Select sits next to the other plans.</h2>
+          </div>
+          <Link to="/pricing">
+            <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
+              Back to Pricing
+              <ArrowRight className="ml-2 h-4 w-4" />
+            </Button>
+          </Link>
+        </div>
+      </section>
+    </PublicPageShell>
+  );
+}
