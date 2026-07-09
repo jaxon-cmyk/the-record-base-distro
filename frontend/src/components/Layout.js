@@ -31,7 +31,7 @@ import {
 import { AnnouncementBanner } from './AnnouncementBanner';
 import TrialOfferBanner from './TrialOfferBanner';
 import { SiteFooter } from './SiteFooter';
-import { getEffectivePlan, hasArtistRosterAccess as canAccessRoster, hasEnterprisePortalAccess, hasTeamAccess, isWhiteLabelArtistPortalUser } from '../lib/entitlements';
+import { formatPlanName, getEffectivePlan, hasArtistRosterAccess as canAccessRoster, hasEnterprisePortalAccess, hasTeamAccess, isWhiteLabelArtistPortalUser } from '../lib/entitlements';
 import { getBackendBaseUrl } from '../lib/backendUrl';
 import { toast } from './ui/sonner';
 import { SUPPORT_CENTER_URL } from '../lib/support';
@@ -175,6 +175,7 @@ export function Layout({ children }) {
   const isViewer = user?.role === 'viewer';
   const canAccessBank = user?.role !== 'viewer';
   const displayPlan = getEffectivePlan(user) || user?.role?.replace('_', ' ');
+  const displayPlanLabel = formatPlanName(displayPlan || user?.role || 'artist');
   const isLabelPlan = hasTeamAccess(user) || isAdmin;
   const canAccessTeamManagement = isLabelPlan;
   const canAccessArtistRoster = canAccessRoster(user) || isAdmin;
@@ -860,7 +861,7 @@ export function Layout({ children }) {
                   <div className="px-3 py-2">
                     <p className="text-sm text-white font-medium">{user?.name}</p>
                     <p className="text-xs text-gray-400">{user?.email}</p>
-                    <p className="text-xs text-[#0070f3] mt-1 capitalize">{displayPlan || user?.role?.replace('_', ' ')} Plan</p>
+                    <p className="text-xs text-[#0070f3] mt-1">{displayPlanLabel} Plan</p>
                     {['label', 'enterprise'].includes(displayPlan) && user?.label_name && (
                       <p className="text-xs text-gray-300 mt-1">Label: {user.label_name}</p>
                     )}

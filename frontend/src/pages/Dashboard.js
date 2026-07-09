@@ -17,7 +17,7 @@ import { StableResponsiveContainer } from '../components/StableResponsiveContain
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as ChartTooltip
 } from 'recharts';
-import { getEffectivePlan, hasArtistRosterAccess as canViewRoster, hasBrandingAccess, hasPaidSubscription, hasPrioritySupportAccess } from '../lib/entitlements';
+import { formatPlanName, getEffectivePlan, hasArtistRosterAccess as canViewRoster, hasBrandingAccess, hasPaidSubscription, hasPrioritySupportAccess } from '../lib/entitlements';
 import { FAST_SUPPORT_SLACK_URL, PRIORITY_SUPPORT_SLACK_URL, SUPPORT_CENTER_URL } from '../lib/support';
 import ManualReviewNotice from '../components/ManualReviewNotice';
 import { isManualReviewActive } from '../lib/manualReview';
@@ -39,6 +39,28 @@ function AccountPriorityBadge({ level }) {
     );
   }
   return null;
+}
+
+function AccountPlanBadge({ plan }) {
+  const normalized = (plan || '').toString().trim().toLowerCase();
+  if (!normalized) return null;
+  const label = formatPlanName(normalized);
+  const tone = {
+    trb_core: 'border-emerald-400/30 bg-emerald-500/15 text-emerald-200',
+    trb_grow: 'border-lime-400/30 bg-lime-500/15 text-lime-200',
+    trb_select: 'border-[#0070f3]/35 bg-[#0070f3]/15 text-[#9fc8ff]',
+    musician: 'border-sky-400/30 bg-sky-500/15 text-sky-200',
+    musician_pro: 'border-violet-400/30 bg-violet-500/15 text-violet-200',
+    label: 'border-[#0070f3]/30 bg-[#0070f3]/15 text-[#8fc2ff]',
+    api_portal: 'border-cyan-400/30 bg-cyan-500/15 text-cyan-200',
+    enterprise: 'border-amber-400/30 bg-amber-500/15 text-amber-200',
+  }[normalized] || 'border-white/15 bg-white/10 text-gray-200';
+
+  return (
+    <span className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em] ${tone}`}>
+      {label}
+    </span>
+  );
 }
 
 export default function Dashboard() {
@@ -309,6 +331,7 @@ export default function Dashboard() {
               <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white" data-testid="dashboard-title">
                 Hello, {user?.artist_name || user?.name}
               </h1>
+              <AccountPlanBadge plan={effectivePlan || user?.plan || user?.active_paid_plan} />
               <AccountPriorityBadge level={user?.account_priority_level} />
             </div>
             <p className="text-gray-400 mt-2 max-w-2xl">
