@@ -8,6 +8,7 @@ const backendBaseUrl = getBackendBaseUrl();
 const API = `${backendBaseUrl}/api`;
 const USER_CACHE_KEY = 'auth_user';
 const AUTH_REQUEST_TIMEOUT_MS = 8000;
+const SUPPORT_TOKEN_SESSION_KEY = 'trb_support_token_active';
 
 function readCachedUser() {
   try {
@@ -130,6 +131,23 @@ export function AuthProvider({ children }) {
     checkAuth();
   }, [checkAuth]);
 
+  useEffect(() => {
+    const revokeSupportTokenOnLeave = () => {
+      if (window.sessionStorage.getItem(SUPPORT_TOKEN_SESSION_KEY) !== '1') return;
+      window.sessionStorage.removeItem(SUPPORT_TOKEN_SESSION_KEY);
+      fetch(`${API}/account/support-token/revoke`, {
+        method: 'POST',
+        credentials: 'include',
+        keepalive: true,
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      }).catch(() => {});
+    };
+
+    window.addEventListener('pagehide', revokeSupportTokenOnLeave);
+    return () => window.removeEventListener('pagehide', revokeSupportTokenOnLeave);
+  }, []);
+
   const login = async (email, password) => {
     setError(null);
     try {
@@ -177,6 +195,7 @@ export function AuthProvider({ children }) {
     }
     localStorage.removeItem('token');
     localStorage.removeItem(USER_CACHE_KEY);
+    sessionStorage.removeItem(SUPPORT_TOKEN_SESSION_KEY);
     setUser(false);
   };
 

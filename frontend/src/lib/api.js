@@ -182,6 +182,8 @@ export const authAPI = {
   updateProfile: (data) => api.patch('/auth/profile', data),
   forgotPassword: (email) => api.post('/auth/forgot-password', { email }),
   resetPassword: (token, password) => api.post('/auth/reset-password', { token, password }),
+  createSupportToken: () => api.post('/account/support-token'),
+  revokeSupportToken: () => api.post('/account/support-token/revoke'),
 };
 
 export const userAPI = {

@@ -3861,6 +3861,124 @@ def test_gpt_support_escalation_fetches_customer_visible_updates(monkeypatch):
     assert invalid_token.value.status_code == 404
 
 
+def test_account_support_token_rotates_and_revokes(monkeypatch):
+    class MutableCollection(FakeCollection):
+        async def insert_one(self, doc):
+            self.docs.append(dict(doc))
+            return SimpleNamespace(inserted_id=doc.get("id"))
+
+        async def update_many(self, query, update):
+            modified = 0
+            for doc in self.docs:
+                if self._matches(query, doc):
+                    doc.update(update.get("$set", {}))
+                    modified += 1
+            return SimpleNamespace(modified_count=modified)
+
+    user = {
+        "_id": "507f1f77bcf86cd799439011",
+        "email": "artist@example.com",
+        "role": "artist",
+        "name": "Support Artist",
+    }
+    tokens = MutableCollection([])
+    fake_db = SimpleNamespace(support_access_tokens=tokens)
+
+    async def fake_current_user(_request):
+        return dict(user)
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+
+    first = asyncio.run(server.create_account_support_token(SimpleNamespace()))
+    second = asyncio.run(server.create_account_support_token(SimpleNamespace()))
+
+    assert first["support_token"].startswith("trb_support_")
+    assert second["support_token"].startswith("trb_support_")
+    assert first["support_token"] != second["support_token"]
+    assert tokens.docs[0]["revoked_reason"] == "regenerated"
+    assert tokens.docs[0]["token_hash"] != first["support_token"]
+    assert tokens.docs[1]["revoked_at"] is None
+
+    revoked = asyncio.run(server.revoke_account_support_token(SimpleNamespace()))
+    assert revoked["revoked"] == 1
+    assert tokens.docs[1]["revoked_reason"] == "account_session_ended"
+
+
+def test_gpt_account_support_lookup_returns_owned_release_blockers(monkeypatch):
+    class MutableCollection(FakeCollection):
+        async def update_one(self, query, update):
+            for doc in self.docs:
+                if self._matches(query, doc):
+                    doc.update(update.get("$set", {}))
+                    return SimpleNamespace(modified_count=1)
+            return SimpleNamespace(modified_count=0)
+
+    user_id = "507f1f77bcf86cd799439011"
+    support_token = "trb_support_test_token_1234567890"
+    token_doc = {
+        "id": "support-session-1",
+        "user_id": user_id,
+        "token_hash": server.hash_trb_support_token(support_token),
+        "expires_at": "2099-07-09T12:00:00+00:00",
+        "revoked_at": None,
+    }
+    user = {
+        "_id": server.ObjectId(user_id),
+        "email": "artist@example.com",
+        "name": "Support Artist",
+        "artist_name": "Support Artist",
+        "role": "artist",
+        "plan": "musician",
+        "verification_status": "verified",
+        "onboarding_complete": True,
+    }
+    release = {
+        "id": "release-1",
+        "user_id": user_id,
+        "title": "Blocked Release",
+        "primary_artists": ["Support Artist"],
+        "release_date": "2026-08-01",
+        "status": "draft",
+        "moderation_status": "PENDING",
+        "rights_certified": False,
+        "artwork_path": None,
+        "tracks": [{"track_number": 1, "title": "Track One", "audio_path": None}],
+        "credits": [],
+        "created_at": "2026-07-09T12:00:00+00:00",
+        "updated_at": "2026-07-09T12:00:00+00:00",
+    }
+    fake_db = SimpleNamespace(
+        support_access_tokens=MutableCollection([token_doc]),
+        users=FakeCollection([user]),
+        releases=FakeCollection([release]),
+    )
+    monkeypatch.setenv("TRB_GPT_ACTION_API_KEY", "test-gpt-key")
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "add_release_catalog_visibility_filter", lambda query: query)
+    monkeypatch.setattr(server, "get_active_ban_status", lambda _user: {"active": False})
+
+    result = asyncio.run(server.lookup_gpt_account_support_context(
+        server.GptAccountSupportLookup(support_token=support_token),
+        x_trb_gpt_key="test-gpt-key",
+    ))
+
+    assert result["authenticated"] is True
+    assert result["account"]["email"] == "artist@example.com"
+    assert result["release_count"] == 1
+    blocker_keys = {item["key"] for item in result["releases"][0]["blockers"]}
+    assert {"artwork", "audio", "rights", "credits"}.issubset(blocker_keys)
+    assert "bank_balance" not in result["account"]
+    assert "admin_internal_notes" not in result["releases"][0]
+
+    with pytest.raises(server.HTTPException) as invalid_token:
+        asyncio.run(server.lookup_gpt_account_support_context(
+            server.GptAccountSupportLookup(support_token="trb_support_wrong_token_123456"),
+            x_trb_gpt_key="test-gpt-key",
+        ))
+    assert invalid_token.value.status_code == 404
+
+
 def test_gpt_support_escalation_requires_key_and_customer_consent(monkeypatch):
     monkeypatch.setenv("TRB_GPT_ACTION_API_KEY", "test-gpt-key")
     payload = server.GptSupportEscalationCreate(

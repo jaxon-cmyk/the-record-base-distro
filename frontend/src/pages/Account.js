@@ -6,7 +6,7 @@ import { formatPlanName, getEffectivePlan, hasBrandingAccess } from '../lib/enti
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
-import { Loader2, Shield, User2, Building2, CheckCircle2, KeyRound, Sparkles, Percent } from 'lucide-react';
+import { Loader2, Shield, User2, Building2, CheckCircle2, KeyRound, Sparkles, Percent, Copy, RefreshCw, Trash2, ExternalLink } from 'lucide-react';
 import ManualReviewNotice from '../components/ManualReviewNotice';
 import { isManualReviewActive } from '../lib/manualReview';
 
@@ -30,6 +30,12 @@ export default function Account() {
   const [collaboratorSplits, setCollaboratorSplits] = useState([]);
   const [splitLoading, setSplitLoading] = useState(true);
   const [splitActionKey, setSplitActionKey] = useState('');
+  const [supportToken, setSupportToken] = useState('');
+  const [supportTokenExpiresAt, setSupportTokenExpiresAt] = useState('');
+  const [supportTokenLoading, setSupportTokenLoading] = useState(false);
+  const [supportTokenMessage, setSupportTokenMessage] = useState('');
+  const [supportTokenError, setSupportTokenError] = useState('');
+  const [supportTokenCopied, setSupportTokenCopied] = useState(false);
 
   useEffect(() => {
     setForm({
@@ -118,6 +124,51 @@ export default function Account() {
       setError(err.response?.data?.detail || 'Could not send password reset email.');
     } finally {
       setPasswordSending(false);
+    }
+  };
+
+  const generateSupportToken = async () => {
+    setSupportTokenLoading(true);
+    setSupportTokenMessage('');
+    setSupportTokenError('');
+    setSupportTokenCopied(false);
+    try {
+      const { data } = await authAPI.createSupportToken();
+      setSupportToken(data?.support_token || '');
+      setSupportTokenExpiresAt(data?.expires_at || '');
+      window.sessionStorage.setItem('trb_support_token_active', '1');
+      setSupportTokenMessage('A new support token is active. Any older support token was revoked.');
+    } catch (err) {
+      setSupportTokenError(err.response?.data?.detail || 'Could not generate a support token right now.');
+    } finally {
+      setSupportTokenLoading(false);
+    }
+  };
+
+  const copySupportToken = async () => {
+    if (!supportToken) return;
+    try {
+      await navigator.clipboard.writeText(supportToken);
+      setSupportTokenCopied(true);
+      window.setTimeout(() => setSupportTokenCopied(false), 2000);
+    } catch {
+      setSupportTokenError('Could not copy the token. Select it and copy it manually.');
+    }
+  };
+
+  const revokeSupportToken = async () => {
+    setSupportTokenLoading(true);
+    setSupportTokenError('');
+    try {
+      await authAPI.revokeSupportToken();
+      setSupportToken('');
+      setSupportTokenExpiresAt('');
+      window.sessionStorage.removeItem('trb_support_token_active');
+      setSupportTokenMessage('The support token was revoked.');
+    } catch (err) {
+      setSupportTokenError(err.response?.data?.detail || 'Could not revoke the support token right now.');
+    } finally {
+      setSupportTokenLoading(false);
     }
   };
 
@@ -330,6 +381,68 @@ export default function Account() {
               <Button onClick={sendPasswordReset} disabled={passwordSending} variant="outline" className="mt-4 border-white/10 text-white hover:bg-white/5">
                 {passwordSending ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Sending...</> : <><KeyRound className="w-4 h-4 mr-2" /> Send Password Reset</>}
               </Button>
+            </section>
+
+            <section className="rounded-xl border border-white/10 bg-surface p-6">
+              <div className="flex items-center gap-3 mb-5">
+                <div className="w-11 h-11 rounded-lg bg-[#0070f3]/15 flex items-center justify-center">
+                  <KeyRound className="w-5 h-5 text-[#66a8ff]" />
+                </div>
+                <div>
+                  <h2 className="font-unbounded text-lg text-white">TRB AI Support Access</h2>
+                  <p className="text-sm text-gray-400">Temporarily let the TRB support GPT view safe account and release-blocker details.</p>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-white/10 bg-surface-elevated p-4 text-sm text-gray-300">
+                <p>The token is random, works only for your account, and expires automatically. Keep this TRB tab open while using the support GPT in a separate tab.</p>
+              </div>
+
+              {supportToken && (
+                <div className="mt-4">
+                  <Label htmlFor="trb-support-token" className="text-gray-300">Temporary Support Token</Label>
+                  <div className="mt-2 flex gap-2">
+                    <Input
+                      id="trb-support-token"
+                      value={supportToken}
+                      readOnly
+                      className="min-w-0 bg-surface-elevated border-white/10 text-white font-mono text-xs"
+                    />
+                    <Button type="button" onClick={copySupportToken} variant="outline" className="shrink-0 border-white/10 text-white hover:bg-white/5" title="Copy support token">
+                      {supportTokenCopied ? <CheckCircle2 className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                    </Button>
+                  </div>
+                  <p className="mt-2 text-xs text-gray-500">
+                    {supportTokenExpiresAt ? `Expires ${new Date(supportTokenExpiresAt).toLocaleString()}. ` : ''}
+                    Closing or leaving TRB revokes it immediately.
+                  </p>
+                </div>
+              )}
+
+              {supportTokenMessage && <p className="mt-4 text-sm text-emerald-300">{supportTokenMessage}</p>}
+              {supportTokenError && <p className="mt-4 text-sm text-red-300">{supportTokenError}</p>}
+
+              <div className="mt-4 flex flex-wrap gap-3">
+                <Button type="button" onClick={generateSupportToken} disabled={supportTokenLoading} className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                  {supportTokenLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <RefreshCw className="w-4 h-4 mr-2" />}
+                  {supportToken ? 'Generate New Token' : 'Generate Support Token'}
+                </Button>
+                {supportToken && (
+                  <Button type="button" onClick={revokeSupportToken} disabled={supportTokenLoading} variant="outline" className="border-red-500/30 bg-red-500/10 text-red-200 hover:bg-red-500/20 hover:text-white">
+                    <Trash2 className="w-4 h-4 mr-2" />
+                    Revoke
+                  </Button>
+                )}
+                <a
+                  href="https://chatgpt.com/g/g-6a4fdab8d4708191832c1065f0b90609-customer-support-agent"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center justify-center rounded-lg border border-white/10 px-4 py-2 text-sm font-medium text-white hover:bg-white/5"
+                >
+                  Open Support GPT
+                  <ExternalLink className="w-4 h-4 ml-2" />
+                </a>
+              </div>
             </section>
 
             <section className="rounded-xl border border-white/10 bg-surface p-6">

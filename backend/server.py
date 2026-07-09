@@ -23577,6 +23577,11 @@ class GptSupportEscalationLookup(BaseModel):
     ticket_lookup_token: str = Field(min_length=20, max_length=200)
 
 
+class GptAccountSupportLookup(BaseModel):
+    support_token: str = Field(min_length=20, max_length=240)
+    release_id: Optional[str] = Field(default=None, max_length=100)
+
+
 class TicketReplyCreate(BaseModel):
     message: str
 
@@ -24647,6 +24652,9 @@ STARTUP_INDEX_SPECS = [
     ("tickets", "updated_at", {}),
     ("tickets", "status", {}),
     ("ticket_messages", "ticket_id", {}),
+    ("support_access_tokens", "token_hash", {"unique": True}),
+    ("support_access_tokens", [("user_id", 1), ("revoked_at", 1)], {}),
+    ("support_access_tokens", "expires_at", {}),
     ("notifications", [("user_id", 1), ("created_at", -1)], {}),
     ("label_sites", "custom_portal_domain", {}),
     ("artist_profiles", "user_id", {}),
@@ -25355,13 +25363,21 @@ async def mobile_refresh_token(payload: MobileRefreshRequest):
 @api_router.post("/mobile/auth/logout")
 async def mobile_logout(payload: MobileRefreshRequest):
     refresh_tok = (payload.refresh_token or "").strip()
+    logout_user_id = None
     if refresh_tok:
         try:
             decoded = jwt.decode(refresh_tok, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
             if decoded.get("type") == "refresh" and decoded.get("sub"):
+                logout_user_id = str(decoded.get("sub"))
                 await revoke_refresh_token_id(decoded["sub"], decoded.get("jti"))
         except jwt.InvalidTokenError:
             pass
+    if logout_user_id:
+        now = datetime.now(timezone.utc).isoformat()
+        await db.support_access_tokens.update_many(
+            {"user_id": logout_user_id, "revoked_at": None},
+            {"$set": {"revoked_at": now, "revoked_reason": "logout"}},
+        )
     return {"message": "Logged out"}
 
 async def increment_login_attempts(identifier: str):
@@ -25501,13 +25517,30 @@ async def didit_webhook(request: Request):
 @api_router.post("/auth/logout")
 async def logout(request: Request, response: Response):
     refresh_tok = request.cookies.get("refresh_token")
+    logout_user_id = None
     if refresh_tok:
         try:
             payload = jwt.decode(refresh_tok, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
             if payload.get("type") == "refresh" and payload.get("sub"):
+                logout_user_id = str(payload.get("sub"))
                 await revoke_refresh_token_id(payload["sub"], payload.get("jti"))
         except jwt.InvalidTokenError:
             pass
+    if not logout_user_id:
+        access_tok = request.cookies.get("access_token")
+        if access_tok:
+            try:
+                access_payload = jwt.decode(access_tok, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
+                if access_payload.get("type") == "access" and access_payload.get("sub"):
+                    logout_user_id = str(access_payload.get("sub"))
+            except jwt.InvalidTokenError:
+                pass
+    if logout_user_id:
+        now = datetime.now(timezone.utc).isoformat()
+        await db.support_access_tokens.update_many(
+            {"user_id": logout_user_id, "revoked_at": None},
+            {"$set": {"revoked_at": now, "revoked_reason": "logout"}},
+        )
     response.delete_cookie("access_token", path="/")
     response.delete_cookie("refresh_token", path="/")
     response.delete_cookie(IMPERSONATION_CONTEXT_COOKIE, path="/")
@@ -34479,6 +34512,207 @@ async def get_gpt_support_escalation_update(
             }
             for message in messages
         ],
+    }
+
+
+TRB_RELEASE_BLOCKER_ADVICE = {
+    "title": "Add the final release title in the release editor.",
+    "artists": "Add at least one primary artist and confirm the artist identity.",
+    "release_date": "Choose a release date that leaves enough time for review and store delivery.",
+    "tracks": "Add the complete tracklist before submitting the release.",
+    "artwork": "Upload release artwork that meets the artwork requirements.",
+    "audio": "Upload an audio file for every track and wait for processing to finish.",
+    "rights": "Review the rights statement and certify only if you control the required audio and artwork rights.",
+    "credits": "Add the required songwriter, producer, performer, and other release credits.",
+    "artist_links": "Link the existing artist profiles or mark the artist as new where appropriate.",
+    "marketing": "Add a campaign headline or fan message if you want the launch kit to be ready.",
+}
+
+
+def hash_trb_support_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def get_trb_support_token_ttl_minutes() -> int:
+    try:
+        configured = int(os.environ.get("TRB_SUPPORT_TOKEN_TTL_MINUTES", "30"))
+    except (TypeError, ValueError):
+        configured = 30
+    return max(5, min(configured, 120))
+
+
+def parse_trb_support_token_time(value: Optional[str]) -> Optional[datetime]:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def build_gpt_release_support_context(release: dict) -> dict:
+    safe_release = serialize_release(release)
+    readiness = compute_release_readiness(safe_release)
+    blocker_items = [
+        {
+            "key": check.get("key"),
+            "label": check.get("label"),
+            "advice": TRB_RELEASE_BLOCKER_ADVICE.get(
+                check.get("key"),
+                "Open the release editor and complete this item before resubmitting.",
+            ),
+        }
+        for check in readiness.get("checks") or []
+        if not check.get("pass")
+    ]
+
+    review_reason = (
+        safe_release.get("store_rejection_reason")
+        or safe_release.get("rejection_reason")
+        or safe_release.get("moderation_reason")
+        or safe_release.get("verification_response_message")
+    )
+    if review_reason:
+        blocker_items.append({
+            "key": "review_notice",
+            "label": "TRB or store review notice",
+            "advice": "Read the notice carefully, correct the named issue, and reply through the Support Center if ownership or policy review is required.",
+            "notice": str(review_reason)[:1200],
+        })
+
+    return {
+        "release_id": safe_release.get("id"),
+        "title": safe_release.get("title") or "Untitled Release",
+        "artists": extract_artist_names(safe_release),
+        "upc": safe_release.get("upc"),
+        "release_date": safe_release.get("release_date"),
+        "status": safe_release.get("workflow_status") or safe_release.get("status"),
+        "moderation_status": safe_release.get("moderation_status"),
+        "verification_status": safe_release.get("verification_status"),
+        "readiness_score": readiness.get("score"),
+        "ready_for_submission": readiness.get("ready_for_submission"),
+        "blocked": bool(blocker_items),
+        "blockers": blocker_items,
+        "suggestions": readiness.get("suggestions") or [],
+    }
+
+
+async def load_trb_support_token_account(raw_token: str) -> tuple[dict, dict]:
+    token_hash = hash_trb_support_token((raw_token or "").strip())
+    token_doc = await db.support_access_tokens.find_one({"token_hash": token_hash}, {"_id": 0})
+    now = datetime.now(timezone.utc)
+    expires_at = parse_trb_support_token_time((token_doc or {}).get("expires_at"))
+    if not token_doc or token_doc.get("revoked_at") or not expires_at or expires_at <= now:
+        raise HTTPException(status_code=404, detail="Support token is invalid, expired, or revoked")
+
+    user_id = str(token_doc.get("user_id") or "").strip()
+    user_query = {"_id": ObjectId(user_id)} if ObjectId.is_valid(user_id) else {"_id": user_id}
+    user = await db.users.find_one(user_query)
+    if not user:
+        raise HTTPException(status_code=404, detail="Support token is invalid, expired, or revoked")
+    if get_active_ban_status(user).get("active"):
+        raise HTTPException(status_code=403, detail="This account must use the Support Center")
+
+    user["_id"] = str(user.get("_id") or user_id)
+    user.pop("password_hash", None)
+    await db.support_access_tokens.update_one(
+        {"token_hash": token_hash},
+        {"$set": {"last_used_at": now.isoformat()}},
+    )
+    return user, token_doc
+
+
+@api_router.post("/account/support-token")
+async def create_account_support_token(request: Request):
+    user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot create support tokens")
+    now = datetime.now(timezone.utc)
+    expires_at = now + timedelta(minutes=get_trb_support_token_ttl_minutes())
+    user_id = str(user.get("_id") or "")
+    await db.support_access_tokens.update_many(
+        {"user_id": user_id, "revoked_at": None},
+        {"$set": {"revoked_at": now.isoformat(), "revoked_reason": "regenerated"}},
+    )
+    raw_token = f"trb_support_{secrets.token_urlsafe(32)}"
+    token_doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user_id,
+        "user_email": user.get("email"),
+        "token_hash": hash_trb_support_token(raw_token),
+        "created_at": now.isoformat(),
+        "expires_at": expires_at.isoformat(),
+        "last_used_at": None,
+        "revoked_at": None,
+        "revoked_reason": None,
+    }
+    await db.support_access_tokens.insert_one(token_doc)
+    return {
+        "support_token": raw_token,
+        "expires_at": token_doc["expires_at"],
+        "expires_in_minutes": get_trb_support_token_ttl_minutes(),
+    }
+
+
+@api_router.post("/account/support-token/revoke")
+async def revoke_account_support_token(request: Request):
+    user = await get_current_user(request)
+    now = datetime.now(timezone.utc).isoformat()
+    result = await db.support_access_tokens.update_many(
+        {"user_id": str(user.get("_id") or ""), "revoked_at": None},
+        {"$set": {"revoked_at": now, "revoked_reason": "account_session_ended"}},
+    )
+    return {"message": "TRB support token revoked", "revoked": int(result.modified_count or 0)}
+
+
+@api_router.post("/gpt/account-support/lookup")
+async def lookup_gpt_account_support_context(
+    lookup: GptAccountSupportLookup,
+    x_trb_gpt_key: Optional[str] = Header(default=None, alias="X-TRB-GPT-Key"),
+):
+    expected_key = (os.environ.get("TRB_GPT_ACTION_API_KEY") or "").strip()
+    supplied_key = (x_trb_gpt_key or "").strip()
+    if not expected_key:
+        raise HTTPException(status_code=503, detail="TRB GPT action is not configured")
+    if not supplied_key or not secrets.compare_digest(expected_key, supplied_key):
+        raise HTTPException(status_code=401, detail="Invalid TRB GPT action key")
+
+    user, token_doc = await load_trb_support_token_account(lookup.support_token)
+    release_id = (lookup.release_id or "").strip()
+    if release_id:
+        release_scope = get_release_scope_query(user)
+        release_query = {"$and": [{"id": release_id}, release_scope]}
+        release = await db.releases.find_one(add_release_catalog_visibility_filter(release_query), {"_id": 0})
+        if not release or not can_access_release(user, release):
+            raise HTTPException(status_code=404, detail="Release not found for this support session")
+        releases = [release]
+    else:
+        releases = await db.releases.find(
+            add_release_catalog_visibility_filter(get_release_scope_query(user)),
+            {"_id": 0},
+        ).sort("updated_at", -1).to_list(50)
+        releases = [release for release in releases if can_access_release(user, release)][:25]
+
+    release_contexts = [build_gpt_release_support_context(release) for release in releases]
+    manual_review_active = is_manual_review_active(user)
+    return {
+        "authenticated": True,
+        "support_session_expires_at": token_doc.get("expires_at"),
+        "account": {
+            "name": user.get("name"),
+            "email": user.get("email"),
+            "artist_name": user.get("artist_name"),
+            "label_name": user.get("label_name"),
+            "plan": get_user_plan(user) or "artist",
+            "role": user.get("role"),
+            "verification_status": user.get("verification_status") or "unverified",
+            "onboarding_complete": bool(user.get("onboarding_complete")),
+            "manual_review_active": manual_review_active,
+            "account_status": "manual_review" if manual_review_active else "active",
+        },
+        "releases": release_contexts,
+        "release_count": len(release_contexts),
+        "blocked_release_count": sum(1 for release in release_contexts if release.get("blocked")),
     }
 
 
