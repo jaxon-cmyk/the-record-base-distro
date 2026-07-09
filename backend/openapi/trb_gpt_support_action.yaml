@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
-  title: TRB Support Escalation API
-  version: 1.0.0
-  description: Creates a TRB Desk ticket and alerts the TRB support owner after customer confirmation.
+  title: TRB Support Actions API
+  version: 1.1.0
+  description: Creates support tickets, retrieves ticket updates, and loads temporary account-safe release guidance.
 servers:
   - url: https://therecordbase.com/api
 paths:
@@ -261,6 +261,12 @@ components:
           type: integer
         blocked_release_count:
           type: integer
+        active_tickets:
+          type: array
+          items:
+            $ref: "#/components/schemas/ActiveTicketSummary"
+        active_ticket_count:
+          type: integer
     SafeAccountSummary:
       type: object
       properties:
@@ -331,6 +337,34 @@ components:
           type: string
         notice:
           type: string
+    ActiveTicketSummary:
+      type: object
+      properties:
+        ticket_id:
+          type: string
+        ticket_number:
+          type: integer
+        ticket_label:
+          type: string
+        subject:
+          type: string
+        category:
+          type: string
+        status:
+          type: string
+          enum:
+            - waiting_on_trb
+            - waiting_on_you
+            - waiting_on_store
+            - escalated
+        needs_customer_reply:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
   securitySchemes:
     trbGptKey:
       type: apiKey

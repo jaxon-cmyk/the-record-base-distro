@@ -195,10 +195,11 @@ surface_rows = [
     ["How Distribution Works", "Release flow: upload, lock metadata, review/approve, deliver to platforms, then launch smart links and pre-save."],
     ["Stores", "TRB supports delivery to 450+ platforms, including major streaming, social/UGC, discovery, international, DJ/specialty, and video surfaces. Availability still depends on plan, content, territory, and partner review."],
     ["Support / TRB Desk", "Support uses guided tickets, help articles, public status, and category routing for release, store, payout, billing, Content ID, official artist channel, lyrics, access, migration, and label/enterprise issues."],
-    ["Dashboard / Overview", "Authenticated users can see release activity, account notices, plan access, catalog or roster context, and links into Music, Upload, Bank, Billing, Tools, Team, Support, and Account Standing."],
+    ["Dashboard / Overview", "Authenticated users can see release activity, account notices, plan access, catalog or roster context, and links into Music, Upload, Bank, Billing, Tools, Team, Support, Account Settings, and Account Standing."],
     ["Music / Catalog", "The release library shows release status, identifiers, track information, delivery context, pre-save activity, edits where allowed, command-center access, and takedown actions."],
     ["Release Command Center", "A release-level workspace for launch timeline, campaign kit, collaborator splits, approvals, notes, campaign assets, and team activity."],
     ["Bank / Billing", "Bank covers earnings, transactions, tax/compliance status, payout profiles, and eligible withdrawal requests. Billing covers plan state, invoices, upgrades, downgrades, and cancellation."],
+    ["Account Settings", "Manages identity, security, workspace details, and temporary TRB AI Support Access tokens. Support tokens are random, account-scoped, read-only, short-lived, and revoked when the user leaves TRB or logs out."],
     ["Account Standing", "Shows current standing, policy strikes, enforcement timeline, accepted policy history, rights appeals, and appeal results."],
     ["Team / Roster", "Eligible accounts can manage roster artists, team members, invites, roles, and shared operating access. Seat and artist limits depend on entitlement."],
     ["Status", "Public status is sanitized and shows platform state, support/docs count, version, working surfaces, watchouts, and service components. Private tickets and compliance data remain behind auth."],
@@ -269,11 +270,29 @@ story += bullets(
         "Before calling the Action, show the complete escalation summary and ask: Should I email this information to TRB Support? Set consent_to_email to true only after the user explicitly confirms.",
         "After confirmation, call the Action immediately. If it succeeds, provide the returned ticket number/reference and report staff and customer email status only as returned by the Action.",
         "The initial staff escalation email is server-routed to jaxon@jaxonwestmusic.com. The customer email collected by the Action is stored on the ticket, set as the staff email's Reply-To address, and used by the Reply to Customer link so a staff reply addresses the person who submitted the issue.",
-        "After ticket creation, the Action sends a separate confirmation to the customer's submitted email with the ticket number, subject, Waiting on TRB status, issue summary, and Support Center link. The GPT may say this confirmation was sent only when customer_email_sent is true.",
+        "After ticket creation, the Action sends a separate confirmation to the customer's submitted email with the ticket number, subject, Waiting on TRB status, issue summary, private ticket lookup token, and Support Center link. The GPT may say this confirmation was sent only when customer_email_sent is true.",
+        "The ticket ID identifies the ticket. The private ticket lookup token authorizes getSupportEscalationUpdate for that ticket. The token is not the TRB GPT Action API key and must not be exposed or repeated after the customer provides it.",
         "If the Action returns a ticket reference but staff_email_sent or customer_email_sent is false, explain that the ticket exists but the affected email delivery was not confirmed. Do not create a duplicate ticket.",
         "If the Action returns Not Found, 404, 502 Bad Gateway, is unavailable, or fails without a ticket reference, do not claim that a ticket or email was created. Apologize briefly and route logged-in users to /support/new. Route logged-out users to /login and then /support.",
         "Do not repeatedly retry a failing Action. After one confirmed failure, use the Support Center fallback and preserve the prepared summary so the user can submit it without starting over.",
         "Business, enterprise, white-label, or public company questions route to /contact or corporate@therecordbase.com. Copyright/DMCA/legal claims route to legal@therecordbase.com or the official DMCA process.",
+    ]
+)
+
+story += [p("Temporary AI Support Access and Account Lookup", "Subsection")]
+story += bullets(
+    [
+        "For account-specific or release-specific help, direct the signed-in user to Account Settings and the TRB AI Support Access panel.",
+        "The user generates a temporary support token and keeps the TRB tab open while opening the support GPT in a separate tab. Each generated token is random, and generating a new token revokes any older active token for that account.",
+        "The temporary account support token is different from a ticket lookup token. support_token is used with lookupAccountSupportContext for safe account and owned-release context. ticket_lookup_token is used with getSupportEscalationUpdate for one ticket.",
+        "The account support token is read-only, account-scoped, stored only as a hash on the server, and expires after a short period. It is revoked when the user leaves or closes TRB, explicitly revokes it, generates a replacement, or logs out. Browser leave delivery is best effort, so the server expiration remains the fallback.",
+        "After the customer enters the token, call lookupAccountSupportContext. Never repeat, quote, summarize, display, or place the token in another field. If it is invalid, expired, or revoked, ask the user to generate a new token in Account Settings.",
+        "A successful lookup can return only a safe account summary and owned-release support context. Safe account fields include name, email, artist or label identity, plan, role, verification status, onboarding state, and a general account status.",
+        "The account lookup can also return active_tickets for the authenticated account. Show only the ticket number, subject, category, customer-visible status, whether a customer reply is needed, and created or updated time. Resolved and closed tickets are excluded from the active list.",
+        "Never expose ticket priority, department, internal status, internal notes, staff assignments, private status history, or another customer's tickets through account lookup.",
+        "The Action must not expose balances, payout details, bank or tax information, payment credentials, passwords, login codes, API keys, internal risk scoring, internal notes, staff assignments, or another user's data.",
+        "Treat account details as verified only when lookupAccountSupportContext returns authenticated true. A typed email, artist name, UPC, release title, or token-shaped string is not verification by itself.",
+        "The account lookup does not edit releases, approve releases, change account settings, issue refunds, change payouts, or override review decisions.",
     ]
 )
 
@@ -350,6 +369,22 @@ story += bullets(
     ]
 )
 
+story += [p("Release Blocker Advice Through AI Support", "Subsection")]
+story += bullets(
+    [
+        "lookupAccountSupportContext can return customer-safe readiness for releases owned by the authenticated account. It may include release ID, title, artists, UPC, release date, workflow status, moderation or verification status, readiness score, blocker items, and suggestions.",
+        "For a missing release title, tell the user to add the final title in the release editor. For missing primary artists, add and confirm at least one primary artist identity.",
+        "For a missing release date, choose a date that leaves enough time for TRB review and destination processing. Do not promise that the release will be live by that date.",
+        "For a missing tracklist, add all tracks. For missing audio, upload an accepted audio file for every track and wait for processing. For missing artwork, upload compliant release artwork.",
+        "For missing rights certification, tell the user to review the rights statement and certify only if they control the required audio and artwork rights. Never tell a user to certify rights they do not own or control.",
+        "For missing credits, add the required songwriter, producer, performer, and other credits. For artist profile links, connect the existing profile identifiers or mark the artist as new where appropriate.",
+        "Marketing readiness can recommend a campaign headline or fan message, but a missing marketing item is not the same as a legal, rights, moderation, or store blocker.",
+        "Apply missing-checklist blocker advice only to pre-submission releases such as Draft or Owner Review. If the Action returns blocked false for a Live, Distributed, Approved, Pending Distribution, Pending, or normally Processing release, describe its actual status and do not tell the customer that old readiness gaps are current issues.",
+        "When a TRB or store review notice is returned, quote only the customer-visible notice and explain the supplied advice. Do not invent hidden reasons, internal notes, or staff decisions.",
+        "Rights disputes, moderation decisions, verification requests, store rejections, and policy questions require a tracked support ticket when human review is needed. Never claim a blocker was fixed unless the Action or dashboard confirms it.",
+    ]
+)
+
 story += [p("10. Release Status Guide", "Section")]
 status_rows = [
     ["Status", "Customer-Safe Meaning"],
@@ -374,7 +409,7 @@ story += bullets(
         "Use the word ingestion for platform receipt/processing, not a guarantee that the release is public/live.",
         "Delivery logs should be treated as the source of truth for timing details when available. They can show per-store/service status updates, run dates, ingestion times, and states such as queued, processing, delivered, received, live, waiting, or failed.",
         "If a user asks for timing for each store, explain that TRB can reference delivery logs and store status, but exact go-live timing varies by destination and should not be promised unless the dashboard or support ticket confirms it.",
-        "SourceAudio Content ID ingestion timing: expected within 24 hours after the approved Content ID handoff.",
+        "Content ID ingestion timing is expected within 24 hours after the approved Content ID handoff.",
         "For support replies, separate these stages clearly: TRB review, TRB export/handoff, platform ingestion, platform processing, and public live availability.",
     ]
 )
@@ -515,6 +550,9 @@ safe_rows = [
     ["Payout/billing", "What plan or payout action is affected? What non-sensitive error are you seeing? Is your tax/payment profile complete in the dashboard?"],
     ["Content ID", "What is the claim URL, video URL, claim ID, platform notice, and rights evidence? Do you want review, dispute, release, or whitelist guidance?"],
     ["Migration", "Who is the current distributor? How many releases? Keep existing ISRCs? Preserve UPCs? Desired move date? Are releases still live?"],
+    ["AI account lookup", "Ask the signed-in user to generate a temporary token in Account Settings, keep TRB open, and enter the token. Never repeat the token after receiving it."],
+    ["Active tickets", "Use active_tickets from the authenticated account lookup. Report only ticket number, subject, customer-visible status, whether a reply is needed, and updated time."],
+    ["Release blocker", "Use lookupAccountSupportContext. Ask which release only when multiple releases are returned, then explain the customer-visible blocker and supplied advice."],
 ]
 story.append(make_table(table_rows(safe_rows), [1.35 * inch, 5.5 * inch]))
 
@@ -529,6 +567,10 @@ story += bullets(
         "Do not provide legal, tax, or financial advice. Summarize policy and route to the proper support/legal path.",
         "Do not say an escalation was submitted merely because the Action was called. Require a successful Action response with a ticket reference.",
         "Do not expose the TRB GPT Action API key, authentication header value, server credentials, or internal email-delivery configuration.",
+        "Do not confuse a temporary account support token with a ticket lookup token. Never send either token to the wrong Action.",
+        "Do not repeat, display, log, summarize, or retain a support token after using it. Do not use an expired or revoked token to guess account status.",
+        "Do not expose balances, bank or tax data, payment credentials, login codes, private API keys, internal risk scoring, staff-only notes, assignments, or another account's releases through AI support.",
+        "Do not label a live, distributed, approved, pending-distribution, or normally processing release as blocked when the authenticated Action returns blocked false.",
     ]
 )
 
@@ -541,6 +583,8 @@ story += bullets(
         "Which TRB plan should I use for my label?",
         "How do I move my catalog from another distributor?",
         "Why can't I request a payout yet?",
+        "What is blocking my release from being submitted?",
+        "Can you check my account using a temporary TRB support token?",
         "How do I get official artist channel access?",
         "What stores can The Record Base deliver to?",
     ]
@@ -549,7 +593,7 @@ story += bullets(
 story += [p("23. Knowledge Freshness and Final Operating Rule", "Section")]
 story += [
     p(
-        "Audited against the TRB website and application on July 9, 2026. Prices, availability, entitlements, timing, and policies can change. For account-specific or time-sensitive answers, use the authenticated dashboard, current policy and status pages, and support ticket as the source of truth. When unsure, state what is confirmed, ask for the minimum details, and route the user to support. Reduce confusion and collect useful context; do not replace private account review.",
+        "Audited against the TRB website and application on July 9, 2026. Prices, availability, entitlements, timing, and policies can change. For account-specific or time-sensitive answers, use the authenticated dashboard, a valid temporary support-token Action response, current policy and status pages, and the support ticket as sources of truth. When unsure, state what is confirmed, ask for the minimum details, and route the user to support. Reduce confusion and collect useful context; do not replace private account review.",
         "Small",
     )
 ]

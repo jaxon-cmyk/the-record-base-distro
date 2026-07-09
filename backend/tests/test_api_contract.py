@@ -3948,10 +3948,22 @@ def test_gpt_account_support_lookup_returns_owned_release_blockers(monkeypatch):
         "created_at": "2026-07-09T12:00:00+00:00",
         "updated_at": "2026-07-09T12:00:00+00:00",
     }
+    ticket = {
+        "id": "ticket-account-1",
+        "ticket_number": 116,
+        "user_id": user_id,
+        "user_email": "artist@example.com",
+        "subject": "Release needs help",
+        "category": "release_review",
+        "status": "waiting_on_artist",
+        "created_at": "2026-07-09T12:00:00+00:00",
+        "updated_at": "2026-07-09T13:00:00+00:00",
+    }
     fake_db = SimpleNamespace(
         support_access_tokens=MutableCollection([token_doc]),
         users=FakeCollection([user]),
         releases=FakeCollection([release]),
+        tickets=FakeCollection([ticket]),
     )
     monkeypatch.setenv("TRB_GPT_ACTION_API_KEY", "test-gpt-key")
     monkeypatch.setattr(server, "db", fake_db)
@@ -3970,6 +3982,18 @@ def test_gpt_account_support_lookup_returns_owned_release_blockers(monkeypatch):
     assert {"artwork", "audio", "rights", "credits"}.issubset(blocker_keys)
     assert "bank_balance" not in result["account"]
     assert "admin_internal_notes" not in result["releases"][0]
+    assert result["active_ticket_count"] == 1
+    assert result["active_tickets"] == [{
+        "ticket_id": "ticket-account-1",
+        "ticket_number": 116,
+        "ticket_label": "#116",
+        "subject": "Release needs help",
+        "category": "release_review",
+        "status": "waiting_on_you",
+        "needs_customer_reply": True,
+        "created_at": "2026-07-09T12:00:00+00:00",
+        "updated_at": "2026-07-09T13:00:00+00:00",
+    }]
 
     with pytest.raises(server.HTTPException) as invalid_token:
         asyncio.run(server.lookup_gpt_account_support_context(
@@ -3977,6 +4001,26 @@ def test_gpt_account_support_lookup_returns_owned_release_blockers(monkeypatch):
             x_trb_gpt_key="test-gpt-key",
         ))
     assert invalid_token.value.status_code == 404
+
+
+def test_gpt_release_support_context_does_not_flag_live_release_readiness_gaps():
+    context = server.build_gpt_release_support_context({
+        "id": "release-live-1",
+        "user_id": "507f1f77bcf86cd799439011",
+        "title": "Already Live",
+        "primary_artists": ["Support Artist"],
+        "status": "live",
+        "moderation_status": "PENDING",
+        "rights_certified": False,
+        "artwork_path": None,
+        "tracks": [{"track_number": 1, "title": "Track One", "audio_path": None}],
+        "credits": [],
+    })
+
+    assert context["status"] == "live"
+    assert context["blocked"] is False
+    assert context["blockers"] == []
+    assert context["suggestions"] == []
 
 
 def test_gpt_support_escalation_requires_key_and_customer_consent(monkeypatch):

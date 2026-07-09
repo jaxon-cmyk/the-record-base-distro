@@ -34554,6 +34554,9 @@ def parse_trb_support_token_time(value: Optional[str]) -> Optional[datetime]:
 def build_gpt_release_support_context(release: dict) -> dict:
     safe_release = serialize_release(release)
     readiness = compute_release_readiness(safe_release)
+    workflow_status = (safe_release.get("workflow_status") or safe_release.get("status") or "draft").strip().lower()
+    pre_submission_statuses = {"draft", "owner_review"}
+    issue_statuses = {"rejected", "store_rejected", "verification_requested", "changes_requested", "blocked"}
     blocker_items = [
         {
             "key": check.get("key"),
@@ -34564,7 +34567,7 @@ def build_gpt_release_support_context(release: dict) -> dict:
             ),
         }
         for check in readiness.get("checks") or []
-        if not check.get("pass")
+        if workflow_status in pre_submission_statuses and not check.get("pass")
     ]
 
     review_reason = (
@@ -34573,7 +34576,11 @@ def build_gpt_release_support_context(release: dict) -> dict:
         or safe_release.get("moderation_reason")
         or safe_release.get("verification_response_message")
     )
-    if review_reason:
+    if review_reason and (
+        workflow_status in issue_statuses
+        or str(safe_release.get("moderation_status") or "").strip().upper() in {"FLAGGED", "REJECTED", "FAILED"}
+        or str(safe_release.get("verification_status") or "").strip().lower() in {"requested", "responded", "internal_review", "rejected"}
+    ):
         blocker_items.append({
             "key": "review_notice",
             "label": "TRB or store review notice",
@@ -34587,14 +34594,30 @@ def build_gpt_release_support_context(release: dict) -> dict:
         "artists": extract_artist_names(safe_release),
         "upc": safe_release.get("upc"),
         "release_date": safe_release.get("release_date"),
-        "status": safe_release.get("workflow_status") or safe_release.get("status"),
+        "status": workflow_status,
         "moderation_status": safe_release.get("moderation_status"),
         "verification_status": safe_release.get("verification_status"),
         "readiness_score": readiness.get("score"),
         "ready_for_submission": readiness.get("ready_for_submission"),
         "blocked": bool(blocker_items),
         "blockers": blocker_items,
-        "suggestions": readiness.get("suggestions") or [],
+        "suggestions": (readiness.get("suggestions") or []) if workflow_status in pre_submission_statuses else [],
+    }
+
+
+def build_gpt_active_ticket_summary(ticket: dict) -> dict:
+    customer_status = ticket.get("customer_status") or get_ticket_customer_status(ticket.get("status"))
+    ticket_number = ticket.get("ticket_number")
+    return {
+        "ticket_id": ticket.get("id"),
+        "ticket_number": ticket_number,
+        "ticket_label": f"#{ticket_number}" if ticket_number else "#pending",
+        "subject": ticket.get("subject"),
+        "category": normalize_ticket_category(ticket.get("category")),
+        "status": customer_status,
+        "needs_customer_reply": customer_status == "waiting_on_you",
+        "created_at": ticket.get("created_at"),
+        "updated_at": ticket.get("updated_at"),
     }
 
 
@@ -34694,6 +34717,18 @@ async def lookup_gpt_account_support_context(
         releases = [release for release in releases if can_access_release(user, release)][:25]
 
     release_contexts = [build_gpt_release_support_context(release) for release in releases]
+    user_id = str(user.get("_id") or "")
+    user_email = str(user.get("email") or "").strip().lower()
+    ticket_clauses = [{"user_id": user_id}, {"user_email": user_email}]
+    if ObjectId.is_valid(user_id):
+        ticket_clauses.append({"user_id": ObjectId(user_id)})
+    ticket_scope = {"$or": ticket_clauses}
+    account_tickets = await db.tickets.find(ticket_scope, {"_id": 0}).sort("updated_at", -1).to_list(50)
+    active_tickets = [
+        build_gpt_active_ticket_summary(ticket)
+        for ticket in account_tickets
+        if normalize_ticket_status(ticket.get("status")) not in {"resolved", "closed"}
+    ][:20]
     manual_review_active = is_manual_review_active(user)
     return {
         "authenticated": True,
@@ -34713,6 +34748,8 @@ async def lookup_gpt_account_support_context(
         "releases": release_contexts,
         "release_count": len(release_contexts),
         "blocked_release_count": sum(1 for release in release_contexts if release.get("blocked")),
+        "active_tickets": active_tickets,
+        "active_ticket_count": len(active_tickets),
     }
 
 
