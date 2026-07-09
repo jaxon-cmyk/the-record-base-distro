@@ -67,6 +67,18 @@ const structureSteps = [
   },
 ];
 
+const services = [
+  'Distribution',
+  'TRB Select analytics',
+  'A&R discovery',
+  'Artist rep',
+  'Campaign prep',
+  'Priority review',
+  'Marketing support',
+  'Catalog strategy',
+  'Roster workflow',
+];
+
 const reviewSignals = [
   'Release quality and metadata readiness',
   'Monthly listeners and audience momentum',
@@ -75,6 +87,45 @@ const reviewSignals = [
   'Roster size and release frequency',
   'Rights clarity and account standing',
   'How much support the workflow needs',
+];
+
+const stageDetails = [
+  {
+    id: 'trb_core_detail',
+    level: 'Core',
+    headline: 'For independent artists and labels with a clear trajectory.',
+    body: 'Core is the entry lane into TRB Select. It is for artists or labels building listeners, catalog quality, and a story that fits the Select imprint.',
+    determines: 'Release quality, clean rights, listener growth, metadata readiness, and whether the project fits TRB Select.',
+    support: [
+      { title: 'Distribution', body: 'All-store delivery under the TRB Select imprint, with releases credited through the Select lane.' },
+      { title: 'TRB Select analytics', body: 'Streaming, store, and catalog signals help us understand what is gaining traction.' },
+      { title: 'A&R discovery', body: 'We watch for artists and labels that are building fans in interesting ways.' },
+    ],
+  },
+  {
+    id: 'trb_grow_detail',
+    level: 'Grow',
+    headline: 'For artists and labels showing stronger momentum.',
+    body: 'Grow is for projects that have more audience signal, more consistent release activity, or a campaign that needs closer handling.',
+    determines: 'Monthly listeners, save rates, release frequency, campaign timing, roster activity, and whether priority support would materially help.',
+    support: [
+      { title: 'Artist rep', body: 'A clearer point of contact for release planning, campaign timing, and operational questions.' },
+      { title: 'Campaign prep', body: 'Release checklist support, rollout notes, and practical guidance before important drops.' },
+      { title: 'Priority review', body: 'Higher-priority handling for releases that need more careful timing or support.' },
+    ],
+  },
+  {
+    id: 'trb_select_detail',
+    level: 'Select',
+    headline: 'For stronger independent artists, labels, and rosters.',
+    body: 'Select is the deeper support lane for accounts with meaningful audience traction, label activity, or roster operations that need more structure.',
+    determines: 'Audience scale, listener consistency, roster size, catalog performance, release cadence, team needs, and overall fit for deeper support.',
+    support: [
+      { title: 'Roster workflow', body: 'Team and catalog structure for artists, labels, managers, and operators running multiple releases.' },
+      { title: 'Catalog strategy', body: 'A broader look at releases, timing, metadata, and how the account should grow inside TRB Select.' },
+      { title: 'Marketing support', body: 'More hands-on campaign direction when the project has the momentum to justify it.' },
+    ],
+  },
 ];
 
 const initialForm = {
@@ -179,10 +230,10 @@ export default function TRBSelect() {
     >
       <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
         <div className="mb-10 max-w-3xl">
-          <p className="text-sm uppercase tracking-[0.24em] text-teal-200">Structure</p>
-          <h2 className="mt-2 font-unbounded text-3xl font-black text-white">One program, three levels.</h2>
+          <p className="text-sm uppercase tracking-[0.24em] text-teal-200">How It Works</p>
+          <h2 className="mt-2 font-unbounded text-3xl font-black text-white">No size fits all.</h2>
           <p className="mt-4 text-sm leading-7 text-gray-400">
-            The public-facing name is TRB Select. Core, Grow, and Select are access levels for independent artists, labels, and rosters based on fit, audience signals, release activity, and support needs.
+            TRB Select is designed to build long-term careers for independent artists and labels. The public-facing name is TRB Select; Core, Grow, and Select are access levels based on fit, audience signals, release activity, and support needs.
           </p>
         </div>
 
@@ -202,6 +253,22 @@ export default function TRBSelect() {
               </ul>
             </div>
           ))}
+        </div>
+      </section>
+
+      <section className="border-y border-white/10 bg-black/20">
+        <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+          <p className="text-xs uppercase tracking-[0.24em] text-teal-200">Services</p>
+          <div className="mt-5 flex flex-wrap gap-3">
+            {services.map((service) => (
+              <span key={service} className="rounded-full border border-white/10 bg-white/[0.04] px-4 py-2 text-sm font-semibold uppercase tracking-[0.12em] text-gray-200">
+                {service}
+              </span>
+            ))}
+          </div>
+          <p className="mt-6 max-w-4xl text-sm leading-7 text-gray-400">
+            At every level, TRB Select is built around ownership, creative control, and flexible support. The level changes how much priority, strategy, and hands-on help we attach to the account.
+          </p>
         </div>
       </section>
 
@@ -249,6 +316,43 @@ export default function TRBSelect() {
               </div>
             ))}
           </div>
+        </div>
+      </section>
+
+      <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+        <div className="mb-10 max-w-3xl">
+          <p className="text-sm uppercase tracking-[0.24em] text-teal-200">Explore each stage</p>
+          <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Each level unlocks a different amount of support.</h2>
+          <p className="mt-4 text-sm leading-7 text-gray-400">
+            Some artists and labels enter through Core. Others may fit Grow or Select sooner because of listeners, team activity, roster needs, or release momentum.
+          </p>
+        </div>
+
+        <div className="space-y-6">
+          {stageDetails.map((stage) => (
+            <div key={stage.id} className="rounded-3xl border border-white/10 bg-surface p-6">
+              <div className="grid gap-6 lg:grid-cols-[0.8fr_1.2fr]">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.22em] text-teal-200">TRB Select</p>
+                  <h3 className="mt-2 font-unbounded text-4xl text-white">{stage.level}</h3>
+                  <p className="mt-4 text-lg font-semibold text-gray-100">{stage.headline}</p>
+                  <p className="mt-3 text-sm leading-7 text-gray-400">{stage.body}</p>
+                  <div className="mt-5 rounded-2xl border border-teal-300/20 bg-teal-300/10 p-4">
+                    <p className="text-xs uppercase tracking-[0.18em] text-teal-100">What determines fit?</p>
+                    <p className="mt-2 text-sm leading-7 text-gray-200">{stage.determines}</p>
+                  </div>
+                </div>
+                <div className="grid gap-4 md:grid-cols-3">
+                  {stage.support.map((item) => (
+                    <div key={item.title} className="rounded-2xl border border-white/10 bg-black/20 p-4">
+                      <p className="font-unbounded text-lg text-white">{item.title}</p>
+                      <p className="mt-3 text-sm leading-6 text-gray-400">{item.body}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ))}
         </div>
       </section>
 
