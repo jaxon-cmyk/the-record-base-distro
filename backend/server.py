@@ -15945,6 +15945,9 @@ def serialize_ticket(ticket: dict, messages: Optional[List[dict]] = None) -> dic
     serialized = dict(ticket)
     if "_id" in serialized:
         serialized.pop("_id", None)
+    for key in ("handled_by", "assigned_by", "assigned_to"):
+        if serialized.get(key) is not None:
+            serialized[key] = str(serialized.get(key))
     serialized["category"] = normalize_ticket_category(serialized.get("category"))
     serialized["department"] = normalize_ticket_department(serialized.get("department"), serialized["category"])
     serialized["priority"] = normalize_ticket_priority(serialized.get("priority"), serialized["category"])
@@ -15966,6 +15969,40 @@ def serialize_ticket(ticket: dict, messages: Optional[List[dict]] = None) -> dic
         serialized["last_message_at"] = serialized.get("created_at")
         serialized["last_message"] = serialized.get("message")
     return serialized
+
+
+def serialize_admin_staff_option(user: dict) -> dict:
+    user_id = str(user.get("_id") or user.get("id") or "")
+    return {
+        "id": user_id,
+        "name": user.get("name") or user.get("email") or "Staff",
+        "email": user.get("email"),
+        "role": user.get("role"),
+    }
+
+
+async def get_admin_ticket_staff_options() -> List[dict]:
+    staff = await db.users.find(
+        {"role": {"$in": list(ADMIN_PANEL_ROLE_ACCESS.get("tickets", set()))}},
+        {"_id": 1, "name": 1, "email": 1, "role": 1},
+    ).sort("name", 1).to_list(100)
+    return [serialize_admin_staff_option(item) for item in staff]
+
+
+async def resolve_admin_staff_option(staff_id: Optional[str]) -> Optional[dict]:
+    ref = (staff_id or "").strip()
+    if not ref:
+        return None
+    query: dict = {"_id": ref}
+    try:
+        query = {"$or": [{"_id": ObjectId(ref)}, {"_id": ref}, {"email": ref.lower()}]}
+    except Exception:
+        query = {"$or": [{"_id": ref}, {"email": ref.lower()}]}
+    staff = await db.users.find_one(
+        {**query, "role": {"$in": list(ADMIN_PANEL_ROLE_ACCESS.get("tickets", set()))}},
+        {"_id": 1, "name": 1, "email": 1, "role": 1},
+    )
+    return serialize_admin_staff_option(staff) if staff else None
 
 
 async def send_ticket_reply_email(ticket: dict, recipient_email: str, is_admin_recipient: bool = False) -> None:
@@ -23516,6 +23553,13 @@ class TicketCreate(BaseModel):
 
 class TicketReplyCreate(BaseModel):
     message: str
+
+
+class AdminTicketUpdate(BaseModel):
+    status: Optional[str] = None
+    priority: Optional[str] = None
+    assigned_to: Optional[str] = None
+    internal_note: Optional[str] = None
 
 
 class VerificationResponseCreate(BaseModel):
@@ -41497,7 +41541,10 @@ async def get_admin_tickets(request: Request):
         ticket = await ensure_ticket_number(ticket)
         messages = await get_ticket_thread(ticket)
         serialized.append(serialize_ticket(ticket, messages))
-    return serialized
+    return {
+        "items": serialized,
+        "staff": await get_admin_ticket_staff_options(),
+    }
 
 
 @api_router.get("/admin/tickets/summary")
@@ -41540,37 +41587,298 @@ async def generate_admin_ticket_ai_assist(ticket_id: str, request: Request):
 
 
 @api_router.patch("/admin/tickets/{ticket_id}")
-async def update_ticket(ticket_id: str, request: Request, status: str = Query(...)):
+async def update_ticket(
+    ticket_id: str,
+    request: Request,
+    payload: Optional[AdminTicketUpdate] = None,
+    status: Optional[str] = Query(None),
+):
     user = await get_current_user(request)
     require_admin_panel_access(user, "tickets")
-
-    normalized_status = normalize_ticket_status(status)
-    if normalized_status not in TRB_DESK_STATUSES:
-        raise HTTPException(status_code=400, detail="Invalid ticket status")
 
     ticket = await db.tickets.find_one(build_ticket_lookup(ticket_id))
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
     ticket = await ensure_ticket_number(ticket)
-    status_history = _append_ticket_status_event(
-        list(ticket.get("status_history") or []),
-        event_type="status_change",
-        status=normalized_status,
-        actor=user,
-        note=f"Ticket marked {normalized_status.replace('_', ' ')}",
-    )
-    await db.tickets.update_one(
-        {"id": ticket["id"]},
-        {"$set": {
+    update_data = payload.model_dump(exclude_unset=True) if payload else {}
+    if status is not None and "status" not in update_data:
+        update_data["status"] = status
+    if not update_data:
+        raise HTTPException(status_code=400, detail="No ticket updates were provided")
+
+    now = datetime.now(timezone.utc).isoformat()
+    set_doc: dict = {"updated_at": now}
+    status_history = list(ticket.get("status_history") or [])
+    note = (update_data.get("internal_note") or "").strip()
+
+    if "status" in update_data and update_data.get("status") is not None:
+        normalized_status = normalize_ticket_status(update_data.get("status"))
+        if normalized_status not in TRB_DESK_STATUSES:
+            raise HTTPException(status_code=400, detail="Invalid ticket status")
+        set_doc.update({
             "status": normalized_status,
             "customer_status": get_ticket_customer_status(normalized_status),
             "internal_status": normalized_status,
-            "handled_by": user["_id"],
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-            "status_history": status_history,
-        }}
+            "handled_by": str(user["_id"]),
+        })
+        status_history = _append_ticket_status_event(
+            status_history,
+            event_type="status_change",
+            status=normalized_status,
+            actor=user,
+            note=note or f"Ticket marked {normalized_status.replace('_', ' ')}",
+            created_at=now,
+        )
+
+    if "priority" in update_data and update_data.get("priority") is not None:
+        normalized_category = normalize_ticket_category(ticket.get("category"))
+        normalized_priority = normalize_ticket_priority(update_data.get("priority"), normalized_category)
+        set_doc["priority"] = normalized_priority
+        status_history = _append_ticket_status_event(
+            status_history,
+            event_type="priority_change",
+            status=set_doc.get("status") or ticket.get("status"),
+            actor=user,
+            note=note or f"Priority set to {normalized_priority.replace('_', ' ')}",
+            created_at=now,
+        )
+
+    if "assigned_to" in update_data:
+        assignee = await resolve_admin_staff_option(update_data.get("assigned_to"))
+        if update_data.get("assigned_to") and not assignee:
+            raise HTTPException(status_code=400, detail="Choose a valid ticket assignee")
+        set_doc.update({
+            "assigned_to": assignee["id"] if assignee else None,
+            "assigned_to_name": assignee["name"] if assignee else None,
+            "assigned_to_email": assignee["email"] if assignee else None,
+            "assigned_to_role": assignee["role"] if assignee else None,
+            "assigned_at": now if assignee else None,
+            "assigned_by": str(user.get("_id") or "") if assignee else None,
+        })
+        status_history = _append_ticket_status_event(
+            status_history,
+            event_type="assignment_change",
+            status=set_doc.get("status") or ticket.get("status"),
+            actor=user,
+            note=note or (f"Assigned to {assignee['name']}" if assignee else "Assignment cleared"),
+            created_at=now,
+        )
+
+    if note and not any(key in update_data for key in ("status", "priority", "assigned_to")):
+        status_history = _append_ticket_status_event(
+            status_history,
+            event_type="internal_note",
+            status=ticket.get("status"),
+            actor=user,
+            note=note,
+            created_at=now,
+        )
+
+    if status_history != list(ticket.get("status_history") or []):
+        set_doc["status_history"] = status_history
+
+    await db.tickets.update_one(
+        {"id": ticket["id"]},
+        {"$set": set_doc}
     )
-    return {"message": "Ticket updated"}
+    updated_ticket = await db.tickets.find_one({"id": ticket["id"]}, {"_id": 0})
+    messages = await get_ticket_thread(updated_ticket)
+    return serialize_ticket(updated_ticket, messages)
+
+
+def admin_search_text_regex(query: str) -> dict:
+    return {"$regex": re.escape(query.strip()), "$options": "i"}
+
+
+def admin_search_result(kind: str, title: str, subtitle: str, href: str, *, detail: str = "", status: Optional[str] = None) -> dict:
+    return {
+        "kind": kind,
+        "title": title,
+        "subtitle": subtitle,
+        "detail": detail,
+        "status": status,
+        "href": href,
+    }
+
+
+@api_router.get("/admin/search")
+async def admin_global_search(request: Request, q: str = Query("", min_length=1), limit: int = Query(6, ge=1, le=12)):
+    user = await get_current_user(request)
+    if user.get("role") not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    query = q.strip()
+    if len(query) < 2:
+        return {"query": query, "sections": [], "total": 0}
+
+    rx = admin_search_text_regex(query)
+    sections: List[dict] = []
+
+    user_clauses = [
+        {"email": rx},
+        {"name": rx},
+        {"artist_name": rx},
+        {"label_name": rx},
+    ]
+    try:
+        user_clauses.append({"_id": ObjectId(query)})
+    except Exception:
+        user_clauses.append({"_id": query})
+    users = await db.users.find(
+        {"$or": user_clauses},
+        {"password_hash": 0},
+    ).sort("created_at", -1).to_list(limit)
+    if users:
+        sections.append({
+            "key": "users",
+            "label": "Users",
+            "items": [
+                admin_search_result(
+                    "User",
+                    item.get("name") or item.get("artist_name") or item.get("email") or "User",
+                    item.get("email") or str(item.get("_id") or ""),
+                    f"/admin/users?search={quote_plus(item.get('email') or str(item.get('_id') or ''))}",
+                    detail=item.get("label_name") or item.get("artist_name") or "",
+                    status=item.get("role"),
+                )
+                for item in users
+            ],
+        })
+
+    releases = await db.releases.find(
+        {"$or": [
+            {"id": query},
+            {"title": rx},
+            {"primary_artists": rx},
+            {"artist_name": rx},
+            {"assigned_artist_name": rx},
+            {"upc": rx},
+            {"isrc": rx},
+            {"tracks.isrc": rx},
+            {"tracks.title": rx},
+        ]},
+        {"_id": 0, "id": 1, "title": 1, "primary_artists": 1, "artist_name": 1, "assigned_artist_name": 1, "status": 1, "upc": 1},
+    ).sort("updated_at", -1).to_list(limit)
+    if releases:
+        sections.append({
+            "key": "releases",
+            "label": "Releases",
+            "items": [
+                admin_search_result(
+                    "Release",
+                    item.get("title") or "Untitled release",
+                    ", ".join(item.get("primary_artists") or []) or item.get("assigned_artist_name") or item.get("artist_name") or "Unknown artist",
+                    f"/admin/releases?search={quote_plus(item.get('id') or item.get('title') or query)}",
+                    detail=item.get("upc") or item.get("id") or "",
+                    status=item.get("status"),
+                )
+                for item in releases
+            ],
+        })
+
+    ticket_clauses = [
+        {"id": query},
+        {"subject": rx},
+        {"user_name": rx},
+        {"user_email": rx},
+        {"category": rx},
+        {"release_context.title": rx},
+        {"release_context.upc": rx},
+    ]
+    numeric_query = query[1:] if query.startswith("#") else query
+    if numeric_query.isdigit():
+        ticket_clauses.append({"ticket_number": int(numeric_query)})
+    tickets = await db.tickets.find(
+        {"$or": ticket_clauses},
+        {"_id": 0},
+    ).sort("updated_at", -1).to_list(limit)
+    if tickets:
+        normalized_tickets = []
+        for item in tickets:
+            item = await ensure_ticket_number(item)
+            normalized_tickets.append(item)
+        sections.append({
+            "key": "tickets",
+            "label": "Tickets",
+            "items": [
+                admin_search_result(
+                    "Ticket",
+                    f"#{item.get('ticket_number')} / {item.get('subject') or 'Support ticket'}",
+                    item.get("user_email") or item.get("user_name") or "TRB Desk",
+                    "/admin/tickets",
+                    detail=item.get("category") or "",
+                    status=item.get("status"),
+                )
+                for item in normalized_tickets
+            ],
+        })
+
+    content_id_cases = await db.youtube_content_id_cases.find(
+        {"$or": [
+            {"id": query},
+            {"release_id": query},
+            {"track_title": rx},
+            {"release_title": rx},
+            {"artist_name": rx},
+            {"rights_owner_email": rx},
+            {"sourceaudio_track_id": rx},
+            {"content_id_acrcloud_matches.title": rx},
+        ]},
+        {"_id": 0, "id": 1, "status": 1, "type": 1, "track_title": 1, "release_title": 1, "artist_name": 1, "rights_owner_email": 1},
+    ).sort("updated_at", -1).to_list(limit)
+    if content_id_cases:
+        sections.append({
+            "key": "content_id",
+            "label": "Content ID",
+            "items": [
+                admin_search_result(
+                    "Content ID",
+                    item.get("track_title") or item.get("release_title") or "Content ID case",
+                    item.get("artist_name") or item.get("rights_owner_email") or item.get("type") or "",
+                    "/admin/content-id",
+                    detail=item.get("id") or "",
+                    status=item.get("status"),
+                )
+                for item in content_id_cases
+            ],
+        })
+
+    transactions = await db.payment_transactions.find(
+        {"$or": [
+            {"id": query},
+            {"session_id": rx},
+            {"checkout_session_id": rx},
+            {"user_email": rx},
+            {"release_title": rx},
+            {"release_id": query},
+            {"plan": rx},
+            {"purpose": rx},
+        ]},
+        {"_id": 0, "id": 1, "session_id": 1, "user_email": 1, "release_title": 1, "plan": 1, "purpose": 1, "payment_status": 1, "amount": 1, "amount_total": 1},
+    ).sort("created_at", -1).to_list(limit)
+    if transactions:
+        sections.append({
+            "key": "payments",
+            "label": "Payments",
+            "items": [
+                admin_search_result(
+                    "Payment",
+                    item.get("release_title") or item.get("purpose") or item.get("plan") or "Payment",
+                    item.get("user_email") or item.get("session_id") or item.get("id") or "",
+                    "/admin/billing",
+                    detail="",
+                    status=item.get("payment_status"),
+                )
+                for item in transactions
+            ],
+        })
+        for result, item in zip(sections[-1]["items"], transactions):
+            cents = item.get("amount_total")
+            amount = (float(cents) / 100.0) if isinstance(cents, int) else float(item.get("amount") or 0)
+            result["detail"] = f"${amount:.2f}" if amount else item.get("plan") or item.get("purpose") or ""
+
+    total = sum(len(section.get("items") or []) for section in sections)
+    return {"query": query, "sections": sections, "total": total}
 
 # Admin Users Management
 @api_router.get("/admin/users")

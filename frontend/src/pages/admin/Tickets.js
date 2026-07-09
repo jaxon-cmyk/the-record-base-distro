@@ -6,13 +6,17 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Textarea } from '../../components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
-import { AlertCircle, Bot, CheckCircle2, Clock3, Loader2, Mail, MessageSquare, RefreshCw, Search, Send, ShieldAlert, Sparkles, User } from 'lucide-react';
+import { AlertCircle, Bot, CheckCircle2, Clock3, Loader2, Mail, MessageSquare, RefreshCw, Search, Send, ShieldAlert, Sparkles, User, UserCheck, UserPlus } from 'lucide-react';
+import { useAuth } from '../../contexts/AuthContext';
 import { getDeskStatus, getSupportCategory } from '../../lib/supportDesk';
 import { fillSupportTemplate, supportReplyTemplates } from '../../lib/supportTemplates';
 
 const queueFilters = [
   { key: 'all', label: 'All tickets' },
   { key: 'waiting_on_staff', label: 'Waiting on TRB' },
+  { key: 'mine', label: 'Mine' },
+  { key: 'unassigned', label: 'Unassigned' },
+  { key: 'overdue', label: 'Aging' },
   { key: 'release_blocking', label: 'Release blockers' },
   { key: 'store_rejection', label: 'Store rejections' },
   { key: 'payouts', label: 'Payouts' },
@@ -44,11 +48,40 @@ function formatPriority(priority) {
   return (priority || 'normal').replace(/_/g, ' ');
 }
 
+function getTicketUpdatedAt(ticket) {
+  return ticket.last_message_at || ticket.updated_at || ticket.created_at;
+}
+
+function getTicketAgeHours(ticket) {
+  const value = getTicketUpdatedAt(ticket);
+  const parsed = value ? new Date(value) : null;
+  if (!parsed || Number.isNaN(parsed.getTime())) return 0;
+  return Math.max(0, Math.round((Date.now() - parsed.getTime()) / 36e5));
+}
+
+function formatTicketAge(ticket) {
+  const hours = getTicketAgeHours(ticket);
+  if (hours < 1) return 'Just now';
+  if (hours < 24) return `${hours}h old`;
+  return `${Math.floor(hours / 24)}d old`;
+}
+
+function isTicketOverdue(ticket) {
+  if (['resolved', 'closed'].includes(ticket?.status)) return false;
+  const ageHours = getTicketAgeHours(ticket);
+  if (ticket?.priority === 'release_blocking' || ticket?.priority === 'urgent') return ageHours >= 6;
+  if (ticket?.priority === 'high') return ageHours >= 24;
+  return ageHours >= 48;
+}
+
 export default function AdminTickets() {
+  const { user } = useAuth();
   const [tickets, setTickets] = useState([]);
+  const [staffOptions, setStaffOptions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [replyMessage, setReplyMessage] = useState('');
+  const [internalNote, setInternalNote] = useState('');
   const [threadOpen, setThreadOpen] = useState(false);
   const [replying, setReplying] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
@@ -60,8 +93,9 @@ export default function AdminTickets() {
   const loadTickets = useCallback(async () => {
     try {
       const { data } = await adminAPI.getTickets();
-      const list = Array.isArray(data) ? data : [];
+      const list = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : [];
       setTickets(list);
+      setStaffOptions(Array.isArray(data?.staff) ? data.staff : []);
     } catch (err) {
       console.error('Failed to load tickets:', err);
     } finally {
@@ -79,6 +113,8 @@ export default function AdminTickets() {
       waiting: tickets.filter((ticket) => ['new', 'triaged', 'waiting_on_staff', 'waiting_on_admin'].includes(ticket.status)).length,
       escalated: tickets.filter((ticket) => ticket.status === 'escalated').length,
       blockers: tickets.filter((ticket) => ticket.priority === 'release_blocking' || ticket.impact === 'Release day is blocked').length,
+      unassigned: tickets.filter((ticket) => !ticket.assigned_to && !['resolved', 'closed'].includes(ticket.status)).length,
+      overdue: tickets.filter(isTicketOverdue).length,
     };
   }, [tickets]);
 
@@ -88,6 +124,16 @@ export default function AdminTickets() {
       nextTickets = tickets;
     } else if (activeQueue === 'waiting_on_staff') {
       nextTickets = tickets.filter((ticket) => ['new', 'triaged', 'waiting_on_staff', 'waiting_on_admin'].includes(ticket.status));
+    } else if (activeQueue === 'mine') {
+      const userKey = String(user?._id || user?.id || user?.email || '').toLowerCase();
+      nextTickets = tickets.filter((ticket) => [
+        ticket.assigned_to,
+        ticket.assigned_to_email,
+      ].filter(Boolean).map((value) => String(value).toLowerCase()).includes(userKey));
+    } else if (activeQueue === 'unassigned') {
+      nextTickets = tickets.filter((ticket) => !ticket.assigned_to && !['resolved', 'closed'].includes(ticket.status));
+    } else if (activeQueue === 'overdue') {
+      nextTickets = tickets.filter(isTicketOverdue);
     } else if (activeQueue === 'release_blocking') {
       nextTickets = tickets.filter((ticket) => ticket.priority === 'release_blocking' || ticket.impact === 'Release day is blocked');
     } else if (activeQueue === 'escalated') {
@@ -111,19 +157,28 @@ export default function AdminTickets() {
         ticket.department,
         ticket.store_name,
         ticket.impact,
+        ticket.assigned_to_name,
+        ticket.assigned_to_email,
         release.title,
         release.artist,
         release.upc,
       ].filter(Boolean).join(' ').toLowerCase();
       return haystack.includes(needle);
     });
-  }, [activeQueue, query, tickets]);
+  }, [activeQueue, query, tickets, user?._id, user?.email, user?.id]);
 
   const openTicket = (ticket) => {
     setSelectedTicket(ticket);
     setReplyMessage('');
+    setInternalNote('');
     setAiAssist(ticket.ai_assist || null);
     setThreadOpen(true);
+  };
+
+  const replaceTicket = (nextTicket) => {
+    if (!nextTicket?.id) return;
+    setSelectedTicket(nextTicket);
+    setTickets((current) => current.map((ticket) => (ticket.id === nextTicket.id ? nextTicket : ticket)));
   };
 
   const handleReply = async () => {
@@ -141,18 +196,48 @@ export default function AdminTickets() {
     }
   };
 
-  const handleStatusChange = async (status) => {
+  const handleTicketUpdate = async (patch) => {
     if (!selectedTicket) return;
     setUpdatingStatus(true);
     try {
-      await adminAPI.updateTicket(selectedTicket.id, status);
+      const { data } = await adminAPI.updateTicket(selectedTicket.id, patch);
+      replaceTicket(data);
       await loadTickets();
-      setSelectedTicket((current) => current ? { ...current, status } : current);
     } catch (err) {
       console.error('Failed to update ticket:', err);
     } finally {
       setUpdatingStatus(false);
     }
+  };
+
+  const handleStatusChange = async (status) => {
+    await handleTicketUpdate({
+      status,
+      internal_note: internalNote.trim() || undefined,
+    });
+    setInternalNote('');
+  };
+
+  const handleAssigneeChange = async (assignedTo) => {
+    await handleTicketUpdate({
+      assigned_to: assignedTo === 'unassigned' ? '' : assignedTo,
+      internal_note: internalNote.trim() || undefined,
+    });
+    setInternalNote('');
+  };
+
+  const handlePriorityChange = async (priority) => {
+    await handleTicketUpdate({
+      priority,
+      internal_note: internalNote.trim() || undefined,
+    });
+    setInternalNote('');
+  };
+
+  const handleInternalNote = async () => {
+    if (!internalNote.trim()) return;
+    await handleTicketUpdate({ internal_note: internalNote.trim() });
+    setInternalNote('');
   };
 
   const handleAiAssist = async () => {
@@ -230,12 +315,14 @@ export default function AdminTickets() {
           </Button>
         </div>
 
-        <div className="mb-6 grid gap-4 md:grid-cols-4">
+        <div className="mb-6 grid gap-4 md:grid-cols-3 xl:grid-cols-6">
           {[
             ['Total', summary.total, MessageSquare],
             ['Waiting on TRB', summary.waiting, Clock3],
             ['Release blockers', summary.blockers, ShieldAlert],
             ['Escalated', summary.escalated, AlertCircle],
+            ['Unassigned', summary.unassigned, UserPlus],
+            ['Aging', summary.overdue, Clock3],
           ].map(([label, value, Icon]) => (
             <div key={label} className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
               <div className="flex items-center gap-2 text-gray-400">
@@ -326,12 +413,23 @@ export default function AdminTickets() {
                           {ticket.release_context.title} / {ticket.release_context.status || 'status pending'}
                         </p>
                       )}
+                      <div className="mt-3 flex flex-wrap gap-2 text-xs text-gray-400">
+                        <span className={`rounded-full border px-2 py-1 ${ticket.assigned_to ? 'border-emerald-400/20 bg-emerald-500/10 text-emerald-200' : 'border-white/10 bg-white/5'}`}>
+                          {ticket.assigned_to_name ? `Assigned to ${ticket.assigned_to_name}` : 'Unassigned'}
+                        </span>
+                        {isTicketOverdue(ticket) && (
+                          <span className="rounded-full border border-red-400/25 bg-red-500/10 px-2 py-1 text-red-200">
+                            Aging
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     <div className="text-left lg:text-right">
                       <p className="text-xs text-gray-500">
-                        Updated {new Date(ticket.last_message_at || ticket.updated_at || ticket.created_at).toLocaleString()}
+                        Updated {new Date(getTicketUpdatedAt(ticket)).toLocaleString()}
                       </p>
+                      <p className={`mt-2 text-xs ${isTicketOverdue(ticket) ? 'text-red-300' : 'text-gray-400'}`}>{formatTicketAge(ticket)}</p>
                       {ticket.store_name && <p className="mt-2 text-xs text-gray-400">Store: {ticket.store_name}</p>}
                       {ticket.impact && <p className="mt-1 text-xs text-gray-400">{ticket.impact}</p>}
                     </div>
@@ -391,6 +489,78 @@ export default function AdminTickets() {
                     ))}
                   </select>
                 </div>
+
+                <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
+                  <p className="mb-2 text-sm font-semibold text-white">Owner</p>
+                  <select
+                    value={selectedTicket?.assigned_to || 'unassigned'}
+                    onChange={(event) => handleAssigneeChange(event.target.value)}
+                    disabled={updatingStatus || !selectedTicket}
+                    className="h-10 w-full rounded-md border border-white/10 bg-surface px-3 text-sm text-white"
+                  >
+                    <option value="unassigned">Unassigned</option>
+                    {staffOptions.map((staff) => (
+                      <option key={staff.id} value={staff.id}>{staff.name} / {staff.role}</option>
+                    ))}
+                  </select>
+                  {selectedTicket?.assigned_to_email && (
+                    <p className="mt-2 flex items-center gap-1 text-xs text-gray-500">
+                      <UserCheck className="h-3 w-3" />
+                      {selectedTicket.assigned_to_email}
+                    </p>
+                  )}
+                </div>
+
+                <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
+                  <p className="mb-2 text-sm font-semibold text-white">Priority</p>
+                  <select
+                    value={selectedTicket?.priority || 'normal'}
+                    onChange={(event) => handlePriorityChange(event.target.value)}
+                    disabled={updatingStatus || !selectedTicket}
+                    className="h-10 w-full rounded-md border border-white/10 bg-surface px-3 text-sm text-white"
+                  >
+                    {Object.keys(priorityStyles).map((priority) => (
+                      <option key={priority} value={priority}>{formatPriority(priority)}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
+                  <p className="mb-2 text-sm font-semibold text-white">Internal note</p>
+                  <Textarea
+                    value={internalNote}
+                    onChange={(event) => setInternalNote(event.target.value)}
+                    rows={3}
+                    placeholder="Add context for staff only..."
+                    className="resize-none border-white/10 bg-surface text-white"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleInternalNote}
+                    disabled={updatingStatus || !internalNote.trim()}
+                    className="mt-3 bg-white text-black hover:bg-white/90"
+                  >
+                    Save Note
+                  </Button>
+                </div>
+
+                {(selectedTicket?.status_history || []).length > 0 && (
+                  <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
+                    <p className="mb-3 text-sm font-semibold text-white">Timeline</p>
+                    <div className="max-h-56 space-y-3 overflow-y-auto">
+                      {(selectedTicket.status_history || []).slice().reverse().map((event) => (
+                        <div key={event.id} className="border-l border-white/10 pl-3">
+                          <p className="text-xs font-medium text-gray-200">{(event.type || 'update').replace(/_/g, ' ')}</p>
+                          {event.note && <p className="mt-1 text-xs leading-5 text-gray-400">{event.note}</p>}
+                          <p className="mt-1 text-[11px] text-gray-500">
+                            {event.actor_name || event.actor_role || 'System'} / {event.created_at ? new Date(event.created_at).toLocaleString() : 'N/A'}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 <div className="rounded-2xl border border-[#66a8ff]/20 bg-[#0070f3]/10 p-4">
                   <div className="mb-3 flex items-center justify-between gap-3">

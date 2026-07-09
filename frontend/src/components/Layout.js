@@ -5,7 +5,7 @@ import { adminPanelRoles, getAdminLandingPath, getAdminHomeLabel } from './Prote
 import { Badge } from './ui/badge';
 import { 
   LayoutDashboard, Music, Upload, Wallet, Wrench, Users,
-  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, ShieldCheck, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent, FileText, Video, Youtube, Sparkles, FileSearch, Phone, CalendarDays, UserRound, ShieldAlert, Search, AlertTriangle, Rocket, MessageSquare, Award, KeyRound, RefreshCw, Store, BadgeCheck
+  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, ShieldCheck, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent, FileText, Video, Youtube, Sparkles, FileSearch, Phone, CalendarDays, UserRound, ShieldAlert, Search, AlertTriangle, Rocket, MessageSquare, Award, KeyRound, RefreshCw, Store, BadgeCheck, Loader2
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from './ui/button';
@@ -163,6 +163,10 @@ export function Layout({ children }) {
   const [startingTrial, setStartingTrial] = useState(false);
   const [enterpriseBrandProfile, setEnterpriseBrandProfile] = useState(null);
   const [stoppingImpersonation, setStoppingImpersonation] = useState(false);
+  const [adminSearchQuery, setAdminSearchQuery] = useState('');
+  const [adminSearchOpen, setAdminSearchOpen] = useState(false);
+  const [adminSearchLoading, setAdminSearchLoading] = useState(false);
+  const [adminSearchResults, setAdminSearchResults] = useState({ sections: [], total: 0 });
   const hostname = getCurrentHostname();
   const isAdminHost = hostname.startsWith('admin.');
   const isPortalHost = isPortalSubdomain(hostname);
@@ -270,6 +274,40 @@ export function Layout({ children }) {
 
     loadAdminBadges();
   }, [isAdmin, location.pathname]);
+
+  useEffect(() => {
+    if (!isAdmin) return undefined;
+    const query = adminSearchQuery.trim();
+    if (query.length < 2) {
+      setAdminSearchResults({ sections: [], total: 0 });
+      setAdminSearchLoading(false);
+      return undefined;
+    }
+
+    let active = true;
+    setAdminSearchLoading(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const { data } = await adminAPI.search(query, 5);
+        if (active) {
+          setAdminSearchResults({
+            sections: Array.isArray(data?.sections) ? data.sections : [],
+            total: Number(data?.total || 0),
+          });
+        }
+      } catch (err) {
+        console.error('Failed to run admin search:', err);
+        if (active) setAdminSearchResults({ sections: [], total: 0 });
+      } finally {
+        if (active) setAdminSearchLoading(false);
+      }
+    }, 250);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [adminSearchQuery, isAdmin]);
 
   useEffect(() => {
     if (!user) {
@@ -574,6 +612,81 @@ export function Layout({ children }) {
     return true;
   };
 
+  const openAdminSearchResult = (href) => {
+    if (!href) return;
+    setAdminSearchOpen(false);
+    setAdminSearchQuery('');
+    navigate(href);
+  };
+
+  const adminSearchBox = isAdmin ? (
+    <div className="relative hidden min-w-[260px] max-w-md flex-1 lg:block">
+      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" />
+      <input
+        value={adminSearchQuery}
+        onChange={(event) => {
+          setAdminSearchQuery(event.target.value);
+          setAdminSearchOpen(true);
+        }}
+        onFocus={() => setAdminSearchOpen(true)}
+        placeholder="Search admin..."
+        className="h-10 w-full rounded-full border border-white/10 bg-white/[0.04] px-9 text-sm text-white outline-none placeholder:text-white/35 focus:border-[#66a8ff]/45 focus:bg-white/[0.06]"
+      />
+      {adminSearchQuery && (
+        <button
+          type="button"
+          onClick={() => {
+            setAdminSearchQuery('');
+            setAdminSearchOpen(false);
+          }}
+          className="absolute right-3 top-1/2 -translate-y-1/2 text-white/35 hover:text-white"
+          aria-label="Clear admin search"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      )}
+      {adminSearchOpen && adminSearchQuery.trim().length >= 2 && (
+        <div className="absolute left-0 right-0 top-12 z-[80] overflow-hidden rounded-2xl border border-white/10 bg-[#101010] shadow-[0_24px_80px_rgba(0,0,0,0.55)]">
+          <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+            <p className="text-xs uppercase tracking-[0.22em] text-white/45">Admin Search</p>
+            {adminSearchLoading && <Loader2 className="h-4 w-4 animate-spin text-[#66a8ff]" />}
+          </div>
+          <div className="max-h-[460px] overflow-y-auto py-2">
+            {!adminSearchLoading && adminSearchResults.total === 0 ? (
+              <p className="px-4 py-6 text-center text-sm text-white/45">No matching admin records.</p>
+            ) : (
+              (adminSearchResults.sections || []).map((section) => (
+                <div key={section.key} className="py-2">
+                  <p className="px-4 pb-2 text-[10px] uppercase tracking-[0.22em] text-white/35">{section.label}</p>
+                  {(section.items || []).map((item, index) => (
+                    <button
+                      key={`${section.key}-${item.href}-${item.title}-${index}`}
+                      type="button"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => openAdminSearchResult(item.href)}
+                      className="w-full px-4 py-2.5 text-left transition-colors hover:bg-white/[0.06]"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-white">{item.title}</p>
+                          <p className="mt-1 truncate text-xs text-white/45">{item.subtitle}</p>
+                          {item.detail && <p className="mt-1 truncate text-[11px] text-[#9cc7ff]">{item.detail}</p>}
+                        </div>
+                        <span className="shrink-0 rounded-full border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px] uppercase tracking-[0.14em] text-white/45">
+                          {item.status || item.kind}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  ) : null;
+
   if (isAdminHost) {
     const adminTitle = user?.name || 'Admin Workspace';
     const adminHomePath = getAdminLandingPath(user);
@@ -592,6 +705,8 @@ export function Layout({ children }) {
                   {adminHomeLabel}
                 </span>
               </Link>
+
+              {adminSearchBox}
 
               <div className="hidden lg:flex min-w-0 flex-1 items-center gap-4 overflow-x-auto overflow-y-hidden">
                 {visibleAdminGroups.map((group) => {
@@ -774,6 +889,7 @@ export function Layout({ children }) {
 
             {/* User Menu */}
             <div className="ml-auto flex items-center gap-3 shrink-0 pl-2">
+              {adminSearchBox}
               <Popover open={notificationsOpen} onOpenChange={setNotificationsOpen}>
                 <PopoverTrigger asChild>
                   <Button
