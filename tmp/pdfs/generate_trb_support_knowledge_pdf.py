@@ -379,7 +379,7 @@ story += bullets(
         "For missing rights certification, tell the user to review the rights statement and certify only if they control the required audio and artwork rights. Never tell a user to certify rights they do not own or control.",
         "For missing credits, add the required songwriter, producer, performer, and other credits. For artist profile links, connect the existing profile identifiers or mark the artist as new where appropriate.",
         "Marketing readiness can recommend a campaign headline or fan message, but a missing marketing item is not the same as a legal, rights, moderation, or store blocker.",
-        "Apply missing-checklist blocker advice only to pre-submission releases such as Draft or Owner Review. If the Action returns blocked false for a Live, Distributed, Approved, Pending Distribution, Pending, or normally Processing release, describe its actual status and do not tell the customer that old readiness gaps are current issues.",
+        "Apply missing-checklist blocker advice only to pre-submission releases such as Draft or Owner Review. For Live, Distributed, Approved, or Pending Distribution releases, the delivery status is authoritative: do not revive older moderation matches, verification requests, or readiness gaps as current issues. The Action suppresses those stale fields after delivery.",
         "When a TRB or store review notice is returned, quote only the customer-visible notice and explain the supplied advice. Do not invent hidden reasons, internal notes, or staff decisions.",
         "Rights disputes, moderation decisions, verification requests, store rejections, and policy questions require a tracked support ticket when human review is needed. Never claim a blocker was fixed unless the Action or dashboard confirms it.",
     ]
@@ -570,7 +570,7 @@ story += bullets(
         "Do not confuse a temporary account support token with a ticket lookup token. Never send either token to the wrong Action.",
         "Do not repeat, display, log, summarize, or retain a support token after using it. Do not use an expired or revoked token to guess account status.",
         "Do not expose balances, bank or tax data, payment credentials, login codes, private API keys, internal risk scoring, staff-only notes, assignments, or another account's releases through AI support.",
-        "Do not label a live, distributed, approved, pending-distribution, or normally processing release as blocked when the authenticated Action returns blocked false.",
+        "Do not label a live, distributed, approved, or pending-distribution release as blocked. Do not repeat stale moderation or verification flags after the release has already been sent out.",
     ]
 )
 

@@ -4023,6 +4023,29 @@ def test_gpt_release_support_context_does_not_flag_live_release_readiness_gaps()
     assert context["suggestions"] == []
 
 
+def test_gpt_release_support_context_ignores_stale_flags_after_distribution():
+    context = server.build_gpt_release_support_context({
+        "id": "release-distributed-1",
+        "title": "All For Christ",
+        "primary_artists": ["Young Fry"],
+        "status": "distributed",
+        "moderation_status": "FLAGGED",
+        "moderation_reason": "Track 1 matched a previously submitted recording.",
+        "verification_status": "requested",
+        "rights_certified": True,
+        "tracks": [{"track_number": 1, "title": "Jesus Is King", "audio_path": "audio.wav"}],
+        "credits": [{"name": "Young Fry", "role": "Primary Artist"}],
+    })
+
+    assert context["status"] == "distributed"
+    assert context["blocked"] is False
+    assert context["blockers"] == []
+    assert "moderation_status" not in context
+    assert "verification_status" not in context
+    assert "readiness_score" not in context
+    assert context["ready_for_submission"] is True
+
+
 def test_gpt_support_escalation_requires_key_and_customer_consent(monkeypatch):
     monkeypatch.setenv("TRB_GPT_ACTION_API_KEY", "test-gpt-key")
     payload = server.GptSupportEscalationCreate(

@@ -34557,6 +34557,8 @@ def build_gpt_release_support_context(release: dict) -> dict:
     workflow_status = (safe_release.get("workflow_status") or safe_release.get("status") or "draft").strip().lower()
     pre_submission_statuses = {"draft", "owner_review"}
     issue_statuses = {"rejected", "store_rejected", "verification_requested", "changes_requested", "blocked"}
+    delivered_statuses = {"approved", "pending_distribution", "distributed", "live", "released", "completed"}
+    delivery_status_is_authoritative = workflow_status in delivered_statuses
     blocker_items = [
         {
             "key": check.get("key"),
@@ -34576,7 +34578,7 @@ def build_gpt_release_support_context(release: dict) -> dict:
         or safe_release.get("moderation_reason")
         or safe_release.get("verification_response_message")
     )
-    if review_reason and (
+    if not delivery_status_is_authoritative and review_reason and (
         workflow_status in issue_statuses
         or str(safe_release.get("moderation_status") or "").strip().upper() in {"FLAGGED", "REJECTED", "FAILED"}
         or str(safe_release.get("verification_status") or "").strip().lower() in {"requested", "responded", "internal_review", "rejected"}
@@ -34588,21 +34590,27 @@ def build_gpt_release_support_context(release: dict) -> dict:
             "notice": str(review_reason)[:1200],
         })
 
-    return {
+    support_context = {
         "release_id": safe_release.get("id"),
         "title": safe_release.get("title") or "Untitled Release",
         "artists": extract_artist_names(safe_release),
         "upc": safe_release.get("upc"),
         "release_date": safe_release.get("release_date"),
         "status": workflow_status,
-        "moderation_status": safe_release.get("moderation_status"),
-        "verification_status": safe_release.get("verification_status"),
-        "readiness_score": readiness.get("score"),
-        "ready_for_submission": readiness.get("ready_for_submission"),
         "blocked": bool(blocker_items),
         "blockers": blocker_items,
         "suggestions": (readiness.get("suggestions") or []) if workflow_status in pre_submission_statuses else [],
     }
+    if delivery_status_is_authoritative:
+        support_context["ready_for_submission"] = True
+    else:
+        support_context.update({
+            "moderation_status": safe_release.get("moderation_status"),
+            "verification_status": safe_release.get("verification_status"),
+            "readiness_score": readiness.get("score"),
+            "ready_for_submission": readiness.get("ready_for_submission"),
+        })
+    return support_context
 
 
 def build_gpt_active_ticket_summary(ticket: dict) -> dict:
