@@ -9,6 +9,8 @@ import { PLAN_CATALOG, PUBLIC_PAID_PLANS } from '../../lib/entitlements';
 import ManualReviewNotice from '../../components/ManualReviewNotice';
 import { isManualReviewActive } from '../../lib/manualReview';
 
+const SELECTIVE_PLAN_IDS = new Set(['trb_core', 'trb_grow', 'trb_select']);
+
 const plans = [
   {
     id: 'artist',
@@ -35,18 +37,24 @@ const plans = [
     name: PLAN_CATALOG.trb_core.label,
     icon: Music,
     price: PLAN_CATALOG.trb_core.price,
-    description: 'TRB Select imprint for one artist',
-    features: ['1 artist', 'All stores', '100% royalties', 'Provided to YouTube by TRB Select'],
-    ctaLabel: 'Select TRB Core',
+    description: 'Selective TRB Select imprint access',
+    features: ['Unlimited artists', 'All stores', '100% royalties', 'Provided to YouTube by TRB Select'],
+    selectiveOnly: true,
+    disabledMessage: 'Request more info from the Pricing page',
+    ctaLabel: 'Learn More',
+    ctaHref: '/pricing',
   },
   {
     id: 'trb_grow',
     name: PLAN_CATALOG.trb_grow.label,
     icon: Music,
     price: PLAN_CATALOG.trb_grow.price,
-    description: 'TRB Select imprint with growth support',
-    features: ['1 artist', 'All stores', 'Priority handling', 'Growth prep'],
-    ctaLabel: 'Select TRB Grow',
+    description: 'Selective TRB Select imprint with growth support',
+    features: ['Unlimited artists', 'All stores', 'Priority handling', 'Growth prep'],
+    selectiveOnly: true,
+    disabledMessage: 'Request more info from the Pricing page',
+    ctaLabel: 'Learn More',
+    ctaHref: '/pricing',
   },
   {
     id: 'trb_select',
@@ -54,8 +62,11 @@ const plans = [
     icon: Users,
     price: PLAN_CATALOG.trb_select.price,
     description: 'Select roster support under TRB Select',
-    features: ['5 artists', 'All stores', 'Priority handling', 'Select roster support'],
-    ctaLabel: 'Select TRB Select',
+    features: ['Unlimited artists', 'All stores', 'Priority handling', 'Select roster support'],
+    selectiveOnly: true,
+    disabledMessage: 'Request more info from the Pricing page',
+    ctaLabel: 'Learn More',
+    ctaHref: '/pricing',
   },
   {
     id: 'musician_pro',
@@ -105,7 +116,8 @@ const plans = [
 
 export default function OnboardingPlan() {
   const location = useLocation();
-  const initialPlan = location.state?.selectedPlan || '';
+  const requestedInitialPlan = location.state?.selectedPlan || '';
+  const initialPlan = SELECTIVE_PLAN_IDS.has(requestedInitialPlan) ? '' : requestedInitialPlan;
   const [selectedPlan, setSelectedPlan] = useState(initialPlan);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -192,7 +204,8 @@ export default function OnboardingPlan() {
               const Icon = plan.icon;
               const isSelected = selectedPlan === plan.id;
               const requiresPaidAccess = paidPlans.includes(plan.id) && !hasPaidAccess(plan.id);
-              const isDisabled = manualReviewLocked || requiresPaidAccess;
+              const isSelectiveOnly = Boolean(plan.selectiveOnly);
+              const isDisabled = manualReviewLocked || requiresPaidAccess || isSelectiveOnly;
               
               return (
                 <div
@@ -263,7 +276,7 @@ export default function OnboardingPlan() {
 
                     {isDisabled && (
                       <p className="text-xs text-gray-400">
-                        This plan is available from the pricing page.
+                        {isSelectiveOnly ? 'This plan is selective and opens from the pricing page.' : 'This plan is available from the pricing page.'}
                       </p>
                     )}
                   </div>

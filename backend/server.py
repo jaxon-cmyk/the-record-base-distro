@@ -176,8 +176,8 @@ PLAN_CATALOG = {
     },
     "trb_core": {
         "display_name": "TRB Core",
-        "price": "No charge",
-        "artist_limit": 1,
+        "price": "Selective",
+        "artist_limit": None,
         "royalty_split": 100,
         "custom_branding": False,
         "distribution_target": "all_stores",
@@ -186,8 +186,8 @@ PLAN_CATALOG = {
     },
     "trb_grow": {
         "display_name": "TRB Grow",
-        "price": "No charge",
-        "artist_limit": 1,
+        "price": "Selective",
+        "artist_limit": None,
         "royalty_split": 100,
         "custom_branding": False,
         "distribution_target": "all_stores",
@@ -196,8 +196,8 @@ PLAN_CATALOG = {
     },
     "trb_select": {
         "display_name": "TRB Select",
-        "price": "No charge",
-        "artist_limit": 5,
+        "price": "Selective",
+        "artist_limit": None,
         "royalty_split": 100,
         "custom_branding": False,
         "distribution_target": "all_stores",
@@ -1915,7 +1915,7 @@ def normalize_artist_profile_links(artist: dict) -> dict:
 
 def normalize_plan_type(plan_type: Optional[str]) -> str:
     normalized = (plan_type or "").strip().lower()
-    if normalized not in {"partner", "manager", "enterprise"}:
+    if normalized not in {"partner", "manager", "enterprise", "trb_core", "trb_grow", "trb_select"}:
         raise HTTPException(status_code=400, detail="Unsupported plan inquiry type")
     return normalized
 
@@ -3599,9 +3599,9 @@ def get_plan_terms_body() -> str:
     return "\n".join([
         f"{PLAN_CATALOG['artist']['display_name']} ({PLAN_CATALOG['artist']['price']}): 90% royalties, 1 artist, The Record Base label line, limited Spotify, Apple Music, and YouTube/YouTube Music delivery.",
         f"{PLAN_CATALOG['musician']['display_name']} ({PLAN_CATALOG['musician']['price']}): 100% royalties, 1 artist, The Record Base label line, all-store delivery.",
-        f"{PLAN_CATALOG['trb_core']['display_name']} ({PLAN_CATALOG['trb_core']['price']}): 100% royalties, 1 artist, TRB Select label line, all-store delivery.",
-        f"{PLAN_CATALOG['trb_grow']['display_name']} ({PLAN_CATALOG['trb_grow']['price']}): 100% royalties, 1 artist, TRB Select label line, all-store delivery, and priority handling.",
-        f"{PLAN_CATALOG['trb_select']['display_name']} ({PLAN_CATALOG['trb_select']['price']}): 100% royalties, 5 artists, TRB Select label line, priority handling, and Select roster support.",
+        f"{PLAN_CATALOG['trb_core']['display_name']} ({PLAN_CATALOG['trb_core']['price']}): 100% royalties, unlimited artists, TRB Select label line, all-store delivery, and selective program access.",
+        f"{PLAN_CATALOG['trb_grow']['display_name']} ({PLAN_CATALOG['trb_grow']['price']}): 100% royalties, unlimited artists, TRB Select label line, all-store delivery, priority handling, and selective program access.",
+        f"{PLAN_CATALOG['trb_select']['display_name']} ({PLAN_CATALOG['trb_select']['price']}): 100% royalties, unlimited artists, TRB Select label line, priority handling, Select roster support, and selective program access.",
         f"{PLAN_CATALOG['musician_pro']['display_name']} ({PLAN_CATALOG['musician_pro']['price']}): 100% royalties, 5 artists, custom label name, all-store delivery.",
         f"{PLAN_CATALOG['label']['display_name']} ({PLAN_CATALOG['label']['price']}): 100% royalties, unlimited artists, custom label name, all-store delivery.",
         f"{PLAN_CATALOG['api_portal']['display_name']} ({PLAN_CATALOG['api_portal']['price']}): 100% royalties, 5 artists, 1 primary label node, API keys, and ingestion rails.",
@@ -3682,7 +3682,7 @@ SUPPORTED_DELIVERY_STORE_IDS = {
 }
 
 SUBSCRIPTION_PLAN_CHANGE_TERMS_BODY = (
-    "Musician, Musician Pro, Label, and API Portal are self-serve Stripe subscriptions from the Pricing page. TRB Core, TRB Grow, and TRB Select are no-charge Select program tiers and do not start Stripe checkout. Enterprise requires approval before checkout. "
+    "Musician, Musician Pro, Label, and API Portal are self-serve Stripe subscriptions from the Pricing page. TRB Core, TRB Grow, and TRB Select are selective TRB Select program tiers and do not start Stripe checkout. Enterprise requires approval before checkout. "
     "Paid subscriptions renew on the billing interval shown for the active plan unless canceled or changed according to the billing tools available in your account. "
     "Downgrades may require support assistance when a lower plan would conflict with roster size, branding, API access, or Enterprise portal features. "
     "Grandfathered plans such as Partner, Artist+, or Growth are legacy access types and are not available for new public checkout unless we separately approve them in writing."
@@ -27747,6 +27747,8 @@ async def set_plan(plan_data: OnboardingPlan, request: Request):
     normalized_plan = (plan_data.plan or "").strip().lower()
     if normalized_plan not in {"artist"} | TRB_SELECT_PROGRAM_PLANS | PUBLIC_SELF_SERVE_PAID_PLANS | {"enterprise"}:
         raise HTTPException(status_code=400, detail="Invalid onboarding plan.")
+    if normalized_plan in TRB_SELECT_PROGRAM_PLANS:
+        raise HTTPException(status_code=400, detail="TRB Select program access is selective. Request more information from the Pricing page.")
     if normalized_plan in PUBLIC_SELF_SERVE_PAID_PLANS or normalized_plan == "enterprise":
         if not (user.get("has_paid_subscription") and user.get("active_paid_plan") == normalized_plan):
             raise HTTPException(status_code=400, detail="Please complete checkout before selecting this paid plan.")

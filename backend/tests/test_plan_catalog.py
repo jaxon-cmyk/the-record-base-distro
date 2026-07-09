@@ -87,9 +87,9 @@ class FakeCheckoutRequest:
 
 def test_new_plan_price_ids_and_legacy_configs_are_available():
     assert server.get_paid_plan_config("musician")["price_id"] == "price_1TbpB1FsKFZProJ1Allixg6F"
-    assert server.PLAN_CATALOG["trb_core"]["price"] == "No charge"
-    assert server.PLAN_CATALOG["trb_grow"]["price"] == "No charge"
-    assert server.PLAN_CATALOG["trb_select"]["price"] == "No charge"
+    assert server.PLAN_CATALOG["trb_core"]["price"] == "Selective"
+    assert server.PLAN_CATALOG["trb_grow"]["price"] == "Selective"
+    assert server.PLAN_CATALOG["trb_select"]["price"] == "Selective"
     assert "amount_cents" not in server.PLAN_CATALOG["trb_core"]
     assert "price_id" not in server.PLAN_CATALOG["trb_core"]
     with pytest.raises(HTTPException) as exc_info:
@@ -120,12 +120,12 @@ def test_plan_compliance_rules_match_new_catalog():
 
     trb_core_rules = server.get_plan_compliance_rules("trb_core")
     assert trb_core_rules["royalty_split"] == 100
-    assert trb_core_rules["artist_limit"] == 1
+    assert trb_core_rules["artist_limit"] is None
     assert trb_core_rules["distribution_target"] == "all_stores"
     assert trb_core_rules["custom_pline_cline"] is False
 
     trb_select_rules = server.get_plan_compliance_rules("trb_select")
-    assert trb_select_rules["artist_limit"] == 5
+    assert trb_select_rules["artist_limit"] is None
     assert trb_select_rules["custom_pline_cline"] is False
 
     musician_pro_rules = server.get_plan_compliance_rules("musician_pro")
@@ -146,11 +146,19 @@ def test_plan_compliance_rules_match_new_catalog():
 def test_roster_limits_block_artist_and_musician_after_one_profile(monkeypatch):
     monkeypatch.setattr(server, "db", SimpleNamespace(artist_profiles=FakeArtistProfiles(1)))
 
-    for plan in ("artist", "musician", "trb_core", "trb_grow"):
+    for plan in ("artist", "musician"):
         user = {"_id": "user-1", "role": "artist", "plan": plan, "active_paid_plan": plan}
         with pytest.raises(HTTPException) as exc_info:
             asyncio.run(server.enforce_artist_roster_limit(user, additional_count=1))
         assert exc_info.value.status_code == 403
+
+
+def test_trb_select_program_plans_have_unlimited_roster(monkeypatch):
+    monkeypatch.setattr(server, "db", SimpleNamespace(artist_profiles=FakeArtistProfiles(25)))
+
+    for plan in ("trb_core", "trb_grow", "trb_select"):
+        user = {"_id": "user-1", "role": "artist", "plan": plan, "active_paid_plan": plan}
+        assert asyncio.run(server.enforce_artist_roster_limit(user, additional_count=1)) is None
 
 
 def test_roster_limits_do_not_use_unpaid_selected_paid_plan(monkeypatch):
@@ -293,7 +301,7 @@ def test_api_portal_checkout_uses_new_price_and_legacy_checkout_is_hidden(monkey
     assert exc_info.value.status_code == 400
 
 
-def test_trb_select_program_plan_can_be_selected_without_checkout(monkeypatch):
+def test_trb_select_program_plan_requires_selective_inquiry_for_onboarding(monkeypatch):
     users = FakeUsers()
 
     async def fake_current_user(_request):
@@ -308,10 +316,11 @@ def test_trb_select_program_plan_can_be_selected_without_checkout(monkeypatch):
     monkeypatch.setattr(server, "get_current_user", fake_current_user)
     monkeypatch.setattr(server, "db", SimpleNamespace(users=users))
 
-    result = asyncio.run(server.set_plan(server.OnboardingPlan(plan="trb_select"), SimpleNamespace()))
-
-    assert result == {"message": "Plan selected", "plan": "trb_select"}
-    assert users.updated[0][1]["$set"]["plan"] == "trb_select"
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(server.set_plan(server.OnboardingPlan(plan="trb_select"), SimpleNamespace()))
+    assert exc_info.value.status_code == 400
+    assert "selective" in exc_info.value.detail.lower()
+    assert users.updated == []
 
     with pytest.raises(HTTPException) as exc_info:
         asyncio.run(server.set_plan(server.OnboardingPlan(plan="musician_pro"), SimpleNamespace()))

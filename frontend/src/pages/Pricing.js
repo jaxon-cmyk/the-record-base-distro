@@ -9,7 +9,7 @@ import { Textarea } from '../components/ui/textarea';
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle
 } from '../components/ui/dialog';
-import { Check, Loader2, Building2, Minus, ArrowRight, CalendarDays } from 'lucide-react';
+import { Check, Loader2, Building2, Minus, ArrowRight, CalendarDays, Music } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { toast } from '../components/ui/sonner';
 import { paymentsAPI, planInquiryAPI, publicAPI } from '../lib/api';
@@ -43,7 +43,7 @@ const audienceGuides = [
   {
     eyebrow: 'Growing creators',
     title: 'Join TRB Select',
-    body: 'Use TRB Core, Grow, or Select when you want an AWAL-style imprint lane with all-store delivery and the TRB Select label line.',
+    body: 'Request TRB Core, Grow, or Select when you want a selective AWAL-style imprint lane with unlimited artists and the TRB Select label line.',
     planId: 'trb_core',
     cta: 'Jump to TRB Select tiers',
   },
@@ -91,12 +91,13 @@ const planPerks = {
     'Email support',
   ],
   trb_core: [
-    '1 artist',
+    'Unlimited artists',
     'All-store distribution',
     '100% royalties',
     'TRB Select imprint',
     'Provided to YouTube by TRB Select',
     'Locked P-Line and C-Line under TRB Select',
+    'Selective program access',
     'Unlimited releases',
     'Unlimited lyrics',
     'Smart links and pre-save pages',
@@ -109,11 +110,12 @@ const planPerks = {
   ],
   trb_grow: [
     'Everything in TRB Core',
-    '1 artist',
+    'Unlimited artists',
     'All-store distribution',
     '100% royalties',
     'TRB Select imprint',
     'Provided to YouTube by TRB Select',
+    'Selective program access',
     'Priority release handling',
     'Growth checklist and campaign prep',
     'Smart links and pre-save pages',
@@ -126,11 +128,12 @@ const planPerks = {
   ],
   trb_select: [
     'Everything in TRB Grow',
-    '5 roster artists',
+    'Unlimited artists',
     'All-store distribution',
     '100% royalties',
     'TRB Select imprint',
     'Provided to YouTube by TRB Select',
+    'Selective program access',
     'Select roster support',
     'Priority release handling',
     'Team management for staff and artists',
@@ -265,8 +268,8 @@ const pricingShowcasePlans = [
     badgeTone: 'border-emerald-400/30 text-emerald-200 bg-emerald-400/10',
     surface: 'bg-[#0d1a18]',
     buttonClass: 'bg-emerald-400 hover:bg-emerald-300 text-black',
-    description: 'One artist, all stores, 100% royalties, with releases credited under TRB Select. No checkout required.',
-    cta: 'Start TRB Core',
+    description: 'Selective TRB Select imprint access with unlimited artists and releases credited under TRB Select.',
+    cta: 'More Info',
     ctaAction: 'trb_core',
     layer: 'operations',
     bestFor: 'Independent artists who want the TRB Select imprint',
@@ -281,8 +284,8 @@ const pricingShowcasePlans = [
     badgeTone: 'border-lime-400/30 text-lime-200 bg-lime-400/10',
     surface: 'bg-[#121b12]',
     buttonClass: 'bg-lime-400 hover:bg-lime-300 text-black',
-    description: 'A no-charge Select program tier for artists who want priority handling and campaign prep.',
-    cta: 'Start TRB Grow',
+    description: 'Selective TRB Select access for artists who want unlimited roster room, priority handling, and campaign prep.',
+    cta: 'More Info',
     ctaAction: 'trb_grow',
     layer: 'operations',
     bestFor: 'Artists building momentum around active releases',
@@ -297,12 +300,12 @@ const pricingShowcasePlans = [
     badgeTone: 'border-teal-400/30 text-teal-200 bg-teal-400/10',
     surface: 'bg-[#0b1b1a]',
     buttonClass: 'bg-teal-400 hover:bg-teal-300 text-black',
-    description: 'The no-charge Select tier for small rosters that want label-style support under TRB Select.',
-    cta: 'Start TRB Select',
+    description: 'Selective TRB Select support for rosters that want unlimited artists under the TRB Select imprint.',
+    cta: 'More Info',
     ctaAction: 'trb_select',
     layer: 'team',
     bestFor: 'Small labels, managers, and serious artist rosters',
-    solves: 'Adds roster capacity and Select support while releases stay credited under TRB Select.',
+    solves: 'Adds unlimited roster capacity and Select support while releases stay credited under TRB Select.',
     features: planPerks.trb_select,
   },
   {
@@ -390,6 +393,30 @@ const suiteLayerMeta = {
 };
 
 const inquiryContent = {
+  trb_core: {
+    title: 'TRB Core Info',
+    intro: 'TRB Core is a selective TRB Select imprint lane for artists and rosters that should release under TRB Select instead of a custom label. It includes unlimited artists, all-store delivery, 100% royalties, and TRB Select P-Line/C-Line handling.',
+    icon: Music,
+    submitLabel: 'Request TRB Core Info',
+    successTitle: 'TRB Core Request Sent',
+    successText: "We'll review your TRB Select request and follow up by email.",
+  },
+  trb_grow: {
+    title: 'TRB Grow Info',
+    intro: 'TRB Grow is selective TRB Select access with unlimited artists, priority release handling, and growth prep for artists building active campaigns under the TRB Select imprint.',
+    icon: ArrowRight,
+    submitLabel: 'Request TRB Grow Info',
+    successTitle: 'TRB Grow Request Sent',
+    successText: "We'll review your TRB Select request and follow up by email.",
+  },
+  trb_select: {
+    title: 'TRB Select Info',
+    intro: 'TRB Select is the selective roster lane for unlimited artists, TRB Select label-line delivery, priority support, team workflow, and catalog visibility under the TRB Select imprint.',
+    icon: Building2,
+    submitLabel: 'Request TRB Select Info',
+    successTitle: 'TRB Select Request Sent',
+    successText: "We'll review your TRB Select request and follow up by email.",
+  },
   enterprise: {
     title: 'Book an Enterprise Demo',
     intro: 'Tell us about your roster size, migration needs, and white-label goals so we can route you to the right enterprise walkthrough.',
@@ -434,8 +461,8 @@ const pricingShowcaseFeatures = [
     values: { artist: false, musician: false, trb_core: false, trb_grow: false, trb_select: false, musician_pro: true, label: true, api_portal: true, enterprise: true },
   },
   {
-    label: '5+ artist roster',
-    values: { artist: false, musician: false, trb_core: false, trb_grow: false, trb_select: true, musician_pro: true, label: true, api_portal: true, enterprise: true },
+    label: 'Unlimited artists',
+    values: { artist: false, musician: false, trb_core: true, trb_grow: true, trb_select: true, musician_pro: false, label: true, api_portal: false, enterprise: true },
   },
   {
     label: 'Team collaboration tools',
@@ -654,15 +681,7 @@ export default function Pricing() {
       case 'trb_core':
       case 'trb_grow':
       case 'trb_select':
-        if (!user) {
-          navigate(`/signup${referralQuery}`, {
-            state: { plan: action },
-          });
-          return;
-        }
-        navigate(`/onboarding/plan${referralQuery}`, {
-          state: { selectedPlan: action },
-        });
+        openInquiry(action);
         break;
       case 'musician_checkout':
       case 'musician_pro_checkout':
@@ -700,7 +719,7 @@ export default function Pricing() {
       default:
         navigate('/signup');
     }
-  }, [navigate, promoCodeInput, referralQuery, referralSlug, user]);
+  }, [navigate, openInquiry, promoCodeInput, referralQuery, referralSlug, user]);
 
   useEffect(() => {
     if (autoCheckoutStartedRef.current || !requestedCheckoutPlan) return;
@@ -886,7 +905,7 @@ export default function Pricing() {
               <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">Plan logic</p>
               <h2 className="mt-2 font-unbounded text-3xl font-bold text-white">Each upgrade should solve a more serious release problem.</h2>
               <p className="mt-4 text-sm leading-7 text-gray-400">
-                Artist keeps free releases limited. Musician opens all stores. TRB Core starts the Select imprint, TRB Grow adds priority support, and TRB Select adds roster capacity. Musician Pro adds custom label identity. Label goes unlimited. API Portal adds ingestion rails. Enterprise adds white-label operations.
+                Artist keeps free releases limited. Musician opens all stores. TRB Core starts the Select imprint, TRB Grow adds priority support, and TRB Select adds roster support. All TRB Select tiers are selective and include unlimited artists. Musician Pro adds custom label identity. Label goes unlimited. API Portal adds ingestion rails. Enterprise adds white-label operations.
               </p>
               <div className="mt-6">
                 <Link to="/product-suite">
@@ -978,7 +997,7 @@ export default function Pricing() {
                       <p className="mt-3 text-[11px] font-semibold uppercase tracking-[0.2em] text-[#66a8ff]">
                         {suiteLayerMeta[plan.layer].label}
                       </p>
-                      <p className="mt-4 text-sm text-gray-400">Starting at</p>
+                      <p className="mt-4 text-sm text-gray-400">{plan.price === 'Selective' ? 'Access' : 'Starting at'}</p>
                       <div className="mt-1 flex min-w-0 flex-wrap items-baseline justify-center gap-x-1 gap-y-0.5">
                         <span className="min-w-0 font-unbounded text-[clamp(2.15rem,3vw,2.75rem)] font-black leading-none text-white">{plan.price}</span>
                         <span className="shrink-0 text-sm text-gray-400">{plan.period}</span>
@@ -1129,7 +1148,7 @@ export default function Pricing() {
                 Label, API Portal, and Enterprise carry more of the load, so lower tiers stay simple.
               </h3>
               <p className="mt-4 text-sm leading-7 text-gray-400">
-                Artist stays free and limited, Musician opens all stores, the TRB Select tiers add Core, Grow, and Select support under one imprint, Musician Pro adds custom label control, Label goes unlimited, API Portal adds direct ingestion, and Enterprise adds private white-label operations.
+                Artist stays free and limited, Musician opens all stores, the TRB Select tiers add selective Core, Grow, and Select support with unlimited artists under one imprint, Musician Pro adds custom label control, Label goes unlimited, API Portal adds direct ingestion, and Enterprise adds private white-label operations.
               </p>
               <div className="mt-6 space-y-3">
                 {[
@@ -1229,7 +1248,7 @@ export default function Pricing() {
               },
               {
                 q: "What's the difference between Musician, TRB Core, TRB Grow, TRB Select, Musician Pro, Label, and API Portal?",
-                a: 'Musician keeps one artist but unlocks all stores and 100% royalties. TRB Core adds the TRB Select label line. TRB Grow adds priority handling and growth prep. TRB Select adds a five-artist roster under the Select imprint. Musician Pro adds five artist profiles with custom label branding. Label adds unlimited artists. API Portal is monthly and adds direct API keys plus ingestion rails for technical workflows.',
+                a: 'Musician keeps one artist but unlocks all stores and 100% royalties. TRB Core adds the TRB Select label line. TRB Grow adds priority handling and growth prep. TRB Select adds deeper roster support under the Select imprint. All TRB Select tiers are selective and include unlimited artists. Musician Pro adds five artist profiles with custom label branding. Label adds unlimited artists. API Portal is monthly and adds direct API keys plus ingestion rails for technical workflows.',
               },
               {
                 q: 'What does the Label plan include?',
