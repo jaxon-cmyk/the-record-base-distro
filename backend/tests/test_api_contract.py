@@ -774,6 +774,15 @@ def test_white_label_target_host_cannot_be_saved_as_client_portal():
     assert exc.value.status_code == 400
 
 
+def test_white_label_signup_host_detection_allows_custom_domains_only():
+    assert server.is_potential_white_label_signup_host("portal.mennengarecords.com") is True
+    assert server.is_potential_white_label_signup_host("artists.mennengarecords.com") is True
+    assert server.is_potential_white_label_signup_host("therecordbase.com") is False
+    assert server.is_potential_white_label_signup_host("admin.therecordbase.com") is False
+    assert server.is_potential_white_label_signup_host("wl.therecordbase.com") is False
+    assert server.is_potential_white_label_signup_host("localhost") is False
+
+
 def test_jaxon_email_has_global_enterprise_portal_access():
     user = {
         "_id": "jaxon-1",

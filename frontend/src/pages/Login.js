@@ -10,6 +10,7 @@ import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { getAdminLandingPath, hasAdminHostAccess } from '../components/ProtectedRoute';
 import { hasEnterprisePortalAccess, isPortalSuperAdmin } from '../lib/entitlements';
 import { publicAPI } from '../lib/api';
+import { getCurrentHostname, isPortalSubdomain, shouldLookupWhiteLabelPortalByHost } from '../lib/portalHost';
 
 const SIGNUP_KYC_ATTEMPT_KEY = 'trb_signup_kyc_attempt';
 
@@ -37,25 +38,38 @@ export default function Login() {
   const [error, setError] = useState('');
   const { user: currentUser, login, logout } = useAuth();
   const navigate = useNavigate();
-  const hostname = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+  const hostname = getCurrentHostname();
   const isAdminHost = hostname.startsWith('admin.');
-  const isPortalHost = hostname.startsWith('portal.');
+  const isPortalHost = isPortalSubdomain(hostname);
+  const shouldLoadPortalSite = shouldLookupWhiteLabelPortalByHost(hostname);
   const [customPortalSite, setCustomPortalSite] = useState(null);
+  const [portalLoading, setPortalLoading] = useState(shouldLoadPortalSite);
 
   useEffect(() => {
-    if (!isPortalHost || !hostname) return undefined;
+    if (!shouldLoadPortalSite || !hostname) {
+      setPortalLoading(false);
+      setCustomPortalSite(null);
+      return undefined;
+    }
     let active = true;
+    setPortalLoading(true);
     publicAPI.getLabelSiteByHost(hostname)
       .then(({ data }) => {
         if (active) setCustomPortalSite(data || null);
       })
       .catch(() => {
         if (active) setCustomPortalSite(null);
+      })
+      .finally(() => {
+        if (active) setPortalLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [hostname, isPortalHost]);
+  }, [hostname, shouldLoadPortalSite]);
+
+  const portalDisplayActive = isPortalHost || Boolean(customPortalSite) || (shouldLoadPortalSite && portalLoading);
+  const portalAuthActive = isPortalHost || Boolean(customPortalSite);
 
   const isAllowedForCustomPortal = (nextUser) => {
     if (isPortalSuperAdmin(nextUser)) return true;
@@ -74,6 +88,10 @@ export default function Login() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    if (shouldLoadPortalSite && portalLoading) {
+      setError('Portal settings are still loading. Please try again in a moment.');
+      return;
+    }
     setLoading(true);
 
     try {
@@ -83,7 +101,7 @@ export default function Login() {
         setError('Admin access required. Please sign in with an admin account.');
         return;
       }
-      if (isPortalHost && !isAllowedForCustomPortal(user)) {
+      if (portalAuthActive && !isAllowedForCustomPortal(user)) {
         await logout();
         setError(customPortalSite
           ? `That account is not enabled for ${customPortalSite.label_name}.`
@@ -104,7 +122,7 @@ export default function Login() {
         } else {
           navigate(getAdminLandingPath(user));
         }
-      } else if (isPortalHost) {
+      } else if (portalAuthActive) {
         navigate(hasEnterprisePortalAccess(user) ? '/overview' : '/enterprise/access-denied');
       } else if (redirectPath) {
         navigate(`${redirectPath}${redirectSearch}`);
@@ -145,17 +163,19 @@ export default function Login() {
   const signupState = location.state?.plan === 'enterprise' || location.state?.autoStartPlan === 'enterprise'
     ? { plan: 'enterprise' }
     : undefined;
-  const logoTarget = isAdminHost ? '/login' : '/';
-  const loginBrandName = isAdminHost ? 'The Record Base Admin' : customPortalSite?.label_name || 'The Record Base';
+  const logoTarget = isAdminHost || portalDisplayActive ? '/login' : '/';
+  const loginBrandName = isAdminHost
+    ? 'The Record Base Admin'
+    : customPortalSite?.label_name || (portalDisplayActive ? 'Enterprise Portal' : 'The Record Base');
   const loginSubtitle = isAdminHost
     ? 'Sign in with an admin account to access the boardroom.'
-    : customPortalSite
-      ? `Sign in to access ${customPortalSite.label_name}.`
+    : portalDisplayActive
+      ? `Sign in to access ${customPortalSite?.label_name || 'this portal'}.`
       : 'Sign in to your account to continue';
 
   return (
     <div className="min-h-screen bg-[#0a0a0a]">
-      <AnnouncementBanner />
+      {!portalDisplayActive && <AnnouncementBanner />}
       <div className="flex min-h-[calc(100vh-0px)]">
         {/* Left side - Form */}
         <div className="flex-1 flex items-center justify-center px-4 sm:px-6 lg:px-8">
@@ -179,7 +199,7 @@ export default function Login() {
             </Link>
 
             <h1 className="font-unbounded text-2xl font-bold text-white mb-2" data-testid="login-title">
-              {isAdminHost ? 'Admin sign in' : customPortalSite ? 'Workspace sign in' : 'Welcome back'}
+              {isAdminHost ? 'Admin sign in' : portalDisplayActive ? 'Workspace sign in' : 'Welcome back'}
             </h1>
             <p className="text-gray-400 mb-8">
               {loginSubtitle}
@@ -189,9 +209,9 @@ export default function Login() {
               <div className="mb-6 rounded border border-[#0070f3]/30 bg-[#0070f3]/10 p-4" data-testid="already-signed-in-panel">
                 <p className="text-sm font-medium text-white">You are already signed in.</p>
                 <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                  <Link to={isPortalHost ? '/overview' : '/dashboard'} className="flex-1">
+                  <Link to={portalAuthActive ? '/overview' : '/dashboard'} className="flex-1">
                     <Button className="w-full bg-[#0070f3] text-white hover:bg-[#328bf6]" data-testid="login-dashboard-link">
-                      {isPortalHost ? 'Open Workspace' : 'Open Dashboard'}
+                      {portalAuthActive ? 'Open Workspace' : 'Open Dashboard'}
                     </Button>
                   </Link>
                   <Button
@@ -253,7 +273,7 @@ export default function Login() {
 
               <Button
                 type="submit"
-                disabled={loading}
+                disabled={loading || portalLoading}
                 className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
                 data-testid="login-submit-btn"
               >
@@ -262,6 +282,8 @@ export default function Login() {
                     <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                     Signing in...
                   </>
+                ) : portalLoading ? (
+                  'Loading portal...'
                 ) : (
                   'Sign In'
                 )}

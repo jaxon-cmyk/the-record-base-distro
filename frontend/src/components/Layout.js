@@ -33,6 +33,7 @@ import TrialOfferBanner from './TrialOfferBanner';
 import { SiteFooter } from './SiteFooter';
 import { formatPlanName, getEffectivePlan, hasArtistRosterAccess as canAccessRoster, hasEnterprisePortalAccess, hasTeamAccess, isWhiteLabelArtistPortalUser } from '../lib/entitlements';
 import { getBackendBaseUrl } from '../lib/backendUrl';
+import { getCurrentHostname, isPortalSubdomain, shouldLookupWhiteLabelPortalByHost } from '../lib/portalHost';
 import { toast } from './ui/sonner';
 import { SUPPORT_CENTER_URL } from '../lib/support';
 
@@ -162,12 +163,13 @@ export function Layout({ children }) {
   const [startingTrial, setStartingTrial] = useState(false);
   const [enterpriseBrandProfile, setEnterpriseBrandProfile] = useState(null);
   const [stoppingImpersonation, setStoppingImpersonation] = useState(false);
-  const hostname = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+  const hostname = getCurrentHostname();
   const isAdminHost = hostname.startsWith('admin.');
-  const isPortalHost = hostname.startsWith('portal.');
+  const isPortalHost = isPortalSubdomain(hostname);
+  const shouldLoadPortalSiteByHost = shouldLookupWhiteLabelPortalByHost(hostname);
   const notificationsUserKey = user ? String(user._id || user.id || user.email || '') : '';
   const isEnterpriseAccount = !isAdminHost && hasEnterprisePortalAccess(user);
-  const artistPortalUser = isPortalHost && isWhiteLabelArtistPortalUser(user);
+  const artistPortalUser = (isPortalHost || shouldLoadPortalSiteByHost) && isWhiteLabelArtistPortalUser(user);
 
   const isAdmin = user && ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
   const visibleAdminNavItems = adminNavItems.filter((item) => item.roles.includes(user?.role));
@@ -212,22 +214,30 @@ export function Layout({ children }) {
     }
 
     let active = true;
-    const brandRequest = isPortalHost && hostname
-      ? publicAPI.getLabelSiteByHost(hostname)
-      : labelSiteAPI.getMine();
-
-    brandRequest
-      .then(({ data }) => {
+    const loadBrandProfile = async () => {
+      try {
+        if (shouldLoadPortalSiteByHost && hostname) {
+          try {
+            const { data } = await publicAPI.getLabelSiteByHost(hostname);
+            if (active) setEnterpriseBrandProfile(data || null);
+            return;
+          } catch {
+            // Fall back to the authenticated label site for enterprise users on preview or unconfigured hosts.
+          }
+        }
+        const { data } = await labelSiteAPI.getMine();
         if (active) setEnterpriseBrandProfile(data || null);
-      })
-      .catch(() => {
+      } catch {
         if (active) setEnterpriseBrandProfile(null);
-      });
+      }
+    };
+
+    loadBrandProfile();
 
     return () => {
       active = false;
     };
-  }, [hostname, isEnterpriseAccount, isPortalHost, user?.id, user?.label_name, user?.team_id]);
+  }, [hostname, isEnterpriseAccount, shouldLoadPortalSiteByHost, user?.id, user?.label_name, user?.team_id]);
 
   useEffect(() => {
     if (!isAdminHost || typeof document === 'undefined') return undefined;

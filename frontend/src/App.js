@@ -8,6 +8,7 @@ import AgreementModal from "./components/AgreementModal";
 import { Toaster } from "./components/ui/sonner";
 import { publicAPI } from "./lib/api";
 import { isWhiteLabelArtistPortalUser } from "./lib/entitlements";
+import { getCurrentHostname, isPortalSubdomain, shouldLookupWhiteLabelPortalByHost } from "./lib/portalHost";
 
 // Public Pages
 const Home = lazy(() => import("./pages/Home"));
@@ -250,9 +251,11 @@ function RouteSeoPolicy() {
 }
 
 function HomeRoute() {
-  const isPortalHost =
-    typeof window !== 'undefined' &&
-    window.location.hostname.toLowerCase().startsWith('portal.');
+  const hostname = getCurrentHostname();
+  const isPortalHost = isPortalSubdomain(hostname);
+  const shouldLoadPortalSite = shouldLookupWhiteLabelPortalByHost(hostname);
+  const [customPortalDetected, setCustomPortalDetected] = useState(false);
+  const [portalCheckLoading, setPortalCheckLoading] = useState(shouldLoadPortalSite && !isPortalHost);
   const isSupportHost =
     typeof window !== 'undefined' &&
     window.location.hostname.toLowerCase().startsWith('support.');
@@ -263,7 +266,33 @@ function HomeRoute() {
     typeof window !== 'undefined' &&
     window.location.hostname.toLowerCase().startsWith('store.');
 
-  if (isPortalHost) return <Navigate to="/overview" replace />;
+  useEffect(() => {
+    if (!shouldLoadPortalSite || isPortalHost || !hostname) {
+      setPortalCheckLoading(false);
+      setCustomPortalDetected(false);
+      return undefined;
+    }
+
+    let active = true;
+    setPortalCheckLoading(true);
+    publicAPI.getLabelSiteByHost(hostname)
+      .then(() => {
+        if (active) setCustomPortalDetected(true);
+      })
+      .catch(() => {
+        if (active) setCustomPortalDetected(false);
+      })
+      .finally(() => {
+        if (active) setPortalCheckLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [hostname, isPortalHost, shouldLoadPortalSite]);
+
+  if (isPortalHost || customPortalDetected) return <Navigate to="/overview" replace />;
+  if (portalCheckLoading) return <RouteLoadingFallback />;
   if (isSupportHost) return <Navigate to="/support" replace />;
   if (isStatusHost) return <Navigate to="/status" replace />;
   if (isStoreHost) return <Navigate to="/store" replace />;
@@ -285,15 +314,13 @@ function StoreRoute() {
 function HostGate({ children }) {
   const location = useLocation();
   const { user, loading } = useAuth();
+  const hostname = getCurrentHostname();
   const isAdminHost =
-    typeof window !== 'undefined' &&
-    window.location.hostname.toLowerCase().startsWith('admin.');
-  const isPortalHost =
-    typeof window !== 'undefined' &&
-    window.location.hostname.toLowerCase().startsWith('portal.');
+    hostname.startsWith('admin.');
+  const isPortalHost = isPortalSubdomain(hostname);
+  const shouldLoadPortalSite = shouldLookupWhiteLabelPortalByHost(hostname);
   const isStoreHost =
-    typeof window !== 'undefined' &&
-    window.location.hostname.toLowerCase().startsWith('store.');
+    hostname.startsWith('store.');
 
   if (isAdminHost) {
     const allowed =
@@ -324,7 +351,7 @@ function HostGate({ children }) {
     }
   }
 
-  if (isPortalHost && !loading && isWhiteLabelArtistPortalUser(user)) {
+  if ((isPortalHost || shouldLoadPortalSite) && !loading && isWhiteLabelArtistPortalUser(user)) {
     const allowedExact = new Set([
       '/',
       '/overview',

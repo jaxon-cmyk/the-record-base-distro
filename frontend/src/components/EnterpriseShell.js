@@ -7,6 +7,7 @@ import { Button } from './ui/button';
 import { cn } from '@/lib/utils';
 import { Award, Building2, DollarSign, FileVideo, Globe, LogOut, Music2, PlaySquare, Radio, ShieldCheck, UploadCloud, Users, Wallet } from 'lucide-react';
 import { isWhiteLabelArtistPortalUser } from '../lib/entitlements';
+import { getCurrentHostname, shouldLookupWhiteLabelPortalByHost } from '../lib/portalHost';
 
 const enterpriseNavItems = [
   { href: '/overview', label: 'Dashboard', icon: Building2, exact: true },
@@ -38,27 +39,35 @@ export function EnterpriseShell({
   const navigate = useNavigate();
   const { logout, user } = useAuth();
   const [brandProfile, setBrandProfile] = useState(null);
-  const hostname = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
-  const isPortalHost = hostname.startsWith('portal.');
+  const hostname = getCurrentHostname();
+  const shouldLoadPortalSiteByHost = shouldLookupWhiteLabelPortalByHost(hostname);
   const artistPortalUser = isWhiteLabelArtistPortalUser(user);
 
   useEffect(() => {
     let active = true;
-    const brandRequest = isPortalHost && hostname
-      ? publicAPI.getLabelSiteByHost(hostname)
-      : labelSiteAPI.getMine();
-
-    brandRequest
-      .then(({ data }) => {
+    const loadBrandProfile = async () => {
+      try {
+        if (shouldLoadPortalSiteByHost && hostname) {
+          try {
+            const { data } = await publicAPI.getLabelSiteByHost(hostname);
+            if (active) setBrandProfile(data || null);
+            return;
+          } catch {
+            // Fall back to the authenticated label site for preview or unconfigured hosts.
+          }
+        }
+        const { data } = await labelSiteAPI.getMine();
         if (active) setBrandProfile(data || null);
-      })
-      .catch(() => {
+      } catch {
         if (active) setBrandProfile(null);
-      });
+      }
+    };
+
+    loadBrandProfile();
     return () => {
       active = false;
     };
-  }, [hostname, isPortalHost, user?.id, user?.label_name, user?.team_id]);
+  }, [hostname, shouldLoadPortalSiteByHost, user?.id, user?.label_name, user?.team_id]);
 
   const handleLogout = async () => {
     await logout();

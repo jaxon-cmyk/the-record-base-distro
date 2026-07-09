@@ -8791,6 +8791,21 @@ def get_request_hostname(request: Request) -> str:
     return raw_host.split(":", 1)[0].strip().lower()
 
 
+def is_potential_white_label_signup_host(hostname: Optional[str]) -> bool:
+    host = (hostname or "").strip().lower().strip(".")
+    if not host:
+        return False
+    if ":" in host:
+        host = host.split(":", 1)[0]
+    if host.startswith("portal."):
+        return True
+    if host in {"localhost", "127.0.0.1", "::1", "[::1]", "wl.therecordbase.com"}:
+        return False
+    if host == "therecordbase.com" or host.endswith(".therecordbase.com"):
+        return False
+    return "." in host
+
+
 async def load_white_label_signup_site(request: Request, requested_domain: Optional[str]) -> Optional[dict]:
     candidate = requested_domain or get_request_hostname(request)
     try:
@@ -24804,9 +24819,9 @@ async def developer_api_usage_middleware(request: Request, call_next):
 async def register(user_data: UserRegister, response: Response, request: Request):
     email = user_data.email.lower()
     request_hostname = get_request_hostname(request)
-    portal_domain_candidate = (user_data.white_label_portal_domain or "").strip() or (
-        request_hostname if request_hostname.startswith("portal.") else ""
-    )
+    portal_domain_candidate = (user_data.white_label_portal_domain or "").strip()
+    if not portal_domain_candidate and is_potential_white_label_signup_host(request_hostname):
+        portal_domain_candidate = request_hostname
     white_label_site = await load_white_label_signup_site(request, portal_domain_candidate) if portal_domain_candidate else None
     register_identifiers = [
         f"register:email:{email}",

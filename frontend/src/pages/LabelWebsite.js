@@ -10,6 +10,7 @@ import { Textarea } from '../components/ui/textarea';
 import { Switch } from '../components/ui/switch';
 import { useAuth } from '../contexts/AuthContext';
 import { buildPublicSiteUrl } from '../lib/backendUrl';
+import { buildPortalSignupUrl } from '../lib/portalHost';
 import { getEffectivePlan, hasTeamAccess } from '../lib/entitlements';
 import { labelSiteAPI } from '../lib/api';
 import { toast } from '../components/ui/sonner';
@@ -30,6 +31,7 @@ const initialForm = {
   tiktok_url: '',
   youtube_url: '',
   contact_email: '',
+  custom_portal_domain: '',
   active: true,
   white_label_signups_enabled: true,
   staff: [emptyStaff()],
@@ -74,6 +76,7 @@ export default function LabelWebsite() {
           tiktok_url: data?.tiktok_url || '',
           youtube_url: data?.youtube_url || '',
           contact_email: data?.contact_email || '',
+          custom_portal_domain: data?.custom_portal_domain || '',
           active: data?.active !== false,
           white_label_signups_enabled: data?.white_label_signups_enabled !== false,
           staff: normalizeList(data?.staff, emptyStaff),
@@ -93,6 +96,10 @@ export default function LabelWebsite() {
     if (!form.slug.trim()) return '';
     return buildPublicSiteUrl(form.slug.trim());
   }, [form.slug]);
+  const portalSignupUrl = useMemo(
+    () => buildPortalSignupUrl(form.custom_portal_domain),
+    [form.custom_portal_domain],
+  );
 
   const updateField = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }));
@@ -194,6 +201,7 @@ export default function LabelWebsite() {
         tiktok_url: data?.tiktok_url || '',
         youtube_url: data?.youtube_url || '',
         contact_email: data?.contact_email || '',
+        custom_portal_domain: data?.custom_portal_domain || '',
         active: data?.active !== false,
         white_label_signups_enabled: data?.white_label_signups_enabled !== false,
         staff: normalizeList(data?.staff, emptyStaff),
@@ -421,6 +429,9 @@ export default function LabelWebsite() {
               <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1">{previewCounts.staff} staff</span>
               <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1">{previewCounts.artists} artists</span>
               <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1">{form.active ? 'Published' : 'Hidden'}</span>
+              <span className={`rounded-full border px-3 py-1 ${form.white_label_signups_enabled !== false ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200' : 'border-amber-500/20 bg-amber-500/10 text-amber-200'}`}>
+                {form.white_label_signups_enabled !== false ? 'Portal signups open' : 'Portal signups closed'}
+              </span>
             </div>
             {publicUrl && (
               <div className="mt-4 rounded-xl border border-white/10 bg-black/20 p-4">
@@ -430,6 +441,23 @@ export default function LabelWebsite() {
                 </a>
               </div>
             )}
+            <div className="mt-4 rounded-xl border border-white/10 bg-black/20 p-4">
+              <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Portal Signup</p>
+              {portalSignupUrl ? (
+                <>
+                  <a href={portalSignupUrl} target="_blank" rel="noreferrer" className="mt-2 block break-all text-[#66a8ff] hover:underline">
+                    {portalSignupUrl}
+                  </a>
+                  <p className="mt-2 text-xs text-gray-500">
+                    {form.white_label_signups_enabled !== false ? 'New artists can join from this portal.' : 'The portal is connected, but new signups are closed.'}
+                  </p>
+                </>
+              ) : (
+                <p className="mt-2 text-sm leading-6 text-gray-400">
+                  No custom portal domain is connected yet.
+                </p>
+              )}
+            </div>
           </div>
 
           <div className="rounded-3xl border border-white/10 bg-surface p-6">
