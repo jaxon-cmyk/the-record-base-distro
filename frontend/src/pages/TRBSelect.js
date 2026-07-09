@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ArrowRight, BadgeCheck, Check, Loader2, Music, ShieldCheck } from 'lucide-react';
+import { ArrowRight, BadgeCheck, Loader2, Music, ShieldCheck } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
@@ -38,32 +38,6 @@ const levels = [
     eyebrow: 'Roster support',
     summary: 'For stronger independent artists, labels, and rosters with clear catalog activity, audience traction, or operational needs.',
     features: ['Everything in Grow', 'Independent artist or label roster support', 'Team workflow', 'Catalog visibility', 'Shared release process'],
-  },
-];
-
-const audienceTypes = [
-  {
-    title: 'Independent artists',
-    body: 'Solo artists can fit TRB Select when the release quality, listener signals, audience growth, or project momentum makes the Select imprint a better lane than standard distribution.',
-  },
-  {
-    title: 'Labels and rosters',
-    body: 'Labels, managers, and small roster operators can fit when multiple artists need one Select imprint lane, shared review expectations, and stronger catalog organization.',
-  },
-];
-
-const structureSteps = [
-  {
-    title: 'One public program',
-    body: 'Independent artists and labels apply to TRB Select. The public-facing brand is TRB Select, not three separate label names.',
-  },
-  {
-    title: 'Levels depend on fit',
-    body: 'Core, Grow, and Select are based on signals like listeners, roster size, release momentum, catalog quality, and how much support the account needs.',
-  },
-  {
-    title: 'One imprint line',
-    body: 'Accepted releases stay credited under TRB Select for delivery metadata, including the YouTube provided-by line.',
   },
 ];
 
@@ -228,162 +202,113 @@ export default function TRBSelect() {
       navLinks={navLinks}
       heroAside={<TRBSelectMap />}
     >
-      <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
-        <div className="mb-10 max-w-3xl">
-          <p className="text-sm uppercase tracking-[0.24em] text-teal-200">How It Works</p>
-          <h2 className="mt-2 font-unbounded text-3xl font-black text-white">No size fits all.</h2>
-          <p className="mt-4 text-sm leading-7 text-gray-400">
-            TRB Select is designed to build long-term careers for independent artists and labels. The public-facing name is TRB Select; Core, Grow, and Select are access levels based on fit, audience signals, release activity, and support needs.
-          </p>
-        </div>
+      <section className="relative overflow-hidden bg-[#0b0b0e] text-white">
+        <div className="absolute inset-0 opacity-40 [background-image:radial-gradient(circle_at_50%_100%,rgba(45,212,191,0.22),transparent_34%),radial-gradient(circle_at_80%_20%,rgba(99,102,241,0.18),transparent_28%)]" />
+        <div className="relative mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8">
+          <div className="mx-auto max-w-4xl text-center">
+            <p className="text-sm uppercase tracking-[0.28em] text-teal-200">How It Works</p>
+            <h2 className="mt-4 font-unbounded text-4xl font-black sm:text-5xl">No size fits all.</h2>
+            <p className="mt-6 text-lg leading-9 text-gray-300">
+              TRB Select is designed to build long-term careers for independent artists and labels, with different levels at different stages.
+            </p>
+          </div>
 
-        <div className="grid gap-5 lg:grid-cols-3">
-          {levels.map((level) => (
-            <div key={level.id} className="rounded-3xl border border-white/10 bg-surface p-6">
-              <p className="text-xs uppercase tracking-[0.22em] text-[#9fc8ff]">{level.eyebrow}</p>
-              <h3 className="mt-3 font-unbounded text-3xl text-white">{level.name}</h3>
-              <p className="mt-3 min-h-24 text-sm leading-7 text-gray-400">{level.summary}</p>
-              <ul className="mt-6 space-y-3">
-                {level.features.map((feature) => (
-                  <li key={feature} className="flex items-start gap-3 text-sm text-gray-200">
-                    <Check className="mt-0.5 h-4 w-4 shrink-0 text-teal-300" />
-                    {feature}
-                  </li>
-                ))}
-              </ul>
+          <div className="mt-16 grid gap-8 lg:grid-cols-3">
+            {levels.map((level, index) => (
+              <div key={level.id} className={index === 1 ? 'text-white' : 'text-gray-500'}>
+                <h3 className="font-unbounded text-2xl">{level.name}</h3>
+                <p className="mt-4 max-w-sm text-xl font-semibold leading-8">{level.summary}</p>
+                <div className="mt-6 h-36 border-l border-white/25" />
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-6 grid h-56 grid-cols-9 items-end gap-2 md:gap-4">
+            {[16, 20, 24, 42, 48, 52, 68, 76, 92].map((height, index) => (
+              <div
+                key={height}
+                className={`bg-white/35 ${index >= 3 && index <= 5 ? 'bg-white/85' : ''} ${index >= 6 ? 'bg-white/45' : ''}`}
+                style={{ height: `${height}%` }}
+              />
+            ))}
+          </div>
+
+          <div className="mt-16 text-center">
+            <p className="text-sm text-gray-500">Services:</p>
+            <div className="mx-auto mt-8 flex max-w-5xl flex-wrap justify-center gap-x-12 gap-y-6">
+              {services.map((service) => (
+                <span key={service} className="text-sm font-black uppercase tracking-[0.18em] text-white">
+                  {service}
+                </span>
+              ))}
             </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="border-y border-white/10 bg-black/20">
-        <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
-          <p className="text-xs uppercase tracking-[0.24em] text-teal-200">Services</p>
-          <div className="mt-5 flex flex-wrap gap-3">
-            {services.map((service) => (
-              <span key={service} className="rounded-full border border-white/10 bg-white/[0.04] px-4 py-2 text-sm font-semibold uppercase tracking-[0.12em] text-gray-200">
-                {service}
-              </span>
-            ))}
-          </div>
-          <p className="mt-6 max-w-4xl text-sm leading-7 text-gray-400">
-            At every level, TRB Select is built around ownership, creative control, and flexible support. The level changes how much priority, strategy, and hands-on help we attach to the account.
-          </p>
-        </div>
-      </section>
-
-      <section className="border-y border-white/10 bg-white/[0.02]">
-        <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
-          <div className="mb-10 max-w-3xl">
-            <p className="text-sm uppercase tracking-[0.24em] text-teal-200">Who it is for</p>
-            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Built for independent artists and labels.</h2>
-            <p className="mt-4 text-sm leading-7 text-gray-400">
-              TRB Select is selective because not every account needs the same lane. Listener count matters, but it is one signal beside release quality, roster activity, rights clarity, and the amount of support needed.
+            <p className="mx-auto mt-20 max-w-4xl font-unbounded text-3xl font-black leading-tight text-white sm:text-4xl">
+              At every stage, TRB Select artists and labels keep ownership, creative control, flexible support, and a real path to move up when the signals are there.
             </p>
           </div>
-          <div className="grid gap-5 lg:grid-cols-2">
-            {audienceTypes.map((type) => (
-              <div key={type.title} className="rounded-3xl border border-white/10 bg-surface p-6">
-                <h3 className="font-unbounded text-2xl text-white">{type.title}</h3>
-                <p className="mt-3 text-sm leading-7 text-gray-400">{type.body}</p>
-              </div>
-            ))}
-          </div>
         </div>
       </section>
 
-      <section className="border-b border-white/10 bg-white/[0.02]">
-        <div className="mx-auto grid max-w-7xl gap-8 px-4 py-16 sm:px-6 lg:grid-cols-[0.9fr_1.1fr] lg:px-8">
-          <div>
-            <p className="text-sm uppercase tracking-[0.24em] text-teal-200">How it works</p>
-            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">What changes when an artist or label is in TRB Select?</h2>
-            <p className="mt-4 text-sm leading-7 text-gray-400">
-              The account still uses The Record Base tools, but the release identity and review lane shift into the TRB Select program.
-            </p>
-          </div>
-          <div className="grid gap-4">
-            {structureSteps.map((step, index) => (
-              <div key={step.title} className="rounded-2xl border border-white/10 bg-surface p-5">
-                <div className="flex items-start gap-4">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-300 text-sm font-black text-black">
-                    {index + 1}
-                  </div>
-                  <div>
-                    <h3 className="font-unbounded text-xl text-white">{step.title}</h3>
-                    <p className="mt-2 text-sm leading-7 text-gray-400">{step.body}</p>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
+      {stageDetails.map((stage, index) => (
+        <section key={stage.id} className="bg-[#f1f0f5] text-[#20202a]">
+          <div className="mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8">
+            <div className="mx-auto max-w-5xl text-center">
+              <h2 className="font-unbounded text-5xl font-black sm:text-6xl">TRB Select {stage.level}</h2>
+              <p className="mx-auto mt-8 max-w-4xl text-3xl font-black leading-tight">
+                {stage.headline}
+              </p>
+            </div>
 
-      <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
-        <div className="mb-10 max-w-3xl">
-          <p className="text-sm uppercase tracking-[0.24em] text-teal-200">Explore each stage</p>
-          <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Each level unlocks a different amount of support.</h2>
-          <p className="mt-4 text-sm leading-7 text-gray-400">
-            Some artists and labels enter through Core. Others may fit Grow or Select sooner because of listeners, team activity, roster needs, or release momentum.
-          </p>
-        </div>
-
-        <div className="space-y-6">
-          {stageDetails.map((stage) => (
-            <div key={stage.id} className="rounded-3xl border border-white/10 bg-surface p-6">
-              <div className="grid gap-6 lg:grid-cols-[0.8fr_1.2fr]">
+            <div className={`mx-auto mt-16 grid max-w-6xl gap-8 p-8 md:grid-cols-[0.8fr_1.2fr] ${
+              index === 0 ? 'bg-teal-700' : index === 1 ? 'bg-lime-700' : 'bg-indigo-900'
+            }`}>
+              <div className="min-h-80 bg-black/25" />
+              <div className="flex items-center justify-center text-center text-white">
                 <div>
-                  <p className="text-xs uppercase tracking-[0.22em] text-teal-200">TRB Select</p>
-                  <h3 className="mt-2 font-unbounded text-4xl text-white">{stage.level}</h3>
-                  <p className="mt-4 text-lg font-semibold text-gray-100">{stage.headline}</p>
-                  <p className="mt-3 text-sm leading-7 text-gray-400">{stage.body}</p>
-                  <div className="mt-5 rounded-2xl border border-teal-300/20 bg-teal-300/10 p-4">
-                    <p className="text-xs uppercase tracking-[0.18em] text-teal-100">What determines fit?</p>
-                    <p className="mt-2 text-sm leading-7 text-gray-200">{stage.determines}</p>
-                  </div>
-                </div>
-                <div className="grid gap-4 md:grid-cols-3">
-                  {stage.support.map((item) => (
-                    <div key={item.title} className="rounded-2xl border border-white/10 bg-black/20 p-4">
-                      <p className="font-unbounded text-lg text-white">{item.title}</p>
-                      <p className="mt-3 text-sm leading-6 text-gray-400">{item.body}</p>
-                    </div>
-                  ))}
+                  <p className="text-sm font-black uppercase tracking-[0.2em] text-white/55">Milestone signals</p>
+                  <p className="mt-8 font-unbounded text-4xl font-black leading-tight">
+                    {stage.determines}
+                  </p>
                 </div>
               </div>
             </div>
-          ))}
-        </div>
-      </section>
 
-      <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
-        <div className="grid gap-8 lg:grid-cols-2">
-          <div className="rounded-3xl border border-white/10 bg-surface p-6">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#0070f3]/15">
-              <Music className="h-6 w-6 text-[#8cc2ff]" />
+            <div className="mx-auto mt-20 max-w-4xl text-center">
+              <p className="text-3xl font-black leading-tight">
+                {stage.body} Once you are in, support can include:
+              </p>
+              <div className="mx-auto my-14 h-44 w-px bg-[#20202a]" />
+              <div className="space-y-16">
+                {stage.support.map((item) => (
+                  <div key={item.title}>
+                    <p className="text-sm font-black uppercase tracking-[0.2em]">{item.title}</p>
+                    <h3 className="mt-5 font-unbounded text-4xl font-black">{item.title}</h3>
+                    <p className="mx-auto mt-8 max-w-3xl text-xl leading-9 text-[#34343f]">{item.body}</p>
+                  </div>
+                ))}
+              </div>
             </div>
-            <h2 className="mt-5 font-unbounded text-3xl text-white">Release identity</h2>
-            <p className="mt-4 text-sm leading-7 text-gray-400">
+          </div>
+        </section>
+      ))}
+
+      <section className="bg-[#f1f0f5] text-[#20202a]">
+        <div className="mx-auto grid max-w-7xl gap-8 px-4 py-16 sm:px-6 lg:grid-cols-2 lg:px-8">
+          <div className="border border-[#20202a]/10 bg-white p-8">
+            <Music className="h-8 w-8" />
+            <h2 className="mt-5 font-unbounded text-3xl font-black">Release identity</h2>
+            <p className="mt-4 text-lg leading-8 text-[#34343f]">
               TRB Select releases are meant to read as part of the Select imprint. That means release metadata can use TRB Select as the locked imprint line instead of a custom label name.
             </p>
-            <div className="mt-6 rounded-2xl border border-white/10 bg-black/25 p-4">
-              <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Example store credit</p>
-              <p className="mt-2 font-unbounded text-2xl text-white">Provided to YouTube by TRB Select</p>
-            </div>
+            <p className="mt-8 font-unbounded text-3xl font-black">Provided to YouTube by TRB Select</p>
           </div>
-
-          <div className="rounded-3xl border border-white/10 bg-surface p-6">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-300/15">
-              <ShieldCheck className="h-6 w-6 text-teal-200" />
-            </div>
-            <h2 className="mt-5 font-unbounded text-3xl text-white">Review signals</h2>
-            <p className="mt-4 text-sm leading-7 text-gray-400">
-              TRB Select is selective because the imprint should stay clean. The review is about fit, readiness, listener and roster signals, and whether the artist or label needs this lane.
-            </p>
+          <div className="border border-[#20202a]/10 bg-white p-8">
+            <ShieldCheck className="h-8 w-8" />
+            <h2 className="mt-5 font-unbounded text-3xl font-black">Review signals</h2>
             <ul className="mt-6 grid gap-3">
               {reviewSignals.map((signal) => (
-                <li key={signal} className="flex items-start gap-3 rounded-xl border border-white/10 bg-black/20 p-3 text-sm text-gray-200">
-                  <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0 text-teal-300" />
+                <li key={signal} className="flex items-start gap-3 text-lg text-[#34343f]">
+                  <BadgeCheck className="mt-1 h-5 w-5 shrink-0 text-teal-700" />
                   {signal}
                 </li>
               ))}
