@@ -11,7 +11,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { createBreadcrumbSchema } from '../lib/seo';
 import { getDeskStatus, getSupportCategory, supportCategories } from '../lib/supportDesk';
 import { hasPrioritySupportAccess } from '../lib/entitlements';
-import { FAST_SUPPORT_SLACK_URL, PRIORITY_SUPPORT_SLACK_URL } from '../lib/support';
+import { FAST_SUPPORT_SLACK_URL, PRIORITY_SUPPORT_SLACK_URL, TRB_DESK_AI_URL } from '../lib/support';
 
 const SUPPORT_DESK_ROLES = new Set(['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin', 'support_agent']);
 
@@ -156,6 +156,25 @@ export default function Support() {
             </div>
 
             <div className="rounded-3xl border border-white/10 bg-surface p-8">
+              <a
+                href={TRB_DESK_AI_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mb-6 flex items-start gap-4 rounded-2xl border border-[#66a8ff]/30 bg-[#0070f3]/10 p-5 transition-colors hover:border-[#66a8ff]/55 hover:bg-[#0070f3]/15"
+              >
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#0070f3] text-white">
+                  <Sparkles className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#9cc7ff]">Questions right now?</p>
+                  <h2 className="mt-1 font-unbounded text-lg text-white">Ask TRB Desk AI</h2>
+                  <p className="mt-2 text-sm leading-6 text-gray-300">
+                    Get quick answers about releases, plans, delivery, Content ID, payouts, and TRB tools. Use a private ticket for account-specific review.
+                  </p>
+                </div>
+                <ArrowRight className="mt-1 h-5 w-5 shrink-0 text-[#66a8ff]" />
+              </a>
+
               <div className="flex items-center gap-3">
                 <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#0070f3]/15">
                   <Sparkles className="h-5 w-5 text-[#66a8ff]" />

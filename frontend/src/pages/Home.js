@@ -10,6 +10,7 @@ import { useDocumentMeta } from '../components/useDocumentMeta';
 import { publicAPI } from '../lib/api';
 import { createBreadcrumbSchema, createOrganizationSchema, createWebSiteSchema } from '../lib/seo';
 import { publicTestimonials } from '../lib/publicProof';
+import { TRB_DESK_AI_URL } from '../lib/support';
 
 const releaseTiles = [
   { title: "God's Swagger", artist: 'Jaxon West', tone: 'from-electric/55 via-surface-elevated to-background', rotate: '-rotate-6', offset: 'lg:translate-y-16' },
@@ -128,6 +129,12 @@ export default function Home() {
                 Book Demo
               </Button>
             </Link>
+            <Button asChild size="lg" variant="outline" className="min-w-44 border-electric/35 bg-primary/10 text-foreground hover:bg-primary/20">
+              <a href={TRB_DESK_AI_URL} target="_blank" rel="noopener noreferrer">
+                <Sparkles className="mr-2 h-4 w-4 text-electric" />
+                Ask TRB Desk AI
+              </a>
+            </Button>
           </motion.div>
         </div>
 

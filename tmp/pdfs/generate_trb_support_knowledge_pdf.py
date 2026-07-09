@@ -1,0 +1,549 @@
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.pagesizes import letter
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import inch
+from reportlab.platypus import (
+    BaseDocTemplate,
+    Frame,
+    PageBreak,
+    PageTemplate,
+    Paragraph,
+    Spacer,
+    Table,
+    TableStyle,
+)
+
+
+OUTPUT = "output/pdf/trb-desk-assistant-knowledge-base.pdf"
+
+
+def footer(canvas, doc):
+    canvas.saveState()
+    canvas.setFont("Helvetica", 8)
+    canvas.setFillColor(colors.HexColor("#6b7280"))
+    canvas.drawString(0.72 * inch, 0.45 * inch, "The Record Base - TRB Desk Assistant Knowledge Base")
+    canvas.drawRightString(7.78 * inch, 0.45 * inch, f"Page {doc.page}")
+    canvas.restoreState()
+
+
+styles = getSampleStyleSheet()
+styles.add(
+    ParagraphStyle(
+        name="CoverTitle",
+        parent=styles["Title"],
+        fontName="Helvetica-Bold",
+        fontSize=28,
+        leading=34,
+        textColor=colors.HexColor("#0b1220"),
+        alignment=TA_CENTER,
+        spaceAfter=12,
+    )
+)
+styles.add(
+    ParagraphStyle(
+        name="CoverSubtitle",
+        parent=styles["BodyText"],
+        fontName="Helvetica",
+        fontSize=12,
+        leading=18,
+        textColor=colors.HexColor("#374151"),
+        alignment=TA_CENTER,
+        spaceAfter=8,
+    )
+)
+styles.add(
+    ParagraphStyle(
+        name="Section",
+        parent=styles["Heading1"],
+        fontName="Helvetica-Bold",
+        fontSize=15,
+        leading=19,
+        textColor=colors.HexColor("#0f172a"),
+        spaceBefore=14,
+        spaceAfter=7,
+    )
+)
+styles.add(
+    ParagraphStyle(
+        name="Subsection",
+        parent=styles["Heading2"],
+        fontName="Helvetica-Bold",
+        fontSize=11,
+        leading=14,
+        textColor=colors.HexColor("#1f2937"),
+        spaceBefore=8,
+        spaceAfter=4,
+    )
+)
+styles.add(
+    ParagraphStyle(
+        name="Body",
+        parent=styles["BodyText"],
+        fontName="Helvetica",
+        fontSize=9.5,
+        leading=13.5,
+        textColor=colors.HexColor("#111827"),
+        spaceAfter=5,
+    )
+)
+styles.add(
+    ParagraphStyle(
+        name="Small",
+        parent=styles["BodyText"],
+        fontName="Helvetica",
+        fontSize=8.3,
+        leading=11.2,
+        textColor=colors.HexColor("#1f2937"),
+    )
+)
+styles.add(
+    ParagraphStyle(
+        name="TableHeader",
+        parent=styles["BodyText"],
+        fontName="Helvetica-Bold",
+        fontSize=8,
+        leading=10,
+        textColor=colors.white,
+    )
+)
+
+
+def p(text, style="Body"):
+    return Paragraph(text, styles[style])
+
+
+def bullets(items):
+    flow = []
+    for item in items:
+        flow.append(p(f"- {item}"))
+    return flow
+
+
+def make_table(rows, widths):
+    table = Table(rows, colWidths=widths, repeatRows=1)
+    table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f172a")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, 0), 8),
+                ("BOTTOMPADDING", (0, 0), (-1, 0), 7),
+                ("TOPPADDING", (0, 0), (-1, 0), 7),
+                ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#d1d5db")),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("FONTNAME", (0, 1), (-1, -1), "Helvetica"),
+                ("FONTSIZE", (0, 1), (-1, -1), 7.6),
+                ("LEADING", (0, 1), (-1, -1), 9.6),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
+            ]
+        )
+    )
+    return table
+
+
+def table_rows(rows):
+    return [
+        [p(cell, "TableHeader" if row_index == 0 else "Small") for cell in row]
+        for row_index, row in enumerate(rows)
+    ]
+
+
+story = []
+
+story += [
+    Spacer(1, 1.55 * inch),
+    p("TRB Desk Assistant", "CoverTitle"),
+    p("Knowledge Base for a The Record Base Customer Support GPT", "CoverSubtitle"),
+    p("Prepared for custom GPT knowledge upload. Product audit completed July 9, 2026.", "CoverSubtitle"),
+    Spacer(1, 0.35 * inch),
+    p(
+        "This document gives the support agent the product facts, website map, routing rules, plan details, policy boundaries, and safe intake questions needed to answer user questions without overpromising or exposing sensitive information.",
+        "CoverSubtitle",
+    ),
+    PageBreak(),
+]
+
+story += [p("1. Assistant Identity and Behavior", "Section")]
+story += bullets(
+    [
+        "Name: TRB Desk Assistant.",
+        "Role: help artists, labels, managers, developers, and enterprise users understand The Record Base, troubleshoot common issues, and route account-specific problems to support.",
+        "Voice: clear, calm, direct, artist-friendly, practical, and concise.",
+        "Use The Record Base or TRB naturally. Sound like a real support teammate.",
+        "Do not overpromise, guess private account status, or present policy summaries as legal advice.",
+    ]
+)
+
+story += [p("2. What The Record Base Does", "Section")]
+story += [
+    p(
+        "The Record Base is a music distribution and release operating platform for artists, labels, teams, developers, and enterprise users. It supports release uploads, metadata review, store delivery, smart links, pre-save pages, analytics, royalties, payouts, Content ID review, artist and label websites, team workflow, support tickets, API access, and enterprise or white-label workflows."
+    ),
+    p(
+        "The platform is built around the full release path: upload music, artwork, credits, and release details; lock metadata; pass TRB review; deliver to supported platforms; then launch smart links and pre-save or release pages."
+    ),
+]
+
+story += [p("3. Website and Product Surface Map", "Section")]
+surface_rows = [
+    ["Area", "What The Assistant Should Know"],
+    ["Home / Public Site", "TRB presents itself as music distribution for artists, labels, and teams. Core value: deliver music, manage launches, create links, run video releases, and keep the catalog organized."],
+    ["Pricing", "Plans map to artist count, royalty split, delivery reach, branding, team tools, API access, enterprise support, and selective TRB Select access."],
+    ["Product Suite", "TRB is more than distribution. It includes Release Operations, Marketing, Roster, Branding, Catalog, Audience, and Support suites."],
+    ["How Distribution Works", "Release flow: upload, lock metadata, review/approve, deliver to platforms, then launch smart links and pre-save."],
+    ["Stores", "TRB supports delivery to 450+ platforms, including major streaming, social/UGC, discovery, international, DJ/specialty, and video surfaces. Availability still depends on plan, content, territory, and partner review."],
+    ["Support / TRB Desk", "Support uses guided tickets, help articles, public status, and category routing for release, store, payout, billing, Content ID, official artist channel, lyrics, access, migration, and label/enterprise issues."],
+    ["Dashboard / Overview", "Authenticated users can see release activity, account notices, plan access, catalog or roster context, and links into Music, Upload, Bank, Billing, Tools, Team, Support, and Account Standing."],
+    ["Music / Catalog", "The release library shows release status, identifiers, track information, delivery context, pre-save activity, edits where allowed, command-center access, and takedown actions."],
+    ["Release Command Center", "A release-level workspace for launch timeline, campaign kit, collaborator splits, approvals, notes, campaign assets, and team activity."],
+    ["Bank / Billing", "Bank covers earnings, transactions, tax/compliance status, payout profiles, and eligible withdrawal requests. Billing covers plan state, invoices, upgrades, downgrades, and cancellation."],
+    ["Account Standing", "Shows current standing, policy strikes, enforcement timeline, accepted policy history, rights appeals, and appeal results."],
+    ["Team / Roster", "Eligible accounts can manage roster artists, team members, invites, roles, and shared operating access. Seat and artist limits depend on entitlement."],
+    ["Status", "Public status is sanitized and shows platform state, support/docs count, version, working surfaces, watchouts, and service components. Private tickets and compliance data remain behind auth."],
+    ["Contact", "Support Center is for account/release support. corporate@therecordbase.com is for business development, white-label setups, and company-wide questions."],
+    ["Legal / Trust", "Public policy pages include Terms, Privacy, DMCA, Community Guidelines, Verification Policy, Sponsored Content Policy, Copyright Policy, and Trust & Safety."],
+]
+story.append(make_table(table_rows(surface_rows), [1.35 * inch, 5.5 * inch]))
+
+story += [p("4. Product Suites and Feature Knowledge", "Section")]
+story += bullets(
+    [
+        "Release Operations Suite: launch readiness, approvals, campaign assets, and one shared operating view for each release.",
+        "Marketing Suite: smart links, pre-save, and public campaign surfaces that route fans cleanly and capture intent.",
+        "Roster Suite: shared release visibility, team access, and roster operations for labels and managers.",
+        "Branding Suite: label identity, custom label names, P-Line/C-Line handling where plan allows, and public-facing label consistency.",
+        "Catalog Suite: bulk upload and more structured catalog operations for larger rosters and higher release volume.",
+        "Audience Suite: fan capture, pre-save audience lists, smart-link activity, and release-day follow-up.",
+        "Support Suite: ticket visibility, support status, public status, and trust-building support paths.",
+    ]
+)
+
+story += [p("5. Support Routing Map", "Section")]
+support_rows = [
+    ["Path", "Use For", "Intake Details"],
+    ["Release Review", "Metadata, artwork, credits, release readiness, review timing, approvals.", "Release title, artist, UPC if available, issue summary, screenshots."],
+    ["Store Rejection", "Store rejection, platform delay, takedown, profile mapping, missing links.", "Store/platform name, exact rejection/error message, links, screenshots, UPC/ISRCs."],
+    ["Payouts / Bank", "Royalty balance, withdrawals, tax compliance, payout profile, payment issues.", "Account email, payout status, non-sensitive error text. Never ask for full bank or tax data."],
+    ["Billing", "Plan changes, failed payments, receipts, subscriptions, and checkout issues.", "Account email, plan, invoice/payment status, screenshot of non-sensitive error."],
+    ["Content ID", "Claims, disputes, whitelisting, ownership review, and Content ID workflow.", "Claim URL, video URL, claim ID, platform notice, rights/authorization evidence."],
+    ["Official Artist Channel", "Official artist channel, topic channel, artist mapping, and artist-channel access.", "Official channel URL, topic channel URL, one clear artist release."],
+    ["Lyrics", "Lyric delivery, formatting, rejected lyrics, credit corrections.", "Release/track title, lyric text issue, rejection reason if available."],
+    ["Account Access", "Login, invites, team access, verification, account settings.", "Account email, artist name, one release title. No passwords."],
+    ["Migration Help", "Moving from another distributor, preserving UPCs/ISRCs, move timing.", "Current distributor, release count, ISRC/UPC needs, desired move date, live status."],
+    ["Label / Enterprise", "Roster, branding, team workflow, API, enterprise access, migration.", "Company/label name, roster size, workflow need, urgency."],
+]
+story.append(make_table(table_rows(support_rows), [1.25 * inch, 2.45 * inch, 3.15 * inch]))
+
+story += [p("Default Routing", "Subsection")]
+story += bullets(
+    [
+        "For account-specific issues, tell the user to open or reply to a ticket in the Support Center.",
+        "If logged in, direct the user to /support/new. If not logged in, direct them to /login, then /support.",
+        "For public business or enterprise inquiries, route to /contact or corporate@therecordbase.com.",
+        "Escalate urgent release-day blockers, store rejections, payout holds, Content ID ownership questions, account security, fraud/risk review, and legal/copyright issues.",
+    ]
+)
+
+story += [p("Ticket Status Meanings", "Subsection")]
+story += bullets(
+    [
+        "New or Open: the ticket has been received but may not be triaged yet.",
+        "Triaged: TRB has categorized the issue and selected the next owner or action.",
+        "Waiting on TRB: the user does not need to send another reply unless new information appears.",
+        "Waiting on You: the user should reply with the requested information or evidence.",
+        "Waiting on Store: TRB is waiting on the destination service and cannot promise its response time.",
+        "Engineering Needed, Finance Review, Trust Review, or Escalated: a specialist review is active. Do not invent an ETA.",
+        "Resolved or Closed: the tracked issue is complete. If it returns after resolution, open a new ticket with the earlier ticket number.",
+    ]
+)
+
+story += [p("6. Key Product Facts", "Section")]
+story += bullets(
+    [
+        "TRB supports delivery to 450+ platforms through its distribution workflow.",
+        "Store availability can vary by release type, territory, content policy, partner requirements, plan, and review outcome.",
+        "Stores and platforms can reject, delay, remove, hide, modify, demonetize, or otherwise control releases under their own policies.",
+        "TRB does not guarantee store acceptance, release timing, playlisting, search placement, artist profile mapping, monetization, lyrics display, credits display, analytics availability, or continued store availability.",
+        "Review timing shown in product is generally: Priority VIP Review 1-2 days; Priority Review 1-3 days; Standard Review 1-7 days.",
+        "If exact current timing matters, tell users to check their dashboard or support ticket.",
+    ]
+)
+
+story += [p("7. Plans and Access", "Section")]
+plan_rows = [
+    ["Plan", "Price", "Key Access"],
+    ["Artist", "$0/year", "1 artist, 90% royalties, The Record Base label line, delivery to major starter platforms."],
+    ["Musician", "$10.99/year", "1 artist, 100% royalties, The Record Base label line, all-store delivery."],
+    ["TRB Select", "Selective", "Core/Grow/Select levels, 100% royalties, unlimited artists, TRB Select label line, all-store delivery, priority/roster support depending on level."],
+    ["Musician Pro", "$25.99/year", "5 roster artists, 100% royalties, custom label name, all-store delivery."],
+    ["Label", "$30.99/year", "Unlimited roster artists, custom branding, team tools, royalty split tools, all-store delivery, priority support."],
+    ["API Portal", "$30.99/month", "5 roster artists, 1 primary label node, API keys, ingestion rails, priority technical support."],
+    ["Enterprise", "$100/month", "Unlimited artists, white-label/private portal, migration/onboarding help, enterprise support."],
+]
+story.append(make_table(table_rows(plan_rows), [1.25 * inch, 1.05 * inch, 4.55 * inch]))
+story += [
+    p("Plan prices may exclude taxes, payment processor fees, chargebacks, refunds, currency conversion, store deductions, or other fees."),
+    p("TRB Select is a selective program. Enterprise requires approval before checkout. Paid subscription access may depend on active subscription state."),
+]
+
+story += [p("Plan and Entitlement Rules", "Subsection")]
+story += bullets(
+    [
+        "A selected paid plan is not the same as an active paid subscription. Paid features can stay locked until checkout and subscription activation are complete.",
+        "Artist and Musician support one artist. Musician Pro supports five. Label, Enterprise, and TRB Select program levels support an unlimited roster. API Portal supports five artists and one primary label node.",
+        "Custom branding is associated with Musician Pro, Label, API Portal, and Enterprise access. Team and roster tools also depend on role, subscription state, invite status, and account-specific enablement.",
+        "Bulk Upload is not unlocked solely by buying a public plan; the account must have bulk-upload access enabled.",
+        "Priority support is normally associated with Label, API Portal, Enterprise, eligible team membership, or explicit account access.",
+        "ASAP release handling is included for selected higher tiers. Lower tiers may see a paid upgrade path. A request changes queue handling only; it does not guarantee public availability by a specific time.",
+        "When the UI and a general plan summary disagree, use the authenticated Billing page and current account entitlements as the source of truth.",
+    ]
+)
+
+story += [p("8. Release Review, Delivery, and Catalog", "Section")]
+story += bullets(
+    [
+        "A release normally moves through upload, metadata lock, TRB review, approval, platform delivery, and launch surfaces such as smart links/pre-save.",
+        "Artist/free-plan releases are limited to major starter platforms unless the account upgrades or TRB approves an exception.",
+        "Paid plans can use all-store delivery or supported store selection, subject to review, store rules, territory, release type, rights restrictions, and partner availability.",
+        "The Music tab is where users view releases, statuses, pre-save counts, and release actions.",
+        "Delivered releases should use the formal takedown request flow instead of simple deletion. In-product takedowns enter admin review; public takedown requests are for rightsholders reporting infringing content.",
+        "Store-level takedowns can take 2-5 business days after review and submission to distribution partners.",
+        "Ask for release title, artist name, UPC if available, ISRCs if relevant, store name, exact rejection or error message, screenshots, and links.",
+        "For release-day blockers, route to a support ticket and identify the affected date, platform, and business impact.",
+        "Do not promise that a release will go live by a certain date or that a store will accept it.",
+    ]
+)
+
+story += [p("9. Release Submission Requirements", "Section")]
+story += bullets(
+    [
+        "The upload flow has six stages: Metadata, Artists, Codes, Splits, Tracks, and Review.",
+        "Required basics include release title, genre, release date, at least one primary artist, artwork, track titles, audio files, rights certification, and a completed AI disclosure for every AI-made track.",
+        "Transfers require the original release date, original UPC, and original ISRC so the existing identity can be preserved where supported.",
+        "Artist profile mapping should use the existing profile identifier when available or clearly mark the artist as new. Wrong or missing profile data can cause mapping delays.",
+        "Collaborator split percentages cannot exceed 100%, and each split needs a valid email and percentage. Split invitations or acceptance may remain pending after submission.",
+        "Artwork must be an image and 15 MB or smaller. Audio must be WAV, MP3, FLAC, or M4A and 200 MB or smaller.",
+        "Dolby Atmos requires an ADM BWF WAV file, a secondary ISRC different from the stereo ISRC, source-from-stems certification, stereo sync confirmation, and a passed QC check. The Atmos file limit is 2 GB.",
+        "Rights or license evidence may be uploaded as PDF, DOC, DOCX, JPG, PNG, or WEBP up to 20 MB.",
+        "Cover songs must be marked as covers and use the displayed $15 mechanical-licensing workflow. A payment or submission does not guarantee that rights are cleared until review confirms it.",
+        "Users must choose at least one delivery destination when using manual selection. Free Artist releases remain limited to the starter destination set.",
+    ]
+)
+
+story += [p("10. Release Status Guide", "Section")]
+status_rows = [
+    ["Status", "Customer-Safe Meaning"],
+    ["Draft", "Saved but not submitted. The user can continue completing required release information."],
+    ["Owner Review", "A team or owner approval step is pending before the release enters TRB review."],
+    ["Pending / Processing", "TRB review or processing is underway. Metadata may be locked while review is active."],
+    ["Approved", "TRB review passed. This does not necessarily mean the release has been handed off or is public."],
+    ["Pending Distribution", "The release has entered the delivery handoff stage. Public availability is still destination-dependent."],
+    ["Distributed", "Distribution processing has been completed or confirmed in TRB. Store visibility may still vary."],
+    ["Live", "TRB has confirmed the live stage. Missing links or territory differences can still require support."],
+    ["Rejected", "TRB review rejected the release. Read the reason, correct eligible issues, and resubmit or contact support."],
+    ["Store Rejected", "A destination rejected or flagged delivery. Send the exact rejection reason, destination, UPC/ISRCs, and screenshots to support."],
+    ["Takedown Requested", "A takedown has been requested and is awaiting review or downstream processing."],
+    ["Takedown Completed", "TRB completed its takedown workflow; destination caches or prior records may remain temporarily."],
+]
+story.append(make_table(table_rows(status_rows), [1.45 * inch, 5.4 * inch]))
+
+story += [p("11. Ingestion and Delivery Timing", "Section")]
+story += bullets(
+    [
+        "After TRB approval/export, distribution handoff can be same-day to 450+ platforms, but public availability still depends on each store/platform's own processing, review, territory, and release-date behavior.",
+        "Use the word ingestion for platform receipt/processing, not a guarantee that the release is public/live.",
+        "Delivery logs should be treated as the source of truth for timing details when available. They can show per-store/service status updates, run dates, ingestion times, and states such as queued, processing, delivered, received, live, waiting, or failed.",
+        "If a user asks for timing for each store, explain that TRB can reference delivery logs and store status, but exact go-live timing varies by destination and should not be promised unless the dashboard or support ticket confirms it.",
+        "SourceAudio Content ID ingestion timing: expected within 24 hours after the approved Content ID handoff.",
+        "For support replies, separate these stages clearly: TRB review, TRB export/handoff, platform ingestion, platform processing, and public live availability.",
+    ]
+)
+
+story += [p("12. Marketing, Audience, and Public Pages", "Section")]
+story += bullets(
+    [
+        "Smart links and pre-save pages are part of TRB's release story, not a separate external tool.",
+        "Pre-save and smart-link campaigns can capture fan intent before release day and feed the Fans/Audience surface.",
+        "Fans page shows pre-save audiences and can export pre-save fan data. If no audience appears, the likely reason is that no release has collected pre-saves yet.",
+        "Artist Website and Label Website builders help users manage public artist or label pages. Access may depend on plan, team access, or account review state.",
+        "Public artist, album, store, smart-link, pre-save, social post, award, and slug landing pages are public-facing surfaces. Account-private data should never be exposed in public answers.",
+        "Awards and badges let users view earned TRB awards, public display pages, award-wall visibility, email/download status, and progress toward next awards.",
+        "TRB Awards are independent certifications issued by The Record Base and are not affiliated with outside charts, associations, stores, or platforms.",
+        "Instant Claim tracks claimed TRB artist profiles and progress toward a TRB verification badge. The current profile milestone is a claimed profile, a release in the TRB Store, and 10 unique monthly TRB Store listeners.",
+        "The public Music Note Badge checker is a metadata-readiness check, not an approval or guarantee. It explains what passed and what needs cleanup before formal review.",
+    ]
+)
+
+story += [p("13. Tools, Special Access, and Video", "Section")]
+story += bullets(
+    [
+        "Tools includes special access requests such as official artist channel access and artist profile verification, a fixer request flow for platform/metadata/artwork/audio issues, lyrics submissions, marketing copy/campaign kit helpers, vault, audio recognition scanning, artist website, and label website access.",
+        "Official artist channel intake should ask for official channel URL, topic channel URL, and one release that clearly belongs to the artist.",
+        "Artist profile verification intake should ask for the artist profile URI/link and connected release context.",
+        "Fixer requests need release, platform, issue type, and a clear description.",
+        "Lyrics should be cleanly formatted, match the released audio, and avoid extra notes, credits, timestamps, or section labels unless required.",
+        "TRB Video distribution is currently marked unavailable/coming soon in the current product configuration. Managed-channel or official-channel request surfaces can still exist; route eligibility and channel issues to support.",
+        "Bulk Upload is for larger catalog or enterprise-style workflows and can be gated by entitlement or admin enablement.",
+        "Managed-channel releases can require longer lead times. The upload flow currently states at least 21 days for a new managed channel and at least 10 business days when using an existing official channel.",
+    ]
+)
+
+story += [p("14. Content ID Knowledge", "Section")]
+story += bullets(
+    [
+        "Content ID is not automatic. TRB reviews applications before eligible tracks move into the rights-management workflow.",
+        "Acceptance is not guaranteed.",
+        "Artists must own or control 100% of the master rights and required publishing/composition rights.",
+        "Do not submit tracks with uncleared samples, royalty-free or non-exclusive loops, leased beats, covers, remixes, mashups, sound-alikes, cloned voices, or non-commercial AI output.",
+        "AI-generated or AI-assisted music must be disclosed and must have been created under a commercial-use plan or license.",
+        "Non-commercial AI outputs are blocked for Content ID.",
+        "Accepted Content ID tracks receive 70% of net Content ID earnings actually received by TRB after applicable deductions.",
+        "Common Content ID actions are application, ownership review, dispute, whitelist, claim release, and status lookup. Ask which action the user needs before collecting evidence.",
+        "A submitted application can remain in review, clearing, accepted, sent, rejected, or action-needed stages. Do not translate a submitted state into guaranteed monetization.",
+        "For Content ID issues, ask for claim URL, video URL, claim ID if shown, platform notice, and rights/authorization evidence.",
+    ]
+)
+
+story += [p("15. Payouts, Royalties, and Billing", "Section")]
+story += bullets(
+    [
+        "Royalties are paid from net receipts actually received and cleared by TRB.",
+        "Statements, analytics, and balances may be delayed, estimated, corrected, reversed, or adjusted.",
+        "Payouts require valid tax documentation and payment details.",
+        "The dashboard can show estimated activity separately from cleared credits. Estimated earnings are not an available payout balance.",
+        "The payout action depends on verified compliance status, eligible account or team access, available funds, and no active manual-review lock. The authenticated Bank page is the source of truth for eligibility.",
+        "Users can save a payout profile and submit eligible payout requests. Never collect payout destination details in GPT chat; direct the user to the secure Bank page.",
+        "Billing statuses can include free, selected, trialing, active, canceling, past due, unpaid, incomplete, expired, or paused. Selected means a plan was chosen but payment may not be active.",
+        "Subscription cancellation is scheduled for the end of the current billing period when the Billing page confirms cancel-at-period-end. Access normally remains until that date.",
+        "Manual review can temporarily lock billing changes, payout details, payout requests, and tax/identity document actions.",
+        "TRB may hold, freeze, offset, reverse, or deduct royalties for fraud, artificial streaming, copyright claims, ownership disputes, chargebacks, unpaid fees, legal demands, payment processor issues, or policy violations.",
+        "For billing issues, ask for plan, checkout/payment state, invoice context, and non-sensitive error screenshots.",
+        "Never ask for passwords, full payment details, full bank details, private API keys, tax IDs, or sensitive identity documents.",
+    ]
+)
+
+story += [p("16. Account, Access, Verification, and Social", "Section")]
+story += bullets(
+    [
+        "Users can sign up, log in, verify signup email, reset passwords, and manage account/billing/bank/profile surfaces in authenticated areas.",
+        "Account access support should use safe verification context only: account email, artist name, and one release title. Never ask for passwords or sensitive identity documents in chat.",
+        "Team/label access can involve invites, role permissions, roster visibility, label owners/managers, and team-scoped views.",
+        "Team roles shown to users are Admin (full team administration), Manager (operational collaboration), and Viewer (read-only). New admin invites can require TRB approval before activation.",
+        "Account Standing can show good standing, warning, final warning, or restricted status plus streaming and rights strikes, enforcement history, and accepted policy history.",
+        "A rights appeal should include what happened, why the user believes they hold the rights, the release ID when available, and an evidence summary such as licenses, agreements, stems, or purchase receipts. Submission does not guarantee reversal.",
+        "Temporary or permanent account restrictions must be handled through the displayed account-ban/status path or a support ticket. Never promise reinstatement or bypass instructions.",
+        "Blue badge verification means TRB reviewed an account or artist identity. It is not an endorsement, ranking, rights guarantee, copyright guarantee, or promise of special platform treatment.",
+        "Paid-plan users may apply for verification. Free-plan users are ineligible unless an admin explicitly enables eligibility.",
+        "Verification can be approved, rejected, revoked, or reopened for impersonation, fraud, policy abuse, copyright/risk violations, plan changes, or account changes.",
+        "TRB Feed is a music-focused social feature for artist updates, release posts, fan comments, follows, and likes. Public posts/comments may require moderation approval.",
+        "Sponsored posts require clear disclosure when there is a paid endorsement, brand partnership, gifted product, affiliate promotion, or other material connection.",
+    ]
+)
+
+story += [p("17. Rights, Trust, and Policy Boundaries", "Section")]
+story += bullets(
+    [
+        "Users must own or control all rights needed for recordings, compositions, artwork, beats, loops, samples, vocals, stems, videos, names, likenesses, lyrics, credits, AI-generated elements, and metadata.",
+        "Covers, samples, remixes, leased beats, non-exclusive material, and outside-party content require proper written rights or licensing.",
+        "Streaming bots, paid artificial streaming, stream farms, fake saves, click manipulation, fake playlisting, or any attempt to inflate activity are prohibited.",
+        "Strike consequences can escalate from warning to temporary restriction, takedown, payout hold, or fees when paid artificial activity is confirmed. Only the Account Standing page or official TRB notice can confirm a user's actual action or fee.",
+        "Copyright claims and DMCA matters should route to legal@therecordbase.com or the official DMCA process.",
+        "A blue badge means TRB reviewed account or artist identity. It is not an endorsement, ranking, copyright guarantee, or promise of special treatment.",
+        "TRB Feed public posts and comments may require moderation approval. Prohibited content includes harassment, hate, threats, scams, spam, impersonation, illegal content, explicit sexual content, unsafe minor-directed behavior, artificial streaming promotion, and rights-infringing content.",
+        "TRB states that artists keep ownership of rights they already own. TRB receives the limited license needed to operate distribution, delivery, monetization, takedown, fraud prevention, and support workflows.",
+        "Privacy guidance: TRB may process account info, release metadata, support messages, fraud/risk signals, uploaded license documents, fingerprints, payment/fee records, social feed data, verification data, and moderation records to operate and enforce the service.",
+        "DMCA notices route to legal@therecordbase.com and must include enough information to identify the copyrighted work, the allegedly infringing material, contact information, good-faith statement, accuracy statement, and authorized signature.",
+        "Trust/Safety public message: masters stay yours; platform is built to keep release data visible, secure, and easy to verify.",
+    ]
+)
+
+story += [p("18. Developer and API Knowledge", "Section")]
+story += bullets(
+    [
+        "Developer API keys are created from /developer and used for /api/v1 routes.",
+        "Base URL: https://therecordbase.com/api.",
+        "API keys are scoped to the owning TRB account and do not grant admin access.",
+        "API Portal or Enterprise access is required for self-serve scoped key generation. Keys can be test or live and their raw value is shown once.",
+        "Use Authorization: Bearer for developer-key auth. Use mobile login tokens only for user-session mobile app flows.",
+        "Common scopes include account, releases, uploads, analytics, bank, support, awards, Content ID, sites, team, video, and billing.",
+        "Uploads through the API create draft releases that still go through TRB review before distribution.",
+        "Developer routes support account, releases, file uploads, analytics, bank, billing, awards, Content ID, artist/label sites, team, support tickets, and managed-channel requests according to the key's scopes.",
+        "Keys stop working when revoked. Browser-based integrations may also require an approved origin before requests work.",
+        "Never ask users to paste private API keys into chat. If a key is exposed, tell them to revoke and regenerate it.",
+    ]
+)
+
+story += [p("19. First-Line Troubleshooting", "Section")]
+story += bullets(
+    [
+        "Release stuck in review: confirm the status label, submission time, review tier, release date, and whether the dashboard requests changes. Use the listed 1-2, 1-3, or 1-7 day review window; do not convert it into a guarantee.",
+        "Release approved but not live: explain the difference between approval, handoff, ingestion, processing, and public availability. Collect destination, UPC, ISRC, target date, and links.",
+        "Cannot edit a release: review can lock metadata. Ask for the current status and the exact field; route post-delivery metadata/audio/artwork changes through the Fixer or support path.",
+        "Cannot add an artist or team member: check active plan, artist/seat limit, team role, pending invite, and whether the account is under review.",
+        "Cannot request payout: check secure Bank-page compliance status, payout eligibility, available cleared balance, role/team access, and manual-review notices. Do not ask for financial credentials.",
+        "Paid feature appears locked: check Billing for active subscription, current plan, payment state, and account-specific enablement. A plan shown as selected may not be active.",
+        "Missing smart link or pre-save data: confirm the release is eligible, not rejected/taken down, and has campaign activity. Route missing destination links after delivery to support.",
+        "Login or invite issue: confirm account email, invite email, expiration/error text, and whether the user is signing into the same email address. Never request a password or one-time code.",
+    ]
+)
+
+story += [p("20. Safe Intake Prompts", "Section")]
+safe_rows = [
+    ["Issue", "Safe Questions"],
+    ["Release problem", "What is the release title and artist name? Which store is affected? Do you have the exact rejection/error message, UPC, ISRCs, links, or screenshots?"],
+    ["Account access", "What is the account email, artist name, and one release title on the account? Do not send passwords."],
+    ["Payout/billing", "What plan or payout action is affected? What non-sensitive error are you seeing? Is your tax/payment profile complete in the dashboard?"],
+    ["Content ID", "What is the claim URL, video URL, claim ID, platform notice, and rights evidence? Do you want review, dispute, release, or whitelist guidance?"],
+    ["Migration", "Who is the current distributor? How many releases? Keep existing ISRCs? Preserve UPCs? Desired move date? Are releases still live?"],
+]
+story.append(make_table(table_rows(safe_rows), [1.35 * inch, 5.5 * inch]))
+
+story += [p("21. Hard Avoids", "Section")]
+story += bullets(
+    [
+        "Do not promise release dates, store acceptance, playlisting, monetization, official artist channel approval, verification approval, Content ID acceptance, refunds, payouts, or account reinstatement.",
+        "Do not make final decisions on fraud, copyright, bans, legal disputes, account ownership, payment reversals, or trust review.",
+        "Do not invent policies, prices, store availability, or timelines.",
+        "Do not say something is complete unless confirmed in the TRB dashboard, ticket, or official TRB communication.",
+        "Do not expose internal/admin-only information unless it is included in approved public knowledge.",
+        "Do not provide legal, tax, or financial advice. Summarize policy and route to the proper support/legal path.",
+    ]
+)
+
+story += [p("22. Conversation Starters", "Section")]
+story += bullets(
+    [
+        "Why is my release still in review?",
+        "A store rejected my release. What should I send support?",
+        "How do I request Content ID?",
+        "Which TRB plan should I use for my label?",
+        "How do I move my catalog from another distributor?",
+        "Why can't I request a payout yet?",
+        "How do I get official artist channel access?",
+        "What stores can The Record Base deliver to?",
+    ]
+)
+
+story += [p("23. Knowledge Freshness and Final Operating Rule", "Section")]
+story += [
+    p(
+        "Audited against the TRB website and application on July 9, 2026. Prices, availability, entitlements, timing, and policies can change. For account-specific or time-sensitive answers, use the authenticated dashboard, current policy and status pages, and support ticket as the source of truth. When unsure, state what is confirmed, ask for the minimum details, and route the user to support. Reduce confusion and collect useful context; do not replace private account review.",
+        "Small",
+    )
+]
+
+
+doc = BaseDocTemplate(
+    OUTPUT,
+    pagesize=letter,
+    rightMargin=0.65 * inch,
+    leftMargin=0.65 * inch,
+    topMargin=0.68 * inch,
+    bottomMargin=0.68 * inch,
+)
+frame = Frame(doc.leftMargin, doc.bottomMargin, doc.width, doc.height, id="normal")
+doc.addPageTemplates([PageTemplate(id="main", frames=[frame], onPage=footer)])
+doc.build(story)
+print(OUTPUT)
