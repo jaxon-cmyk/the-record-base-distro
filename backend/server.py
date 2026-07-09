@@ -23551,6 +23551,20 @@ class TicketCreate(BaseModel):
     external_link: Optional[str] = None
 
 
+class GptSupportEscalationCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    email: EmailStr
+    category: str = Field(default="general", max_length=80)
+    subject: str = Field(min_length=1, max_length=180)
+    summary: str = Field(min_length=1, max_length=5000)
+    release_title: Optional[str] = Field(default=None, max_length=240)
+    upc: Optional[str] = Field(default=None, max_length=64)
+    store_name: Optional[str] = Field(default=None, max_length=120)
+    external_link: Optional[str] = Field(default=None, max_length=1000)
+    urgency: str = Field(default="normal", max_length=40)
+    consent_to_email: bool
+
+
 class TicketReplyCreate(BaseModel):
     message: str
 
@@ -34252,6 +34266,126 @@ async def create_ticket(ticket_data: TicketCreate, request: Request):
         "is_admin_reply": False,
     })
     return {"message": "Ticket created", "id": ticket_doc["id"], "ticket_number": ticket_number, "ticket_label": f"#{ticket_number}"}
+
+
+@api_router.post("/gpt/support-escalations")
+async def create_gpt_support_escalation(
+    escalation: GptSupportEscalationCreate,
+    x_trb_gpt_key: Optional[str] = Header(default=None, alias="X-TRB-GPT-Key"),
+):
+    expected_key = (os.environ.get("TRB_GPT_ACTION_API_KEY") or "").strip()
+    supplied_key = (x_trb_gpt_key or "").strip()
+    if not expected_key:
+        raise HTTPException(status_code=503, detail="TRB GPT escalation action is not configured")
+    if not supplied_key or not secrets.compare_digest(expected_key, supplied_key):
+        raise HTTPException(status_code=401, detail="Invalid TRB GPT action key")
+    if not escalation.consent_to_email:
+        raise HTTPException(status_code=400, detail="Customer confirmation is required before escalation")
+
+    created_at = datetime.now(timezone.utc).isoformat()
+    category = normalize_ticket_category(escalation.category)
+    department = normalize_ticket_department(None, category)
+    priority = normalize_ticket_priority(escalation.urgency, category)
+    ticket_number = await get_next_ticket_number()
+    ticket_id = str(uuid.uuid4())
+    release_title = (escalation.release_title or "").strip() or None
+    upc = (escalation.upc or "").strip() or None
+    release_context = {
+        "id": None,
+        "title": release_title,
+        "artist": None,
+        "status": None,
+        "release_date": None,
+        "upc": upc,
+        "isrcs": [],
+        "user_supplied": True,
+    } if release_title or upc else None
+    ai_actor = {"role": "gpt_action", "name": "TRB Desk AI"}
+    initial_status = "waiting_on_staff"
+    status_history = _append_ticket_status_event(
+        [],
+        event_type="created",
+        status=initial_status,
+        actor=ai_actor,
+        note="Escalated from TRB Desk AI after customer confirmation",
+        created_at=created_at,
+    )
+    customer_email = str(escalation.email).strip().lower()
+    ticket_doc = {
+        "id": ticket_id,
+        "ticket_number": ticket_number,
+        "user_id": None,
+        "user_email": customer_email,
+        "user_name": escalation.name.strip(),
+        "subject": escalation.subject.strip(),
+        "message": escalation.summary.strip(),
+        "category": category,
+        "department": department,
+        "priority": priority,
+        "status": initial_status,
+        "customer_status": get_ticket_customer_status(initial_status),
+        "internal_status": initial_status,
+        "release_id": None,
+        "release_context": release_context,
+        "store_name": (escalation.store_name or "").strip() or None,
+        "issue_type": "gpt_escalation",
+        "impact": priority,
+        "external_link": (escalation.external_link or "").strip() or None,
+        "source": "trb_desk_ai",
+        "zoho_ticket_id": None,
+        "assigned_to": None,
+        "sla_due_at": None,
+        "created_at": created_at,
+        "updated_at": created_at,
+        "status_history": status_history,
+        "customer_confirmed_escalation": True,
+        "customer_confirmed_escalation_at": created_at,
+    }
+    await db.tickets.insert_one(ticket_doc)
+    await db.ticket_messages.insert_one({
+        "id": str(uuid.uuid4()),
+        "ticket_id": ticket_id,
+        "sender_id": None,
+        "message": escalation.summary.strip(),
+        "created_at": created_at,
+        "is_admin_reply": False,
+        "source": "trb_desk_ai",
+    })
+
+    staff_email = (os.environ.get("TRB_GPT_ESCALATION_EMAIL") or "jaxon@jaxonwestmusic.com").strip() or "jaxon@jaxonwestmusic.com"
+    ticket_label = f"#{ticket_number}"
+    admin_ticket_url = f"{ADMIN_FRONTEND_URL}/admin/tickets"
+    email_result = await send_notification_email(
+        staff_email,
+        f"TRB Desk AI escalation {ticket_label}: {escalation.subject.strip()}",
+        f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <p style="color: #9cc7ff; font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em;">TRB Desk AI escalation</p>
+            <h2 style="color: #ffffff; margin: 8px 0 20px 0;">{escape(ticket_label)} - {escape(escalation.subject.strip())}</h2>
+            <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; color: #d1d5db;">
+                <p><strong style="color: #ffffff;">Customer:</strong> {escape(escalation.name.strip())}</p>
+                <p><strong style="color: #ffffff;">Email:</strong> {escape(customer_email)}</p>
+                <p><strong style="color: #ffffff;">Category:</strong> {escape(category.replace('_', ' ').title())}</p>
+                <p><strong style="color: #ffffff;">Priority:</strong> {escape(priority.replace('_', ' ').title())}</p>
+                {f'<p><strong style="color: #ffffff;">Release:</strong> {escape(release_title)}</p>' if release_title else ''}
+                {f'<p><strong style="color: #ffffff;">UPC:</strong> {escape(upc)}</p>' if upc else ''}
+                {f'<p><strong style="color: #ffffff;">Store:</strong> {escape((escalation.store_name or "").strip())}</p>' if escalation.store_name else ''}
+                <p style="white-space: pre-wrap;"><strong style="color: #ffffff;">Summary:</strong><br>{escape(escalation.summary.strip())}</p>
+            </div>
+            <p style="margin: 24px 0 0 0;">
+                <a href="{admin_ticket_url}" style="display: inline-block; background: #0070f3; color: #ffffff; text-decoration: none; padding: 12px 20px; border-radius: 8px; font-weight: 600;">Open TRB Desk</a>
+            </p>
+        </div>
+        """,
+    )
+    return {
+        "message": "Escalation created",
+        "ticket_id": ticket_id,
+        "ticket_number": ticket_number,
+        "ticket_label": ticket_label,
+        "status": initial_status,
+        "email_sent": bool(email_result),
+    }
 
 
 @api_router.post("/mobile/support/tickets")

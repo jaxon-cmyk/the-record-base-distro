@@ -3741,6 +3741,74 @@ def test_support_ticket_timeline_tracks_create_and_reply(monkeypatch):
     assert replied["message_count"] == 2
 
 
+def test_gpt_support_escalation_creates_ticket_and_emails_jaxon(monkeypatch):
+    class InsertableCollection(FakeCollection):
+        async def insert_one(self, doc):
+            self.docs.append(dict(doc))
+            return SimpleNamespace(inserted_id=doc.get("id"))
+
+    fake_db = SimpleNamespace(
+        tickets=InsertableCollection([]),
+        ticket_messages=InsertableCollection([]),
+    )
+    sent = {}
+
+    async def fake_next_ticket_number():
+        return 412
+
+    async def fake_send_email(to_email, subject, html):
+        sent.update({"to_email": to_email, "subject": subject, "html": html})
+        return {"sent": True}
+
+    monkeypatch.setenv("TRB_GPT_ACTION_API_KEY", "test-gpt-key")
+    monkeypatch.delenv("TRB_GPT_ESCALATION_EMAIL", raising=False)
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_next_ticket_number", fake_next_ticket_number)
+    monkeypatch.setattr(server, "send_notification_email", fake_send_email)
+
+    payload = server.GptSupportEscalationCreate(
+        name="Escalating Artist",
+        email="artist@example.com",
+        category="store_rejection",
+        subject="Release rejected on launch day",
+        summary="The destination rejected my approved release.",
+        release_title="Launch Day",
+        upc="123456789012",
+        store_name="Example Store",
+        urgency="release_blocking",
+        consent_to_email=True,
+    )
+    result = asyncio.run(server.create_gpt_support_escalation(payload, x_trb_gpt_key="test-gpt-key"))
+
+    assert result["ticket_label"] == "#412"
+    assert result["email_sent"] is True
+    assert sent["to_email"] == "jaxon@jaxonwestmusic.com"
+    assert "artist@example.com" in sent["html"]
+    assert fake_db.tickets.docs[0]["source"] == "trb_desk_ai"
+    assert fake_db.tickets.docs[0]["customer_confirmed_escalation"] is True
+    assert fake_db.ticket_messages.docs[0]["ticket_id"] == fake_db.tickets.docs[0]["id"]
+
+
+def test_gpt_support_escalation_requires_key_and_customer_consent(monkeypatch):
+    monkeypatch.setenv("TRB_GPT_ACTION_API_KEY", "test-gpt-key")
+    payload = server.GptSupportEscalationCreate(
+        name="Escalating Artist",
+        email="artist@example.com",
+        category="general",
+        subject="Need a person",
+        summary="Please escalate this issue.",
+        consent_to_email=False,
+    )
+
+    with pytest.raises(server.HTTPException) as missing_key:
+        asyncio.run(server.create_gpt_support_escalation(payload, x_trb_gpt_key=None))
+    assert missing_key.value.status_code == 401
+
+    with pytest.raises(server.HTTPException) as missing_consent:
+        asyncio.run(server.create_gpt_support_escalation(payload, x_trb_gpt_key="test-gpt-key"))
+    assert missing_consent.value.status_code == 400
+
+
 def test_enterprise_catalog_includes_uncapped_results_and_real_artist_groups(monkeypatch):
     class IterableCollection(FakeCollection):
         def find(self, query=None, projection=None):
