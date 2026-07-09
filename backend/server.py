@@ -14118,19 +14118,24 @@ def wrap_email_html(html: str) -> str:
     return f"{html}{render_email_footer()}"
 
 
-async def send_notification_email(to_email: str, subject: str, html: str):
+async def send_notification_email(to_email: str, subject: str, html: str, reply_to_email: Optional[str] = None):
     smtp_host = os.environ.get("SMTP_HOST")
     smtp_port = int(os.environ.get("SMTP_PORT", "587"))
     smtp_username = os.environ.get("SMTP_USERNAME")
     smtp_password = os.environ.get("SMTP_PASSWORD")
     smtp_use_tls = os.environ.get("SMTP_USE_TLS", "true").lower() != "false"
     full_html = wrap_email_html(html)
+    normalized_reply_to = (reply_to_email or "").strip()
+    if "\r" in normalized_reply_to or "\n" in normalized_reply_to:
+        raise ValueError("Reply-To email must not contain line breaks")
 
     if smtp_host and smtp_username and smtp_password:
         message = EmailMessage()
         message["Subject"] = subject
         message["From"] = SENDER_EMAIL
         message["To"] = to_email
+        if normalized_reply_to:
+            message["Reply-To"] = normalized_reply_to
         message.set_content("HTML email available in supported clients.")
         message.add_alternative(full_html, subtype="html")
 
@@ -14159,6 +14164,8 @@ async def send_notification_email(to_email: str, subject: str, html: str):
             "subject": subject,
             "html": full_html
         }
+        if normalized_reply_to:
+            params["reply_to"] = normalized_reply_to
         result = await asyncio.to_thread(resend.Emails.send, params)
         logger.info(f"Email sent to {to_email} via Resend: {result}")
         return result
@@ -34373,10 +34380,12 @@ async def create_gpt_support_escalation(
                 <p style="white-space: pre-wrap;"><strong style="color: #ffffff;">Summary:</strong><br>{escape(escalation.summary.strip())}</p>
             </div>
             <p style="margin: 24px 0 0 0;">
+                <a href="mailto:{escape(customer_email)}" style="display: inline-block; background: #ffffff; color: #111111; text-decoration: none; padding: 12px 20px; border-radius: 8px; font-weight: 600; margin-right: 8px;">Reply to Customer</a>
                 <a href="{admin_ticket_url}" style="display: inline-block; background: #0070f3; color: #ffffff; text-decoration: none; padding: 12px 20px; border-radius: 8px; font-weight: 600;">Open TRB Desk</a>
             </p>
         </div>
         """,
+        reply_to_email=customer_email,
     )
     return {
         "message": "Escalation created",

@@ -2,7 +2,9 @@
 
 This Action creates a normal TRB Desk ticket and sends the initial staff alert to
 `jaxon@jaxonwestmusic.com`. Later staff replies continue through the existing ticket
-reply email workflow to the customer's submitted email address.
+reply email workflow to the customer's submitted email address. The initial escalation
+email also sets that customer address as `Reply-To` and includes a **Reply to Customer**
+mail link, so replying from the staff inbox addresses the person who submitted the issue.
 
 ## Server configuration
 

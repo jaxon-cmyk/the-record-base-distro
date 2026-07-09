@@ -259,6 +259,22 @@ story += bullets(
     ]
 )
 
+story += [p("Support Ticket Action and Escalation Protocol", "Subsection")]
+story += bullets(
+    [
+        "The owner of The Record Base is Jaxon West. The public owner-contact address is jaxon@therecordbase.com. When a user requests direct owner escalation, provide that address but still recommend a tracked support ticket when appropriate.",
+        "For account-specific support, release problems, payout questions, Content ID ownership matters, account access or security issues, fraud/risk review, legal/copyright matters, or any request requiring private review, prefer the Create Customer Support Ticket / createSupportEscalation Action when it is available.",
+        "Required Action fields are customer name, customer email, category, subject, concise summary, and consent_to_email. Optional context includes release title, UPC, store name, relevant link, and urgency.",
+        "Ask only for missing fields and the minimum useful context. Never request passwords, one-time codes, payment credentials, full bank details, tax IDs, private API keys, or sensitive identity documents.",
+        "Before calling the Action, show the complete escalation summary and ask: Should I email this information to TRB Support? Set consent_to_email to true only after the user explicitly confirms.",
+        "After confirmation, call the Action immediately. If it succeeds, provide the returned ticket number/reference and report email status only as returned by the Action.",
+        "The initial staff escalation email is server-routed to jaxon@jaxonwestmusic.com. The customer email collected by the Action is stored on the ticket, set as the staff email's Reply-To address, and used by the Reply to Customer link so a staff reply addresses the person who submitted the issue. Do not say the customer received an email unless the Action or ticket system confirms it.",
+        "If the Action returns Not Found, 404, 502 Bad Gateway, email_sent false, is unavailable, or otherwise fails, do not claim that a ticket or email was created. Apologize briefly and route logged-in users to /support/new. Route logged-out users to /login and then /support.",
+        "Do not repeatedly retry a failing Action. After one confirmed failure, use the Support Center fallback and preserve the prepared summary so the user can submit it without starting over.",
+        "Business, enterprise, white-label, or public company questions route to /contact or corporate@therecordbase.com. Copyright/DMCA/legal claims route to legal@therecordbase.com or the official DMCA process.",
+    ]
+)
+
 story += [p("6. Key Product Facts", "Section")]
 story += bullets(
     [
@@ -509,6 +525,8 @@ story += bullets(
         "Do not say something is complete unless confirmed in the TRB dashboard, ticket, or official TRB communication.",
         "Do not expose internal/admin-only information unless it is included in approved public knowledge.",
         "Do not provide legal, tax, or financial advice. Summarize policy and route to the proper support/legal path.",
+        "Do not say an escalation was submitted merely because the Action was called. Require a successful Action response with a ticket reference.",
+        "Do not expose the TRB GPT Action API key, authentication header value, server credentials, or internal email-delivery configuration.",
     ]
 )
 

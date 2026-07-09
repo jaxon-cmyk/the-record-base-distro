@@ -3756,8 +3756,8 @@ def test_gpt_support_escalation_creates_ticket_and_emails_jaxon(monkeypatch):
     async def fake_next_ticket_number():
         return 412
 
-    async def fake_send_email(to_email, subject, html):
-        sent.update({"to_email": to_email, "subject": subject, "html": html})
+    async def fake_send_email(to_email, subject, html, reply_to_email=None):
+        sent.update({"to_email": to_email, "subject": subject, "html": html, "reply_to_email": reply_to_email})
         return {"sent": True}
 
     monkeypatch.setenv("TRB_GPT_ACTION_API_KEY", "test-gpt-key")
@@ -3783,6 +3783,8 @@ def test_gpt_support_escalation_creates_ticket_and_emails_jaxon(monkeypatch):
     assert result["ticket_label"] == "#412"
     assert result["email_sent"] is True
     assert sent["to_email"] == "jaxon@jaxonwestmusic.com"
+    assert sent["reply_to_email"] == "artist@example.com"
+    assert 'href="mailto:artist@example.com"' in sent["html"]
     assert "artist@example.com" in sent["html"]
     assert fake_db.tickets.docs[0]["source"] == "trb_desk_ai"
     assert fake_db.tickets.docs[0]["customer_confirmed_escalation"] is True
