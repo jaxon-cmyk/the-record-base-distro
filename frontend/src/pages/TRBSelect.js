@@ -22,33 +22,44 @@ const levels = [
     id: 'trb_core',
     name: 'Core',
     eyebrow: 'Imprint access',
-    summary: 'For artists and small rosters that should release under TRB Select with clean all-store delivery.',
-    features: ['Unlimited artists', 'All-store distribution', 'TRB Select label line', '100% royalties', 'Standard release review'],
+    summary: 'For independent artists and emerging labels that fit the TRB Select imprint and need clean all-store delivery.',
+    features: ['Independent artists or labels', 'Unlimited artists', 'All-store distribution', 'TRB Select label line', '100% royalties'],
   },
   {
     id: 'trb_grow',
     name: 'Grow',
     eyebrow: 'Campaign support',
-    summary: 'For active artists who need the Select imprint plus priority release handling and growth prep.',
-    features: ['Everything in Core', 'Priority release handling', 'Growth checklist', 'Campaign prep notes', 'Release timing support'],
+    summary: 'For artists or labels with stronger audience signals, active releases, or momentum that needs more campaign support.',
+    features: ['Everything in Core', 'Listener and activity signals reviewed', 'Priority release handling', 'Growth checklist', 'Campaign prep notes'],
   },
   {
     id: 'trb_select',
     name: 'Select',
     eyebrow: 'Roster support',
-    summary: 'For stronger rosters that need the Select imprint, priority support, team workflow, and catalog visibility.',
-    features: ['Everything in Grow', 'Roster support', 'Team workflow', 'Centralized catalog visibility', 'Shared release process'],
+    summary: 'For stronger independent artists, labels, and rosters with clear catalog activity, audience traction, or operational needs.',
+    features: ['Everything in Grow', 'Independent artist or label roster support', 'Team workflow', 'Catalog visibility', 'Shared release process'],
+  },
+];
+
+const audienceTypes = [
+  {
+    title: 'Independent artists',
+    body: 'Solo artists can fit TRB Select when the release quality, listener signals, audience growth, or project momentum makes the Select imprint a better lane than standard distribution.',
+  },
+  {
+    title: 'Labels and rosters',
+    body: 'Labels, managers, and small roster operators can fit when multiple artists need one Select imprint lane, shared review expectations, and stronger catalog organization.',
   },
 ];
 
 const structureSteps = [
   {
     title: 'One public program',
-    body: 'Artists apply to TRB Select. The public-facing brand is TRB Select, not three separate label names.',
+    body: 'Independent artists and labels apply to TRB Select. The public-facing brand is TRB Select, not three separate label names.',
   },
   {
-    title: 'Three internal levels',
-    body: 'Core, Grow, and Select describe the amount of support, priority, and roster workflow attached to the account.',
+    title: 'Levels depend on fit',
+    body: 'Core, Grow, and Select are based on signals like listeners, roster size, release momentum, catalog quality, and how much support the account needs.',
   },
   {
     title: 'One imprint line',
@@ -58,8 +69,10 @@ const structureSteps = [
 
 const reviewSignals = [
   'Release quality and metadata readiness',
-  'Artist or roster activity',
+  'Monthly listeners and audience momentum',
+  'Independent artist or label roster activity',
   'Catalog fit for the TRB Select imprint',
+  'Roster size and release frequency',
   'Rights clarity and account standing',
   'How much support the workflow needs',
 ];
@@ -112,7 +125,7 @@ export default function TRBSelect() {
 
   useDocumentMeta({
     title: 'TRB Select | The Record Base',
-    description: 'Learn how TRB Select works, including Core, Grow, and Select levels, selective access, unlimited artists, and the TRB Select imprint structure.',
+    description: 'Learn how TRB Select works for independent artists and labels, including Core, Grow, and Select levels based on listeners, roster activity, momentum, and support needs.',
     canonicalPath: '/trb-select',
     structuredData: createBreadcrumbSchema([
       { name: 'Home', path: '/' },
@@ -158,7 +171,7 @@ export default function TRBSelect() {
     <PublicPageShell
       eyebrow="TRB Select"
       title={<>A selective imprint program with Core, Grow, and Select levels.</>}
-      description="TRB Select is for artists and rosters that should release under the TRB Select imprint. It is not a checkout plan. Access is reviewed, the artist limit is unlimited, and the level determines how much priority, growth, and roster support is attached."
+      description="TRB Select is for independent artists and labels that should release under the TRB Select imprint. It is not a checkout plan. Access is reviewed, artists are unlimited, and the level depends on listener signals, roster activity, release momentum, and support needs."
       primaryCta={{ to: '#request', label: 'Request Info' }}
       secondaryCta={{ to: '/pricing', label: 'Back to Pricing' }}
       navLinks={navLinks}
@@ -169,7 +182,7 @@ export default function TRBSelect() {
           <p className="text-sm uppercase tracking-[0.24em] text-teal-200">Structure</p>
           <h2 className="mt-2 font-unbounded text-3xl font-black text-white">One program, three levels.</h2>
           <p className="mt-4 text-sm leading-7 text-gray-400">
-            The public-facing name is TRB Select. Core, Grow, and Select are internal access levels that decide how much support the account receives.
+            The public-facing name is TRB Select. Core, Grow, and Select are access levels for independent artists, labels, and rosters based on fit, audience signals, release activity, and support needs.
           </p>
         </div>
 
@@ -193,10 +206,30 @@ export default function TRBSelect() {
       </section>
 
       <section className="border-y border-white/10 bg-white/[0.02]">
+        <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+          <div className="mb-10 max-w-3xl">
+            <p className="text-sm uppercase tracking-[0.24em] text-teal-200">Who it is for</p>
+            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Built for independent artists and labels.</h2>
+            <p className="mt-4 text-sm leading-7 text-gray-400">
+              TRB Select is selective because not every account needs the same lane. Listener count matters, but it is one signal beside release quality, roster activity, rights clarity, and the amount of support needed.
+            </p>
+          </div>
+          <div className="grid gap-5 lg:grid-cols-2">
+            {audienceTypes.map((type) => (
+              <div key={type.title} className="rounded-3xl border border-white/10 bg-surface p-6">
+                <h3 className="font-unbounded text-2xl text-white">{type.title}</h3>
+                <p className="mt-3 text-sm leading-7 text-gray-400">{type.body}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="border-b border-white/10 bg-white/[0.02]">
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-16 sm:px-6 lg:grid-cols-[0.9fr_1.1fr] lg:px-8">
           <div>
             <p className="text-sm uppercase tracking-[0.24em] text-teal-200">How it works</p>
-            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">What changes when an artist is in TRB Select?</h2>
+            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">What changes when an artist or label is in TRB Select?</h2>
             <p className="mt-4 text-sm leading-7 text-gray-400">
               The account still uses The Record Base tools, but the release identity and review lane shift into the TRB Select program.
             </p>
@@ -241,7 +274,7 @@ export default function TRBSelect() {
             </div>
             <h2 className="mt-5 font-unbounded text-3xl text-white">Review signals</h2>
             <p className="mt-4 text-sm leading-7 text-gray-400">
-              TRB Select is selective because the imprint should stay clean. The review is about fit, readiness, and whether the artist or roster needs this lane.
+              TRB Select is selective because the imprint should stay clean. The review is about fit, readiness, listener and roster signals, and whether the artist or label needs this lane.
             </p>
             <ul className="mt-6 grid gap-3">
               {reviewSignals.map((signal) => (
@@ -261,7 +294,7 @@ export default function TRBSelect() {
             <p className="text-sm uppercase tracking-[0.24em] text-teal-200">Request info</p>
             <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Tell us which level fits.</h2>
             <p className="mt-4 text-sm leading-7 text-gray-400">
-              Pick the level you think matches the artist or roster. We can move it up or down during review if another level makes more sense.
+              Pick the level you think matches the artist, label, listener base, or roster. We can move it up or down during review if another level makes more sense.
             </p>
             <div className="mt-6 grid gap-3">
               {levels.map((level) => (
