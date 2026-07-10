@@ -1,0 +1,269 @@
+openapi: 3.1.0
+info:
+  title: TRB Support Actions API
+  version: 1.3.0
+  description: Create support tickets, retrieve ticket updates, and load safe account support details with a temporary token.
+servers:
+  - url: https://therecordbase.com/api
+paths:
+  /gpt/support-escalations:
+    post:
+      operationId: createSupportEscalation
+      summary: Create a TRB Support ticket
+      description: Create a ticket for any customer, including guests. Call after clear consent. The API key authenticates the GPT, so a TRB account or support token is not required.
+      x-openai-isConsequential: true
+      security:
+        - trbGptKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SupportEscalationRequest"
+      responses:
+        "200":
+          description: Ticket created and email delivery attempted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SupportEscalationResponse"
+        "400":
+          description: Consent is missing or the request is invalid.
+        "401":
+          description: Invalid GPT Action API key.
+        "500":
+          description: Ticket creation failed.
+        "503":
+          description: GPT Action is not configured.
+  /gpt/support-escalations/{ticket_id}/lookup:
+    post:
+      operationId: getSupportEscalationUpdate
+      summary: Get a support ticket update
+      description: Use the ticket ID and private lookup token returned when the ticket was created. Never display or repeat the private token.
+      x-openai-isConsequential: false
+      security:
+        - trbGptKey: []
+      parameters:
+        - name: ticket_id
+          in: path
+          required: true
+          description: Ticket UUID or number returned when the ticket was created.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SupportEscalationLookupRequest"
+      responses:
+        "200":
+          description: Current customer-visible ticket details and messages.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SupportEscalationUpdate"
+        "401":
+          description: Invalid GPT Action API key.
+        "404":
+          description: Ticket or private lookup token was not found.
+        "503":
+          description: GPT Action is not configured.
+  /gpt/account-support/lookup:
+    post:
+      operationId: lookupAccountSupportContext
+      summary: Look up safe account support details
+      description: Any value beginning trb_support_ must trigger this operation before any prose reply, even if the message contains only the code. Pass the full value as support_token and never repeat it.
+      x-openai-isConsequential: false
+      security:
+        - trbGptKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AccountSupportLookupRequest"
+      responses:
+        "200":
+          description: Safe account context, or authenticated false when the support token is invalid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountSupportContext"
+        "401":
+          description: Invalid GPT Action API key.
+        "403":
+          description: Account must use the Support Center.
+        "404":
+          description: Requested release was not found for the authenticated account.
+        "503":
+          description: GPT Action is not configured.
+components:
+  schemas:
+    SupportEscalationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - email
+        - category
+        - subject
+        - summary
+        - consent_to_email
+      properties:
+        name:
+          type: string
+          description: Customer name.
+        email:
+          type: string
+          format: email
+          description: Customer email for replies. No TRB account is required.
+        category:
+          type: string
+          enum:
+            - release_review
+            - store_rejection
+            - payouts
+            - billing
+            - content_id
+            - youtube_oac
+            - lyrics
+            - account_access
+            - migration
+            - label_enterprise
+            - general
+        subject:
+          type: string
+          description: Short issue title.
+        summary:
+          type: string
+          description: Clear issue summary.
+        release_title:
+          type: string
+          description: Affected release title when relevant.
+        upc:
+          type: string
+          description: Release UPC when available.
+        store_name:
+          type: string
+          description: Affected store or platform.
+        external_link:
+          type: string
+          format: uri
+          description: Relevant release, claim, or error link.
+        urgency:
+          type: string
+          default: normal
+          enum:
+            - normal
+            - high
+            - urgent
+            - release_blocking
+        consent_to_email:
+          type: boolean
+          description: Must be true after explicit customer consent.
+    SupportEscalationResponse:
+      type: object
+      properties:
+        message:
+          type: string
+        ticket_id:
+          type: string
+        ticket_number:
+          type: integer
+        ticket_label:
+          type: string
+        status:
+          type: string
+        staff_email_sent:
+          type: boolean
+        customer_email_sent:
+          type: boolean
+        ticket_lookup_token:
+          type: string
+          description: Private token for future ticket updates.
+    SupportEscalationLookupRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - ticket_lookup_token
+      properties:
+        ticket_lookup_token:
+          type: string
+          description: Private token returned when the ticket was created.
+    SupportEscalationUpdate:
+      type: object
+      properties:
+        ticket_id:
+          type: string
+        ticket_number:
+          type: integer
+        ticket_label:
+          type: string
+        subject:
+          type: string
+        category:
+          type: string
+        status:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        messages:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+    AccountSupportLookupRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - support_token
+      properties:
+        support_token:
+          type: string
+          description: Full temporary token beginning with trb_support_.
+        release_id:
+          type: string
+          description: Optional owned release ID to narrow the lookup.
+    AccountSupportContext:
+      type: object
+      properties:
+        authenticated:
+          type: boolean
+        error:
+          type: string
+          description: Customer-safe error code when authenticated is false.
+        message:
+          type: string
+          description: Customer-safe explanation when lookup does not authenticate.
+        support_session_expires_at:
+          type: string
+          format: date-time
+        account:
+          type: object
+          additionalProperties: true
+        releases:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        release_count:
+          type: integer
+        blocked_release_count:
+          type: integer
+        active_tickets:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        active_ticket_count:
+          type: integer
+  securitySchemes:
+    trbGptKey:
+      type: apiKey
+      in: header
+      name: X-TRB-GPT-Key

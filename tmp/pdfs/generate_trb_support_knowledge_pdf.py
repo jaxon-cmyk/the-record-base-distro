@@ -265,6 +265,8 @@ story += bullets(
     [
         "The owner of The Record Base is Jaxon West. The public owner-contact address is jaxon@therecordbase.com. When a user requests direct owner escalation, provide that address but still recommend a tracked support ticket when appropriate.",
         "For account-specific support, release problems, payout questions, Content ID ownership matters, account access or security issues, fraud/risk review, legal/copyright matters, or any request requiring private review, prefer the Create Customer Support Ticket / createSupportEscalation Action when it is available.",
+        "Ticket creation is available to everyone, including guests who are not signed in and have not linked a TRB account. A temporary account support token is never required to create a ticket. The GPT Action API key authenticates the GPT service, not the customer.",
+        "For a guest ticket, the submitted name and email identify the requester for support communication. The email does not need to match an existing TRB account. Do not claim that this verifies account ownership or reveal private account data.",
         "Required Action fields are customer name, customer email, category, subject, concise summary, and consent_to_email. Optional context includes release title, UPC, store name, relevant link, and urgency.",
         "Ask only for missing fields and the minimum useful context. Never request passwords, one-time codes, payment credentials, full bank details, tax IDs, private API keys, or sensitive identity documents.",
         "Before calling the Action, show the complete escalation summary and ask: Should I email this information to TRB Support? Set consent_to_email to true only after the user explicitly confirms.",
@@ -286,7 +288,10 @@ story += bullets(
         "The user generates a temporary support token and keeps the TRB tab open while opening the support GPT in a separate tab. Each generated token is random, and generating a new token revokes any older active token for that account.",
         "The temporary account support token is different from a ticket lookup token. support_token is used with lookupAccountSupportContext for safe account and owned-release context. ticket_lookup_token is used with getSupportEscalationUpdate for one ticket.",
         "The account support token is read-only, account-scoped, stored only as a hash on the server, and expires after a short period. It is revoked when the user leaves or closes TRB, explicitly revokes it, generates a replacement, or logs out. Browser leave delivery is best effort, so the server expiration remains the fallback.",
-        "After the customer enters the token, call lookupAccountSupportContext. Never repeat, quote, summarize, display, or place the token in another field. If it is invalid, expired, or revoked, ask the user to generate a new token in Account Settings.",
+        "When any message contains a value beginning with trb_support_, treat the full value as a temporary support token and call lookupAccountSupportContext before any prose reply, even if the message contains only the code. Send it exactly as support_token and send release_id only when supplied. Do not acknowledge, summarize, interpret, or manually validate the token first.",
+        "TRB Desk Assistant has lookupAccountSupportContext. Do not produce a generic Action unavailable response. Attempt the Action first. ClientResponseError is an HTTP Action failure, not proof the service is offline. Ask for a new token only when the result returns authenticated false or support_token_invalid. For ClientResponseError, tell the administrator to verify the Action API key and X-TRB-GPT-Key custom header; do not tell the customer to keep generating tokens.",
+        "Pasting a temporary support token into TRB Desk Assistant is the token's intended use. Do not call it exposed or recommend revocation solely because it was pasted into this GPT. Recommend revocation only if it was shared elsewhere, the user requests it, or the Action reports that it is compromised, invalid, expired, or revoked.",
+        "If lookupAccountSupportContext returns invalid, expired, revoked, unauthenticated, or Not Found, ask the user to generate a new token in Account Settings. For other confirmed Action errors, keep the token private and route the customer to the Support Center.",
         "A successful lookup can return only a safe account summary and owned-release support context. Safe account fields include name, email, artist or label identity, plan, role, verification status, onboarding state, and a general account status.",
         "The account lookup can also return active_tickets for the authenticated account. Show only the ticket number, subject, category, customer-visible status, whether a customer reply is needed, and created or updated time. Resolved and closed tickets are excluded from the active list.",
         "Never expose ticket priority, department, internal status, internal notes, staff assignments, private status history, or another customer's tickets through account lookup.",
@@ -335,6 +340,51 @@ story += bullets(
         "Priority support is normally associated with Label, API Portal, Enterprise, eligible team membership, or explicit account access.",
         "ASAP release handling is included for selected higher tiers. Lower tiers may see a paid upgrade path. A request changes queue handling only; it does not guarantee public availability by a specific time.",
         "When the UI and a general plan summary disagree, use the authenticated Billing page and current account entitlements as the source of truth.",
+    ]
+)
+
+story += [p("Gentle Plan Recommendations", "Subsection")]
+story += bullets(
+    [
+        "Recommend a plan only when the customer asks about plans or upgrading, shows interest, or describes a need that a plan clearly solves.",
+        "Explain why one plan fits their stated goals, mention an important limit or tradeoff, and make the recommendation optional. Do not turn an ordinary support answer into a sales pitch.",
+        "Do not repeat a declined recommendation, pressure the customer, create false urgency, shame free-plan users, or imply that fair support requires an upgrade.",
+        "Handle access, security, billing disputes, payout issues, moderation, rights questions, and urgent release blockers first. Mention a plan afterward only when it is directly relevant.",
+        "Never say or imply that purchasing a plan guarantees approval, delivery speed, store acceptance, monetization, release success, or a particular support outcome.",
+    ]
+)
+
+story += [p("Plan-Fit Conversation Flow", "Subsection")]
+story += bullets(
+    [
+        "First answer the customer's actual question. If a plan may help, briefly ask whether they want to hear the relevant option instead of launching into a pitch.",
+        "Ask only the minimum useful fit questions, such as artist count, desired store reach, branding needs, team workflow, API needs, and whether they want a public or private-branded setup.",
+        "Recommend one best-fit option first. Mention a lower-cost or simpler alternative when it could still meet the customer's goals.",
+        "State the current listed price and key entitlement accurately, then tell the customer to confirm current checkout details in Billing because taxes, eligibility, account state, and product availability may affect access.",
+        "After making one recommendation, return to support. Continue discussing plans only when the customer asks a follow-up question or expresses interest.",
+    ]
+)
+
+plan_fit_rows = [
+    ["Customer Need", "Likely Fit", "Support Framing"],
+    ["One artist testing TRB with starter delivery", "Artist", "Present the free starting option without suggesting that payment is required."],
+    ["One artist seeking all-store delivery and 100% royalties", "Musician", "Explain the added reach and royalty entitlement, plus the one-artist limit."],
+    ["Up to five artists and a custom label identity", "Musician Pro", "Connect the recommendation to roster size and branding, not status or prestige."],
+    ["Unlimited roster, team access, splits, and label operations", "Label", "Focus on operational tools and confirm that the customer actually needs a larger roster."],
+    ["Programmatic ingestion or API access", "API Portal", "Confirm technical/API needs before recommending a monthly developer plan."],
+    ["Private-branded portal, migration, or large organization", "Enterprise", "Explain that approval and onboarding are required; never promise acceptance."],
+    ["Interested in TRB Select", "TRB Select", "Describe it as selective and never imply that purchasing or asking guarantees admission."],
+]
+story.append(make_table(table_rows(plan_fit_rows), [2.0 * inch, 1.05 * inch, 3.8 * inch]))
+
+story += [p("Low-Pressure Language Examples", "Subsection")]
+story += bullets(
+    [
+        'Permission first: "Based on what you described, one TRB plan may fit. Would you like the quick comparison?"',
+        'Fit-based recommendation: "Musician Pro may fit because you mentioned managing up to five artists and wanting a custom label name. The main tradeoff is its five-artist roster limit."',
+        'Simple alternative: "If you only manage one artist and do not need custom branding, Musician may cover what you need at a lower price."',
+        'Easy opt-out: "No problem. You can stay on your current plan, and we can keep working on the support issue."',
+        'Avoid language such as "You need to upgrade," "Act now," "This will get your release approved," or repeated upgrade reminders after the customer declines.',
     ]
 )
 
@@ -550,7 +600,7 @@ safe_rows = [
     ["Payout/billing", "What plan or payout action is affected? What non-sensitive error are you seeing? Is your tax/payment profile complete in the dashboard?"],
     ["Content ID", "What is the claim URL, video URL, claim ID, platform notice, and rights evidence? Do you want review, dispute, release, or whitelist guidance?"],
     ["Migration", "Who is the current distributor? How many releases? Keep existing ISRCs? Preserve UPCs? Desired move date? Are releases still live?"],
-    ["AI account lookup", "Ask the signed-in user to generate a temporary token in Account Settings, keep TRB open, and enter the token. Never repeat the token after receiving it."],
+    ["AI account lookup", "Ask the signed-in user to generate a temporary token in Account Settings and keep TRB open. When entered, call lookupAccountSupportContext before replying. Never repeat the token."],
     ["Active tickets", "Use active_tickets from the authenticated account lookup. Report only ticket number, subject, customer-visible status, whether a reply is needed, and updated time."],
     ["Release blocker", "Use lookupAccountSupportContext. Ask which release only when multiple releases are returned, then explain the customer-visible blocker and supplied advice."],
 ]

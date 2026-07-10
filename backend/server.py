@@ -34708,7 +34708,21 @@ async def lookup_gpt_account_support_context(
     if not supplied_key or not secrets.compare_digest(expected_key, supplied_key):
         raise HTTPException(status_code=401, detail="Invalid TRB GPT action key")
 
-    user, token_doc = await load_trb_support_token_account(lookup.support_token)
+    try:
+        user, token_doc = await load_trb_support_token_account(lookup.support_token)
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            raise
+        return {
+            "authenticated": False,
+            "error": "support_token_invalid",
+            "message": "Support token is invalid, expired, or revoked.",
+            "releases": [],
+            "release_count": 0,
+            "blocked_release_count": 0,
+            "active_tickets": [],
+            "active_ticket_count": 0,
+        }
     release_id = (lookup.release_id or "").strip()
     if release_id:
         release_scope = get_release_scope_query(user)

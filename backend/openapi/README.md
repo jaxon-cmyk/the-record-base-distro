@@ -42,12 +42,19 @@ API key is required; the endpoint returns `503` when it is not configured.
 3. Under **Actions**, select **Create new action**.
 4. Import or paste `trb_gpt_support_action.json` into **Schema**. The equivalent
    YAML schema remains available as `trb_gpt_support_action.yaml`.
-5. Choose **API Key** authentication with a custom header.
-6. Set the header name to `X-TRB-GPT-Key` and use the same secret configured on the server.
-7. Set the privacy policy URL to `https://therecordbase.com/privacy-policy`.
-8. Test `createSupportEscalation` in Preview, then use its returned ticket ID and private
+5. Select a non-Pro recommended model that supports Actions. Custom Actions do
+   not execute in Pro mode. Do not enable Apps on the same GPT.
+6. In Preview, paste a newly generated `trb_support_...` token and confirm that
+   `lookupAccountSupportContext` runs before the assistant writes a prose reply.
+7. Select **Update** to publish the draft, then test again in a new conversation.
+8. Choose **API Key** authentication with a custom header.
+9. Set the header name to `X-TRB-GPT-Key` and use the exact same secret configured as
+   `TRB_GPT_ACTION_API_KEY` on the deployed server. Re-enter this secret whenever the
+   Action is deleted, recreated, duplicated, or restored from version history.
+10. Set the privacy policy URL to `https://therecordbase.com/privacy-policy`.
+11. Test `createSupportEscalation` in Preview, then use its returned ticket ID and private
    lookup token to test `getSupportEscalationUpdate`.
-9. Update the GPT.
+12. Update the GPT.
 
 The Action schema must be pasted into the Action's **Schema** field, not the GPT
 Instructions field. Paste the whole YAML document beginning with `openapi: 3.1.0`;

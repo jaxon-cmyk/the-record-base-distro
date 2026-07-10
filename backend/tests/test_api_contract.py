@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from fastapi import BackgroundTasks, Response
+from fastapi.testclient import TestClient
 
 
 os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
@@ -3799,9 +3800,73 @@ def test_gpt_support_escalation_creates_ticket_and_emails_jaxon(monkeypatch):
     assert result["ticket_lookup_token"] not in staff_message["html"]
     assert "Keep this token private" in customer_message["html"]
     assert fake_db.tickets.docs[0]["source"] == "trb_desk_ai"
+    assert fake_db.tickets.docs[0]["user_id"] is None
+    assert fake_db.tickets.docs[0]["user_email"] == "artist@example.com"
     assert fake_db.tickets.docs[0]["customer_confirmed_escalation"] is True
     assert fake_db.tickets.docs[0]["gpt_lookup_token_hash"] != result["ticket_lookup_token"]
     assert fake_db.ticket_messages.docs[0]["ticket_id"] == fake_db.tickets.docs[0]["id"]
+
+
+def test_gpt_support_escalation_http_route_accepts_guest_without_trb_session(monkeypatch):
+    class InsertableCollection(FakeCollection):
+        async def insert_one(self, doc):
+            self.docs.append(dict(doc))
+            return SimpleNamespace(inserted_id=doc.get("id"))
+
+    fake_db = SimpleNamespace(
+        tickets=InsertableCollection([]),
+        ticket_messages=InsertableCollection([]),
+    )
+
+    async def fake_next_ticket_number():
+        return 413
+
+    async def fake_send_email(_to_email, _subject, _html, reply_to_email=None):
+        return {"sent": True, "reply_to_email": reply_to_email}
+
+    monkeypatch.setenv("TRB_GPT_ACTION_API_KEY", "test-gpt-key")
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_next_ticket_number", fake_next_ticket_number)
+    monkeypatch.setattr(server, "send_notification_email", fake_send_email)
+
+    client = TestClient(server.app)
+    request_json = {
+        "name": "Guest Artist",
+        "email": "guest@example.com",
+        "category": "youtube_oac",
+        "subject": "Official Artist Channel request",
+        "summary": "Please review my official and topic channels.",
+        "release_title": "Involved",
+        "external_link": "https://youtube.com/@guestartist",
+        "urgency": "normal",
+        "consent_to_email": True,
+    }
+
+    missing_key = client.post("/api/gpt/support-escalations", json=request_json)
+    assert missing_key.status_code == 401
+    assert missing_key.json()["detail"] == "Invalid TRB GPT action key"
+
+    missing_consent_json = {**request_json, "consent_to_email": False}
+    missing_consent = client.post(
+        "/api/gpt/support-escalations",
+        headers={"X-TRB-GPT-Key": "test-gpt-key"},
+        json=missing_consent_json,
+    )
+    assert missing_consent.status_code == 400
+    assert missing_consent.json()["detail"] == "Customer confirmation is required before escalation"
+
+    response = client.post(
+        "/api/gpt/support-escalations",
+        headers={"X-TRB-GPT-Key": "test-gpt-key"},
+        json=request_json,
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["ticket_label"] == "#413"
+    assert response.json()["staff_email_sent"] is True
+    assert response.json()["customer_email_sent"] is True
+    assert fake_db.tickets.docs[0]["user_id"] is None
+    assert fake_db.tickets.docs[0]["user_email"] == "guest@example.com"
 
 
 def test_gpt_support_escalation_fetches_customer_visible_updates(monkeypatch):
@@ -3995,12 +4060,20 @@ def test_gpt_account_support_lookup_returns_owned_release_blockers(monkeypatch):
         "updated_at": "2026-07-09T13:00:00+00:00",
     }]
 
-    with pytest.raises(server.HTTPException) as invalid_token:
-        asyncio.run(server.lookup_gpt_account_support_context(
-            server.GptAccountSupportLookup(support_token="trb_support_wrong_token_123456"),
-            x_trb_gpt_key="test-gpt-key",
-        ))
-    assert invalid_token.value.status_code == 404
+    invalid_token = asyncio.run(server.lookup_gpt_account_support_context(
+        server.GptAccountSupportLookup(support_token="trb_support_wrong_token_123456"),
+        x_trb_gpt_key="test-gpt-key",
+    ))
+    assert invalid_token == {
+        "authenticated": False,
+        "error": "support_token_invalid",
+        "message": "Support token is invalid, expired, or revoked.",
+        "releases": [],
+        "release_count": 0,
+        "blocked_release_count": 0,
+        "active_tickets": [],
+        "active_ticket_count": 0,
+    }
 
 
 def test_gpt_release_support_context_does_not_flag_live_release_readiness_gaps():
