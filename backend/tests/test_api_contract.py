@@ -2365,6 +2365,26 @@ def test_partner_plan_uses_all_store_distribution():
     }
 
 
+def test_free_artist_plan_is_locked_to_social_first_distribution():
+    plan_rules = server.get_plan_compliance_rules("artist")
+
+    assert server.LIMITED_DISTRIBUTION_STORES == ["tiktok", "instagram", "facebook", "youtube"]
+    assert server.normalize_delivery_store_selection(plan_rules, "all_stores", ["spotify", "apple_music"]) == {
+        "delivery_store_mode": "limited",
+        "selected_delivery_stores": ["tiktok", "instagram", "facebook", "youtube"],
+        "limited_distribution_stores": ["tiktok", "instagram", "facebook", "youtube"],
+    }
+
+
+def test_delivery_store_catalog_matches_provider_list():
+    assert len(server.DELIVERY_STORE_CATALOG) == 468
+    assert sum(1 for item in server.DELIVERY_STORE_CATALOG if item["popular"]) == 25
+    assert server.DELIVERY_STORE_CATALOG[0]["id"] == "spotify"
+    assert server.DELIVERY_STORE_CATALOG[2]["id"] == "youtube"
+    assert "youtube_ugc" in server.SUPPORTED_DELIVERY_STORE_IDS
+    assert any(item["label"] == "Zvooq" for item in server.DELIVERY_STORE_CATALOG)
+
+
 def test_giveaway_status_counts_paid_claims_and_pending_checkout_separately():
     status = server.build_giveaway_status([
         {"id": "txn-1", "session_id": "sess-1", "plan": "musician", "payment_status": "paid"},

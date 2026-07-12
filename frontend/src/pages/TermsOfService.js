@@ -5,7 +5,7 @@ import { PLAN_CATALOG } from '../lib/entitlements';
 const streamingBotStrikeTermsBody = 'Streaming bots, paid artificial streaming services, farms, click manipulation, fake saves, fake playlist activity, or any other attempt to inflate activity are prohibited. The Record Base may investigate suspicious activity and log policy strikes in the Risk Queue. Strike 1 is a warning with no takedown fee. Strike 2 may result in a 3-day account ban; if paid streaming bot activity is confirmed, a $100 takedown fee may also be charged. Strike 3 and later strikes may result in a 7-day account ban; if paid streaming bot activity is confirmed, a $100 takedown fee may also be charged. We may freeze royalties, hold payouts, request evidence, remove affected releases, or take additional action if required by a DSP, payment provider, rights holder, or law.';
 const copyrightedUploadTermsBody = 'Uploading copyrighted songs, recordings, beats, samples, vocals, stems, melodies, loops, artwork, or other materials that you do not own or have not properly licensed is prohibited, even if automated scanning does not detect the issue at upload. If we later determine that copyrighted material was uploaded without the required rights or license proof, we may log a policy strike, request documentation, leave the release in manual review, reject it, remove it, freeze related royalties, or apply account restrictions under the strike policy.';
 const planTermsBody = [
-  `${PLAN_CATALOG.artist.label} (${PLAN_CATALOG.artist.price}): 90% royalties, 1 artist, The Record Base label line, limited Spotify, Apple Music, and YouTube/YouTube Music delivery.`,
+  `${PLAN_CATALOG.artist.label} (${PLAN_CATALOG.artist.price}): 90% royalties, 1 artist, The Record Base label line, limited TikTok, Instagram, Facebook, and YouTube/YouTube Music delivery.`,
   `${PLAN_CATALOG.musician.label} (${PLAN_CATALOG.musician.price}): 100% royalties, 1 artist, The Record Base label line, all-store delivery.`,
   `${PLAN_CATALOG.trb_select.label} (${PLAN_CATALOG.trb_select.price}): selective Core, Grow, and Select levels with 100% royalties, unlimited artists, TRB Select label line, all-store delivery, priority options, and roster support.`,
   `${PLAN_CATALOG.musician_pro.label} (${PLAN_CATALOG.musician_pro.price}): 100% royalties, 5 artists, custom label name, all-store delivery.`,
@@ -20,7 +20,7 @@ const defaultPage = {
   eyebrow: 'Master Agreement',
   title: 'Master Digital Distribution and Terms of Service Agreement',
   subtitle: null,
-  last_updated: 'Version 6.0 - Effective June 4, 2026',
+  last_updated: 'Version 7.0 - Effective July 12, 2026',
   intro: 'JW Systems LLC ("The Record Base," "TRB," "we," "us," or "our") is the distributor, technology platform, and service provider for The Record Base. This Agreement governs your use of the platform, your account, your releases, your uploaded content, your royalty participation, your use of TRB Feed, and any distribution, Content ID, API, video, artist, label, or enterprise tools made available through the Service.',
   badge_text: null,
   callout_title: 'Important Notice',
@@ -49,11 +49,11 @@ const defaultPage = {
     },
     {
       title: 'Delivery Targets by Plan',
-      body: `${planTermsBody}\n\nArtist plan releases are limited to Spotify, Apple Music, and YouTube/YouTube Music delivery. Musician, TRB Select program levels, Musician Pro, Label, API Portal, Enterprise, and Partner releases are eligible for all-store delivery, subject to store rules, content review, plan limits, partner availability, release type, territory, and rights restrictions.`,
+      body: `${planTermsBody}\n\nNew Artist plan releases are limited to TikTok, Instagram, Facebook, and YouTube/YouTube Music delivery. Existing releases may retain their original destinations. Musician, TRB Select program levels, Musician Pro, Label, API Portal, Enterprise, and Partner releases are eligible for all-store delivery, subject to store rules, content review, plan limits, partner availability, release type, territory, and rights restrictions.`,
     },
     {
       title: 'Store Selection',
-      body: 'Paid plans may request all-store delivery or manually select supported stores during upload. Store selections are requests, not guarantees. TRB may adjust delivery targets when required by DSP policy, rights restrictions, release type, territory, technical limitations, fraud review, legal risk, or partner availability. Free Artist releases remain limited to Spotify, Apple Music, and YouTube/YouTube Music unless the account upgrades or TRB approves an exception.',
+      body: 'Paid plans may request all-store delivery or manually select supported stores during upload. Store selections are requests, not guarantees. TRB may adjust delivery targets when required by DSP policy, rights restrictions, release type, territory, technical limitations, fraud review, legal risk, or partner availability. New free Artist releases remain limited to TikTok, Instagram, Facebook, and YouTube/YouTube Music unless the account upgrades or TRB approves an exception. Existing releases may retain their original destinations.',
     },
     {
       title: 'Subscriptions, Checkout, and Plan Changes',

@@ -14,7 +14,7 @@ const planCards = {
     label: 'Artist',
     price: '$0',
     note: 'Good for solo creators getting started',
-    bullets: ['1 artist', '90% royalties', 'Spotify, Apple Music, and YouTube'],
+    bullets: ['1 artist', '90% royalties', 'TikTok, Instagram, Facebook, and YouTube Music'],
   },
   musician: {
     label: 'Musician',

@@ -45,7 +45,7 @@ const audienceGuides = [
   {
     eyebrow: 'Artists',
     title: 'Start free',
-    body: 'Use Artist when one artist needs Spotify, Apple Music, and YouTube delivery without committing to a paid stack first.',
+    body: 'Use Artist when one artist needs social-first delivery to TikTok, Instagram, Facebook, and YouTube Music without committing to a paid plan.',
     planId: 'artist',
     cta: 'Jump to Artist',
   },
@@ -68,7 +68,7 @@ const audienceGuides = [
 const planPerks = {
   artist: [
     '1 artist',
-    'Spotify, Apple Music, and YouTube delivery',
+    'TikTok, Instagram, Facebook, and YouTube Music delivery',
     '90% royalties',
     'Forced label: The Record Base',
     'Unlimited releases',
@@ -245,7 +245,7 @@ const pricingShowcasePlans = [
     badgeTone: 'border-emerald-500/30 text-emerald-300 bg-emerald-500/10',
     surface: 'bg-surface-elevated',
     buttonClass: 'bg-[#0070f3] hover:bg-[#328bf6] text-white',
-    description: 'Free distribution for one artist to Spotify, Apple Music, and YouTube.',
+    description: 'Free social-first distribution for one artist to TikTok, Instagram, Facebook, and YouTube Music.',
     cta: 'Get Started',
     ctaAction: 'signup',
     layer: 'launch',
@@ -423,7 +423,7 @@ const pricingShowcaseFeatures = [
     values: { artist: false, musician: true, trb_core: true, trb_grow: true, trb_select: true, musician_pro: true, label: true, api_portal: true, enterprise: true },
   },
   {
-    label: 'Spotify, Apple Music, and YouTube artist access',
+    label: 'TikTok, Instagram, Facebook, and YouTube Music delivery',
     values: { artist: true, musician: true, trb_core: true, trb_grow: true, trb_select: true, musician_pro: true, label: true, api_portal: true, enterprise: true },
   },
   {
@@ -1244,7 +1244,7 @@ export default function Pricing() {
             {[
               {
                 q: 'Is the Artist plan really free?',
-                a: 'Yes. Artist is completely free for one artist, pays 90% royalties, and routes releases to Spotify, Apple Music, and YouTube with The Record Base as the label.',
+                a: 'Yes. Artist is completely free for one artist, pays 90% royalties, and routes new releases to TikTok, Instagram, Facebook, and YouTube/YouTube Music with The Record Base as the label.',
               },
               {
                 q: "What's the difference between Musician, TRB Select, Musician Pro, Label, and API Portal?",

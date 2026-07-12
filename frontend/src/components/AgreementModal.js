@@ -5,10 +5,10 @@ import { userAPI } from '../lib/api';
 import { Button } from './ui/button';
 import { PLAN_CATALOG } from '../lib/entitlements';
 
-const CURRENT_AGREEMENT_VERSION = 6;
-const CURRENT_AGREEMENT_LAST_UPDATED = 'Version 6.0 - Effective June 4, 2026';
+const CURRENT_AGREEMENT_VERSION = 7;
+const CURRENT_AGREEMENT_LAST_UPDATED = 'Version 7.0 - Effective July 12, 2026';
 const planSummary = [
-  `- ${PLAN_CATALOG.artist.label} (${PLAN_CATALOG.artist.price}): 90% royalties, 1 artist, The Record Base label line, limited Spotify, Apple Music, and YouTube delivery.`,
+  `- ${PLAN_CATALOG.artist.label} (${PLAN_CATALOG.artist.price}): 90% royalties, 1 artist, The Record Base label line, limited TikTok, Instagram, Facebook, and YouTube/YouTube Music delivery.`,
   `- ${PLAN_CATALOG.musician.label} (${PLAN_CATALOG.musician.price}): 100% royalties, 1 artist, The Record Base label line, all-store delivery.`,
   `- ${PLAN_CATALOG.trb_select.label} (${PLAN_CATALOG.trb_select.price}): selective Core, Grow, and Select levels with 100% royalties, unlimited artists, TRB Select label line, all-store delivery, priority options, and roster support.`,
   `- ${PLAN_CATALOG.musician_pro.label} (${PLAN_CATALOG.musician_pro.price}): 100% royalties, 5 artists, custom label name, all-store delivery.`,
@@ -29,7 +29,7 @@ const agreementSections = [
   },
   {
     title: '3. TIERS AND COMPENSATION',
-    body: `a. Plans:\n${planSummary}\n\nb. Delivery Targets: Artist plan releases are limited to Spotify, Apple Music, and YouTube/YouTube Music. Paid and Partner plans are eligible for all-store delivery, subject to store rules, content review, plan limits, partner availability, release type, territory, and rights restrictions.\n\nc. Payment Terms: Plan prices may exclude taxes, payment processor fees, chargebacks, refunds, currency conversion costs, and store or platform deductions. We pay the royalty share described for your active plan from net amounts actually received and cleared by us.\n\nd. Holds and Setoff: We may hold, offset, reverse, deduct, or freeze royalties for fraud, artificial streaming, copyright claims, ownership disputes, chargebacks, refunds, taxes, unpaid fees, negative balances, DSP clawbacks, advances, takedown costs, legal demands, or breach of this Agreement.\n\ne. Subscriptions and Taxes: Paid subscriptions renew unless canceled or changed through available billing tools. No payments will be released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.`,
+    body: `a. Plans:\n${planSummary}\n\nb. Delivery Targets: New Artist plan releases are limited to TikTok, Instagram, Facebook, and YouTube/YouTube Music. Existing releases may retain their original destinations. Paid and Partner plans are eligible for all-store delivery, subject to store rules, content review, plan limits, partner availability, release type, territory, and rights restrictions.\n\nc. Payment Terms: Plan prices may exclude taxes, payment processor fees, chargebacks, refunds, currency conversion costs, and store or platform deductions. We pay the royalty share described for your active plan from net amounts actually received and cleared by us.\n\nd. Holds and Setoff: We may hold, offset, reverse, deduct, or freeze royalties for fraud, artificial streaming, copyright claims, ownership disputes, chargebacks, refunds, taxes, unpaid fees, negative balances, DSP clawbacks, advances, takedown costs, legal demands, or breach of this Agreement.\n\ne. Subscriptions and Taxes: Paid subscriptions renew unless canceled or changed through available billing tools. No payments will be released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.`,
   },
   {
     title: '4. DSP RULES, STORE SELECTION, AND TAKEDOWNS',

@@ -18,7 +18,7 @@ const plans = [
     icon: Mic2,
     price: PLAN_CATALOG.artist.price,
     description: 'Free launch path for one artist',
-    features: ['1 artist', 'Spotify, Apple Music, and YouTube only', '90% royalties', 'Forced TRB label'],
+    features: ['1 artist', 'TikTok, Instagram, Facebook, and YouTube Music', '90% royalties', 'Forced TRB label'],
     ctaLabel: 'Select Artist',
   },
   {

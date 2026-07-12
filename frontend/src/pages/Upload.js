@@ -27,7 +27,7 @@ import { RadioGroup, RadioGroupItem } from '../components/ui/radio-group';
 import {
   Music, ArrowRight, ArrowLeft, Check,
   CalendarIcon, Plus, X, Loader2, Image, FileAudio, Info,
-  ExternalLink, Instagram, RefreshCcw, UploadCloud, Video, Building2, Users, FileText, Shield, Lock
+  ExternalLink, Instagram, RefreshCcw, UploadCloud, Video, Building2, Users, FileText, Shield, Lock, Pencil, Search, Store
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { adminAPI, cmgAPI, paymentsAPI, releasesAPI } from '../lib/api';
@@ -123,7 +123,8 @@ const steps = [
   { id: 6, name: 'Review', description: 'Final details' }
 ];
 
-const limitedDeliveryStoreIds = ['spotify', 'apple_music', 'youtube'];
+const limitedDeliveryStoreIds = ['tiktok', 'instagram', 'facebook', 'youtube'];
+const legacyLimitedDeliveryStoreIds = ['spotify', 'apple_music', 'youtube'];
 
 const deliveryStoreGroups = [
   {
@@ -775,6 +776,25 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const [coverSongLicenseRequested, setCoverSongLicenseRequested] = useState(false);
   const [deliveryStoreMode, setDeliveryStoreMode] = useState('all_stores');
   const [selectedDeliveryStores, setSelectedDeliveryStores] = useState(allDeliveryStoreIds);
+  const [deliveryStoreCatalog, setDeliveryStoreCatalog] = useState(() => deliveryStoreGroups.flatMap((group) => group.stores.map((store) => ({ ...store, group: group.title }))));
+  const [storeSelectionOpen, setStoreSelectionOpen] = useState(false);
+  const [storeSearch, setStoreSearch] = useState('');
+  const [storeListView, setStoreListView] = useState('included');
+  const isLegacyFreeRelease = Boolean(hasLimitedDeliveryPlan && existingRelease && !existingRelease.delivery_store_policy);
+  const effectiveLimitedDeliveryStoreIds = isLegacyFreeRelease
+    ? (existingRelease.selected_delivery_stores || existingRelease.limited_distribution_stores || legacyLimitedDeliveryStoreIds)
+    : limitedDeliveryStoreIds;
+  const availableDeliveryStoreIds = useMemo(() => deliveryStoreCatalog.map((store) => store.id), [deliveryStoreCatalog]);
+  const availableDeliveryStoreLabels = useMemo(() => deliveryStoreCatalog.reduce((labels, store) => ({ ...labels, [store.id]: store.label }), { ...deliveryStoreLabels }), [deliveryStoreCatalog]);
+
+  useEffect(() => {
+    let active = true;
+    releasesAPI.getDeliveryStores().then(({ data }) => {
+      if (!active || !Array.isArray(data?.items) || data.items.length === 0) return;
+      setDeliveryStoreCatalog(data.items);
+    }).catch((err) => console.error('Failed to load delivery store catalog:', err));
+    return () => { active = false; };
+  }, []);
   const currentVevoChannelAction = (
     (existingRelease?.vevo_channel_action || vevoChannelAction || '').trim().toLowerCase()
   );
@@ -930,12 +950,12 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   useEffect(() => {
     if (hasLimitedDeliveryPlan) {
       setDeliveryStoreMode('limited');
-      setSelectedDeliveryStores(limitedDeliveryStoreIds);
+      setSelectedDeliveryStores(effectiveLimitedDeliveryStoreIds);
     } else if (deliveryStoreMode === 'limited') {
       setDeliveryStoreMode('all_stores');
-      setSelectedDeliveryStores(allDeliveryStoreIds);
+      setSelectedDeliveryStores(availableDeliveryStoreIds);
     }
-  }, [deliveryStoreMode, hasLimitedDeliveryPlan]);
+  }, [availableDeliveryStoreIds, deliveryStoreMode, effectiveLimitedDeliveryStoreIds, hasLimitedDeliveryPlan, isLegacyFreeRelease]);
 
   useEffect(() => {
     const loadReleaseForEdit = async () => {
@@ -975,7 +995,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             ? data.limited_distribution_stores
             : allDeliveryStoreIds;
         setDeliveryStoreMode(hydratedDeliveryMode);
-        setSelectedDeliveryStores(hydratedDeliveryMode === 'limited' ? limitedDeliveryStoreIds : hydratedStores.filter((storeId) => allDeliveryStoreIds.includes(storeId)));
+        setSelectedDeliveryStores(hydratedStores);
         setVideoFile(null);
         setAgreementFile(null);
         setVideoUploadStatus(
@@ -1831,113 +1851,70 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const setManualDeliveryMode = () => {
     if (hasLimitedDeliveryPlan) return;
     setDeliveryStoreMode('manual');
-    setSelectedDeliveryStores((current) => (current.length > 0 ? current : allDeliveryStoreIds));
+    setSelectedDeliveryStores((current) => (deliveryStoreMode === 'all_stores' || current.length === 0 ? availableDeliveryStoreIds : current));
   };
 
   const selectedDeliveryStoreLabels = (hasLimitedDeliveryPlan
-    ? limitedDeliveryStoreIds
+    ? effectiveLimitedDeliveryStoreIds
     : deliveryStoreMode === 'manual'
       ? selectedDeliveryStores
-      : allDeliveryStoreIds
-  ).map((storeId) => deliveryStoreLabels[storeId]).filter(Boolean);
+      : availableDeliveryStoreIds
+  ).map((storeId) => availableDeliveryStoreLabels[storeId]).filter(Boolean);
 
   const renderStoreDeliveryCard = () => {
     if (isVideoDistribution) return null;
 
+    const includedStoreIds = hasLimitedDeliveryPlan
+      ? effectiveLimitedDeliveryStoreIds
+      : deliveryStoreMode === 'manual' ? selectedDeliveryStores : availableDeliveryStoreIds;
+    const query = storeSearch.trim().toLowerCase();
+    const visibleStores = deliveryStoreCatalog
+      .filter((store) => (storeListView === 'included' ? includedStoreIds.includes(store.id) : !includedStoreIds.includes(store.id)))
+      .filter((store) => !query || `${store.label} ${store.group}`.toLowerCase().includes(query));
+
     return (
-      <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Store delivery</p>
-            <h3 className="mt-2 font-semibold text-white">Where this release will be delivered</h3>
-            <p className="mt-2 text-sm leading-6 text-gray-400">
-              {hasLimitedDeliveryPlan
-                ? 'Artist plan releases are limited to Spotify, Apple Music, and YouTube/YouTube Music.'
-                : 'Paid plans default to all eligible stores. Use manual selection only when a release should skip specific destinations.'}
-            </p>
-          </div>
-          <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-sm text-gray-200">
-            <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Current plan</p>
-            <p className="mt-1 text-white">{hasLimitedDeliveryPlan ? 'Artist - limited delivery' : 'Paid - all-store eligible'}</p>
+      <div className="rounded-xl border border-white/10 bg-surface-elevated p-5">
+        <div className="flex items-center gap-3">
+          <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-violet-500/15 text-violet-300"><Store className="h-5 w-5" /></span>
+          <div><p className="text-xs uppercase tracking-[0.2em] text-violet-300">Stores / Services</p><h3 className="mt-1 font-semibold text-white">Choose delivery destinations</h3></div>
+        </div>
+
+        <div className="mt-5 flex items-start gap-3">
+          <Switch checked={!hasLimitedDeliveryPlan && deliveryStoreMode === 'manual'} disabled={hasLimitedDeliveryPlan} onCheckedChange={(checked) => checked ? setManualDeliveryMode() : setDeliveryStoreMode('all_stores')} />
+          <div><p className="text-sm font-medium text-white">Manually select stores/services</p><p className="mt-1 text-sm text-gray-400">{hasLimitedDeliveryPlan ? 'Manual selection is available on Musician and higher plans.' : 'By default, your release is delivered to every eligible store. Enable this to choose specific destinations.'}</p></div>
+        </div>
+
+        <div className="mt-5 flex flex-col gap-4 rounded-xl border border-white/10 bg-black/20 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div><span className="text-3xl font-bold text-violet-300">{includedStoreIds.length}</span><span className="ml-2 text-sm text-gray-400">of {availableDeliveryStoreIds.length} stores included</span></div>
+          <Button type="button" variant="outline" onClick={() => setStoreSelectionOpen(true)} className="border-white/10 text-white hover:bg-white/5"><Pencil className="mr-2 h-4 w-4" />{hasLimitedDeliveryPlan ? 'View included stores' : 'Edit selection'}</Button>
+        </div>
+
+        <div className={`mt-4 flex items-start gap-3 rounded-xl border px-4 py-3 ${hasLimitedDeliveryPlan ? 'border-amber-400/20 bg-amber-400/10' : 'border-violet-400/20 bg-violet-400/[0.06]'}`}>
+          {hasLimitedDeliveryPlan ? <Lock className="mt-0.5 h-4 w-4 text-amber-200" /> : <Store className="mt-0.5 h-4 w-4 text-violet-300" />}
+          <div className="text-sm">
+            <p className={hasLimitedDeliveryPlan ? 'text-amber-100' : 'text-gray-200'}>{hasLimitedDeliveryPlan ? (isLegacyFreeRelease ? 'This existing release keeps its original free-plan stores.' : 'Free Artist releases include TikTok, Instagram, Facebook, and YouTube/YouTube Music.') : deliveryStoreMode === 'manual' ? `${selectedDeliveryStoreLabels.length} stores selected.` : `All ${availableDeliveryStoreIds.length} eligible stores included.`}</p>
+            {hasLimitedDeliveryPlan && <p className="mt-1 text-amber-100/70">Upgrade to Musician to unlock Spotify, Apple Music, and the full store network.</p>}
           </div>
         </div>
 
-        {hasLimitedDeliveryPlan ? (
-          <div className="mt-5 rounded-lg border border-amber-400/20 bg-amber-400/10 p-4">
-            <div className="flex items-start gap-3">
-              <Lock className="mt-0.5 h-5 w-5 text-amber-200" />
-              <div>
-                <p className="text-sm font-medium text-amber-100">Locked to the free Artist delivery set</p>
-                <p className="mt-1 text-sm leading-6 text-amber-100/80">
-                  Upgrade to Musician or higher to unlock all-store delivery and manual store selection.
-                </p>
-              </div>
+        <Dialog open={storeSelectionOpen} onOpenChange={setStoreSelectionOpen}>
+          <DialogContent className="max-h-[82vh] overflow-hidden border-white/10 bg-[#101010] text-white sm:max-w-2xl">
+            <DialogHeader><DialogTitle>Select Stores / Services</DialogTitle><DialogDescription className="text-gray-400">{includedStoreIds.length} out of {availableDeliveryStoreIds.length} included{hasLimitedDeliveryPlan ? ' · fixed by your current plan' : ''}</DialogDescription></DialogHeader>
+            <div className="relative mt-2"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-500" /><Input value={storeSearch} onChange={(event) => setStoreSearch(event.target.value)} placeholder="Search stores…" className="border-white/10 bg-black/20 pl-10 text-white" /></div>
+            <div className="mt-2 grid grid-cols-2 border-b border-white/10">
+              {['included', 'excluded'].map((view) => <button key={view} type="button" onClick={() => setStoreListView(view)} className={`border-b-2 px-3 py-3 text-sm capitalize ${storeListView === view ? 'border-violet-400 text-white' : 'border-transparent text-gray-500'}`}>{view} <span className="ml-1 rounded-full bg-white/10 px-2 py-0.5 text-xs">{view === 'included' ? includedStoreIds.length : availableDeliveryStoreIds.length - includedStoreIds.length}</span></button>)}
             </div>
-          </div>
-        ) : (
-          <RadioGroup value={deliveryStoreMode} onValueChange={(value) => (value === 'manual' ? setManualDeliveryMode() : setDeliveryStoreMode('all_stores'))} className="mt-5 grid gap-3 sm:grid-cols-2">
-            <Label className="flex cursor-pointer items-start gap-3 rounded-lg border border-white/10 bg-black/20 p-4">
-              <RadioGroupItem value="all_stores" className="mt-1" />
-              <span>
-                <span className="block text-sm font-medium text-white">All eligible stores</span>
-                <span className="mt-1 block text-sm leading-6 text-gray-400">Recommended. TRB delivers to the supported network during review.</span>
-              </span>
-            </Label>
-            <Label className="flex cursor-pointer items-start gap-3 rounded-lg border border-white/10 bg-black/20 p-4">
-              <RadioGroupItem value="manual" className="mt-1" />
-              <span>
-                <span className="block text-sm font-medium text-white">Manual selection</span>
-                <span className="mt-1 block text-sm leading-6 text-gray-400">Choose only the stores this release should target.</span>
-              </span>
-            </Label>
-          </RadioGroup>
-        )}
-
-        <div className="mt-5 grid gap-4 lg:grid-cols-2">
-          {deliveryStoreGroups.map((group) => (
-            <div key={group.title} className={`rounded-lg border p-4 ${hasLimitedDeliveryPlan && !group.stores.some((store) => limitedDeliveryStoreIds.includes(store.id)) ? 'border-white/5 bg-black/10 opacity-55' : 'border-white/10 bg-surface'}`}>
-              <div className="mb-3 flex items-center justify-between gap-3">
-                <p className="text-sm font-semibold text-white">{group.title}</p>
-                {hasLimitedDeliveryPlan && !group.stores.some((store) => limitedDeliveryStoreIds.includes(store.id)) && (
-                  <span className="rounded-full border border-amber-400/20 px-2 py-0.5 text-[11px] text-amber-200">Upgrade</span>
-                )}
-              </div>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {group.stores.map((store) => {
-                  const lockedChecked = hasLimitedDeliveryPlan && limitedDeliveryStoreIds.includes(store.id);
-                  const disabled = hasLimitedDeliveryPlan || deliveryStoreMode !== 'manual';
-                  const checked = hasLimitedDeliveryPlan
-                    ? lockedChecked
-                    : deliveryStoreMode === 'manual'
-                      ? selectedDeliveryStores.includes(store.id)
-                      : true;
-                  return (
-                    <label key={store.id} className={`flex min-h-10 items-center gap-2 rounded-md border px-3 py-2 text-sm ${checked ? 'border-[#66a8ff]/25 bg-[#0070f3]/10 text-white' : 'border-white/10 bg-black/20 text-gray-400'} ${disabled ? 'cursor-default' : 'cursor-pointer hover:border-[#66a8ff]/40'}`}>
-                      <Checkbox
-                        checked={checked}
-                        disabled={disabled}
-                        onCheckedChange={() => toggleDeliveryStore(store.id)}
-                        className="shrink-0"
-                      />
-                      <span>{store.label}</span>
-                    </label>
-                  );
-                })}
-              </div>
+            {!hasLimitedDeliveryPlan && <label className="mt-3 flex items-center gap-3 rounded-lg border border-white/10 p-3 text-sm text-gray-300"><Checkbox checked={deliveryStoreMode === 'all_stores'} onCheckedChange={(checked) => { setDeliveryStoreMode(checked ? 'all_stores' : 'manual'); setSelectedDeliveryStores(availableDeliveryStoreIds); }} />Include all stores</label>}
+            <div className="mt-3 max-h-[42vh] space-y-2 overflow-y-auto pr-1">
+              {visibleStores.map((store) => {
+                const included = includedStoreIds.includes(store.id);
+                return <label key={store.id} className={`flex items-center justify-between rounded-lg border px-4 py-3 ${included ? 'border-violet-400/25 bg-violet-400/[0.07]' : 'border-white/10 bg-black/20'} ${hasLimitedDeliveryPlan ? 'cursor-default' : 'cursor-pointer'}`}><span><span className="block text-sm text-white">{store.label}</span><span className="text-xs text-gray-500">{store.group}</span></span><Checkbox checked={included} disabled={hasLimitedDeliveryPlan} onCheckedChange={() => { if (deliveryStoreMode === 'all_stores') { setDeliveryStoreMode('manual'); setSelectedDeliveryStores(availableDeliveryStoreIds.filter((id) => id !== store.id)); } else { toggleDeliveryStore(store.id); } }} /></label>;
+              })}
+              {visibleStores.length === 0 && <p className="py-10 text-center text-sm text-gray-500">No stores in this view.</p>}
             </div>
-          ))}
-        </div>
-
-        <div className="mt-4 rounded-lg border border-white/10 bg-black/20 px-4 py-3 text-sm text-gray-300">
-          <span className="text-gray-500">Submission target:</span>{' '}
-          <span className="text-white">
-            {hasLimitedDeliveryPlan
-              ? 'Spotify, Apple Music, YouTube/YouTube Music'
-              : deliveryStoreMode === 'manual'
-                ? `${selectedDeliveryStoreLabels.length} selected store${selectedDeliveryStoreLabels.length === 1 ? '' : 's'}`
-                : 'All eligible stores'}
-          </span>
-        </div>
+            <DialogFooter><Button type="button" onClick={() => setStoreSelectionOpen(false)} className="bg-violet-600 text-white hover:bg-violet-500">Done</Button></DialogFooter>
+          </DialogContent>
+        </Dialog>
       </div>
     );
   };
@@ -2101,7 +2078,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         save_as_draft: isDraftSave,
         delivery_store_mode: hasLimitedDeliveryPlan ? 'limited' : (deliveryStoreMode === 'manual' ? 'manual' : 'all_stores'),
         selected_delivery_stores: hasLimitedDeliveryPlan
-          ? limitedDeliveryStoreIds
+          ? effectiveLimitedDeliveryStoreIds
           : deliveryStoreMode === 'manual'
             ? selectedDeliveryStores
             : [],
@@ -5066,7 +5043,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   <Checkbox checked disabled className="mt-1 opacity-100" />
                   <p className="text-sm text-gray-200">
                     Store delivery target: {hasLimitedDeliveryPlan
-                      ? 'Spotify, Apple Music, and YouTube/YouTube Music'
+                      ? selectedDeliveryStoreLabels.join(', ')
                       : deliveryStoreMode === 'manual'
                         ? `${selectedDeliveryStoreLabels.length} selected store${selectedDeliveryStoreLabels.length === 1 ? '' : 's'}`
                         : 'All eligible stores'}.

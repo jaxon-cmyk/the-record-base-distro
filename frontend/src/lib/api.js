@@ -3,7 +3,7 @@ import { getBackendBaseUrl } from './backendUrl';
 
 const backendBaseUrl = getBackendBaseUrl();
 const API_URL = `${backendBaseUrl}/api`;
-const CURRENT_AGREEMENT_VERSION = 6;
+const CURRENT_AGREEMENT_VERSION = 7;
 
 const api = axios.create({
   baseURL: API_URL,
@@ -496,6 +496,7 @@ export const notificationsAPI = {
 
 // Releases
 export const releasesAPI = {
+  getDeliveryStores: () => api.get('/delivery-stores'),
   getMyCollaboratorSplits: (status) => api.get('/collaborator-splits/mine', { params: { status } }),
   create: (data) => api.post('/releases', data),
   getAll: (status, ownedOnly = true, limit) => api.get('/releases', { params: { status, owned_only: ownedOnly, limit } }),

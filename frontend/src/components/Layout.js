@@ -186,6 +186,13 @@ export function Layout({ children }) {
   const canAccessTeamManagement = isLabelPlan;
   const canAccessArtistRoster = canAccessRoster(user) || isAdmin;
   const accountManager = user?.account_manager || null;
+  const showFreeDeliveryBanner = Boolean(
+    user
+    && user.role !== 'viewer'
+    && !isAdmin
+    && !artistPortalUser
+    && (getEffectivePlan(user) || 'artist') === 'artist'
+  );
   const accountManagerPlanLabel = ['label', 'enterprise', 'partner'].includes((displayPlan || '').toLowerCase())
     ? (displayPlan || '').toLowerCase()
     : (user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner)
@@ -1161,6 +1168,22 @@ export function Layout({ children }) {
           </div>
         )}
         <AnnouncementBanner />
+        {showFreeDeliveryBanner && (
+          <div className="px-4 pt-4 sm:px-6 lg:px-8">
+            <div className="mx-auto flex max-w-[1680px] flex-col gap-3 rounded-2xl border border-violet-400/25 bg-[linear-gradient(135deg,rgba(124,58,237,0.18),rgba(0,112,243,0.09))] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-500/20 text-violet-200">
+                  <Store className="h-5 w-5" />
+                </span>
+                <div>
+                  <p className="text-sm font-semibold text-white">Your free Artist plan includes social-first distribution</p>
+                  <p className="mt-1 text-sm text-violet-100/75">Included stores: TikTok, Instagram, Facebook, and YouTube/YouTube Music.</p>
+                </div>
+              </div>
+              <Link to="/pricing" className="shrink-0 text-sm font-semibold text-violet-200 hover:text-white">Unlock all stores</Link>
+            </div>
+          </div>
+        )}
         {accountManagerEligible && (
           <div className="px-4 sm:px-6 lg:px-8 pt-6">
             <div className="mx-auto max-w-[1680px] rounded-3xl border border-white/10 bg-[radial-gradient(circle_at_top_left,rgba(0,112,243,0.16),transparent_32%),linear-gradient(180deg,rgba(255,255,255,0.05),rgba(255,255,255,0.02))] p-5 sm:p-6">

@@ -67,7 +67,11 @@ const deliveryStoreLabels = {
 function formatDeliveryStores(release) {
   const mode = (release?.delivery_store_mode || '').toLowerCase();
   if (mode === 'limited' || release?.distribution_target === 'limited') {
-    return 'Spotify, Apple Music, YouTube/YouTube Music';
+    const stores = Array.isArray(release?.selected_delivery_stores) && release.selected_delivery_stores.length
+      ? release.selected_delivery_stores
+      : ['tiktok', 'instagram', 'facebook', 'youtube'];
+    const savedLabels = release?.delivery_store_labels || {};
+    return stores.map((storeId) => savedLabels[storeId] || deliveryStoreLabels[storeId] || storeId).join(', ');
   }
   if (mode === 'manual') {
     const stores = Array.isArray(release?.selected_delivery_stores) ? release.selected_delivery_stores : [];

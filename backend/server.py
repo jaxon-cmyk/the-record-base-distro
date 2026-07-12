@@ -279,7 +279,9 @@ PUBLIC_SELF_SERVE_PAID_PLANS = {"musician", "musician_pro", "label", "api_portal
 TRB_SELECT_PROGRAM_PLANS = {"trb_core", "trb_grow", "trb_select"}
 LEGACY_PAID_PLANS = {"manager", "growth"}
 GRANDFATHERED_PLAN_SLUGS = LEGACY_PAID_PLANS | {"partner"}
-LIMITED_DISTRIBUTION_STORES = ["spotify", "apple_music", "youtube"]
+LEGACY_LIMITED_DISTRIBUTION_STORES = ["spotify", "apple_music", "youtube"]
+LIMITED_DISTRIBUTION_STORES = ["tiktok", "instagram", "facebook", "youtube"]
+FREE_DELIVERY_POLICY_VERSION = "social_free_v1"
 GIVEAWAY_PROMO_CODE = "GIVEAWAY"
 GIVEAWAY_PLAN_LIMITS = {
     "musician": 5,
@@ -3573,9 +3575,9 @@ def build_public_status_overview(*, maintenance_mode: bool, version: str, help_a
     }
 
 
-CURRENT_AGREEMENT_VERSION = 6
-CURRENT_AGREEMENT_TERMS_KEY = "master_agreement_v6"
-CURRENT_AGREEMENT_LAST_UPDATED = "Version 6.0 - Effective June 4, 2026"
+CURRENT_AGREEMENT_VERSION = 7
+CURRENT_AGREEMENT_TERMS_KEY = "master_agreement_v7"
+CURRENT_AGREEMENT_LAST_UPDATED = "Version 7.0 - Effective July 12, 2026"
 
 STREAMING_BOT_STRIKE_TERMS_BODY = (
     "Streaming bots, paid artificial streaming services, farms, click manipulation, fake saves, fake playlist activity, "
@@ -3597,7 +3599,7 @@ COPYRIGHT_STRIKE_TERMS_BODY = (
 
 def get_plan_terms_body() -> str:
     return "\n".join([
-        f"{PLAN_CATALOG['artist']['display_name']} ({PLAN_CATALOG['artist']['price']}): 90% royalties, 1 artist, The Record Base label line, limited Spotify, Apple Music, and YouTube/YouTube Music delivery.",
+        f"{PLAN_CATALOG['artist']['display_name']} ({PLAN_CATALOG['artist']['price']}): 90% royalties, 1 artist, The Record Base label line, limited TikTok, Instagram, Facebook, and YouTube/YouTube Music delivery.",
         f"{PLAN_CATALOG['musician']['display_name']} ({PLAN_CATALOG['musician']['price']}): 100% royalties, 1 artist, The Record Base label line, all-store delivery.",
         f"{PLAN_CATALOG['trb_select']['display_name']} ({PLAN_CATALOG['trb_select']['price']}): selective Core, Grow, and Select levels with 100% royalties, unlimited artists, TRB Select label line, all-store delivery, priority options, and roster support.",
         f"{PLAN_CATALOG['musician_pro']['display_name']} ({PLAN_CATALOG['musician_pro']['price']}): 100% royalties, 5 artists, custom label name, all-store delivery.",
@@ -3606,7 +3608,7 @@ def get_plan_terms_body() -> str:
         f"{PLAN_CATALOG['enterprise']['display_name']} ({PLAN_CATALOG['enterprise']['price']}): 100% royalties, unlimited artists, full white-label matrix, private portal, dedicated queue, and 10 included seats. Additional Enterprise seats may be billed at $2/month per seat unless a separate written order says otherwise.",
         "Partner (Legacy): 95% royalties, 1 artist, priority review, and all-store delivery for artists signed to our distribution service.",
         "",
-        "Artist plan releases are limited to Spotify, Apple Music, and YouTube/YouTube Music delivery. Musician, TRB Select program levels, Musician Pro, Label, API Portal, Enterprise, and Partner releases are eligible for all-store delivery, subject to store rules, content review, plan limits, partner availability, release type, territory, and rights restrictions.",
+        "New Artist plan releases are limited to TikTok, Instagram, Facebook, and YouTube/YouTube Music delivery. Existing releases may retain their original destinations. Musician, TRB Select program levels, Musician Pro, Label, API Portal, Enterprise, and Partner releases are eligible for all-store delivery, subject to store rules, content review, plan limits, partner availability, release type, territory, and rights restrictions.",
         "",
         "Plan prices are the public United States list prices shown on the Pricing page and may exclude taxes, payment processor fees, chargebacks, refunds, currency conversion costs, and store or platform deductions. We pay the royalty share described for your active plan from Net Receipts actually received and cleared by us. No payments are released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.",
     ])
@@ -3673,7 +3675,66 @@ DELIVERY_STORE_GROUPS = [
         ],
     },
 ]
-SUPPORTED_DELIVERY_STORE_IDS = {
+DELIVERY_STORE_ID_OVERRIDES = {
+    "spotify": "spotify",
+    "apple music": "apple_music",
+    "youtube music": "youtube",
+    "youtube": "youtube_ugc",
+    "youtube content id": "youtube_content_id",
+    "tiktok": "tiktok",
+    "amazon music": "amazon_music",
+    "deezer": "deezer",
+    "tidal": "tidal",
+    "pandora": "pandora",
+    "soundcloud": "soundcloud",
+    "instagram": "instagram",
+    "facebook": "facebook",
+    "shazam": "shazam",
+    "beatport": "beatport",
+    "beatsource": "beatsource",
+    "audiomack": "audiomack",
+    "napster": "napster",
+    "anghami": "anghami",
+    "boomplay": "boomplay",
+    "tencent": "tencent_music",
+    "jiosaavn": "jiosaavn",
+    "qobuz": "qobuz",
+    "twitch": "twitch",
+    "traxsource": "traxsource",
+    "7digital": "7digital",
+    "kkbox": "kkbox",
+    "gracenote": "gracenote",
+    "jaxsta": "jaxsta",
+    "lyricfind": "lyricfind",
+    "melon": "melon",
+    "netease cloud music": "netease",
+    "snapchat": "snapchat",
+}
+DELIVERY_STORE_CATALOG_PATH = Path(__file__).resolve().parent / "delivery_store_catalog.txt"
+
+
+def build_delivery_store_catalog() -> List[dict]:
+    try:
+        names = [line.strip() for line in DELIVERY_STORE_CATALOG_PATH.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except OSError:
+        names = [store["label"] for group in DELIVERY_STORE_GROUPS for store in group["stores"]]
+    catalog = []
+    for index, name in enumerate(names):
+        store_id = DELIVERY_STORE_ID_OVERRIDES.get(name.casefold())
+        if not store_id:
+            store_id = f"provider_{hashlib.sha1(name.casefold().encode('utf-8')).hexdigest()[:12]}"
+        catalog.append({
+            "id": store_id,
+            "label": name,
+            "popular": index < 25,
+            "group": "Most Popular" if index < 25 else (name[0].upper() if name[0].isalpha() else "#"),
+        })
+    return catalog
+
+
+DELIVERY_STORE_CATALOG = build_delivery_store_catalog()
+DELIVERY_STORE_LABELS_BY_ID = {item["id"]: item["label"] for item in DELIVERY_STORE_CATALOG}
+SUPPORTED_DELIVERY_STORE_IDS = {item["id"] for item in DELIVERY_STORE_CATALOG} | {
     store["id"]
     for group in DELIVERY_STORE_GROUPS
     for store in group["stores"]
@@ -3774,7 +3835,7 @@ LEGAL_PAGE_DEFAULTS = {
             },
             {
                 "title": "Store Selection",
-                "body": "Paid plans may request all-store delivery or manually select supported stores during upload. Store selections are requests, not guarantees. TRB may adjust delivery targets when required by DSP policy, rights restrictions, release type, territory, technical limitations, fraud review, legal risk, or partner availability. Free Artist releases remain limited to Spotify, Apple Music, and YouTube/YouTube Music unless the account upgrades or TRB approves an exception.",
+                "body": "Paid plans may request all-store delivery or manually select supported stores during upload. Store selections are requests, not guarantees. TRB may adjust delivery targets when required by DSP policy, rights restrictions, release type, territory, technical limitations, fraud review, legal risk, or partner availability. New free Artist releases remain limited to TikTok, Instagram, Facebook, and YouTube/YouTube Music unless the account upgrades or TRB approves an exception. Existing releases may retain their original destinations.",
             },
             {
                 "title": "Subscriptions, Checkout, and Plan Changes",
@@ -9075,7 +9136,7 @@ def get_affiliate_plan_recommendation(plan: Optional[str]) -> dict:
             "label": "Artist",
             "price": "$0",
             "best_for": "Independent creators starting out",
-            "summary": "Free starter access for one artist with limited Spotify, Apple Music, and YouTube delivery.",
+            "summary": "Free starter access for one artist with limited TikTok, Instagram, Facebook, and YouTube/YouTube Music delivery.",
             "highlights": ["1 artist", "Limited delivery", "90% royalties"],
         },
         "musician": {
@@ -21654,6 +21715,16 @@ def get_plan_compliance_rules(plan: Optional[str]) -> dict:
     }
 
 
+@api_router.get("/delivery-stores")
+async def get_delivery_store_catalog(request: Request):
+    await get_current_user(request)
+    return {
+        "items": DELIVERY_STORE_CATALOG,
+        "total": len(DELIVERY_STORE_CATALOG),
+        "popular_count": sum(1 for item in DELIVERY_STORE_CATALOG if item["popular"]),
+    }
+
+
 def normalize_delivery_store_selection(plan_rules: dict, delivery_store_mode: Optional[str], selected_delivery_stores: Optional[List[str]]) -> dict:
     distribution_target = plan_rules.get("distribution_target") or "all_stores"
     if distribution_target == "limited":
@@ -28832,6 +28903,11 @@ async def create_release_for_user(
         "delivery_store_mode": delivery_selection["delivery_store_mode"],
         "selected_delivery_stores": delivery_selection["selected_delivery_stores"],
         "limited_distribution_stores": delivery_selection["limited_distribution_stores"],
+        "delivery_store_labels": {
+            store_id: DELIVERY_STORE_LABELS_BY_ID.get(store_id, store_id)
+            for store_id in delivery_selection["selected_delivery_stores"]
+        },
+        "delivery_store_policy": FREE_DELIVERY_POLICY_VERSION if plan_rules.get("distribution_target") == "limited" else None,
         "admin_priority": initial_admin_priority,
         "admin_internal_notes": None,
         "marketing_settings": normalize_marketing_settings(release_data.marketing_settings.model_dump() if release_data.marketing_settings else None),
@@ -32354,7 +32430,16 @@ async def update_release(
     update_dict["updated_at"] = now
     plan_rules = get_plan_compliance_rules(get_user_entitlement_plan(user))
     distribution_mode = (update_dict.get("distribution_mode") or release.get("distribution_mode") or "music").strip().lower()
-    if (
+    legacy_free_delivery = plan_rules.get("distribution_target") == "limited" and not release.get("delivery_store_policy")
+    if legacy_free_delivery:
+        legacy_stores = release.get("selected_delivery_stores") or release.get("limited_distribution_stores") or LEGACY_LIMITED_DISTRIBUTION_STORES
+        update_dict.update({
+            "delivery_store_mode": "limited",
+            "selected_delivery_stores": legacy_stores,
+            "limited_distribution_stores": legacy_stores,
+            "distribution_target": "limited",
+        })
+    elif (
         plan_rules.get("distribution_target") == "limited"
         or "delivery_store_mode" in update_dict
         or "selected_delivery_stores" in update_dict
@@ -32366,6 +32451,11 @@ async def update_release(
         )
         update_dict.update(delivery_selection)
         update_dict["distribution_target"] = plan_rules.get("distribution_target") or release.get("distribution_target") or "all_stores"
+    if "selected_delivery_stores" in update_dict:
+        update_dict["delivery_store_labels"] = {
+            store_id: DELIVERY_STORE_LABELS_BY_ID.get(store_id, store_id)
+            for store_id in update_dict.get("selected_delivery_stores") or []
+        }
     vevo_channel_action = (update_dict.get("vevo_channel_action") or release.get("vevo_channel_action") or "").strip().lower() or None
     vevo_channel_reference = (update_dict.get("vevo_channel_reference") or release.get("vevo_channel_reference") or "").strip() or None
     vevo_channel_review_status = normalize_vevo_channel_review_status(update_dict.get("vevo_channel_review_status") or release.get("vevo_channel_review_status"))
@@ -51582,7 +51672,7 @@ async def seed_help_articles():
             "slug": "release-delivery-timelines",
             "category": "delivery",
             "summary": "How long delivery usually takes by plan and release state.",
-            "body": "Artist plan: standard review and limited Spotify, Apple Music, and YouTube delivery. Musician, TRB Select program levels, Musician Pro, Label, API Portal, Enterprise, and Partner plans include all-store distribution according to each plan's roster, branding, and portal limits. Final store timing can still vary by platform and release complexity.",
+            "body": "Artist plan: standard review and limited TikTok, Instagram, Facebook, and YouTube/YouTube Music delivery for new releases. Existing releases may retain their original destinations. Musician, TRB Select program levels, Musician Pro, Label, API Portal, Enterprise, and Partner plans include all-store distribution according to each plan's roster, branding, and portal limits. Final store timing can still vary by platform and release complexity.",
             "audience": "all",
             "published": True,
             "created_by": "system",
