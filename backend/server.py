@@ -21715,16 +21715,6 @@ def get_plan_compliance_rules(plan: Optional[str]) -> dict:
     }
 
 
-@api_router.get("/delivery-stores")
-async def get_delivery_store_catalog(request: Request):
-    await get_current_user(request)
-    return {
-        "items": DELIVERY_STORE_CATALOG,
-        "total": len(DELIVERY_STORE_CATALOG),
-        "popular_count": sum(1 for item in DELIVERY_STORE_CATALOG if item["popular"]),
-    }
-
-
 def normalize_delivery_store_selection(plan_rules: dict, delivery_store_mode: Optional[str], selected_delivery_stores: Optional[List[str]]) -> dict:
     distribution_target = plan_rules.get("distribution_target") or "all_stores"
     if distribution_target == "limited":
@@ -24689,6 +24679,16 @@ _first_release_award_scan_stop = asyncio.Event()
 _chromaprint_reconciliation_cursor: Optional[str] = None
 _background_worker_lock_file = None
 ensure_upload_dirs()
+
+
+@api_router.get("/delivery-stores")
+async def get_delivery_store_catalog(request: Request):
+    await get_current_user(request)
+    return {
+        "items": DELIVERY_STORE_CATALOG,
+        "total": len(DELIVERY_STORE_CATALOG),
+        "popular_count": sum(1 for item in DELIVERY_STORE_CATALOG if item["popular"]),
+    }
 
 
 STARTUP_INDEX_SPECS = [
