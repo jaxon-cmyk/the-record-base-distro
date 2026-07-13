@@ -48372,6 +48372,7 @@ def build_live_catalog_link_update_fields(existing_release: dict, payload: dict)
     release_link = str(payload.get("release_link") or "").strip()
     if release_link and release_link != str(existing_release.get("release_link") or "").strip():
         update_fields["release_link"] = release_link
+    update_fields.update(build_live_catalog_presave_update_fields(existing_release, release_link, now, "live_catalog_csv"))
 
     if payload.get("artwork_url") and not existing_release.get("artwork_external_url"):
         update_fields["artwork_external_url"] = str(payload.get("artwork_url")).strip()
@@ -48438,6 +48439,17 @@ def build_live_catalog_link_update_fields(existing_release: dict, payload: dict)
         update_fields["updated_at"] = now
 
     return update_fields
+
+
+def build_live_catalog_presave_update_fields(existing_release: dict, release_link: str, updated_at: str, updated_by: str) -> dict:
+    normalized_link = str(release_link or "").strip()
+    if not normalized_link or not is_supported_external_url(normalized_link) or get_external_pre_save_url(existing_release):
+        return {}
+    return {
+        "external_pre_save_url": normalized_link,
+        "presave_links_updated_at": updated_at,
+        "presave_links_updated_by": updated_by,
+    }
 
 
 def find_live_catalog_existing_match(group: dict, index: dict) -> Optional[dict]:
@@ -48555,6 +48567,11 @@ async def sync_live_catalog_distribution_statuses(decoded_csv: str, actor_user: 
             "distributed_at": 1,
             "release_link": 1,
             "smart_link_url": 1,
+            "external_pre_save_url": 1,
+            "pre_save_external_url": 1,
+            "presave_external_url": 1,
+            "presave_link_url": 1,
+            "pre_save_url": 1,
             "artwork_path": 1,
             "artwork_url": 1,
             "artwork_external_url": 1,
@@ -48567,6 +48584,7 @@ async def sync_live_catalog_distribution_statuses(decoded_csv: str, actor_user: 
     matched_updates: List[dict] = []
     pending_updates: List[dict] = []
     first_release_awards_created: list[dict] = []
+    presave_links_imported = 0
     unchanged_matched_count = 0
     now = datetime.now(timezone.utc).isoformat()
 
@@ -48606,6 +48624,14 @@ async def sync_live_catalog_distribution_statuses(decoded_csv: str, actor_user: 
         release_link = str(group.get("release_link") or "").strip()
         if release_link and release_link != str(release.get("release_link") or "").strip():
             update_fields["release_link"] = release_link
+        presave_update_fields = build_live_catalog_presave_update_fields(
+            release,
+            release_link,
+            now,
+            str(actor_user.get("_id") or actor_user.get("email") or "live_catalog_csv"),
+        )
+        presave_link_imported = bool(presave_update_fields)
+        update_fields.update(presave_update_fields)
 
         catalog_upc = sanitize_export_code(group.get("upc"))
         existing_upc = sanitize_export_code(release.get("upc"))
@@ -48624,7 +48650,14 @@ async def sync_live_catalog_distribution_statuses(decoded_csv: str, actor_user: 
                 "title": updated_release.get("title"),
                 "status": updated_release.get("status"),
                 "match_reason": match.get("reason"),
+                "presave_link_imported": presave_link_imported,
             })
+            if presave_link_imported:
+                presave_links_imported += 1
+                try:
+                    await notify_release_owner_presave_link_available(updated_release)
+                except Exception as exc:
+                    logger.warning("Failed catalog presave notification for release %s: %s", release_id, exc)
             await log_activity_event(
                 action="release_distribution_confirmed",
                 message=f'Confirmed "{updated_release.get("title", "Untitled Release")}" in the live catalog.',
@@ -48708,6 +48741,7 @@ async def sync_live_catalog_distribution_statuses(decoded_csv: str, actor_user: 
         "matched_distributed_count": len(matched_updates),
         "matched_unchanged_count": unchanged_matched_count,
         "pending_distribution_count": len(pending_updates),
+        "presave_links_imported_count": presave_links_imported,
         "first_release_awards_created": first_release_awards_created,
         "matched_release_ids": sorted(matched_release_ids),
         "distributed_releases": matched_updates[:50],
@@ -48878,6 +48912,12 @@ async def build_imported_catalog_release_doc(selection: AdminCatalogImportReleas
         primary_artists = ["Unknown Artist"]
     primary_artists_full = [{"name": name, "isNewArtist": False} for name in primary_artists if name]
     explicit_value = bool(selection.explicit)
+    catalog_presave_fields = build_live_catalog_presave_update_fields(
+        {},
+        selection.release_link or "",
+        now,
+        "live_catalog_csv",
+    )
 
     tracks = []
     normalized_tracks = selection.tracks or []
@@ -49054,6 +49094,7 @@ async def build_imported_catalog_release_doc(selection: AdminCatalogImportReleas
         "imported_at": now,
         "imported_by_email": normalize_split_email(actor_user.get("email")) or None,
         "release_link": (selection.release_link or "").strip() or None,
+        **catalog_presave_fields,
     }
     release_doc["promo_slug"] = await build_release_slug(release_doc["title"], release_doc["primary_artists"], release_id=release_id)
     return release_doc
@@ -49810,6 +49851,11 @@ async def link_live_catalog_release_to_existing(payload: AdminLiveCatalogLinkReq
 
     await db.releases.update_one({"id": release_id}, {"$set": update_fields})
     updated_release = {**existing_release, **update_fields}
+    if update_fields.get("external_pre_save_url"):
+        try:
+            await notify_release_owner_presave_link_available(updated_release)
+        except Exception as exc:
+            logger.warning("Failed linked catalog presave notification for release %s: %s", release_id, exc)
     await log_activity_event(
         action="catalog_release_linked",
         message=f'Linked live catalog metadata to "{updated_release.get("title", "Untitled Release")}".',

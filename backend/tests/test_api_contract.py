@@ -1422,9 +1422,37 @@ def test_live_catalog_import_creates_read_only_distributed_release_for_target_us
     assert imported_release["imported_from_catalog"] is True
     assert imported_release["import_source"] == "too_lost_catalog"
     assert imported_release["release_link"] == "https://too.fm/missing-song"
+    assert imported_release["external_pre_save_url"] == "https://too.fm/missing-song"
+    assert imported_release["presave_links_updated_by"] == "live_catalog_csv"
     assert imported_release["artwork_external_url"] == "https://toolost.com/art/200.jpg"
     assert imported_release["tracks"][0]["audio_external_url"] == "https://toolost.com/track/200"
     assert imported_release["promo_slug"].startswith("imported-")
+
+
+def test_live_catalog_link_uses_release_link_for_missing_presave_without_overwriting_existing_link():
+    payload = {
+        "release_link": "https://too.fm/catalog-presave",
+        "tracks": [],
+    }
+
+    missing_presave_updates = server.build_live_catalog_link_update_fields(
+        {"id": "release-1", "tracks": []},
+        payload,
+    )
+    existing_presave_updates = server.build_live_catalog_link_update_fields(
+        {
+            "id": "release-2",
+            "tracks": [],
+            "external_pre_save_url": "https://therecordbase.ffm.to/existing-presave",
+        },
+        payload,
+    )
+
+    assert missing_presave_updates["release_link"] == "https://too.fm/catalog-presave"
+    assert missing_presave_updates["external_pre_save_url"] == "https://too.fm/catalog-presave"
+    assert missing_presave_updates["presave_links_updated_by"] == "live_catalog_csv"
+    assert existing_presave_updates["release_link"] == "https://too.fm/catalog-presave"
+    assert "external_pre_save_url" not in existing_presave_updates
 
 
 def test_live_catalog_scan_renumbers_absolute_track_listing_per_release(monkeypatch):

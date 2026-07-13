@@ -484,7 +484,8 @@ export default function AdminReleases() {
       const { data } = await adminAPI.syncLiveCatalogReleaseStatuses(catalogFile);
       setCatalogSuccess(
         `Status sync complete: ${Number(data?.matched_distributed_count || 0)} release${Number(data?.matched_distributed_count || 0) === 1 ? '' : 's'} confirmed distributed, `
-        + `${Number(data?.pending_distribution_count || 0)} set to pending distribution.`
+        + `${Number(data?.pending_distribution_count || 0)} set to pending distribution, `
+        + `${Number(data?.presave_links_imported_count || 0)} presave link${Number(data?.presave_links_imported_count || 0) === 1 ? '' : 's'} imported.`
       );
       await Promise.all([
         loadLibrary(),
@@ -657,7 +658,7 @@ export default function AdminReleases() {
               </div>
               <h2 className="mt-2 font-unbounded text-xl text-white">Scan the live catalog before importing anything</h2>
               <p className="mt-2 text-sm text-gray-400">
-                Upload a catalog export, check what already exists in the system, and then attach only the missing releases to the right user by email.
+                Upload a catalog export, check what already exists in the system, and then attach only the missing releases to the right user by email. Valid Release Link values automatically fill missing Presaves links.
               </p>
             </div>
             <div className="w-full max-w-xl space-y-3">
@@ -691,7 +692,7 @@ export default function AdminReleases() {
                   className="border-amber-500/20 bg-amber-500/10 text-amber-200 hover:bg-amber-500/15"
                 >
                   {catalogSyncingStatuses ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCheck className="mr-2 h-4 w-4" />}
-                  Sync Distribution Statuses
+                  Sync Statuses & Presaves
                 </Button>
                 {catalogScan?.missing?.length > 0 && (
                   <Button
