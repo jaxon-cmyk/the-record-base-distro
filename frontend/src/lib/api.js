@@ -334,6 +334,9 @@ export const publicAPI = {
   getArtistAward: (awardId) => api.get(`/public/artist-awards/${awardId}`),
   getMafa: () => api.get('/public/mfeb'),
   submitMafaApplication: (data) => api.post('/public/mfeb/apply', data),
+  getBookingCalendar: () => api.get('/public/calendar'),
+  getBookingAvailability: (date) => api.get('/public/calendar/availability', { params: { date } }),
+  bookCalendar: (data) => api.post('/public/calendar/book', data),
 };
 
 export const statusAPI = {
@@ -926,6 +929,10 @@ export const adminAPI = {
   deleteOwnerVaultDocument: (userId) => api.delete(`/admin/owner-vault/${userId}/document`),
   getMarketingAudienceSummary: () => api.get('/admin/marketing/audience-summary'),
   sendMarketingBroadcast: (data) => api.post('/admin/marketing/broadcast', data),
+  getCalendar: () => api.get('/admin/calendar'),
+  updateCalendarSettings: (data) => api.put('/admin/calendar/settings', data),
+  startCalendarOAuth: () => api.post('/admin/calendar/oauth/start'),
+  disconnectCalendar: () => api.delete('/admin/calendar/connection'),
   getArtistAwards: () => api.get('/admin/artist-awards'),
   uploadArtistAwardAsset: (file) => {
     const formData = new FormData();

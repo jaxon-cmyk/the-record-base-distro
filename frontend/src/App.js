@@ -62,6 +62,7 @@ import OurDesigns from "./pages/OurDesigns";
 const PublicDemo = lazy(() => import("./pages/PublicDemo"));
 import CaseStudies from "./pages/CaseStudies";
 import BookDemo from "./pages/BookDemo";
+import BookCalendar from "./pages/BookCalendar";
 import HowDistributionWorks from "./pages/HowDistributionWorks";
 import ContentIDInfo from "./pages/ContentIDInfo";
 import WhySwitch from "./pages/WhySwitch";
@@ -144,6 +145,7 @@ const AdminUsers = lazy(() => import("./pages/admin/Users"));
 import AdminLyrics from "./pages/admin/Lyrics";
 const AdminCareers = lazy(() => import("./pages/admin/Careers"));
 import AdminMarketing from "./pages/admin/Marketing";
+import AdminCalendar from "./pages/admin/Calendar";
 import AdminOurDesigns from "./pages/admin/OurDesignsAdmin";
 import AdminMfeb from "./pages/admin/Mafa";
 const AdminAffiliates = lazy(() => import("./pages/admin/Affiliates"));
@@ -584,6 +586,7 @@ function App() {
           <Route path="/demo" element={<PublicDemo />} />
           <Route path="/case-studies" element={<CaseStudies />} />
           <Route path="/book-demo" element={<BookDemo />} />
+          <Route path="/book" element={<BookCalendar />} />
           <Route path="/how-distribution-works" element={<HowDistributionWorks />} />
           <Route path="/contentid" element={<ContentIDInfo />} />
           <Route path="/content-id-info" element={<Navigate to="/contentid" replace />} />
@@ -986,6 +989,11 @@ function App() {
           <Route path="/admin/marketing" element={
             <AdminRoute requiredRoles={adminPanelRoles.marketing}>
               <AdminMarketing />
+            </AdminRoute>
+          } />
+          <Route path="/admin/calendar" element={
+            <AdminRoute requiredRoles={adminPanelRoles.calendar}>
+              <AdminCalendar />
             </AdminRoute>
           } />
           <Route path="/admin/ourdesignsadmin" element={

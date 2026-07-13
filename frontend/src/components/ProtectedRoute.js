@@ -159,6 +159,7 @@ export const adminPanelRoles = {
   careers: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin'],
   users: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin'],
   marketing: ['owner', 'coo', 'cmo', 'aceo', 'acoo', 'admin'],
+  calendar: ['owner'],
   ourDesigns: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'admin'],
   mfeb: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'admin'],
   mafa: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'admin'],

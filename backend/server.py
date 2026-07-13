@@ -46,13 +46,17 @@ from http import HTTPStatus
 from functools import lru_cache
 from email.message import EmailMessage
 from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 import xml.etree.ElementTree as ET
 import google.auth
 from google.oauth2.service_account import Credentials
+from google.oauth2.credentials import Credentials as UserCredentials
+from google.auth.transport.requests import Request as GoogleAuthRequest
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 try:
     from emergentintegrations.payments.stripe.checkout import StripeCheckout, CheckoutSessionRequest
 except ImportError:
@@ -904,6 +908,18 @@ def _normalize_trb_public_base_url(raw_base: Optional[str], default: str = "http
 PUBLIC_API_BASE_URL = _normalize_trb_public_base_url(os.environ.get("PUBLIC_API_BASE_URL"))
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://therecordbase.com").rstrip("/")
 ADMIN_FRONTEND_URL = os.environ.get("ADMIN_FRONTEND_URL", "https://admin.therecordbase.com").rstrip("/")
+GOOGLE_CALENDAR_CLIENT_ID = os.environ.get("GOOGLE_CALENDAR_CLIENT_ID", "").strip()
+GOOGLE_CALENDAR_CLIENT_SECRET = os.environ.get("GOOGLE_CALENDAR_CLIENT_SECRET", "").strip()
+GOOGLE_CALENDAR_REDIRECT_URI = os.environ.get(
+    "GOOGLE_CALENDAR_REDIRECT_URI",
+    f"{PUBLIC_API_BASE_URL}/api/admin/calendar/oauth/callback",
+).strip()
+GOOGLE_CALENDAR_SCOPES = [
+    "openid",
+    "email",
+    "https://www.googleapis.com/auth/calendar.events",
+    "https://www.googleapis.com/auth/calendar.freebusy",
+]
 DIDIT_BASE_URL = os.environ.get("DIDIT_BASE_URL", "https://verification.didit.me/v3").rstrip("/")
 DIDIT_API_KEY = os.environ.get("DIDIT_API_KEY", "").strip()
 DIDIT_WEBHOOK_SECRET = os.environ.get("DIDIT_WEBHOOK_SECRET", "").strip()
@@ -19823,6 +19839,7 @@ ADMIN_PANEL_ROLE_ACCESS = {
     "site_staff": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
     "account_managers": {"owner", "coo", "cao", "aceo", "acoo", "admin", "cfo", "support_agent"},
     "marketing": {"owner", "coo", "cmo", "aceo", "acoo", "admin"},
+    "calendar": {"owner"},
     "our_designs": {"owner", "coo", "cao", "aceo", "acoo", "cmo", "cto", "admin"},
     "mfeb": {"owner", "coo", "cao", "aceo", "acoo", "cmo", "cto", "admin"},
     "mafa": {"owner", "coo", "cao", "aceo", "acoo", "cmo", "cto", "admin"},
@@ -24712,6 +24729,10 @@ STARTUP_INDEX_SPECS = [
     ("developer_api_usage_events", "api_key_id", {}),
     ("developer_api_usage_events", "user_id", {}),
     ("developer_api_usage_events", "created_at", {}),
+    ("google_calendar_connections", "key", {"unique": True}),
+    ("google_calendar_oauth_states", "expires_at", {"expireAfterSeconds": 0}),
+    ("calendar_bookings", "booking_key", {"unique": True}),
+    ("calendar_bookings", "created_at", {}),
     ("artist_awards", [("award_key", 1), ("user_id", 1), ("release_id", 1)], {}),
     ("artist_awards", [("award_key", 1), ("user_id", 1)], {}),
     ("artist_awards", "created_at", {}),
@@ -51519,6 +51540,475 @@ async def alarm_update_user(alarm_user_id: str, payload: AlarmUserUpdateRequest,
     await db.alarm_users.update_one({"_id": target_id, "panel_id": panel["_id"]}, {"$set": update})
     await create_alarm_event(panel["_id"], user, {"type": "user_updated", "title": f"Alarm user updated: {target.get('name')}", "severity": "info", "status": "resolved"})
     return await get_alarm_state_payload(user)
+
+
+CALENDAR_CONNECTION_KEY = "record_base"
+CALENDAR_SETTINGS_KEY = "record_base_booking_calendar"
+CALENDAR_TOKEN_MAGIC = "trb-google-calendar-v1:"
+DEFAULT_CALENDAR_SETTINGS = {
+    "title": "Meet with The Record Base",
+    "description": "Choose a time to talk with The Record Base.",
+    "timezone": "America/Denver",
+    "duration_minutes": 30,
+    "slot_interval_minutes": 30,
+    "buffer_minutes": 15,
+    "minimum_notice_hours": 12,
+    "booking_window_days": 30,
+    "start_time": "09:00",
+    "end_time": "17:00",
+    "weekdays": [0, 1, 2, 3, 4],
+    "create_google_meet": True,
+    "enabled": True,
+}
+
+
+class CalendarSettingsUpdate(BaseModel):
+    title: str = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=500)
+    timezone: str = Field(default="America/Denver", min_length=1, max_length=80)
+    duration_minutes: int = Field(default=30, ge=15, le=180)
+    slot_interval_minutes: int = Field(default=30, ge=15, le=180)
+    buffer_minutes: int = Field(default=15, ge=0, le=120)
+    minimum_notice_hours: int = Field(default=12, ge=0, le=336)
+    booking_window_days: int = Field(default=30, ge=1, le=90)
+    start_time: str = Field(default="09:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    end_time: str = Field(default="17:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    weekdays: List[int] = Field(default_factory=lambda: [0, 1, 2, 3, 4], min_length=1, max_length=7)
+    create_google_meet: bool = True
+    enabled: bool = True
+
+
+class CalendarBookingCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    email: EmailStr
+    start: str = Field(min_length=10, max_length=80)
+    notes: str = Field(default="", max_length=1000)
+
+
+def _calendar_token_key() -> bytes:
+    secret = os.environ.get("GOOGLE_CALENDAR_TOKEN_ENCRYPTION_SECRET", "").strip() or get_jwt_secret()
+    return hashlib.sha256(secret.encode("utf-8")).digest()
+
+
+def _encrypt_calendar_token(payload: dict) -> str:
+    nonce = secrets.token_bytes(12)
+    plaintext = json.dumps(payload, separators=(",", ":"), default=str).encode("utf-8")
+    ciphertext = AESGCM(_calendar_token_key()).encrypt(nonce, plaintext, None)
+    return CALENDAR_TOKEN_MAGIC + base64.urlsafe_b64encode(nonce + ciphertext).decode("utf-8")
+
+
+def _decrypt_calendar_token(value: str) -> dict:
+    text = str(value or "").strip()
+    if not text.startswith(CALENDAR_TOKEN_MAGIC):
+        raise HTTPException(status_code=500, detail="Stored Google Calendar credentials are invalid")
+    try:
+        raw = base64.urlsafe_b64decode(text[len(CALENDAR_TOKEN_MAGIC):].encode("utf-8"))
+        plaintext = AESGCM(_calendar_token_key()).decrypt(raw[:12], raw[12:], None)
+        return json.loads(plaintext.decode("utf-8"))
+    except Exception as exc:
+        logger.exception("Could not decrypt Google Calendar credentials")
+        raise HTTPException(status_code=500, detail="Stored Google Calendar credentials could not be opened") from exc
+
+
+def _require_calendar_oauth_configured() -> None:
+    if not GOOGLE_CALENDAR_CLIENT_ID or not GOOGLE_CALENDAR_CLIENT_SECRET:
+        raise HTTPException(
+            status_code=503,
+            detail="Google Calendar OAuth is not configured on the server yet",
+        )
+
+
+async def _get_calendar_connection() -> Optional[dict]:
+    return await db.google_calendar_connections.find_one({"key": CALENDAR_CONNECTION_KEY})
+
+
+async def _get_calendar_settings() -> dict:
+    stored = await db.site_settings.find_one({"key": CALENDAR_SETTINGS_KEY}, {"_id": 0}) or {}
+    return {**DEFAULT_CALENDAR_SETTINGS, **{key: stored[key] for key in DEFAULT_CALENDAR_SETTINGS if key in stored}}
+
+
+def _validate_calendar_settings(settings: dict) -> dict:
+    try:
+        ZoneInfo(settings["timezone"])
+    except ZoneInfoNotFoundError as exc:
+        raise HTTPException(status_code=400, detail="Use a valid IANA timezone such as America/Denver") from exc
+    if settings["start_time"] >= settings["end_time"]:
+        raise HTTPException(status_code=400, detail="Availability end time must be after the start time")
+    weekdays = sorted(set(settings.get("weekdays") or []))
+    if not weekdays or any(day < 0 or day > 6 for day in weekdays):
+        raise HTTPException(status_code=400, detail="Weekdays must contain values from 0 (Monday) through 6 (Sunday)")
+    return {**settings, "weekdays": weekdays}
+
+
+async def _calendar_service(connection: dict):
+    _require_calendar_oauth_configured()
+    token = _decrypt_calendar_token(connection.get("encrypted_token"))
+    expiry = token.get("expiry")
+    parsed_expiry = None
+    if expiry:
+        try:
+            parsed_expiry = datetime.fromisoformat(str(expiry).replace("Z", "+00:00"))
+        except ValueError:
+            parsed_expiry = None
+    credentials = UserCredentials(
+        token=token.get("access_token"),
+        refresh_token=token.get("refresh_token"),
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=GOOGLE_CALENDAR_CLIENT_ID,
+        client_secret=GOOGLE_CALENDAR_CLIENT_SECRET,
+        scopes=GOOGLE_CALENDAR_SCOPES,
+        expiry=parsed_expiry,
+    )
+    if not credentials.valid:
+        try:
+            credentials.refresh(GoogleAuthRequest())
+        except Exception as exc:
+            logger.exception("Google Calendar token refresh failed")
+            raise HTTPException(status_code=502, detail="Google Calendar needs to be reconnected") from exc
+        token.update({
+            "access_token": credentials.token,
+            "expiry": credentials.expiry.isoformat() if credentials.expiry else None,
+        })
+        await db.google_calendar_connections.update_one(
+            {"key": CALENDAR_CONNECTION_KEY},
+            {"$set": {"encrypted_token": _encrypt_calendar_token(token), "updated_at": utc_now().isoformat()}},
+        )
+    return build("calendar", "v3", credentials=credentials, cache_discovery=False)
+
+
+def _parse_google_datetime(value: str) -> datetime:
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00")).astimezone(timezone.utc)
+
+
+async def _available_calendar_slots(day_text: str, settings: dict, connection: dict) -> List[dict]:
+    try:
+        selected_date = datetime.strptime(day_text, "%Y-%m-%d").date()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Date must use YYYY-MM-DD") from exc
+    tz = ZoneInfo(settings["timezone"])
+    if selected_date.weekday() not in settings["weekdays"]:
+        return []
+    start_hour, start_minute = (int(part) for part in settings["start_time"].split(":"))
+    end_hour, end_minute = (int(part) for part in settings["end_time"].split(":"))
+    window_start = datetime(selected_date.year, selected_date.month, selected_date.day, start_hour, start_minute, tzinfo=tz)
+    window_end = datetime(selected_date.year, selected_date.month, selected_date.day, end_hour, end_minute, tzinfo=tz)
+    now = utc_now()
+    earliest = now + timedelta(hours=settings["minimum_notice_hours"])
+    latest = now + timedelta(days=settings["booking_window_days"])
+    if window_end.astimezone(timezone.utc) <= earliest or window_start.astimezone(timezone.utc) >= latest:
+        return []
+
+    service = await _calendar_service(connection)
+    try:
+        result = service.freebusy().query(body={
+            "timeMin": window_start.astimezone(timezone.utc).isoformat(),
+            "timeMax": window_end.astimezone(timezone.utc).isoformat(),
+            "timeZone": settings["timezone"],
+            "items": [{"id": "primary"}],
+        }).execute()
+    except Exception as exc:
+        logger.exception("Google Calendar free/busy lookup failed")
+        raise HTTPException(status_code=502, detail="Google Calendar availability could not be checked") from exc
+    busy = [
+        (_parse_google_datetime(item["start"]), _parse_google_datetime(item["end"]))
+        for item in result.get("calendars", {}).get("primary", {}).get("busy", [])
+        if item.get("start") and item.get("end")
+    ]
+    reserved_cursor = db.calendar_bookings.find({
+        "status": {"$in": ["pending", "confirmed"]},
+        "slot_start": {"$lt": window_end.astimezone(timezone.utc).isoformat()},
+        "slot_end": {"$gt": window_start.astimezone(timezone.utc).isoformat()},
+    }, {"slot_start": 1, "slot_end": 1})
+    async for reservation in reserved_cursor:
+        busy.append((_parse_google_datetime(reservation["slot_start"]), _parse_google_datetime(reservation["slot_end"])))
+
+    duration = timedelta(minutes=settings["duration_minutes"])
+    interval = timedelta(minutes=settings["slot_interval_minutes"])
+    buffer_delta = timedelta(minutes=settings["buffer_minutes"])
+    slots = []
+    cursor = window_start
+    while cursor + duration <= window_end:
+        slot_start_utc = cursor.astimezone(timezone.utc)
+        slot_end_utc = (cursor + duration).astimezone(timezone.utc)
+        is_allowed = slot_start_utc >= earliest and slot_end_utc <= latest
+        conflicts = any(
+            slot_start_utc < busy_end + buffer_delta and slot_end_utc > busy_start - buffer_delta
+            for busy_start, busy_end in busy
+        )
+        if is_allowed and not conflicts:
+            slots.append({
+                "start": cursor.isoformat(),
+                "end": (cursor + duration).isoformat(),
+                "label": cursor.strftime("%-I:%M %p"),
+            })
+        cursor += interval
+    return slots
+
+
+@api_router.get("/admin/calendar")
+async def get_admin_calendar(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "calendar")
+    connection = await _get_calendar_connection()
+    settings = await _get_calendar_settings()
+    bookings = await db.calendar_bookings.find(
+        {"status": "confirmed"}, {"_id": 0, "ip_hash": 0}
+    ).sort("created_at", -1).limit(25).to_list(length=25)
+    return {
+        "oauth_configured": bool(GOOGLE_CALENDAR_CLIENT_ID and GOOGLE_CALENDAR_CLIENT_SECRET),
+        "connected": bool(connection),
+        "connected_email": connection.get("google_email") if connection else None,
+        "connected_at": connection.get("connected_at") if connection else None,
+        "settings": settings,
+        "public_url": f"{FRONTEND_URL}/book",
+        "redirect_uri": GOOGLE_CALENDAR_REDIRECT_URI,
+        "bookings": bookings,
+    }
+
+
+@api_router.put("/admin/calendar/settings")
+async def update_admin_calendar_settings(payload: CalendarSettingsUpdate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "calendar")
+    settings = _validate_calendar_settings(payload.model_dump())
+    await db.site_settings.update_one(
+        {"key": CALENDAR_SETTINGS_KEY},
+        {"$set": {"key": CALENDAR_SETTINGS_KEY, **settings, "updated_at": utc_now().isoformat(), "updated_by": user.get("_id")}},
+        upsert=True,
+    )
+    return {"settings": settings}
+
+
+@api_router.post("/admin/calendar/oauth/start")
+async def start_admin_calendar_oauth(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "calendar")
+    _require_calendar_oauth_configured()
+    nonce = secrets.token_urlsafe(24)
+    state = create_signed_token(
+        {"sub": str(user.get("_id")), "type": "google_calendar_oauth", "nonce": nonce},
+        ttl_seconds=600,
+    )
+    await db.google_calendar_oauth_states.update_one(
+        {"nonce_hash": hashlib.sha256(nonce.encode("utf-8")).hexdigest()},
+        {"$set": {
+            "user_id": str(user.get("_id")),
+            "created_at": utc_now(),
+            "expires_at": utc_now() + timedelta(minutes=10),
+        }},
+        upsert=True,
+    )
+    query = urlencode({
+        "client_id": GOOGLE_CALENDAR_CLIENT_ID,
+        "redirect_uri": GOOGLE_CALENDAR_REDIRECT_URI,
+        "response_type": "code",
+        "scope": " ".join(GOOGLE_CALENDAR_SCOPES),
+        "access_type": "offline",
+        "prompt": "consent",
+        "include_granted_scopes": "true",
+        "state": state,
+    })
+    return {"authorization_url": f"https://accounts.google.com/o/oauth2/v2/auth?{query}"}
+
+
+@api_router.get("/admin/calendar/oauth/callback")
+async def finish_admin_calendar_oauth(code: str = "", state: str = "", error: str = ""):
+    redirect_base = f"{ADMIN_FRONTEND_URL}/admin/calendar"
+    if error:
+        return RedirectResponse(f"{redirect_base}?calendar=error&message={quote_plus(error)}")
+    try:
+        payload = jwt.decode(state, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
+        if payload.get("type") != "google_calendar_oauth" or not payload.get("nonce"):
+            raise HTTPException(status_code=400, detail="Google Calendar OAuth state is invalid")
+    except (jwt.InvalidTokenError, HTTPException) as exc:
+        detail = exc.detail if isinstance(exc, HTTPException) else "Google Calendar OAuth state expired"
+        return RedirectResponse(f"{redirect_base}?calendar=error&message={quote_plus(str(detail))}")
+    nonce_hash = hashlib.sha256(payload["nonce"].encode("utf-8")).hexdigest()
+    state_doc = await db.google_calendar_oauth_states.find_one_and_delete({"nonce_hash": nonce_hash, "user_id": payload.get("sub")})
+    if not state_doc:
+        return RedirectResponse(f"{redirect_base}?calendar=error&message={quote_plus('Google Calendar connection request expired')}")
+    try:
+        token_response = requests.post("https://oauth2.googleapis.com/token", data={
+            "code": code,
+            "client_id": GOOGLE_CALENDAR_CLIENT_ID,
+            "client_secret": GOOGLE_CALENDAR_CLIENT_SECRET,
+            "redirect_uri": GOOGLE_CALENDAR_REDIRECT_URI,
+            "grant_type": "authorization_code",
+        }, timeout=20)
+        token_response.raise_for_status()
+        token = token_response.json()
+        existing = await _get_calendar_connection()
+        if not token.get("refresh_token") and existing:
+            token["refresh_token"] = _decrypt_calendar_token(existing.get("encrypted_token")).get("refresh_token")
+        if not token.get("refresh_token"):
+            raise ValueError("Google did not return offline calendar access")
+        token["expiry"] = (utc_now() + timedelta(seconds=int(token.get("expires_in") or 3600))).isoformat()
+        profile_response = requests.get(
+            "https://www.googleapis.com/oauth2/v2/userinfo",
+            headers={"Authorization": f"Bearer {token.get('access_token')}"},
+            timeout=20,
+        )
+        google_email = profile_response.json().get("email") if profile_response.ok else None
+        now = utc_now().isoformat()
+        await db.google_calendar_connections.update_one(
+            {"key": CALENDAR_CONNECTION_KEY},
+            {"$set": {
+                "key": CALENDAR_CONNECTION_KEY,
+                "user_id": payload.get("sub"),
+                "google_email": google_email,
+                "encrypted_token": _encrypt_calendar_token(token),
+                "connected_at": now,
+                "updated_at": now,
+            }},
+            upsert=True,
+        )
+    except Exception as exc:
+        logger.exception("Google Calendar OAuth exchange failed")
+        return RedirectResponse(f"{redirect_base}?calendar=error&message={quote_plus(str(exc))}")
+    return RedirectResponse(f"{redirect_base}?calendar=connected")
+
+
+@api_router.delete("/admin/calendar/connection")
+async def disconnect_admin_calendar(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "calendar")
+    connection = await _get_calendar_connection()
+    if connection:
+        try:
+            token = _decrypt_calendar_token(connection.get("encrypted_token"))
+            revoke_token = token.get("refresh_token") or token.get("access_token")
+            if revoke_token:
+                requests.post("https://oauth2.googleapis.com/revoke", params={"token": revoke_token}, timeout=10)
+        except Exception:
+            logger.warning("Google token revocation failed; removing the local connection", exc_info=True)
+        await db.google_calendar_connections.delete_one({"key": CALENDAR_CONNECTION_KEY})
+    return {"disconnected": True}
+
+
+@api_router.get("/public/calendar")
+async def get_public_calendar():
+    settings = await _get_calendar_settings()
+    connection = await _get_calendar_connection()
+    return {
+        "available": bool(connection and settings.get("enabled")),
+        "title": settings["title"],
+        "description": settings["description"],
+        "timezone": settings["timezone"],
+        "duration_minutes": settings["duration_minutes"],
+        "booking_window_days": settings["booking_window_days"],
+        "weekdays": settings["weekdays"],
+    }
+
+
+@api_router.get("/public/calendar/availability")
+async def get_public_calendar_availability(date: str = Query(...)):
+    settings = _validate_calendar_settings(await _get_calendar_settings())
+    connection = await _get_calendar_connection()
+    if not connection or not settings.get("enabled"):
+        raise HTTPException(status_code=503, detail="Online booking is not available yet")
+    return {"date": date, "slots": await _available_calendar_slots(date, settings, connection)}
+
+
+@api_router.post("/public/calendar/book")
+async def create_public_calendar_booking(payload: CalendarBookingCreate, request: Request):
+    settings = _validate_calendar_settings(await _get_calendar_settings())
+    connection = await _get_calendar_connection()
+    if not connection or not settings.get("enabled"):
+        raise HTTPException(status_code=503, detail="Online booking is not available yet")
+    try:
+        requested_start = datetime.fromisoformat(payload.start.replace("Z", "+00:00"))
+        if requested_start.tzinfo is None:
+            raise ValueError
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Choose a valid available time") from exc
+    local_start = requested_start.astimezone(ZoneInfo(settings["timezone"]))
+    available = await _available_calendar_slots(local_start.date().isoformat(), settings, connection)
+    selected = next((slot for slot in available if _parse_google_datetime(slot["start"]) == requested_start.astimezone(timezone.utc)), None)
+    if not selected:
+        raise HTTPException(status_code=409, detail="That time is no longer available. Please choose another.")
+
+    ip_value = request.client.host if request.client else "unknown"
+    ip_hash = hmac.new(get_jwt_secret().encode("utf-8"), ip_value.encode("utf-8"), hashlib.sha256).hexdigest()
+    recent_count = await db.calendar_bookings.count_documents({
+        "ip_hash": ip_hash,
+        "created_at": {"$gte": (utc_now() - timedelta(hours=1)).isoformat()},
+    })
+    if recent_count >= 10:
+        raise HTTPException(status_code=429, detail="Too many booking attempts. Please try again later.")
+
+    booking_id = str(uuid.uuid4())
+    slot_start_utc = requested_start.astimezone(timezone.utc)
+    slot_end_utc = _parse_google_datetime(selected["end"])
+    booking_key = slot_start_utc.isoformat()
+    now = utc_now().isoformat()
+    reservation = {
+        "id": booking_id,
+        "booking_key": booking_key,
+        "name": payload.name.strip(),
+        "email": str(payload.email).strip().lower(),
+        "notes": payload.notes.strip(),
+        "slot_start": slot_start_utc.isoformat(),
+        "slot_end": slot_end_utc.isoformat(),
+        "timezone": settings["timezone"],
+        "status": "pending",
+        "ip_hash": ip_hash,
+        "created_at": now,
+        "updated_at": now,
+    }
+    try:
+        await db.calendar_bookings.insert_one(reservation)
+    except DuplicateKeyError as exc:
+        raise HTTPException(status_code=409, detail="That time was just booked. Please choose another.") from exc
+
+    event_body = {
+        "summary": settings["title"],
+        "description": "Booked through The Record Base" + (f"\n\nGuest notes:\n{payload.notes.strip()}" if payload.notes.strip() else ""),
+        "start": {"dateTime": selected["start"], "timeZone": settings["timezone"]},
+        "end": {"dateTime": selected["end"], "timeZone": settings["timezone"]},
+        "attendees": [{"email": str(payload.email), "displayName": payload.name.strip()}],
+        "extendedProperties": {"private": {"trb_booking_id": booking_id}},
+    }
+    if settings.get("create_google_meet"):
+        event_body["conferenceData"] = {
+            "createRequest": {
+                "requestId": f"trb-{uuid.uuid4().hex}",
+                "conferenceSolutionKey": {"type": "hangoutsMeet"},
+            }
+        }
+    try:
+        service = await _calendar_service(connection)
+        event = service.events().insert(
+            calendarId="primary",
+            body=event_body,
+            sendUpdates="all",
+            conferenceDataVersion=1 if settings.get("create_google_meet") else 0,
+        ).execute()
+    except Exception as exc:
+        await db.calendar_bookings.delete_one({"id": booking_id, "status": "pending"})
+        logger.exception("Google Calendar event creation failed")
+        raise HTTPException(status_code=502, detail="The calendar invitation could not be created. Please try again.") from exc
+
+    meet_link = event.get("hangoutLink")
+    await db.calendar_bookings.update_one(
+        {"id": booking_id},
+        {"$set": {
+            "status": "confirmed",
+            "google_event_id": event.get("id"),
+            "google_event_url": event.get("htmlLink"),
+            "meet_link": meet_link,
+            "updated_at": utc_now().isoformat(),
+        }},
+    )
+    return {
+        "confirmed": True,
+        "booking_id": booking_id,
+        "title": settings["title"],
+        "start": selected["start"],
+        "end": selected["end"],
+        "timezone": settings["timezone"],
+        "meet_link": meet_link,
+        "message": f"A Google Calendar invitation was sent to {str(payload.email).lower()}.",
+    }
 
 
 # Health check

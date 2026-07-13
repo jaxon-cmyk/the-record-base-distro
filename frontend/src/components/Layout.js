@@ -62,6 +62,7 @@ const adminNavItems = [
   { path: '/admin/added-updates', label: 'Added Updates', roles: adminPanelRoles.news, icon: RefreshCw, group: 'Publishing' },
   { path: '/admin/roadmap', label: 'Roadmap', roles: adminPanelRoles.roadmap, icon: Rocket, group: 'Publishing' },
   { path: '/admin/marketing', label: 'Marketing', roles: adminPanelRoles.marketing, icon: Mail, group: 'Publishing' },
+  { path: '/admin/calendar', label: 'Booking Calendar', roles: adminPanelRoles.calendar, icon: CalendarDays, group: 'Publishing' },
   { path: '/admin/ourdesignsadmin', label: 'OurDesigns', roles: adminPanelRoles.ourDesigns, icon: Building2, group: 'Publishing' },
   { path: '/admin/affiliates', label: 'Affiliates', roles: adminPanelRoles.affiliates, icon: Percent, group: 'Publishing' },
   { path: '/admin/demo-accounts', label: 'Demo Accounts', roles: adminPanelRoles.demoAccounts, icon: Sparkles, group: 'Publishing' },

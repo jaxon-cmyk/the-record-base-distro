@@ -19,7 +19,7 @@ const demoTopics = [
   'Whether Enterprise is the right fit or if Label is enough',
 ];
 
-const DEMO_CALENDAR_URL = 'https://calendar.app.google/L2bxHiBui3KP6jm26';
+const DEMO_CALENDAR_URL = '/book';
 
 export default function BookDemo() {
   useDocumentMeta({
@@ -128,7 +128,7 @@ export default function BookDemo() {
             </div>
 
             <Button asChild className="w-full bg-[#0070f3] py-6 text-white hover:bg-[#328bf6]">
-              <a href={DEMO_CALENDAR_URL} target="_blank" rel="noreferrer">
+              <a href={DEMO_CALENDAR_URL}>
                 Book a Demo
                 <ArrowRight className="ml-2 h-4 w-4" />
               </a>
