@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { publicAPI } from '../lib/api';
+import { buildPublicSiteUrl } from '../lib/backendUrl';
 import {
   STORE_LIBRARY_EVENT,
   getReleaseLibraryId,
@@ -316,7 +317,12 @@ export default function PublicStore() {
       setError('');
       try {
         const { data: response } = await publicAPI.getStoreReleases();
-        setData(response || { summary: {}, releases: [] });
+        const nextResponse = response && typeof response === 'object' ? response : {};
+        setData({
+          ...nextResponse,
+          summary: nextResponse.summary && typeof nextResponse.summary === 'object' ? nextResponse.summary : {},
+          releases: Array.isArray(nextResponse.releases) ? nextResponse.releases : [],
+        });
       } catch (err) {
         console.error('Failed to load TRB Store:', err);
         setError(err.response?.data?.detail || 'Could not load the store right now.');
@@ -463,9 +469,9 @@ export default function PublicStore() {
             )}
           </div>
 
-          <Link to="/artist-profile" className="shrink-0">
+          <a href={buildPublicSiteUrl('/artist-profile')} className="shrink-0">
             <Button variant="outline" className="h-10 border-white/10 px-4 text-white hover:bg-white/5">Artist Login</Button>
-          </Link>
+          </a>
         </div>
       </header>
 

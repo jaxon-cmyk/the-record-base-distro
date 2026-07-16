@@ -19,6 +19,12 @@ if [[ ! -f /etc/therecordbase/backend.env ]]; then
   exit 1
 fi
 
+DEPLOY_VERSION=$(git rev-parse --short HEAD)
+DEPLOY_ENV_TMP=$(mktemp /tmp/therecordbase-deploy-env.XXXXXX)
+printf 'APP_VERSION=%s\n' "$DEPLOY_VERSION" > "$DEPLOY_ENV_TMP"
+sudo install -m 0644 "$DEPLOY_ENV_TMP" /etc/therecordbase/deploy.env
+rm -f "$DEPLOY_ENV_TMP"
+
 NGINX_TARGET=/etc/nginx/sites-available/therecordbase.conf
 NGINX_ENABLED=/etc/nginx/sites-enabled/therecordbase.conf
 NGINX_BACKUP_DIR=$(mktemp -d /tmp/therecordbase-nginx.XXXXXX)
@@ -127,9 +133,14 @@ PUBLIC_BODY=$(mktemp /tmp/therecordbase-body.XXXXXX)
 curl -fsS --connect-timeout 5 --max-time 20 -D "$PUBLIC_HEADERS" -o "$PUBLIC_BODY" https://therecordbase.com/api/
 grep -Eiq '^content-type:.*application/json' "$PUBLIC_HEADERS"
 grep -q '"message"' "$PUBLIC_BODY"
+grep -Fq "\"version\":\"$DEPLOY_VERSION\"" "$PUBLIC_BODY"
+
+curl -fsS --connect-timeout 5 --max-time 20 -D "$PUBLIC_HEADERS" -o "$PUBLIC_BODY" https://therecordbase.com/awards
+grep -Eiq '^content-type:.*text/html' "$PUBLIC_HEADERS"
+grep -Fq '<div id="root">' "$PUBLIC_BODY"
 
 DEPLOY_SUCCESS=1
 trap - EXIT
 sudo rm -rf "$NGINX_BACKUP_DIR" || true
 rm -f "$PUBLIC_HEADERS" "$PUBLIC_BODY" || true
-echo "Deployed $(git rev-parse --short HEAD); backend and public JSON health checks passed."
+echo "Deployed $DEPLOY_VERSION; backend JSON and public SPA health checks passed."

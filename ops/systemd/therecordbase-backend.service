@@ -8,6 +8,7 @@ User=ubuntu
 Group=ubuntu
 WorkingDirectory=/home/ubuntu/the-record-base-distro
 EnvironmentFile=/etc/therecordbase/backend.env
+EnvironmentFile=-/etc/therecordbase/deploy.env
 Environment=PATH=/home/ubuntu/the-record-base-distro/.venv/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/home/ubuntu/the-record-base-distro/ops/pm2/start-backend.sh
 Restart=always

@@ -4650,17 +4650,12 @@ def serialize_site_update_notice(notice: Optional[dict]) -> dict:
 
 
 def build_public_status_components(*, maintenance_mode: bool, help_articles_count: int) -> list[dict]:
-    if maintenance_mode:
-        base_status = "degraded"
-    else:
-        base_status = "operational"
-
     return [
         {
             "key": "portal",
             "label": "Customer Portal",
-            "status": base_status,
-            "description": "Artist and label workspace for releases, uploads, and account tools.",
+            "status": "degraded" if maintenance_mode else "not_monitored",
+            "description": "Portal health is not actively probed by this public endpoint.",
         },
         {
             "key": "support",
@@ -4671,20 +4666,20 @@ def build_public_status_components(*, maintenance_mode: bool, help_articles_coun
         {
             "key": "billing",
             "label": "Billing",
-            "status": base_status,
-            "description": "Subscriptions, checkout, and payment handling for paid plans.",
+            "status": "not_monitored",
+            "description": "Billing-provider health is not actively probed by this public endpoint.",
         },
         {
             "key": "public",
             "label": "Public Pages",
-            "status": "operational",
-            "description": "Marketing pages, artist pages, and legal content remain publicly reachable.",
+            "status": "degraded" if maintenance_mode else "operational",
+            "description": "The public status API is reachable and returning live metadata.",
         },
         {
             "key": "secure-storage",
             "label": "Secure Storage",
-            "status": "operational",
-            "description": "Compliance documents remain encrypted and access controlled.",
+            "status": "not_monitored",
+            "description": "Private storage health is intentionally not probed by this public endpoint.",
         },
     ]
 
@@ -4695,7 +4690,8 @@ def build_public_status_overview(*, maintenance_mode: bool, version: str, help_a
         help_articles_count=help_articles_count,
     )
     operational_components = [component for component in components if component["status"] == "operational"]
-    degraded_components = [component for component in components if component["status"] != "operational"]
+    degraded_components = [component for component in components if component["status"] == "degraded"]
+    unmonitored_components = [component for component in components if component["status"] == "not_monitored"]
 
     if maintenance_mode:
         headline = "Maintenance mode is active"
@@ -4712,10 +4708,11 @@ def build_public_status_overview(*, maintenance_mode: bool, version: str, help_a
             for component in degraded_components
         ]
     else:
-        headline = "Everything looks healthy"
-        summary = "The portal, support center, billing, public pages, and secure storage are all operating normally."
+        headline = "Core checks are reachable"
+        summary = "The public status API and live support metadata are reachable. Services that this endpoint does not actively probe are labeled separately."
         watchouts = [
-            "No active service issues are known right now.",
+            f"{component['label']} is not actively monitored by this public endpoint."
+            for component in unmonitored_components
         ]
 
     if announcement.get("enabled"):
@@ -26115,6 +26112,10 @@ async def robots_txt():
         "Disallow: /admin",
         "Disallow: /dummy-store",
         "Disallow: /dashboard",
+        "Disallow: /artist-profile",
+        "Disallow: /api-portal",
+        "Disallow: /instant-claim",
+        "Disallow: /bulk-upload",
         "Disallow: /upload",
         "Disallow: /upload/bulk",
         "Disallow: /enterprise/",
@@ -31800,15 +31801,6 @@ async def get_public_release_link(release_ref: str):
 
     if not public_release_is_available(release):
         raise HTTPException(status_code=404, detail="Release not available")
-    return serialize_public_release(release)
-
-
-@api_router.get("/public/releases/{release_ref}/pre-save")
-async def get_public_pre_save_release(release_ref: str):
-    release = await get_release_by_ref(release_ref)
-    if not release:
-        raise HTTPException(status_code=404, detail="Release not found")
-
     return serialize_public_release(release)
 
 
@@ -54541,7 +54533,7 @@ async def root(request: Request):
             or (state and state == (legacy_generic_state or {}).get("state"))
         )
         is_legacy_sandbox_flow = bool(state and state == (legacy_sandbox_state or {}).get("state"))
-        redirect_base = f"{ADMIN_FRONTEND_URL}/admin/export" if is_configured_flow else f"{ADMIN_FRONTEND_URL}/admin/sandbox-export"
+        redirect_base = f"{ADMIN_FRONTEND_URL}/admin/export"
         if not is_configured_flow and not is_legacy_sandbox_flow:
             message = "Too Lost OAuth state was missing, expired, or not recognized. Start Connect Too Lost again."
             return RedirectResponse(f"{ADMIN_FRONTEND_URL}/admin/export?toolost=error&message={quote_plus(message)}")
@@ -54609,6 +54601,11 @@ async def get_public_site_status():
             **overview,
             "headline": "Status page is using fallback data",
             "summary": "Public status is still reachable, but some live metadata could not be refreshed right now.",
+            "working": [
+                component["label"]
+                for component in components
+                if component.get("status") == "operational"
+            ],
             "watchouts": list(dict.fromkeys(status_warnings + list(overview.get("watchouts") or [])))[:4],
             "tone": "warning",
             "components": components,

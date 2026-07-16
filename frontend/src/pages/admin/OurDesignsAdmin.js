@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Activity, ArrowUpRight, Briefcase, CheckCircle2, Clock3, DollarSign, Globe2, ImagePlus, LayoutDashboard, Mail, ShieldCheck, Trash2, Upload, Users } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { ourDesignsAPI } from '../../lib/api';
+import { buildPublicSiteUrl } from '../../lib/backendUrl';
 import { OUR_DESIGNS_DEFAULT_CONTENT, OUR_DESIGNS_STORAGE_KEY, mergeOurDesignsContent } from '../OurDesigns';
 
 const leads = [
@@ -293,7 +294,7 @@ export default function OurDesignsAdmin() {
             {message ? <p className="mt-3 text-sm font-bold text-emerald-300">{message}</p> : null}
           </div>
           <a
-            href="/ourdesigns"
+            href={buildPublicSiteUrl('/ourdesigns')}
             className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-white/10 bg-white/[0.04] px-4 text-sm font-bold text-white transition hover:bg-white/[0.08]"
           >
             Public Site

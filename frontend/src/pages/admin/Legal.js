@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ExternalLink, FileText, Loader2, Plus, Save, Trash2 } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
+import { buildPublicSiteUrl } from '../../lib/backendUrl';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
@@ -149,7 +150,7 @@ export default function AdminLegal() {
     }
   };
 
-  const previewPath = pageMeta[selectedSlug]?.path || '/privacy';
+  const previewPath = buildPublicSiteUrl(pageMeta[selectedSlug]?.path || '/privacy');
 
   return (
     <Layout>

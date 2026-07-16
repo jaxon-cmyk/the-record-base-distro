@@ -11,20 +11,23 @@ import { SUPPORT_CENTER_URL } from '../lib/support';
 const toneStyles = {
   success: 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200',
   warning: 'border-amber-500/20 bg-amber-500/10 text-amber-200',
+  neutral: 'border-white/10 bg-white/[0.05] text-gray-300',
 };
 
 const componentToneStyles = {
   operational: 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200',
   degraded: 'border-amber-500/20 bg-amber-500/10 text-amber-200',
+  not_monitored: 'border-white/10 bg-white/[0.05] text-gray-300',
 };
 
 function formatStatusLabel(status) {
-  return (status || 'operational').replace(/_/g, ' ');
+  return (status || 'unknown').replace(/_/g, ' ');
 }
 
 export default function Status() {
   const [statusData, setStatusData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   useDocumentMeta({
     title: 'Platform Status | The Record Base',
@@ -38,11 +41,15 @@ export default function Status() {
       try {
         const { data } = await statusAPI.getSiteStatus();
         if (!active) return;
-        setStatusData(data || null);
+        if (!data?.overview || typeof data.overview !== 'object') {
+          throw new Error('The status API returned an invalid response.');
+        }
+        setStatusData(data);
+        setLoadError('');
       } catch (err) {
         console.error('Failed to load status data:', err);
         if (active) {
-          setStatusData(null);
+          setLoadError('Status data could not be refreshed. No service health claims are being made until the check succeeds.');
         }
       } finally {
         if (active) {
@@ -60,8 +67,17 @@ export default function Status() {
   }, []);
 
   const overview = statusData?.overview || {};
-  const overallTone = toneStyles[overview.tone] || toneStyles.success;
-  const components = Array.isArray(overview.components) ? overview.components : [];
+  const statusUnavailable = !loading && Boolean(loadError || !statusData?.overview);
+  const overallTone = loading
+    ? toneStyles.neutral
+    : statusUnavailable
+      ? toneStyles.warning
+      : (toneStyles[overview.tone] || toneStyles.neutral);
+  const components = statusUnavailable ? [] : (Array.isArray(overview.components) ? overview.components : []);
+  const workingItems = statusUnavailable ? [] : (Array.isArray(overview.working) ? overview.working : []);
+  const watchoutItems = statusUnavailable
+    ? [loadError || 'Current status is unavailable.']
+    : (Array.isArray(overview.watchouts) ? overview.watchouts : []);
 
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-white">
@@ -95,30 +111,32 @@ export default function Status() {
             <div className="rounded-3xl border border-white/10 bg-surface p-8 shadow-[0_20px_80px_rgba(0,0,0,0.35)]">
               <div className={`mb-5 inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-xs font-semibold uppercase tracking-[0.2em] ${overallTone}`}>
                 <Activity className="h-3.5 w-3.5" />
-                {loading ? 'Checking status' : formatStatusLabel(overview.tone || 'operational')}
+                {loading ? 'Checking status' : statusUnavailable ? 'Status unavailable' : formatStatusLabel(overview.tone)}
               </div>
               <h1 className="font-unbounded text-3xl font-black tracking-tight sm:text-5xl">
                 Service status for The Record Base
               </h1>
               <p className="mt-4 max-w-3xl text-base leading-7 text-gray-300 sm:text-lg">
-                {overview.summary || 'Current platform status, the latest overview, and the quickest path into support.'}
+                {statusUnavailable
+                  ? loadError
+                  : (overview.summary || 'Current platform status, the latest overview, and the quickest path into support.')}
               </p>
 
               <div className="mt-8 grid gap-4 sm:grid-cols-3">
                 {[
                   {
                     label: 'Platform',
-                    value: statusData?.maintenance_mode ? 'Maintenance' : 'Live',
-                    icon: statusData?.maintenance_mode ? Clock3 : CircleCheckBig,
+                    value: loading ? 'Checking' : statusUnavailable ? 'Unknown' : statusData?.maintenance_mode ? 'Maintenance' : 'Live',
+                    icon: statusUnavailable || statusData?.maintenance_mode ? Clock3 : CircleCheckBig,
                   },
                   {
                     label: 'Support docs',
-                    value: `${statusData?.help_articles_count ?? 0}`,
+                    value: loading ? 'Checking' : statusUnavailable ? 'Unknown' : `${statusData?.help_articles_count ?? 0}`,
                     icon: LifeBuoy,
                   },
                   {
                     label: 'Version',
-                    value: statusData?.version || 'dev',
+                    value: loading ? 'Checking' : statusUnavailable ? 'Unknown' : (statusData?.version || 'Unknown'),
                     icon: Sparkles,
                   },
                 ].map((item) => {
@@ -143,32 +161,37 @@ export default function Status() {
                 </div>
                 <div>
                   <p className="text-[11px] uppercase tracking-[0.2em] text-[#66a8ff]">Status overview</p>
-                  <h2 className="font-unbounded text-xl text-white">What looks good right now</h2>
+                  <h2 className="font-unbounded text-xl text-white">Latest status details</h2>
                 </div>
               </div>
 
               <div className="mt-5 rounded-2xl border border-white/10 bg-surface-elevated p-5">
                 <p className="text-sm text-gray-400">Quick summary</p>
                 <p className="mt-2 text-base leading-7 text-gray-200">
-                  {overview.summary || 'We are pulling the latest status details now.'}
+                  {statusUnavailable ? loadError : (overview.summary || 'We are pulling the latest status details now.')}
                 </p>
               </div>
 
               <div className="mt-5">
                 <p className="text-sm font-semibold text-white">Working now</p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {(overview.working || []).map((item) => (
+                  {workingItems.map((item) => (
                     <span key={item} className="rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-200">
                       {item}
                     </span>
                   ))}
+                  {!loading && workingItems.length === 0 ? (
+                    <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-gray-300">
+                      No current confirmation available
+                    </span>
+                  ) : null}
                 </div>
               </div>
 
               <div className="mt-5">
                 <p className="text-sm font-semibold text-white">What to watch</p>
                 <ul className="mt-3 space-y-2 text-sm text-gray-300">
-                  {(overview.watchouts || []).map((item) => (
+                  {watchoutItems.map((item) => (
                     <li key={item} className="rounded-xl border border-white/10 bg-white/5 px-3 py-2">
                       {item}
                     </li>
@@ -195,7 +218,11 @@ export default function Status() {
                 <h2 className="font-unbounded text-xl text-white">Service surfaces</h2>
               </div>
               <p className="text-sm text-gray-400">
-                Updated {statusData?.overview?.generated_at ? new Date(statusData.overview.generated_at).toLocaleString() : 'just now'}
+                Updated {statusUnavailable
+                  ? 'unavailable'
+                  : statusData?.overview?.generated_at
+                    ? new Date(statusData.overview.generated_at).toLocaleString()
+                    : 'checking'}
               </p>
             </div>
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -212,13 +239,18 @@ export default function Status() {
                       <p className="text-[11px] uppercase tracking-[0.18em] text-gray-500">{component.key}</p>
                       <h3 className="mt-1 font-unbounded text-lg text-white">{component.label}</h3>
                     </div>
-                    <span className={`rounded-full border px-3 py-1 text-xs font-medium ${componentToneStyles[component.status] || componentToneStyles.operational}`}>
+                    <span className={`rounded-full border px-3 py-1 text-xs font-medium ${componentToneStyles[component.status] || componentToneStyles.not_monitored}`}>
                       {formatStatusLabel(component.status)}
                     </span>
                   </div>
                   <p className="mt-3 text-sm leading-6 text-gray-300">{component.description}</p>
                 </motion.div>
               ))}
+              {!loading && components.length === 0 ? (
+                <div className="rounded-2xl border border-amber-500/20 bg-amber-500/10 p-5 text-sm text-amber-100">
+                  Component status is unavailable. Refresh this page before relying on any service-health indication.
+                </div>
+              ) : null}
             </div>
           </section>
 

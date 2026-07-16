@@ -4,7 +4,7 @@ import { Layout } from '../components/Layout';
 import ReleaseTimelineTracker from '../components/ReleaseTimelineTracker';
 import { paymentsAPI, releasesAPI, vevoAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { hasArtistRosterAccess, hasBulkUploadAccess, hasVideoDistributionAccess } from '../lib/entitlements';
+import { hasArtistRosterAccess, hasBulkUploadAccess, hasVideoDistributionAccess, isWhiteLabelArtistPortalUser } from '../lib/entitlements';
 import { getReleaseTimelineSummary } from '../lib/releaseTimeline';
 import ManualReviewNotice from '../components/ManualReviewNotice';
 import { isManualReviewActive } from '../lib/manualReview';
@@ -90,6 +90,7 @@ const canDeleteReleaseFromWebsite = (release) => {
 
 export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
   const { user, refreshUser } = useAuth();
+  const isWhiteLabelPortalUser = isWhiteLabelArtistPortalUser(user);
   const isViewer = user?.role === 'viewer';
   const manualReviewLocked = isManualReviewActive(user);
   const canAccessVideoDistribution = hasVideoDistributionAccess(user);
@@ -124,9 +125,11 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
     ? 'Start your first video release and it will appear here as soon as the draft is created.'
     : 'Start distributing your music to 450+ platforms';
   const catalogEmptyActionLabel = isVideoCatalog ? 'Create Your First TRB Video Release' : 'Create Your First Release';
-  const catalogEmptyActionLink = isVideoCatalog ? '/upload?mode=video' : '/upload';
+  const uploadPath = isWhiteLabelPortalUser ? '/enterprise/upload' : '/upload';
+  const bulkUploadPath = isWhiteLabelPortalUser ? '/enterprise/upload/bulk' : '/upload/bulk';
+  const catalogEmptyActionLink = isVideoCatalog ? `${uploadPath}?mode=video` : uploadPath;
   const primaryActionLabel = isVideoCatalog ? 'New TRB Video Release' : 'New Release';
-  const primaryActionLink = isVideoCatalog ? '/upload?mode=video' : '/upload';
+  const primaryActionLink = isVideoCatalog ? `${uploadPath}?mode=video` : uploadPath;
   const bulkActionVisible = !isVideoCatalog && hasBulkUploadAccess(user);
   const isVevoDashboard = isVideoCatalog && searchParams.get('tab') === 'vevo';
   const createVevoChannelLink = '/videos/channel/create';
@@ -197,11 +200,15 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
 
   const loadReleases = useCallback(async () => {
     setLoading(true);
+    setErrorMessage('');
     const loadingTimer = window.setTimeout(() => setLoading(false), 2500);
     try {
       const status = statusFilter !== 'all' ? statusFilter : undefined;
       const { data } = await releasesAPI.getAll(status, true);
-      setReleases(data);
+      setReleases(Array.isArray(data) ? data : []);
+      if (!Array.isArray(data)) {
+        setErrorMessage('Release data could not be loaded. Please retry.');
+      }
     } catch (err) {
       console.error('Failed to load releases:', err);
     } finally {
@@ -389,7 +396,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
           </div>
           <div className="flex flex-col sm:flex-row gap-3">
             {bulkActionVisible && !manualReviewLocked && (
-              <Link to="/upload/bulk">
+              <Link to={bulkUploadPath}>
                 <Button variant="outline" className="border-white/10 text-white hover:bg-white/5">
                   Bulk Upload
                 </Button>
@@ -935,7 +942,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                       </Link>
 
                       {!['takedown_requested', 'takedown_completed'].includes(release.status) && !isViewer && !manualReviewLocked && (
-                        <Link to={`/upload?releaseId=${release.id}`}>
+                        <Link to={`${uploadPath}?releaseId=${release.id}`}>
                           <Button
                             size="sm"
                             variant="ghost"

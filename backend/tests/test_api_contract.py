@@ -2680,9 +2680,12 @@ def test_public_status_overview_sanitizes_and_summarizes_services():
         announcement=announcement,
     )
 
-    assert overview["headline"] == "Everything looks healthy"
+    assert overview["headline"] == "Core checks are reachable"
     assert "Support Center" in overview["working"]
-    assert any(component["key"] == "secure-storage" for component in overview["components"])
+    assert any(
+        component["key"] == "secure-storage" and component["status"] == "not_monitored"
+        for component in overview["components"]
+    )
     assert "compliance" in " ".join(overview["watchouts"]).lower() or overview["watchouts"]
     assert overview["tone"] == "success"
 

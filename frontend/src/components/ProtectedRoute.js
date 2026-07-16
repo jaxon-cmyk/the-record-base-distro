@@ -22,6 +22,9 @@ const ADMIN_HOST_ROLES = new Set([
 
 export function getAdminLandingPath(user) {
   if (!user) return '/login';
+  if (!ADMIN_HOST_ROLES.has(user.role) && Number(user.power_level || 0) >= 8) {
+    return '/admin/boardroom';
+  }
   return '/admin/staff-menu';
 }
 
@@ -94,13 +97,15 @@ export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
       !location.pathname.startsWith('/onboarding') && 
       location.pathname !== '/signup/verify' &&
       !location.pathname.startsWith('/cmgadmin') &&
-      !['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'].includes(user.role)) {
+      !hasAdminHostAccess(user)) {
     return <Navigate to="/onboarding/plan" replace />;
   }
 
   // Check role requirements
   if (requiredRoles && requiredRoles.length > 0) {
-    if (!requiredRoles.includes(user.role)) {
+    const hasBoardroomPowerOverride = location.pathname === '/admin/boardroom'
+      && Number(user.power_level || 0) >= 8;
+    if (!requiredRoles.includes(user.role) && !hasBoardroomPowerOverride) {
       return <Navigate to={isAdminHost ? (hasAdminHostAccess(user) ? getAdminLandingPath(user) : '/login') : "/dashboard"} replace />;
     }
   }

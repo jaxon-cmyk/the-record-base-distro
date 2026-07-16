@@ -18,6 +18,8 @@ export default function AdminCalendar() {
   const [error, setError] = useState('');
 
   const load = async () => {
+    setLoading(true);
+    setError('');
     try {
       const response = await adminAPI.getCalendar();
       setData(response.data);
@@ -88,7 +90,12 @@ export default function AdminCalendar() {
 
         {(message || error) && <div className={`mt-6 rounded-xl border p-4 text-sm ${error ? 'border-red-500/30 bg-red-500/10 text-red-200' : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'}`}>{error || message}</div>}
 
-        {loading || !settings ? <div className="flex min-h-[420px] items-center justify-center"><Loader2 className="h-7 w-7 animate-spin text-[#0070f3]" /></div> : (
+        {loading ? <div className="flex min-h-[420px] items-center justify-center"><Loader2 className="h-7 w-7 animate-spin text-[#0070f3]" /></div> : !settings ? (
+          <div className="flex min-h-[420px] flex-col items-center justify-center gap-4 text-center">
+            <p className="max-w-lg text-sm text-gray-400">{error || 'Calendar settings could not be loaded.'}</p>
+            <Button type="button" onClick={load} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">Retry</Button>
+          </div>
+        ) : (
           <div className="mt-7 grid gap-6 lg:grid-cols-[0.78fr_1.22fr]">
             <div className="space-y-6">
               <section className="rounded-3xl border border-white/10 bg-surface p-6">

@@ -64,6 +64,8 @@ const adminNavItems = [
   { path: '/admin/marketing', label: 'Marketing', roles: adminPanelRoles.marketing, icon: Mail, group: 'Publishing' },
   { path: '/admin/calendar', label: 'Booking Calendar', roles: adminPanelRoles.calendar, icon: CalendarDays, group: 'Publishing' },
   { path: '/admin/ourdesignsadmin', label: 'OurDesigns', roles: adminPanelRoles.ourDesigns, icon: Building2, group: 'Publishing' },
+  { path: '/admin/artist-awards', label: 'Artist Awards', roles: adminPanelRoles.artistAwards, icon: Award, group: 'Publishing' },
+  { path: '/admin/award-wall', label: 'Award Wall', roles: adminPanelRoles.artistAwards, icon: BadgeCheck, group: 'Publishing' },
   { path: '/admin/affiliates', label: 'Affiliates', roles: adminPanelRoles.affiliates, icon: Percent, group: 'Publishing' },
   { path: '/admin/demo-accounts', label: 'Demo Accounts', roles: adminPanelRoles.demoAccounts, icon: Sparkles, group: 'Publishing' },
   { path: '/admin/help-articles', label: 'Articles', roles: adminPanelRoles.helpArticles, group: 'Publishing' },
@@ -76,9 +78,17 @@ const adminNavItems = [
   { path: '/admin/compliance', label: 'Compliance', roles: adminPanelRoles.compliance, icon: Shield, group: 'Security' },
   { path: '/admin/content-id', label: 'Content ID Apps', roles: adminPanelRoles.contentId, icon: Video, group: 'Security' },
   { path: '/admin/acrcloud-scanner', label: 'ACRCloud Scanner', roles: adminPanelRoles.acrCloud, icon: Search, group: 'Security' },
+  { path: '/admin/mfeb', label: 'MFEB', roles: adminPanelRoles.mfeb, icon: ShieldCheck, group: 'Security' },
   { path: '/admin/owner-vault', label: 'Owner Area', roles: adminPanelRoles.ownerVault, icon: Crown, group: 'Security' },
   { path: '/admin/enterprise-access-portals', label: 'Enterprise Access Portals', roles: adminPanelRoles.enterpriseAccess, icon: Building2, group: 'Enterprise' },
 ];
+
+const isAdminNavItemActive = (item, location) => (
+  item.path.includes('?')
+    ? `${location.pathname}${location.search}` === item.path
+    : location.pathname === item.path
+      && !(item.path === '/admin/releases' && new URLSearchParams(location.search).get('tool') === 'catalog-import')
+);
 
 let notificationsCache = {
   userKey: '',
@@ -725,7 +735,7 @@ export function Layout({ children }) {
                       <span className="text-[10px] uppercase tracking-[0.22em] text-white/35">{group}</span>
                       {groupItems.map((item) => {
                         const Icon = item.icon;
-                        const active = location.pathname === item.path;
+                        const active = isAdminNavItemActive(item, location);
                         return (
                           <Link
                             key={item.path}
@@ -772,7 +782,7 @@ export function Layout({ children }) {
             <div className="max-w-[1680px] mx-auto flex gap-2 overflow-x-auto pb-1 sm:px-1">
               {visibleAdminNavItems.map((item) => {
                 const Icon = item.icon;
-                const active = location.pathname === item.path;
+                const active = isAdminNavItemActive(item, location);
                 return (
                   <Link
                     key={item.path}

@@ -4,9 +4,11 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { AuthProvider } from "./contexts/AuthContext";
 import { useAuth } from "./contexts/AuthContext";
 import { ProtectedRoute, AdminRoute, adminPanelRoles } from "./components/ProtectedRoute";
+import AppErrorBoundary from "./components/AppErrorBoundary";
 import AgreementModal from "./components/AgreementModal";
 import { Toaster } from "./components/ui/sonner";
 import { publicAPI } from "./lib/api";
+import { buildPublicSiteUrl } from "./lib/backendUrl";
 import { isWhiteLabelArtistPortalUser } from "./lib/entitlements";
 import { getCurrentHostname, isPortalSubdomain, shouldLookupWhiteLabelPortalByHost } from "./lib/portalHost";
 
@@ -177,6 +179,10 @@ const NOINDEX_EXACT_PATHS = new Set([
   '/accountbanstatus',
   '/accept-invite',
   '/dashboard',
+  '/artist-profile',
+  '/api-portal',
+  '/instant-claim',
+  '/bulk-upload',
   '/music',
   '/videos',
   '/bank',
@@ -198,6 +204,7 @@ const NOINDEX_EXACT_PATHS = new Set([
   '/website',
   '/artist-site',
   '/cmgadmin',
+  '/alarm',
   '/ourdesignsadmin',
   '/dummy-store',
 ]);
@@ -214,7 +221,8 @@ const NOINDEX_PATH_PREFIXES = [
   '/support/tickets/',
   '/verification/',
   '/music/',
-  '/alarm',
+  '/alarm/',
+  '/cmgadmin/',
 ];
 
 function upsertRobotsMeta(content) {
@@ -313,6 +321,18 @@ function StoreRoute() {
   return <Stores />;
 }
 
+function RouteFallback() {
+  const hostname = getCurrentHostname();
+  return <Navigate to={hostname.startsWith('admin.') ? '/admin/staff-menu' : '/'} replace />;
+}
+
+function ExternalRedirect({ to }) {
+  useEffect(() => {
+    window.location.replace(to);
+  }, [to]);
+  return <RouteLoadingFallback />;
+}
+
 function HostGate({ children }) {
   const location = useLocation();
   const { user, loading } = useAuth();
@@ -329,6 +349,7 @@ function HostGate({ children }) {
       location.pathname === '/login' ||
       location.pathname === '/forgot-password' ||
       location.pathname === '/reset-password' ||
+      location.pathname === '/upload' ||
       location.pathname === '/ourdesignsadmin' ||
       location.pathname === '/admin' ||
       location.pathname.startsWith('/admin/');
@@ -339,13 +360,30 @@ function HostGate({ children }) {
   }
 
   if (isStoreHost) {
+    const path = location.pathname || '/';
+    const publicAuthExactPaths = new Set([
+      '/login',
+      '/signup',
+      '/signup/verify',
+      '/forgot-password',
+      '/reset-password',
+      '/artist-profile',
+      '/payment/success',
+    ]);
+    if (
+      publicAuthExactPaths.has(path)
+      || path.startsWith('/onboarding/')
+      || path.startsWith('/payment/')
+    ) {
+      return <ExternalRedirect to={buildPublicSiteUrl(`${path}${location.search || ''}`)} />;
+    }
+
     const allowed =
-      location.pathname === '/login' ||
-      location.pathname === '/forgot-password' ||
-      location.pathname === '/reset-password' ||
       location.pathname === '/dummy-store' ||
       location.pathname === '/store' ||
       location.pathname === '/stores' ||
+      location.pathname.startsWith('/artist/') ||
+      location.pathname.startsWith('/album/') ||
       location.pathname === '/';
 
     if (!allowed) {
@@ -359,15 +397,18 @@ function HostGate({ children }) {
       '/overview',
       '/login',
       '/signup',
+      '/signup/verify',
       '/forgot-password',
       '/reset-password',
       '/enterprise/access-denied',
       '/enterprise/upload',
+      '/enterprise/upload/bulk',
       '/music',
       '/content-id',
       '/bank',
       '/awards',
       '/tools',
+      '/tools/acrcloud-scanner',
       '/account',
       '/account-standing',
       '/artist-site',
@@ -380,6 +421,8 @@ function HostGate({ children }) {
       '/support/tickets/',
       '/verification/',
       '/award/',
+      '/awards/',
+      '/payment/',
     ];
     const path = location.pathname || '/';
     const allowed = allowedExact.has(path) || allowedPrefixes.some((prefix) => path.startsWith(prefix));
@@ -439,7 +482,7 @@ function App() {
     window.location.hostname.toLowerCase().startsWith('b2b.');
   const isAlarmPath =
     typeof window !== 'undefined' &&
-    window.location.pathname.startsWith('/alarm');
+    (window.location.pathname === '/alarm' || window.location.pathname.startsWith('/alarm/'));
 
   useEffect(() => {
     let active = true;
@@ -508,35 +551,40 @@ function App() {
 
   if (isB2BHost) {
     return (
-      <BrowserRouter>
-        <Suspense fallback={<RouteLoadingFallback />}>
-          <B2BApp />
-        </Suspense>
-      </BrowserRouter>
+      <AppErrorBoundary>
+        <BrowserRouter>
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <B2BApp />
+          </Suspense>
+        </BrowserRouter>
+      </AppErrorBoundary>
     );
   }
 
   if (isAlarmPath) {
     return (
       <AuthProvider>
-        <BrowserRouter>
-          <ScrollToTop />
-          <RouteSeoPolicy />
-          <Suspense fallback={<RouteLoadingFallback />}>
-            <SafeBasePanel />
-          </Suspense>
-        </BrowserRouter>
+        <AppErrorBoundary>
+          <BrowserRouter>
+            <ScrollToTop />
+            <RouteSeoPolicy />
+            <Suspense fallback={<RouteLoadingFallback />}>
+              <SafeBasePanel />
+            </Suspense>
+          </BrowserRouter>
+        </AppErrorBoundary>
       </AuthProvider>
     );
   }
 
   return (
     <AuthProvider>
-      <BrowserRouter>
-        <ScrollToTop />
-        <RouteSeoPolicy />
-        <HostGate>
-          <Suspense fallback={<RouteLoadingFallback />}>
+      <AppErrorBoundary>
+        <BrowserRouter>
+          <ScrollToTop />
+          <RouteSeoPolicy />
+          <HostGate>
+            <Suspense fallback={<RouteLoadingFallback />}>
           <Routes>
           {/* Public Routes */}
           <Route path="/" element={<HomeRoute />} />
@@ -946,6 +994,9 @@ function App() {
               <AdminExport />
             </AdminRoute>
           } />
+          <Route path="/admin/sandbox-upload" element={<Navigate to="/admin/export" replace />} />
+          <Route path="/admin/sandbox-export" element={<Navigate to="/admin/export" replace />} />
+          <Route path="/admin/sandbox-test-queue" element={<Navigate to="/admin/export" replace />} />
           <Route path="/admin/ddex" element={
             <AdminRoute requiredRoles={adminPanelRoles.ddex}>
               <AdminDDEX />
@@ -1104,14 +1155,15 @@ function App() {
           } />
 
           {/* Fallback */}
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<RouteFallback />} />
           </Routes>
-          </Suspense>
-        </HostGate>
-        <AgreementModal />
-      </BrowserRouter>
-      <UpdateAvailableBanner update={availableUpdate} onRefresh={handleRefreshForUpdate} />
-      <Toaster position="top-right" />
+            </Suspense>
+          </HostGate>
+          <AgreementModal />
+        </BrowserRouter>
+        <UpdateAvailableBanner update={availableUpdate} onRefresh={handleRefreshForUpdate} />
+        <Toaster position="top-right" />
+      </AppErrorBoundary>
     </AuthProvider>
   );
 }

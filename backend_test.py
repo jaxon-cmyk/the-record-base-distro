@@ -1,11 +1,14 @@
 import requests
 import sys
+import os
 from datetime import datetime
 import json
 
 class RecordBaseAPITester:
-    def __init__(self, base_url="https://distro-platform-3.preview.emergentagent.com"):
-        self.base_url = base_url
+    def __init__(self, base_url=None):
+        self.base_url = (base_url or os.environ.get("TRB_TEST_BASE_URL") or os.environ.get("REACT_APP_BACKEND_URL") or "").rstrip("/")
+        self.admin_email = os.environ.get("TRB_TEST_ADMIN_EMAIL", "").strip()
+        self.admin_password = os.environ.get("TRB_TEST_ADMIN_PASSWORD", "")
         self.token = None
         self.admin_token = None
         self.tests_run = 0
@@ -17,6 +20,9 @@ class RecordBaseAPITester:
 
     def run_test(self, name, method, endpoint, expected_status, data=None, headers=None, use_admin=False):
         """Run a single API test"""
+        if not self.base_url:
+            print("Remote API test skipped: set TRB_TEST_BASE_URL or REACT_APP_BACKEND_URL.")
+            return False, {}
         url = f"{self.base_url}/api/{endpoint}"
         test_headers = {'Content-Type': 'application/json'}
         
@@ -76,12 +82,15 @@ class RecordBaseAPITester:
 
     def test_admin_login(self):
         """Test admin login"""
+        if not self.admin_email or not self.admin_password:
+            print("Admin login skipped: set TRB_TEST_ADMIN_EMAIL and TRB_TEST_ADMIN_PASSWORD.")
+            return False
         success, response = self.run_test(
             "Admin Login",
             "POST",
             "auth/login",
             200,
-            data={"email": "jaxon@therecordbase.com", "password": "therecordbaseadmin$$1"}
+            data={"email": self.admin_email, "password": self.admin_password}
         )
         if success and 'token' in response:
             self.admin_token = response['token']
@@ -115,12 +124,15 @@ class RecordBaseAPITester:
 
     def test_user_login(self):
         """Test user login with existing credentials"""
+        if not self.admin_email or not self.admin_password:
+            print("Existing-user login skipped: set TRB_TEST_ADMIN_EMAIL and TRB_TEST_ADMIN_PASSWORD.")
+            return False
         success, response = self.run_test(
             "User Login",
             "POST",
             "auth/login",
             200,
-            data={"email": "jaxon@therecordbase.com", "password": "therecordbaseadmin$$1"}
+            data={"email": self.admin_email, "password": self.admin_password}
         )
         if success and 'token' in response:
             self.token = response['token']

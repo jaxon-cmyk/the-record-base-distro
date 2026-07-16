@@ -161,7 +161,7 @@ export default function AdminSandboxExport() {
           </div>
           <div className="flex flex-wrap gap-2">
             <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]">
-              <Link to="/admin/sandbox-upload">Sandbox upload</Link>
+              <Link to="/admin/export">Current export workflow</Link>
             </Button>
             <Button type="button" onClick={loadPage} variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]">
               <RefreshCw className="mr-2 h-4 w-4" />

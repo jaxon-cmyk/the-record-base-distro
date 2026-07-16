@@ -10,10 +10,32 @@ const USER_CACHE_KEY = 'auth_user';
 const AUTH_REQUEST_TIMEOUT_MS = 8000;
 const SUPPORT_TOKEN_SESSION_KEY = 'trb_support_token_active';
 
+function isAuthUserPayload(value) {
+  return Boolean(
+    value
+    && typeof value === 'object'
+    && !Array.isArray(value)
+    && (value.id || value._id)
+    && typeof value.email === 'string'
+  );
+}
+
+function requireAuthUserPayload(value) {
+  if (isAuthUserPayload(value)) return value;
+  const error = new Error('The authentication API returned an invalid response.');
+  error.code = 'unexpected_auth_payload';
+  throw error;
+}
+
 function readCachedUser() {
   try {
     const raw = localStorage.getItem(USER_CACHE_KEY);
-    return raw ? JSON.parse(raw) : null;
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && !isAuthUserPayload(parsed)) {
+      localStorage.removeItem(USER_CACHE_KEY);
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -51,9 +73,10 @@ export function AuthProvider({ children }) {
       withCredentials: true,
       timeout: AUTH_REQUEST_TIMEOUT_MS,
     });
-    setUser(data);
-    cacheUser(data);
-    return data;
+    const nextUser = requireAuthUserPayload(data);
+    setUser(nextUser);
+    cacheUser(nextUser);
+    return nextUser;
   }, [cacheUser]);
 
   const checkAuth = useCallback(async () => {
@@ -111,8 +134,8 @@ export function AuthProvider({ children }) {
         return;
       }
 
-      const isNetworkLikeFailure = !responseStatus;
-      if (isNetworkLikeFailure) {
+      const isTransientFailure = !responseStatus || responseStatus >= 500 || e?.code === 'unexpected_auth_payload';
+      if (isTransientFailure) {
         const cachedUser = getCachedUser();
         if (cachedUser) {
           setUser(cachedUser);
@@ -152,9 +175,10 @@ export function AuthProvider({ children }) {
     setError(null);
     try {
       const { data } = await axios.post(`${API}/auth/login`, { email, password }, { withCredentials: true });
-      setUser(data);
-      cacheUser(data);
-      return data;
+      const nextUser = requireAuthUserPayload(data);
+      setUser(nextUser);
+      cacheUser(nextUser);
+      return nextUser;
     } catch (e) {
       const detail = e.response?.data?.detail;
       const msg = formatApiErrorDetail(detail);
@@ -175,11 +199,12 @@ export function AuthProvider({ children }) {
         ? payloadOrEmail
         : { email: payloadOrEmail, password, name };
       const { data } = await axios.post(`${API}/auth/register`, payload, { withCredentials: true });
-      if (!data?.signup_kyc_required || data?.id) {
-        setUser(data);
-        cacheUser(data);
+      const nextUser = requireAuthUserPayload(data);
+      if (!nextUser.signup_kyc_required || nextUser.id) {
+        setUser(nextUser);
+        cacheUser(nextUser);
       }
-      return data;
+      return nextUser;
     } catch (e) {
       const msg = formatApiErrorDetail(e.response?.data?.detail);
       setError(msg);
@@ -201,7 +226,7 @@ export function AuthProvider({ children }) {
 
   const stopImpersonation = async () => {
     const { data } = await axios.post(`${API}/auth/impersonation/stop`, {}, { withCredentials: true });
-    const nextUser = data?.user || data;
+    const nextUser = requireAuthUserPayload(data?.user || data);
     setUser(nextUser);
     cacheUser(nextUser);
     return nextUser;

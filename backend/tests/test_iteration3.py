@@ -9,8 +9,12 @@ import os
 BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
 
 # Test credentials
-ADMIN_EMAIL = "jaxon@therecordbase.com"
-ADMIN_PASSWORD = "therecordbaseadmin$$1"
+ADMIN_EMAIL = os.environ.get("TRB_TEST_ADMIN_EMAIL", "").strip()
+ADMIN_PASSWORD = os.environ.get("TRB_TEST_ADMIN_PASSWORD", "")
+pytestmark = pytest.mark.skipif(
+    not (BASE_URL and ADMIN_EMAIL and ADMIN_PASSWORD),
+    reason="Set REACT_APP_BACKEND_URL, TRB_TEST_ADMIN_EMAIL, and TRB_TEST_ADMIN_PASSWORD to run remote integration tests.",
+)
 
 class TestHealthAndAuth:
     """Health check and authentication tests"""

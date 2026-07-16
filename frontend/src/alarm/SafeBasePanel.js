@@ -527,11 +527,10 @@ export default function SafeBasePanel() {
       applyState(payload, "online");
     } catch (error) {
       setConnection("offline");
-      if (!state) setState(null);
     } finally {
       setLoading(false);
     }
-  }, [applyState, state]);
+  }, [applyState]);
 
   useEffect(() => {
     loadState();

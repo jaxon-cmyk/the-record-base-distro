@@ -11,6 +11,10 @@ Disallow: /onboarding/
 Disallow: /admin
 Disallow: /dummy-store
 Disallow: /dashboard
+Disallow: /artist-profile
+Disallow: /api-portal
+Disallow: /instant-claim
+Disallow: /bulk-upload
 Disallow: /upload
 Disallow: /upload/bulk
 Disallow: /enterprise/

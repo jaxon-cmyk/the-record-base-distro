@@ -207,7 +207,7 @@ export default function Signup() {
         const paidPlanParams = new URLSearchParams({ checkout_plan: initialPlan });
         if (referralSlug) paidPlanParams.set('ref', referralSlug);
         nextPath = `/pricing?${paidPlanParams.toString()}`;
-      } else {
+      } else if (!isPortalSignup) {
         nextPath = `/onboarding/plan${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : ''}`;
       }
       if (registeredUser?.signup_kyc_required) {

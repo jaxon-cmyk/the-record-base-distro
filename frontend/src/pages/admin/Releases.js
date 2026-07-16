@@ -170,12 +170,13 @@ const sortSectionsByPlan = (items = []) => [...items].sort((left, right) => {
 
 export default function AdminReleases() {
   const [searchParams] = useSearchParams();
+  const linkedReleaseSearch = searchParams.get('search') || searchParams.get('releaseId') || '';
   const catalogPanelRef = useRef(null);
   const [sections, setSections] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actionSuccess, setActionSuccess] = useState('');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(linkedReleaseSearch);
   const [statusFilter, setStatusFilter] = useState('all');
   const [actionLoadingId, setActionLoadingId] = useState('');
   const [catalogFile, setCatalogFile] = useState(null);
@@ -253,6 +254,10 @@ export default function AdminReleases() {
   useEffect(() => {
     loadLibrary();
   }, [loadLibrary]);
+
+  useEffect(() => {
+    setSearch(linkedReleaseSearch);
+  }, [linkedReleaseSearch]);
 
   useEffect(() => {
     if (searchParams.get('tool') !== 'catalog-import') return;
@@ -369,6 +374,7 @@ export default function AdminReleases() {
                 return true;
               }
               const haystack = [
+                release.id,
                 release.title,
                 release.primary_artists?.join(' '),
                 release.label_name,
