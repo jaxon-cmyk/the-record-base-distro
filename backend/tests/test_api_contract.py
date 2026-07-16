@@ -6865,6 +6865,31 @@ def test_toolost_metadata_payload_matches_production_contract(monkeypatch):
     ]
 
 
+def test_toolost_metadata_payload_preserves_release_format_timezone_license_and_instrumental(monkeypatch):
+    monkeypatch.setattr(server, "build_export_artwork_url", lambda _release: "https://cdn.example.com/compilation.jpg")
+    payload = server.build_toolost_metadata_payload({
+        "title": "Instrumental Collection",
+        "release_format": "Compilation",
+        "genre": "Classical",
+        "language": "English",
+        "is_instrumental": True,
+        "release_date": "2026-10-10",
+        "release_time": "09:45",
+        "release_timezone": "America/Denver",
+        "license_type": "Creative Commons",
+        "license_info": "CC BY 4.0",
+        "primary_artists": ["Score Artist"],
+        "tracks": [{"title": "Movement One"}],
+    })
+
+    assert payload["type"] == "Compilation"
+    assert payload["language"] == "zxx"
+    assert payload["releaseTime"] == "09:45"
+    assert payload["timeZone"] == "America/Denver"
+    assert payload["licenseType"] == "Creative Commons"
+    assert payload["licenseInfo"] == "CC BY 4.0"
+
+
 def test_toolost_track_payload_uses_uploaded_file_key_and_writers():
     payload = server.build_toolost_track_payload(
         {
@@ -6884,6 +6909,88 @@ def test_toolost_track_payload_uses_uploaded_file_key_and_writers():
     assert payload["writers"] == [{"name": "John Doe", "role": ["composer"]}]
 
 
+def test_toolost_track_payload_supports_version_zxx_tiktok_explicit_false_and_clean():
+    payload = server.build_toolost_track_payload(
+        {
+            "language": "English",
+            "explicit": True,
+            "primary_artists": ["Instrumental Artist"],
+            "songwriter_names": ["Writer One"],
+        },
+        {
+            "title": "Clean Instrumental",
+            "version": "Radio Edit",
+            "isrc": "USABC1234567",
+            "is_instrumental": True,
+            "is_explicit": False,
+            "clean_version": True,
+            "tiktok_start_time": "01:05",
+        },
+        "tracks/clean-instrumental.flac",
+        1,
+    )
+
+    assert payload["version"] == "Radio Edit"
+    assert payload["language"] == "zxx"
+    assert payload["tiktokStartTime"] == "01:05"
+    assert payload["isrc"] == "USABC1234567"
+    assert payload["lyrics"] == {"explicit": False, "cleanVersion": True}
+
+
+def test_release_metadata_and_track_normalization_round_trip_new_upload_fields():
+    release = server.ReleaseCreate(
+        title="Metadata Round Trip",
+        release_format="Compilation",
+        release_timezone="America/Denver",
+        preorder_date="2026-10-01",
+        release_version="Deluxe",
+        license_type="Creative Commons",
+        license_info="CC BY 4.0",
+        territories=["US", "CA"],
+        is_instrumental=True,
+        genre="Classical",
+        language="English",
+        release_date="2026-10-10",
+        primary_artists=[{"name": "Round Trip Artist"}],
+        submitter_review_notes="Please verify the alternate masters.",
+        tracks=[{
+            "title": "Round Trip Track",
+            "version": "Extended Mix",
+            "isrc": "USABC1234567",
+            "iswc": "T1234567890",
+            "tiktok_start_time": "1:05",
+            "is_instrumental": True,
+            "is_explicit": False,
+            "clean_version": True,
+            "lyrics": "Stored locally but not sent as an unsupported provider key.",
+            "apple_digital_master_email": "engineer@example.com",
+        }],
+    )
+    tracks = server.normalize_release_tracks(
+        release,
+        genre=release.genre,
+        language=release.language,
+        primary_artists=release.primary_artists,
+    )
+
+    assert release.release_format == "Compilation"
+    assert release.release_timezone == "America/Denver"
+    assert release.territories == ["US", "CA"]
+    assert release.submitter_review_notes == "Please verify the alternate masters."
+    assert tracks[0]["version"] == "Extended Mix"
+    assert tracks[0]["isrc"] == "USABC1234567"
+    assert tracks[0]["iswc"] == "T1234567890"
+    assert tracks[0]["tiktok_start_time"] == "01:05"
+    assert tracks[0]["language"] == "Instrumental"
+    assert tracks[0]["is_instrumental"] is True
+    assert tracks[0]["is_explicit"] is False
+    assert tracks[0]["clean_version"] is True
+    assert tracks[0]["lyrics"].startswith("Stored locally")
+    assert tracks[0]["apple_digital_master_email"] == "engineer@example.com"
+    assert tracks[0]["instrumental_alternate_path"] is None
+    assert tracks[0]["apple_digital_master_path"] is None
+
+
 def test_toolost_release_type_boundaries_match_api_contract():
     for track_count, expected_type in (
         (0, "Single"),
@@ -6893,6 +7000,19 @@ def test_toolost_release_type_boundaries_match_api_contract():
         (7, "Album"),
     ):
         assert server.infer_toolost_release_type({"tracks": [{} for _ in range(track_count)]}) == expected_type
+
+    assert server.infer_toolost_release_type({"release_format": "Compilation", "tracks": [{}]}) == "Compilation"
+
+
+def test_release_upload_asset_routes_are_exposed_in_openapi():
+    paths = server.app.openapi().get("paths", {})
+    expected = {
+        "/api/releases/{release_id}/submission-attachment",
+        "/api/releases/{release_id}/tracks/{track_number}/instrumental-alternate",
+        "/api/releases/{release_id}/tracks/{track_number}/apple-digital-master",
+    }
+    for path in expected:
+        assert {method.lower() for method in paths.get(path, {})} >= {"get", "post", "delete"}
 
 
 def test_toolost_language_normalization_uses_supported_codes():
@@ -7281,6 +7401,8 @@ def test_toolost_source_fingerprint_changes_only_for_delivery_relevant_data():
 
     assert server.build_toolost_source_fingerprint({**release, "updated_at": "later"}) == original
     assert server.build_toolost_source_fingerprint({**release, "title": "Changed Title"}) != original
+    assert server.build_toolost_source_fingerprint({**release, "release_timezone": "America/Denver"}) != original
+    assert server.build_toolost_source_fingerprint({**release, "license_type": "Creative Commons"}) != original
     assert server.build_toolost_source_fingerprint({
         **release,
         "tracks": [{**release["tracks"][0], "audio_path": "uploads/replaced.wav"}],
@@ -7299,6 +7421,295 @@ def test_toolost_source_fingerprint_changes_only_for_delivery_relevant_data():
         **release,
         "tracks": [{**release["tracks"][0], "remixers_full": [{"name": "Track Remixer"}]}],
     }) != original
+    assert server.build_toolost_source_fingerprint({
+        **release,
+        "tracks": [{**release["tracks"][0], "version": "Radio Edit"}],
+    }) != original
+    assert server.build_toolost_source_fingerprint({
+        **release,
+        "tracks": [{**release["tracks"][0], "is_explicit": False, "clean_version": True}],
+    }) != original
+    assert server.build_toolost_source_fingerprint({
+        **release,
+        "preorder_date": "2026-07-20",
+        "release_version": "Deluxe",
+        "territories": ["US", "CA"],
+        "submitter_review_notes": "Internal queue note",
+        "submission_attachment_path": "uploads/internal-note.pdf",
+    }) == original
+    assert server.build_toolost_source_fingerprint({
+        **release,
+        "tracks": [{
+            **release["tracks"][0],
+            "iswc": "T1234567890",
+            "lyrics": "Local-only lyrics",
+            "instrumental_alternate_path": "uploads/instrumental.wav",
+            "apple_digital_master_enabled": True,
+            "apple_digital_master_email": "engineer@example.com",
+            "apple_digital_master_path": "uploads/apple-master.wav",
+        }],
+    }) == original
+
+
+def test_toolost_supplemental_assets_are_rejected_before_any_remote_call(monkeypatch):
+    queued_release = {
+        "id": "supplemental-fast-fail",
+        "status": "approved",
+        "distribution_mode": "music",
+        "is_exported": False,
+        "tracks": [{"track_number": 1, "instrumental_alternate_path": "uploads/instrumental.wav"}],
+    }
+    releases = SimpleNamespace(find_one=AsyncMock(return_value=queued_release))
+    remote_request = AsyncMock()
+    token_request = AsyncMock()
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases))
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value={"_id": "admin-1"}))
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda *_args: None)
+    monkeypatch.setattr(server, "request_toolost_api", remote_request)
+    monkeypatch.setattr(server, "get_toolost_access_token", token_request)
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.export_admin_toolost_release(
+            queued_release["id"],
+            server.ToolostProductionExportRequest(),
+            SimpleNamespace(),
+        ))
+
+    assert exc_info.value.status_code == 409
+    assert "manual provider completion" in str(exc_info.value.detail)
+    assert "remains in the TRB export queue" in str(exc_info.value.detail)
+    remote_request.assert_not_awaited()
+    token_request.assert_not_awaited()
+    assert server.is_release_waiting_in_admin_export_queue(queued_release) is True
+
+
+def test_toolost_export_rechecks_claimed_snapshot_before_remote_calls(monkeypatch):
+    initial_release = {
+        "id": "supplemental-claim-race",
+        "status": "approved",
+        "distribution_mode": "music",
+        "is_exported": False,
+        "tracks": [{"track_number": 1}],
+    }
+    claimed_release = {
+        **initial_release,
+        "toolost_queue_export_lock_id": "claimed-lock",
+        "tracks": [{"track_number": 1, "apple_digital_master_path": "uploads/apple-master.wav"}],
+    }
+    releases = SimpleNamespace(
+        find_one=AsyncMock(return_value=initial_release),
+        find_one_and_update=AsyncMock(return_value=claimed_release),
+        update_one=AsyncMock(return_value=SimpleNamespace(matched_count=1)),
+    )
+    remote_request = AsyncMock()
+    token_request = AsyncMock()
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases))
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value={"_id": "admin-1"}))
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda *_args: None)
+    monkeypatch.setattr(server, "request_toolost_api", remote_request)
+    monkeypatch.setattr(server, "get_toolost_access_token", token_request)
+    monkeypatch.setattr(server, "create_toolost_export_log", AsyncMock())
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.export_admin_toolost_release(
+            initial_release["id"],
+            server.ToolostProductionExportRequest(),
+            SimpleNamespace(),
+        ))
+
+    assert exc_info.value.status_code == 409
+    releases.find_one_and_update.assert_awaited_once()
+    remote_request.assert_not_awaited()
+    token_request.assert_not_awaited()
+
+
+def test_legacy_sandbox_export_blocks_supplemental_assets_before_token(monkeypatch):
+    initial_release = {
+        "id": "sandbox-supplemental",
+        "toolost_sandbox_test": True,
+        "tracks": [{"track_number": 1}],
+    }
+    claimed_release = {
+        **initial_release,
+        "tracks": [{"track_number": 1, "atmos_audio_path": "uploads/atmos.wav"}],
+    }
+    guarded_request = AsyncMock()
+    monkeypatch.setattr(
+        server,
+        "db",
+        SimpleNamespace(releases=SimpleNamespace(find_one=AsyncMock(return_value=initial_release))),
+    )
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value={"_id": "admin-1"}))
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda *_args: None)
+    claim_mutation = AsyncMock(return_value=("sandbox-export-lock", claimed_release))
+    release_mutation = AsyncMock()
+    monkeypatch.setattr(server, "claim_toolost_source_file_mutation", claim_mutation)
+    monkeypatch.setattr(server, "release_toolost_source_file_mutation", release_mutation)
+    monkeypatch.setattr(server, "reclaim_release_audio_links", AsyncMock(return_value=claimed_release))
+    monkeypatch.setattr(server, "request_toolost_sandbox_api", guarded_request)
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.export_admin_toolost_sandbox_release(initial_release["id"], SimpleNamespace()))
+
+    assert exc_info.value.status_code == 409
+    claim_mutation.assert_awaited_once_with(initial_release["id"])
+    release_mutation.assert_awaited_once_with(initial_release["id"], "sandbox-export-lock")
+    guarded_request.assert_not_awaited()
+
+
+def test_approved_asset_mutation_atomically_returns_release_to_review(monkeypatch):
+    approved_release = {
+        "id": "approved-asset-edit",
+        "title": "Approved Asset Edit",
+        "status": "approved",
+        "moderation_status": "CLEARED",
+        "edit_pending_review": False,
+        "is_exported": False,
+        "owner_approval_required": False,
+        "tracks": [{"track_number": 1, "title": "Track One"}],
+    }
+    update_one = AsyncMock(return_value=SimpleNamespace(matched_count=1))
+    monkeypatch.setattr(
+        server,
+        "db",
+        SimpleNamespace(
+            releases=SimpleNamespace(
+                find_one=AsyncMock(return_value=approved_release),
+                update_one=update_one,
+            ),
+        ),
+    )
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value={"_id": "user-1"}))
+    monkeypatch.setattr(server, "require_non_viewer", lambda *_args: None)
+    monkeypatch.setattr(server, "require_not_manual_review", lambda *_args: None)
+    monkeypatch.setattr(server, "can_access_release", lambda *_args: True)
+    monkeypatch.setattr(
+        server,
+        "claim_toolost_source_file_mutation",
+        AsyncMock(return_value=("asset-lock", approved_release)),
+    )
+    monkeypatch.setattr(server, "release_toolost_source_file_mutation", AsyncMock())
+    monkeypatch.setattr(server, "get_release_submission_attachment_file_candidates", lambda *_args: [])
+    finalize_review = AsyncMock()
+    monkeypatch.setattr(server, "finalize_release_asset_mutation_review", finalize_review)
+
+    asyncio.run(server.delete_release_submission_attachment(approved_release["id"], SimpleNamespace()))
+
+    set_fields = update_one.await_args.args[1]["$set"]
+    assert set_fields["status"] == "pending"
+    assert set_fields["edit_pending_review"] is True
+    assert set_fields["moderation_status"] == "PROCESSING"
+    assert set_fields["is_exported"] is False
+    assert set_fields["exported_at"] is None
+    assert set_fields["edit_baseline_snapshot"]["submission_attachment"] == "Not set"
+    mutated_release = {**approved_release, **set_fields}
+    assert server.is_release_waiting_in_admin_export_queue(mutated_release) is False
+    assert server.toolost_review_allows_export(mutated_release, "production") is False
+    finalize_review.assert_awaited_once()
+
+
+def test_core_upload_routes_apply_approved_release_review_reset(monkeypatch, tmp_path):
+    approved_release = {
+        "id": "approved-core-assets",
+        "title": "Approved Core Assets",
+        "status": "approved",
+        "moderation_status": "CLEARED",
+        "edit_pending_review": False,
+        "is_exported": False,
+        "owner_approval_required": False,
+        "tracks": [{"track_number": 1, "title": "Track One"}],
+    }
+    update_one = AsyncMock(return_value=SimpleNamespace(matched_count=1))
+    monkeypatch.setattr(
+        server,
+        "db",
+        SimpleNamespace(
+            releases=SimpleNamespace(
+                find_one=AsyncMock(return_value=approved_release),
+                update_one=update_one,
+            ),
+        ),
+    )
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value={"_id": "user-1"}))
+    monkeypatch.setattr(server, "require_non_viewer", lambda *_args: None)
+    monkeypatch.setattr(server, "require_not_manual_review", lambda *_args: None)
+    monkeypatch.setattr(server, "can_access_release", lambda *_args: True)
+    monkeypatch.setattr(
+        server,
+        "claim_toolost_source_file_mutation",
+        AsyncMock(return_value=("core-asset-lock", approved_release)),
+    )
+    monkeypatch.setattr(server, "release_toolost_source_file_mutation", AsyncMock())
+    finalize_review = AsyncMock()
+    monkeypatch.setattr(server, "finalize_release_asset_mutation_review", finalize_review)
+    monkeypatch.setattr(server, "ARTWORK_UPLOAD_DIR", tmp_path)
+    monkeypatch.setattr(server, "RELEASE_DOC_UPLOAD_DIR", tmp_path)
+    monkeypatch.setattr(server, "AUDIO_UPLOAD_DIR", tmp_path)
+    monkeypatch.setattr(server, "get_artwork_file_candidates", lambda *_args: [])
+    monkeypatch.setattr(server, "get_release_document_file_candidates", lambda *_args: [])
+    monkeypatch.setattr(server, "get_track_audio_file_candidates", lambda *_args: [])
+    monkeypatch.setattr(server, "validate_upload_content_signature", lambda *_args, **_kwargs: None)
+
+    def validate_file(_file, **kwargs):
+        return {
+            "Artwork": "jpg",
+            "Agreement document": "pdf",
+            "Audio file": "wav",
+        }[kwargs["label"]]
+
+    monkeypatch.setattr(server, "validate_upload_file", validate_file)
+    artwork_file = SimpleNamespace(filename="cover.jpg", read=AsyncMock(return_value=b"artwork"))
+    agreement_file = SimpleNamespace(filename="agreement.pdf", read=AsyncMock(return_value=b"agreement"))
+    background_tasks = SimpleNamespace(add_task=lambda *_args, **_kwargs: None)
+
+    asyncio.run(server.upload_artwork(approved_release["id"], SimpleNamespace(), artwork_file))
+    asyncio.run(server.upload_release_agreement_document(
+        approved_release["id"],
+        SimpleNamespace(),
+        background_tasks,
+        agreement_file,
+    ))
+
+    async def write_fake_audio(_file, path, **_kwargs):
+        path.write_bytes(b"audio")
+        return 128
+
+    monkeypatch.setattr(server, "stream_upload_file_to_path", write_fake_audio)
+    monkeypatch.setattr(server, "queue_single_admin_release_rescan", AsyncMock())
+    monkeypatch.setattr(server, "create_audio_processing_task", AsyncMock(return_value="audio-task"))
+    audio_file = SimpleNamespace(filename="track.wav")
+    asyncio.run(server.upload_track_audio(
+        approved_release["id"],
+        1,
+        SimpleNamespace(),
+        background_tasks,
+        audio_file,
+    ))
+
+    assert update_one.await_count == 3
+    for update_call in update_one.await_args_list:
+        set_fields = update_call.args[1]["$set"]
+        assert set_fields["status"] == "pending"
+        assert set_fields["edit_pending_review"] is True
+        assert set_fields["moderation_status"] == "PROCESSING"
+        assert set_fields["is_exported"] is False
+        assert set_fields["exported_at"] is None
+    assert finalize_review.await_count == 3
+
+
+def test_delivered_asset_mutations_are_rejected_without_rewinding_status():
+    with pytest.raises(server.HTTPException) as exc_info:
+        server.build_release_asset_mutation_review_fields(
+            {
+                "id": "already-delivered",
+                "status": "pending_distribution",
+                "is_exported": True,
+            },
+            datetime.now(timezone.utc).isoformat(),
+        )
+
+    assert exc_info.value.status_code == 409
+    assert "already been sent" in str(exc_info.value.detail)
 
 
 def test_toolost_safety_constants_preserve_headroom():
@@ -7450,6 +7861,96 @@ def test_toolost_success_html_is_not_checkpointed(monkeypatch):
 
     assert exc_info.value.status_code == 502
     assert "instead of JSON" in exc_info.value.detail["message"]
+
+
+def test_guarded_toolost_sandbox_request_reserves_tracks_and_releases(monkeypatch):
+    reserve = AsyncMock(return_value={"local_calls": 1})
+    release = AsyncMock()
+    record_headers = AsyncMock(return_value={"remote_remaining": 4999})
+    monkeypatch.setattr(server, "get_toolost_sandbox_access_token", AsyncMock(return_value="sandbox-token"))
+    monkeypatch.setattr(server, "reserve_toolost_api_call", reserve)
+    monkeypatch.setattr(server, "release_toolost_api_call_reservation", release)
+    monkeypatch.setattr(server, "record_toolost_quota_headers", record_headers)
+    monkeypatch.setattr(
+        server,
+        "_request_toolost_sandbox_api",
+        lambda *_args: (
+            200,
+            {"data": {"id": "sandbox-me"}},
+            {"Content-Type": "application/json", "X-Api-Quota-Remaining": "4999"},
+        ),
+    )
+
+    response = asyncio.run(server.request_toolost_sandbox_api("GET", "/me"))
+
+    assert response["status_code"] == 200
+    assert response["body"]["data"]["id"] == "sandbox-me"
+    reserve.assert_awaited_once_with(usage_settings_key=server.TOOLOST_SANDBOX_USAGE_SETTINGS_KEY)
+    record_headers.assert_awaited_once()
+    assert record_headers.await_args.kwargs == {
+        "usage_settings_key": server.TOOLOST_SANDBOX_USAGE_SETTINGS_KEY,
+    }
+    release.assert_awaited_once_with(usage_settings_key=server.TOOLOST_SANDBOX_USAGE_SETTINGS_KEY)
+    assert server.TOOLOST_SANDBOX_USAGE_SETTINGS_KEY != server.TOOLOST_USAGE_SETTINGS_KEY
+
+
+def test_guarded_toolost_sandbox_request_releases_reservation_on_failure(monkeypatch):
+    reserve = AsyncMock(return_value={"local_calls": 1})
+    release = AsyncMock()
+    ambiguous = AsyncMock()
+    monkeypatch.setattr(server, "get_toolost_sandbox_access_token", AsyncMock(return_value="sandbox-token"))
+    monkeypatch.setattr(server, "reserve_toolost_api_call", reserve)
+    monkeypatch.setattr(server, "release_toolost_api_call_reservation", release)
+    monkeypatch.setattr(server, "record_toolost_ambiguous_remote_call", ambiguous)
+    monkeypatch.setattr(
+        server,
+        "_request_toolost_sandbox_api",
+        lambda *_args: (_ for _ in ()).throw(RuntimeError("sandbox disconnected")),
+    )
+
+    with pytest.raises(RuntimeError, match="sandbox disconnected"):
+        asyncio.run(server.request_toolost_sandbox_api("POST", "/releases", {"title": "Test"}))
+
+    reserve.assert_awaited_once_with(usage_settings_key=server.TOOLOST_SANDBOX_USAGE_SETTINGS_KEY)
+    ambiguous.assert_awaited_once_with(usage_settings_key=server.TOOLOST_SANDBOX_USAGE_SETTINGS_KEY)
+    release.assert_awaited_once_with(usage_settings_key=server.TOOLOST_SANDBOX_USAGE_SETTINGS_KEY)
+
+
+def test_guarded_toolost_sandbox_request_rejects_maintenance_html(monkeypatch):
+    reserve = AsyncMock(return_value={"local_calls": 1})
+    release = AsyncMock()
+    monkeypatch.setattr(server, "get_toolost_sandbox_access_token", AsyncMock(return_value="sandbox-token"))
+    monkeypatch.setattr(server, "reserve_toolost_api_call", reserve)
+    monkeypatch.setattr(server, "release_toolost_api_call_reservation", release)
+    monkeypatch.setattr(server, "record_toolost_quota_headers", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        server,
+        "_request_toolost_sandbox_api",
+        lambda *_args: (
+            200,
+            {"message": "<!doctype html><html><body>TRB maintenance</body></html>"},
+            {"Content-Type": "text/html; charset=utf-8"},
+        ),
+    )
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.request_toolost_sandbox_api("POST", "/releases", {"title": "Test"}))
+
+    assert exc_info.value.status_code == 502
+    assert "instead of JSON" in exc_info.value.detail["message"]
+    release.assert_awaited_once_with(usage_settings_key=server.TOOLOST_SANDBOX_USAGE_SETTINGS_KEY)
+
+
+def test_legacy_sandbox_me_uses_guarded_request(monkeypatch):
+    guarded_request = AsyncMock(return_value={"body": {"id": "sandbox-me"}})
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value={"_id": "admin-1"}))
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda *_args: None)
+    monkeypatch.setattr(server, "request_toolost_sandbox_api", guarded_request)
+
+    response = asyncio.run(server.test_admin_toolost_sandbox_me(SimpleNamespace()))
+
+    guarded_request.assert_awaited_once_with("GET", "/me")
+    assert response["data"] == {"id": "sandbox-me"}
 
 
 def test_toolost_quota_telemetry_failure_keeps_successful_provider_response(monkeypatch):

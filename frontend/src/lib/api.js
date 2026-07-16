@@ -565,6 +565,16 @@ export const releasesAPI = {
       onUploadProgress: createUploadProgressHandler(onProgress),
     });
   },
+  getSubmissionAttachment: (id) => api.get(`/releases/${id}/submission-attachment`),
+  uploadSubmissionAttachment: (id, file, onProgress) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post(`/releases/${id}/submission-attachment`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress: createUploadProgressHandler(onProgress),
+    });
+  },
+  deleteSubmissionAttachment: (id) => api.delete(`/releases/${id}/submission-attachment`),
   uploadAudio: (id, file, onProgress) => {
     const formData = new FormData();
     formData.append('file', file);
@@ -589,6 +599,27 @@ export const releasesAPI = {
       onUploadProgress: createUploadProgressHandler(onProgress),
     });
   },
+  getTrackInstrumentalAlternate: (id, trackNumber) => api.get(`/releases/${id}/tracks/${trackNumber}/instrumental-alternate`),
+  uploadTrackInstrumentalAlternate: (id, trackNumber, file, onProgress) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post(`/releases/${id}/tracks/${trackNumber}/instrumental-alternate`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress: createUploadProgressHandler(onProgress),
+    });
+  },
+  deleteTrackInstrumentalAlternate: (id, trackNumber) => api.delete(`/releases/${id}/tracks/${trackNumber}/instrumental-alternate`),
+  getTrackAppleDigitalMaster: (id, trackNumber) => api.get(`/releases/${id}/tracks/${trackNumber}/apple-digital-master`),
+  uploadTrackAppleDigitalMaster: (id, trackNumber, file, email, onProgress) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (email) formData.append('email', email);
+    return api.post(`/releases/${id}/tracks/${trackNumber}/apple-digital-master`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress: createUploadProgressHandler(onProgress),
+    });
+  },
+  deleteTrackAppleDigitalMaster: (id, trackNumber) => api.delete(`/releases/${id}/tracks/${trackNumber}/apple-digital-master`),
   getTrackStatus: (taskId) => api.get(`/track-status/${taskId}`),
 };
 

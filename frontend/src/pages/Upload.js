@@ -55,12 +55,41 @@ const languages = [
   'Japanese', 'Korean', 'Chinese', 'Hindi', 'Arabic', 'Other'
 ];
 
+const releaseFormats = ['Single', 'EP', 'Album', 'Compilation'];
+const licenseTypes = ['Copyright', 'Creative Commons'];
+const defaultReleaseTimezone = (() => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Etc/UTC';
+  } catch (_error) {
+    return 'Etc/UTC';
+  }
+})();
+const releaseTimezoneOptions = Array.from(new Set([
+  defaultReleaseTimezone,
+  'Etc/UTC',
+  'America/New_York',
+  'America/Chicago',
+  'America/Denver',
+  'America/Los_Angeles',
+  'America/Phoenix',
+  'America/Anchorage',
+  'Pacific/Honolulu',
+  'Europe/London',
+  'Europe/Paris',
+  'Asia/Tokyo',
+  'Australia/Sydney',
+]));
+
 const writerRoles = ['Composer', 'Lyricist'];
 
 const additionalCreditRoles = [
   'Producer', 'Mixer', 'Mastering Engineer', 'Recording Engineer', 'Sound Design',
   'Vocalist', 'Background Vocals', 'Guitarist', 'Bass Guitarist', 'Drummer',
   'Percussion', 'Piano', 'Keyboards', 'Instrumentalist', 'Performer', 'Arranger',
+  'Accordion', 'Banjo', 'Brass', 'Cello', 'Choir', 'Clarinet', 'Conductor', 'DJ',
+  'Double Bass', 'Ensemble', 'Flute', 'Harp', 'Horn', 'Mandolin', 'Organ',
+  'Saxophone', 'Strings', 'Synthesizer', 'Trombone', 'Trumpet', 'Viola', 'Violin',
+  'Wind Instrument', 'Woodwinds', 'Trio', 'Quartet', 'Quintet', 'Octet', 'Orchestra',
   'Music Director', 'Manager', 'Marketing & PR', 'Contributor'
 ];
 
@@ -125,7 +154,7 @@ const lyricsOriginLabels = {
 const steps = [
   { id: 1, name: 'Metadata', description: 'Basic release info' },
   { id: 2, name: 'Artists', description: 'Credits & store profiles' },
-  { id: 3, name: 'Codes', description: 'Album UPC' },
+  { id: 3, name: 'Codes', description: 'UPC, licensing & territories' },
   { id: 4, name: 'Splits', description: 'Collaborator revenue splits' },
   { id: 5, name: 'Tracks', description: 'Tracklist & audio uploads' },
   { id: 6, name: 'Review', description: 'Final details' }
@@ -333,8 +362,21 @@ const getReviewQueueDetails = (accountPriorityLevel, hasPriorityRelease) => {
 const createEmptyTrack = (trackNumber = 1) => ({
   existingTrackId: null,
   title: '',
+  version: '',
   isrc: '',
+  iswc: '',
+  tiktokStartTime: '00:30',
+  language: '',
+  isInstrumental: false,
+  isExplicit: false,
+  cleanVersion: false,
+  lyrics: '',
   audioFile: null,
+  instrumentalAlternateFile: null,
+  existingInstrumentalAlternateUrl: '',
+  appleDigitalMasterEmail: '',
+  appleDigitalMasterFile: null,
+  existingAppleDigitalMasterUrl: '',
   atmosEnabled: false,
   atmosFile: null,
   atmosSecondaryIsrc: '',
@@ -385,6 +427,35 @@ const normalizeCreditRole = (role = '') => {
     piano: 'Piano',
     keyboards: 'Keyboards',
     'background vocals': 'Background Vocals',
+    accordion: 'Accordion',
+    banjo: 'Banjo',
+    brass: 'Brass',
+    cello: 'Cello',
+    choir: 'Choir',
+    clarinet: 'Clarinet',
+    conductor: 'Conductor',
+    dj: 'DJ',
+    'double bass': 'Double Bass',
+    ensemble: 'Ensemble',
+    flute: 'Flute',
+    harp: 'Harp',
+    horn: 'Horn',
+    mandolin: 'Mandolin',
+    organ: 'Organ',
+    saxophone: 'Saxophone',
+    strings: 'Strings',
+    synthesizer: 'Synthesizer',
+    trombone: 'Trombone',
+    trumpet: 'Trumpet',
+    viola: 'Viola',
+    violin: 'Violin',
+    'wind instrument': 'Wind Instrument',
+    woodwinds: 'Woodwinds',
+    trio: 'Trio',
+    quartet: 'Quartet',
+    quintet: 'Quintet',
+    octet: 'Octet',
+    orchestra: 'Orchestra',
     'music director': 'Music Director',
     manager: 'Manager',
     'marketing & pr': 'Marketing & PR',
@@ -577,13 +648,23 @@ const validateVideoFile = (file) => {
   return '';
 };
 
-const validateAgreementFile = (file) => {
+const validateAgreementFile = (file, label = 'Agreement file') => {
   if (!file) return '';
   const extension = file.name.split('.').pop()?.toLowerCase();
   if (!['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png', 'webp'].includes(extension || '')) {
-    return 'Agreement file must be PDF, DOC, DOCX, JPG, PNG, or WEBP.';
+    return `${label} must be PDF, DOC, DOCX, JPG, PNG, or WEBP.`;
   }
-  if (file.size > MAX_AGREEMENT_BYTES) return 'Agreement file must be 20MB or smaller.';
+  if (file.size > MAX_AGREEMENT_BYTES) return `${label} must be 20MB or smaller.`;
+  return '';
+};
+
+const validateSubmissionAttachmentFile = (file) => {
+  if (!file) return '';
+  const extension = file.name.split('.').pop()?.toLowerCase();
+  if (!['pdf', 'doc', 'docx', 'txt', 'jpg', 'jpeg', 'png', 'webp'].includes(extension || '')) {
+    return 'Submission attachment must be PDF, DOC, DOCX, TXT, JPG, PNG, or WEBP.';
+  }
+  if (file.size > MAX_AGREEMENT_BYTES) return 'Submission attachment must be 20MB or smaller.';
   return '';
 };
 
@@ -869,8 +950,16 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const [secondaryGenre, setSecondaryGenre] = useState('');
   const [customSecondaryGenre, setCustomSecondaryGenre] = useState('');
   const [language, setLanguage] = useState('English');
+  const [releaseFormat, setReleaseFormat] = useState('Single');
+  const [releaseVersion, setReleaseVersion] = useState('');
   const [releaseDate, setReleaseDate] = useState(null);
   const [releaseTime, setReleaseTime] = useState('00:00');
+  const [releaseTimezone, setReleaseTimezone] = useState(defaultReleaseTimezone);
+  const [preorderDate, setPreorderDate] = useState('');
+  const [releaseInstrumental, setReleaseInstrumental] = useState(false);
+  const [licenseType, setLicenseType] = useState('Copyright');
+  const [licenseInfo, setLicenseInfo] = useState('');
+  const [territories, setTerritories] = useState('Worldwide');
   const [explicit, setExplicit] = useState(false);
   const [sublabelName, setSublabelName] = useState('');
   const [cmgLabels, setCmgLabels] = useState([]);
@@ -906,9 +995,11 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const [artworkPreview, setArtworkPreview] = useState(null);
   const [artworkDetails, setArtworkDetails] = useState(null);
   const [agreementFile, setAgreementFile] = useState(null);
+  const [submissionNotes, setSubmissionNotes] = useState('');
+  const [submissionAttachmentFile, setSubmissionAttachmentFile] = useState(null);
   const [tracks, setTracks] = useState([createEmptyTrack(1)]);
   const [activeTrackIndex, setActiveTrackIndex] = useState(0);
-  const [activeTrackPanel, setActiveTrackPanel] = useState('details');
+  const [activeTrackPanel, setActiveTrackPanel] = useState('information');
   const [trackFocusRequest, setTrackFocusRequest] = useState(0);
   const [errorFocusRequest, setErrorFocusRequest] = useState(0);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -926,6 +1017,9 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const [atmosUploadStatus, setAtmosUploadStatus] = useState({});
   const [artworkUploadStatus, setArtworkUploadStatus] = useState({ state: 'idle', message: '' });
   const [agreementUploadStatus, setAgreementUploadStatus] = useState({ state: 'idle', message: '' });
+  const [submissionAttachmentUploadStatus, setSubmissionAttachmentUploadStatus] = useState({ state: 'idle', message: '' });
+  const [instrumentalAlternateUploadStatus, setInstrumentalAlternateUploadStatus] = useState({});
+  const [appleDigitalMasterUploadStatus, setAppleDigitalMasterUploadStatus] = useState({});
   const [collaboratorSplits, setCollaboratorSplits] = useState([]);
   
   const [artistLibrary, setArtistLibrary] = useState([]);
@@ -1084,10 +1178,10 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const forbiddenTitlePhrases = ['exclusive', 'produced by'];
   const collaboratorTotal = collaboratorSplits.reduce((sum, split) => sum + (Number(split.sharePercent) || 0), 0);
   const ownerShare = Math.max(0, 100 - collaboratorTotal);
-  const isSingleRelease = tracks.length === 1;
-  const releaseTitleLabel = isSingleRelease ? 'Single Title *' : 'Album Release Title *';
-  const releaseTitlePlaceholder = isSingleRelease ? 'Enter single title' : 'Enter album release title';
-  const reviewTitleLabel = isSingleRelease ? 'Single Title' : 'Album Release Title';
+  const isSingleRelease = releaseFormat === 'Single';
+  const releaseTitleLabel = `${releaseFormat} Title *`;
+  const releaseTitlePlaceholder = `Enter ${releaseFormat.toLowerCase()} title`;
+  const reviewTitleLabel = `${releaseFormat} Title`;
   const releaseModeTitleLabel = isVideoDistribution ? 'Video Title *' : releaseTitleLabel;
   const releaseModePlaceholder = isVideoDistribution ? 'Enter video title' : releaseTitlePlaceholder;
   const releaseAiDisclosure = useMemo(() => summarizeReleaseAiDisclosure(tracks), [tracks]);
@@ -1107,6 +1201,14 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   }), [isVideoDistribution]);
   const effectiveGenre = genre === 'Other' ? customGenre.trim() : genre;
   const effectiveSecondaryGenre = secondaryGenre === 'Other' ? customSecondaryGenre.trim() : secondaryGenre;
+  const daysUntilRelease = useMemo(() => {
+    if (!releaseDate) return null;
+    const releaseDay = new Date(releaseDate);
+    releaseDay.setHours(0, 0, 0, 0);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return Math.ceil((releaseDay.getTime() - today.getTime()) / 86400000);
+  }, [releaseDate]);
   const readiness = useMemo(() => buildReadinessScore({
     title,
     genre: effectiveGenre,
@@ -1193,8 +1295,17 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         setSecondaryGenre(data.secondary_genre ? (genres.includes(data.secondary_genre) ? data.secondary_genre : 'Other') : '');
         setCustomSecondaryGenre(data.secondary_genre && !genres.includes(data.secondary_genre) ? data.secondary_genre : '');
         setLanguage(data.language || 'English');
+        setReleaseFormat(releaseFormats.includes(data.release_format) ? data.release_format : (Array.isArray(data.tracks) && data.tracks.length === 1 ? 'Single' : 'Album'));
+        setReleaseVersion(data.release_version || data.version || '');
         setReleaseTime(data.release_time || '00:00');
+        setReleaseTimezone(data.release_timezone || data.time_zone || defaultReleaseTimezone);
+        setPreorderDate(data.preorder_date || '');
+        setReleaseInstrumental(Boolean(data.is_instrumental));
+        setLicenseType(data.license_type || 'Copyright');
+        setLicenseInfo(data.license_info || '');
+        setTerritories(data.territories || 'Worldwide');
         setExplicit(Boolean(data.is_explicit || data.explicit));
+        setSubmissionNotes(data.submitter_review_notes || data.submission_notes || '');
         setSublabelName(data.sublabel_name || '');
         setIsTransfer(Boolean(data.is_transfer));
         setOriginalReleaseDate(data.original_release_date || '');
@@ -1220,6 +1331,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         setAdditionalDeliveryRights(data.additional_delivery_rights_confirmations || {});
         setVideoFile(null);
         setAgreementFile(null);
+        setSubmissionAttachmentFile(null);
         setVideoUploadStatus(
           data.video_original_filename
             ? { state: 'done', message: `${data.video_original_filename} already attached.` }
@@ -1228,6 +1340,11 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         setAgreementUploadStatus(
           data.agreement_document_original_filename
             ? { state: 'done', message: `${data.agreement_document_original_filename} already attached.` }
+            : { state: 'idle', message: '' }
+        );
+        setSubmissionAttachmentUploadStatus(
+          data.submission_attachment_original_filename
+            ? { state: 'done', message: `${data.submission_attachment_original_filename} already attached.` }
             : { state: 'idle', message: '' }
         );
         setRightsCertified(true);
@@ -1276,9 +1393,22 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             return {
               existingTrackId: track.id || null,
               title: track.title || '',
+              version: track.version || track.track_version || '',
               isrc: track.isrc && track.isrc !== 'Not Assigned' ? track.isrc : '',
+              iswc: track.iswc || '',
+              tiktokStartTime: track.tiktok_start_time || track.tiktok_start || '00:30',
+              language: Boolean(track.is_instrumental ?? data.is_instrumental) ? 'Instrumental' : (track.language || data.language || 'English'),
+              isInstrumental: Boolean(track.is_instrumental ?? data.is_instrumental),
+              isExplicit: Boolean(track.is_explicit ?? track.explicit ?? data.is_explicit ?? data.explicit),
+              cleanVersion: Boolean(track.clean_version),
+              lyrics: track.lyrics || '',
               audioFile: null,
               existingAudioUrl: track.audio_url || '',
+              instrumentalAlternateFile: null,
+              existingInstrumentalAlternateUrl: track.instrumental_alternate_url || '',
+              appleDigitalMasterEmail: track.apple_digital_master_email || '',
+              appleDigitalMasterFile: null,
+              existingAppleDigitalMasterUrl: track.apple_digital_master_url || '',
               atmosEnabled: Boolean(track.dolby_atmos_enabled),
               atmosFile: null,
               atmosSecondaryIsrc: track.atmos_secondary_isrc || '',
@@ -1535,6 +1665,48 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     setAgreementUploadStatus({ state: 'ready', message: `${file.name} queued.` });
   };
 
+  const handleSubmissionAttachmentChange = (file) => {
+    if (!file) {
+      setSubmissionAttachmentFile(null);
+      setSubmissionAttachmentUploadStatus({ state: 'idle', message: '' });
+      return;
+    }
+    setError('');
+    const validationError = validateSubmissionAttachmentFile(file);
+    if (validationError) {
+      setSubmissionAttachmentFile(null);
+      setSubmissionAttachmentUploadStatus({ state: 'error', message: validationError });
+      setError(validationError);
+      return;
+    }
+    setSubmissionAttachmentFile(file);
+    setSubmissionAttachmentUploadStatus({ state: 'ready', message: `${file.name} queued.` });
+  };
+
+  const removeSubmissionAttachment = async () => {
+    if (!editingReleaseId || !existingRelease?.submission_attachment_path) {
+      setSubmissionAttachmentFile(null);
+      setSubmissionAttachmentUploadStatus({ state: 'idle', message: '' });
+      return;
+    }
+    try {
+      setSubmissionAttachmentUploadStatus({ state: 'uploading', message: 'Removing attachment...' });
+      await releasesAPI.deleteSubmissionAttachment(editingReleaseId);
+      setExistingRelease((current) => current ? {
+        ...current,
+        submission_attachment_path: null,
+        submission_attachment_url: null,
+        submission_attachment_original_filename: null,
+      } : current);
+      setSubmissionAttachmentFile(null);
+      setSubmissionAttachmentUploadStatus({ state: 'done', message: 'Attachment removed.' });
+    } catch (err) {
+      const message = err.response?.data?.detail || 'Unable to remove the attachment.';
+      setSubmissionAttachmentUploadStatus({ state: 'error', message });
+      setError(message);
+    }
+  };
+
   const handleTrackAudioChange = (index, file) => {
     if (!file) return;
     const audioValidationError = validateAudioFile(file);
@@ -1573,6 +1745,69 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       ...current,
       [index]: { state: 'ready', message: `${file.name} queued.` },
     }));
+  };
+
+  const handleTrackInstrumentalAlternateChange = (index, file) => {
+    if (!file) return;
+    const validationError = validateAudioFile(file);
+    if (validationError) {
+      setError(`Track ${index + 1}: ${validationError}`);
+      setInstrumentalAlternateUploadStatus((current) => ({
+        ...current,
+        [index]: { state: 'error', message: validationError },
+      }));
+      return;
+    }
+    updateTrack(index, 'instrumentalAlternateFile', file);
+    setInstrumentalAlternateUploadStatus((current) => ({
+      ...current,
+      [index]: { state: 'ready', message: `${file.name} queued.` },
+    }));
+  };
+
+  const handleTrackAppleDigitalMasterChange = (index, file) => {
+    if (!file) return;
+    const validationError = validateAtmosFile(file);
+    if (validationError) {
+      setError(`Track ${index + 1}: ${validationError}`);
+      setAppleDigitalMasterUploadStatus((current) => ({
+        ...current,
+        [index]: { state: 'error', message: validationError },
+      }));
+      return;
+    }
+    updateTrack(index, 'appleDigitalMasterFile', file);
+    setAppleDigitalMasterUploadStatus((current) => ({
+      ...current,
+      [index]: { state: 'ready', message: `${file.name} queued.` },
+    }));
+  };
+
+  const removeTrackAsset = async (trackIndex, assetType) => {
+    const track = tracks[trackIndex];
+    const isInstrumentalAlternate = assetType === 'instrumentalAlternate';
+    const fileField = isInstrumentalAlternate ? 'instrumentalAlternateFile' : 'appleDigitalMasterFile';
+    const urlField = isInstrumentalAlternate ? 'existingInstrumentalAlternateUrl' : 'existingAppleDigitalMasterUrl';
+    const setStatus = isInstrumentalAlternate ? setInstrumentalAlternateUploadStatus : setAppleDigitalMasterUploadStatus;
+    if (!editingReleaseId || !track?.[urlField]) {
+      updateTrack(trackIndex, fileField, null);
+      setStatus((current) => ({ ...current, [trackIndex]: { state: 'idle', message: '' } }));
+      return;
+    }
+    try {
+      setStatus((current) => ({ ...current, [trackIndex]: { state: 'uploading', message: 'Removing file...' } }));
+      if (isInstrumentalAlternate) {
+        await releasesAPI.deleteTrackInstrumentalAlternate(editingReleaseId, trackIndex + 1);
+      } else {
+        await releasesAPI.deleteTrackAppleDigitalMaster(editingReleaseId, trackIndex + 1);
+      }
+      updateTrackFields(trackIndex, { [fileField]: null, [urlField]: '' });
+      setStatus((current) => ({ ...current, [trackIndex]: { state: 'done', message: 'File removed.' } }));
+    } catch (err) {
+      const message = err.response?.data?.detail || 'Unable to remove the file.';
+      setStatus((current) => ({ ...current, [trackIndex]: { state: 'error', message } }));
+      setError(message);
+    }
   };
 
   const applyBulkAudioFiles = (fileList) => {
@@ -1710,11 +1945,15 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const addTrack = () => {
     const primaryNames = primaryArtists.filter((artist) => artist.name.trim()).map((artist) => artist.name.trim());
     setActiveTrackIndex(tracks.length);
-    setActiveTrackPanel('details');
+    setActiveTrackPanel('information');
     setTracks((current) => [
       ...current,
       {
         ...createEmptyTrack(current.length + 1),
+        language,
+        isInstrumental: releaseInstrumental,
+        isExplicit: explicit,
+        lyricsOrigin: releaseInstrumental ? 'instrumental' : 'unknown',
         inheritedGenre: genre,
         inheritedLanguage: language,
         inheritedPrimaryArtists: primaryNames,
@@ -1753,6 +1992,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     }, {});
     setTrackUploadStatus(reindexStatuses);
     setAtmosUploadStatus(reindexStatuses);
+    setInstrumentalAlternateUploadStatus(reindexStatuses);
+    setAppleDigitalMasterUploadStatus(reindexStatuses);
   };
 
   const addTrackCredit = (trackIndex) => {
@@ -1876,6 +2117,16 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     setFeaturedArtists(updated);
   };
 
+  const applySavedTrackContributor = (trackIndex, contributorIndex, artistKey) => {
+    const savedArtist = artistLibrary.find((artist) => artist.key === artistKey);
+    if (!savedArtist) return;
+    const current = normalizeContributorEntry(tracks[trackIndex]?.guestContributors?.[contributorIndex]);
+    updateTrackContributor(trackIndex, contributorIndex, {
+      ...buildArtistPrefill(savedArtist),
+      roleType: current.roleType || 'featured',
+    });
+  };
+
   const addPrimaryArtist = () => {
     setPrimaryArtists([...primaryArtists, { name: '', isNewArtist: false, spotifyUri: '', appleId: '', showSocials: false, instagram: '', tiktok: '', libraryKey: '' }]);
   };
@@ -1927,7 +2178,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     window.open(url, '_blank');
   };
 
-  const failTrackValidation = (index, message, panel = 'details') => {
+  const failTrackValidation = (index, message, panel = 'information') => {
     pendingTrackFocusRef.current = true;
     setTrackFocusRequest((current) => current + 1);
     setActiveTrackIndex(index);
@@ -1975,6 +2226,22 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     if (!title.trim()) return failReleaseValidation(1, 'Title is required');
     if (!effectiveGenre) return failReleaseValidation(1, 'Genre is required');
     if (!releaseDate) return failReleaseValidation(1, 'Release date is required');
+    if (!releaseFormats.includes(releaseFormat)) return failReleaseValidation(1, 'Choose a release format');
+    if (releaseFormat === 'Single' && (tracks.length < 1 || tracks.length > 3)) {
+      return failReleaseValidation(1, 'Singles must contain 1 to 3 tracks. Choose another release format or adjust the tracklist.');
+    }
+    if (releaseFormat === 'EP' && (tracks.length < 4 || tracks.length > 6)) {
+      return failReleaseValidation(1, 'EPs must contain 4 to 6 tracks. Choose another release format or adjust the tracklist.');
+    }
+    if (releaseFormat === 'Album' && tracks.length < 6) {
+      return failReleaseValidation(1, 'Albums must contain at least 6 tracks. Choose another release format or add tracks.');
+    }
+    if (!releaseTimezone.trim()) return failReleaseValidation(1, 'Release timezone is required');
+    if (!licenseTypes.includes(licenseType)) return failReleaseValidation(3, 'Choose a licensing type');
+    if (!territories.trim()) return failReleaseValidation(3, 'Territories are required');
+    if (preorderDate && releaseDate && preorderDate > format(releaseDate, 'yyyy-MM-dd')) {
+      return failReleaseValidation(1, 'Pre-order date cannot be after the release date');
+    }
     const titleError = getMetadataValidationError('Song title', title);
     if (titleError) return failReleaseValidation(1, titleError);
     if (isTransfer) {
@@ -2034,6 +2301,24 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       const trackTitleError = getMetadataValidationError(`Track ${index + 1} title`, track.title);
       if (trackTitleError) return failTrackValidation(index, trackTitleError);
       if (!track.audioFile && !track.existingAudioUrl) return failTrackValidation(index, `Track ${index + 1} audio file is required`);
+      if (!(track.language || track.inheritedLanguage || language).trim()) return failTrackValidation(index, `Track ${index + 1} language is required`, 'information');
+      if (track.tiktokStartTime && !/^\d{1,3}:[0-5]\d$/.test(track.tiktokStartTime.trim())) {
+        return failTrackValidation(index, `Track ${index + 1} TikTok start time must use MM:SS, such as 00:30.`, 'information');
+      }
+      if (track.isExplicit && track.cleanVersion) {
+        return failTrackValidation(index, `Track ${index + 1} cannot be marked explicit and clean at the same time.`, 'lyrics');
+      }
+      if ((track.appleDigitalMasterFile || track.existingAppleDigitalMasterUrl) && !/^\S+@\S+\.\S+$/.test((track.appleDigitalMasterEmail || '').trim())) {
+        return failTrackValidation(index, `Track ${index + 1} needs the certified Apple Digital Masters engineer email.`, 'audio');
+      }
+      if (track.instrumentalAlternateFile) {
+        const alternateValidationError = validateAudioFile(track.instrumentalAlternateFile);
+        if (alternateValidationError) return failTrackValidation(index, `Track ${index + 1}: ${alternateValidationError}`, 'audio');
+      }
+      if (track.appleDigitalMasterFile) {
+        const appleMasterValidationError = validateAtmosFile(track.appleDigitalMasterFile);
+        if (appleMasterValidationError) return failTrackValidation(index, `Track ${index + 1}: ${appleMasterValidationError}`, 'audio');
+      }
       if (track.audioFile) {
         const audioValidationError = validateAudioFile(track.audioFile);
         if (audioValidationError) return failTrackValidation(index, `Track ${index + 1}: ${audioValidationError}`);
@@ -2072,6 +2357,12 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         if (!title.trim()) { setError('Title is required'); return false; }
         if (!effectiveGenre) { setError('Genre is required'); return false; }
         if (!releaseDate) { setError('Release date is required'); return false; }
+        if (!releaseFormats.includes(releaseFormat)) { setError('Choose a release format'); return false; }
+        if (!releaseTimezone.trim()) { setError('Release timezone is required'); return false; }
+        if (preorderDate && releaseDate && preorderDate > format(releaseDate, 'yyyy-MM-dd')) {
+          setError('Pre-order date cannot be after the release date');
+          return false;
+        }
         {
           const titleError = getMetadataValidationError('Song title', title);
           if (titleError) { setError(titleError); return false; }
@@ -2117,6 +2408,16 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             setError(`Please provide Spotify URI or Apple ID for "${artist.name}", or mark as new artist`);
             return false;
           }
+        }
+        break;
+      case 3:
+        if (!licenseTypes.includes(licenseType)) {
+          setError('Choose a licensing type');
+          return false;
+        }
+        if (!territories.trim()) {
+          setError('Territories are required');
+          return false;
         }
         break;
       case 4:
@@ -2168,6 +2469,24 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             if (trackTitleError) return failTrackValidation(index, trackTitleError);
           }
           if (!track.audioFile && !track.existingAudioUrl) return failTrackValidation(index, `Track ${index + 1} audio file is required`);
+          if (!(track.language || track.inheritedLanguage || language).trim()) return failTrackValidation(index, `Track ${index + 1} language is required`, 'information');
+          if (track.tiktokStartTime && !/^\d{1,3}:[0-5]\d$/.test(track.tiktokStartTime.trim())) {
+            return failTrackValidation(index, `Track ${index + 1} TikTok start time must use MM:SS, such as 00:30.`, 'information');
+          }
+          if (track.isExplicit && track.cleanVersion) {
+            return failTrackValidation(index, `Track ${index + 1} cannot be marked explicit and clean at the same time.`, 'lyrics');
+          }
+          if ((track.appleDigitalMasterFile || track.existingAppleDigitalMasterUrl) && !/^\S+@\S+\.\S+$/.test((track.appleDigitalMasterEmail || '').trim())) {
+            return failTrackValidation(index, `Track ${index + 1} needs the certified Apple Digital Masters engineer email.`, 'audio');
+          }
+          if (track.instrumentalAlternateFile) {
+            const alternateValidationError = validateAudioFile(track.instrumentalAlternateFile);
+            if (alternateValidationError) return failTrackValidation(index, `Track ${index + 1}: ${alternateValidationError}`, 'audio');
+          }
+          if (track.appleDigitalMasterFile) {
+            const appleMasterValidationError = validateAtmosFile(track.appleDigitalMasterFile);
+            if (appleMasterValidationError) return failTrackValidation(index, `Track ${index + 1}: ${appleMasterValidationError}`, 'audio');
+          }
           if (track.audioFile) {
             const audioValidationError = validateAudioFile(track.audioFile);
             if (audioValidationError) return failTrackValidation(index, `Track ${index + 1}: ${audioValidationError}`);
@@ -2431,7 +2750,15 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         return {
           id: track.existingTrackId || null,
           title: track.title?.trim() || (isDraftSave ? `Track ${index + 1}` : track.title),
+          version: (track.version || '').trim() || null,
           isrc: (track.isrc || (isTransfer && tracks.length === 1 ? originalIsrc.trim() : '')) || null,
+          iswc: (track.iswc || '').trim() || null,
+          tiktok_start_time: (track.tiktokStartTime || '').trim() || '00:30',
+          is_instrumental: Boolean(track.isInstrumental),
+          is_explicit: Boolean(track.isExplicit),
+          clean_version: Boolean(track.cleanVersion),
+          lyrics: track.isInstrumental ? null : (track.lyrics || '').trim() || null,
+          apple_digital_master_email: (track.appleDigitalMasterEmail || '').trim() || null,
           ai_usage: track.aiUsage || 'none',
           ai_tool: track.aiUsage === 'none' ? null : (track.aiTool || '').trim() || null,
           ai_plan: track.aiUsage === 'none' ? 'none' : track.aiPlan,
@@ -2463,7 +2790,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             .filter((writer) => writer.name.trim() && writer.roles.includes('Composer'))
             .map((writer) => writer.name.trim()),
           genre: track.inheritedGenre || effectiveGenre || (isDraftSave ? 'Unknown' : effectiveGenre),
-          language: track.inheritedLanguage || language,
+          language: track.isInstrumental ? 'Instrumental' : (track.language || language),
           dolby_atmos_enabled: Boolean(track.atmosEnabled),
           atmos_secondary_isrc: track.atmosEnabled ? (track.atmosSecondaryIsrc || '').trim() || null : null,
           atmos_source_certified: Boolean(track.atmosEnabled && track.atmosSourceCertified),
@@ -2515,14 +2842,22 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       const releaseData = {
         title: title.trim() || (isDraftSave ? 'Untitled Release Draft' : title),
         distribution_mode: isVideoDistribution ? 'video' : 'music',
+        release_format: releaseFormat,
+        release_version: releaseVersion.trim() || null,
         genre: effectiveGenre || (isDraftSave ? 'Unknown' : effectiveGenre),
         secondary_genre: effectiveSecondaryGenre || null,
         language,
         release_date: releaseDate ? format(releaseDate, 'yyyy-MM-dd') : format(new Date(), 'yyyy-MM-dd'),
         release_time: releaseTime,
+        release_timezone: releaseTimezone,
+        preorder_date: preorderDate || null,
+        is_instrumental: tracks.length > 0 && tracks.every((track) => Boolean(track.isInstrumental)),
+        license_type: licenseType,
+        license_info: licenseInfo.trim() || null,
+        territories: territories.trim() || 'Worldwide',
         sublabel_name: cmgMode ? (selectedCMGLabel?.name || 'Christian Music Group') : canUseReleaseBranding ? (sublabelName.trim() || null) : null,
         is_transfer: isTransfer,
-        original_release_date: isTransfer ? originalReleaseDate : null,
+        original_release_date: originalReleaseDate || null,
         original_upc: isTransfer ? (originalUpc.trim() || null) : null,
         original_isrc: isTransfer ? (originalIsrc.trim() || null) : null,
         rights_certified: isDraftSave ? true : rightsCertified,
@@ -2546,10 +2881,12 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             share_percent: Number(split.sharePercent),
           })),
         is_new_artist: hasNewArtist,
-        explicit,
+        explicit: tracks.some((track) => Boolean(track.isExplicit)),
+        is_explicit: tracks.some((track) => Boolean(track.isExplicit)),
         assigned_artist_key: assignedArtistKey || null,
         assigned_artist_name: savedRosterArtists.find((artist) => artist.key === assignedArtistKey)?.name || null,
         internal_notes: internalNotes.trim() || null,
+        submitter_review_notes: submissionNotes.trim() || null,
         vevo_channel_action: isVideoDistribution ? vevoChannelAction : null,
         vevo_channel_reference: isVideoDistribution ? (vevoChannelReference.trim() || null) : null,
         video_beta_acknowledged: isVideoDistribution ? videoBetaAcknowledged : null,
@@ -2649,6 +2986,20 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           (attempt) => setAgreementUploadStatus({ state: 'retrying', message: `Retrying agreement upload (attempt ${attempt + 1}/3)...` }),
         );
         setAgreementUploadStatus({ state: 'done', message: 'Agreement uploaded.' });
+      }
+
+      if (submissionAttachmentFile) {
+        setUploadPhase('Uploading review attachment...');
+        setUploadProgress(42);
+        setSubmissionAttachmentUploadStatus({ state: 'uploading', message: 'Uploading review attachment...' });
+        await uploadWithRetry(
+          (attempt) => releasesAPI.uploadSubmissionAttachment(releaseId, submissionAttachmentFile, (progress) => {
+            setUploadProgress(Math.max(20, Math.min(55, progress)));
+            setUploadPhase(`Uploading review attachment${attempt > 1 ? ` (attempt ${attempt})` : ''}...`);
+          }),
+          (attempt) => setSubmissionAttachmentUploadStatus({ state: 'retrying', message: `Retrying attachment upload (attempt ${attempt + 1}/3)...` }),
+        );
+        setSubmissionAttachmentUploadStatus({ state: 'done', message: 'Review attachment uploaded.' });
       }
       
       const audioUploadItems = tracks
@@ -2758,6 +3109,74 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             [trackIndex]: { state: 'done', message: 'Dolby Atmos uploaded and QC passed.' },
           }));
           return atmosResult;
+        });
+      }
+
+      const instrumentalAlternateUploadItems = tracks
+        .map((track, trackIndex) => ({ track, trackIndex }))
+        .filter(({ track }) => Boolean(track.instrumentalAlternateFile));
+      if (instrumentalAlternateUploadItems.length > 0) {
+        let completedUploads = 0;
+        setUploadPhase('Uploading instrumental alternates...');
+        await runWithConcurrency(instrumentalAlternateUploadItems, 1, async ({ track, trackIndex }) => {
+          setInstrumentalAlternateUploadStatus((current) => ({
+            ...current,
+            [trackIndex]: { state: 'uploading', message: 'Uploading instrumental alternate...' },
+          }));
+          await uploadWithRetry(
+            (attempt) => releasesAPI.uploadTrackInstrumentalAlternate(releaseId, trackIndex + 1, track.instrumentalAlternateFile, (progress) => {
+              setInstrumentalAlternateUploadStatus((current) => ({
+                ...current,
+                [trackIndex]: { state: 'uploading', message: `${progress}% uploaded${attempt > 1 ? ` on attempt ${attempt}` : ''}` },
+              }));
+            }),
+            (attempt) => setInstrumentalAlternateUploadStatus((current) => ({
+              ...current,
+              [trackIndex]: { state: 'retrying', message: `Retrying upload (${attempt + 1}/3)...` },
+            })),
+          );
+          completedUploads += 1;
+          setUploadProgress(88 + Math.round((completedUploads / instrumentalAlternateUploadItems.length) * 5));
+          setInstrumentalAlternateUploadStatus((current) => ({
+            ...current,
+            [trackIndex]: { state: 'done', message: 'Instrumental alternate uploaded.' },
+          }));
+        });
+      }
+
+      const appleDigitalMasterUploadItems = tracks
+        .map((track, trackIndex) => ({ track, trackIndex }))
+        .filter(({ track }) => Boolean(track.appleDigitalMasterFile));
+      if (appleDigitalMasterUploadItems.length > 0) {
+        let completedUploads = 0;
+        setUploadPhase('Uploading Apple Digital Masters...');
+        await runWithConcurrency(appleDigitalMasterUploadItems, 1, async ({ track, trackIndex }) => {
+          setAppleDigitalMasterUploadStatus((current) => ({
+            ...current,
+            [trackIndex]: { state: 'uploading', message: 'Uploading Apple Digital Master...' },
+          }));
+          await uploadWithRetry(
+            (attempt) => releasesAPI.uploadTrackAppleDigitalMaster(
+              releaseId,
+              trackIndex + 1,
+              track.appleDigitalMasterFile,
+              track.appleDigitalMasterEmail,
+              (progress) => setAppleDigitalMasterUploadStatus((current) => ({
+                ...current,
+                [trackIndex]: { state: 'uploading', message: `${progress}% uploaded${attempt > 1 ? ` on attempt ${attempt}` : ''}` },
+              })),
+            ),
+            (attempt) => setAppleDigitalMasterUploadStatus((current) => ({
+              ...current,
+              [trackIndex]: { state: 'retrying', message: `Retrying upload (${attempt + 1}/3)...` },
+            })),
+          );
+          completedUploads += 1;
+          setUploadProgress(93 + Math.round((completedUploads / appleDigitalMasterUploadItems.length) * 4));
+          setAppleDigitalMasterUploadStatus((current) => ({
+            ...current,
+            [trackIndex]: { state: 'done', message: 'Apple Digital Master uploaded.' },
+          }));
         });
       }
 
@@ -2896,8 +3315,31 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       if (uploadPhase.toLowerCase().includes('agreement')) {
         setAgreementUploadStatus({ state: 'error', message: apiMessage });
       }
+      if (uploadPhase.toLowerCase().includes('review attachment')) {
+        setSubmissionAttachmentUploadStatus({ state: 'error', message: apiMessage });
+      }
       if (uploadPhase.toLowerCase().includes('atmos')) {
         setAtmosUploadStatus((current) => Object.fromEntries(
+          Object.entries(current).map(([key, value]) => [
+            key,
+            value?.state === 'uploading' || value?.state === 'retrying'
+              ? { state: 'error', message: apiMessage }
+              : value,
+          ]),
+        ));
+      }
+      if (uploadPhase.toLowerCase().includes('instrumental alternate')) {
+        setInstrumentalAlternateUploadStatus((current) => Object.fromEntries(
+          Object.entries(current).map(([key, value]) => [
+            key,
+            value?.state === 'uploading' || value?.state === 'retrying'
+              ? { state: 'error', message: apiMessage }
+              : value,
+          ]),
+        ));
+      }
+      if (uploadPhase.toLowerCase().includes('apple digital master')) {
+        setAppleDigitalMasterUploadStatus((current) => Object.fromEntries(
           Object.entries(current).map(([key, value]) => [
             key,
             value?.state === 'uploading' || value?.state === 'retrying'
@@ -3001,19 +3443,61 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               </div>
             )}
 
-            <div>
-              <Label htmlFor="title" className="text-gray-300">{releaseModeTitleLabel}</Label>
-              <Input
-                id="title"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder={releaseModePlaceholder}
-                className="mt-1 bg-surface border-white/10 text-white"
-                data-testid="upload-title"
-              />
+            <div className="grid gap-5 sm:grid-cols-[minmax(0,1fr)_minmax(180px,0.45fr)]">
+              <div>
+                <Label htmlFor="title" className="text-gray-300">{releaseModeTitleLabel}</Label>
+                <Input
+                  id="title"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder={releaseModePlaceholder}
+                  className="mt-1 bg-surface border-white/10 text-white"
+                  data-testid="upload-title"
+                />
+              </div>
+              {!isVideoDistribution && (
+                <div>
+                  <Label htmlFor="releaseVersion" className="text-gray-300">Release Version</Label>
+                  <Input
+                    id="releaseVersion"
+                    value={releaseVersion}
+                    onChange={(event) => setReleaseVersion(event.target.value)}
+                    placeholder="Deluxe, Remastered, Radio Edit"
+                    className="mt-1 bg-surface border-white/10 text-white"
+                    data-testid="release-version"
+                  />
+                </div>
+              )}
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-6">
+            {!isVideoDistribution && (
+              <div>
+                <Label className="text-gray-300">Release Format *</Label>
+                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="release-format-selector">
+                  {releaseFormats.map((formatOption) => (
+                    <button
+                      key={formatOption}
+                      type="button"
+                      onClick={() => setReleaseFormat(formatOption)}
+                      className={`rounded-lg border px-3 py-3 text-left text-sm transition-colors ${
+                        releaseFormat === formatOption
+                          ? 'border-[#0070f3] bg-[#0070f3]/15 text-white'
+                          : 'border-white/10 bg-surface text-gray-400 hover:border-white/25 hover:text-white'
+                      }`}
+                      aria-pressed={releaseFormat === formatOption}
+                      data-testid={`release-format-${formatOption.toLowerCase()}`}
+                    >
+                      <span className="block font-medium">{formatOption}</span>
+                      <span className="mt-1 block text-[11px] text-gray-500">
+                        {formatOption === 'Single' ? '1–3 tracks' : formatOption === 'EP' ? '4–6 tracks' : formatOption === 'Album' ? '6+ tracks' : 'Various artists'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="grid gap-6 sm:grid-cols-3">
               <div>
                 <Label className="text-gray-300">Genre *</Label>
                 <Select value={genre} onValueChange={(value) => {
@@ -3220,7 +3704,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               </div>
             )}
 
-            <div className="grid sm:grid-cols-2 gap-6">
+            <div className="grid gap-6 sm:grid-cols-3">
               <div>
                 <Label className="text-gray-300">Release Date *</Label>
                 <Popover>
@@ -3247,7 +3731,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               </div>
 
               <div>
-                <Label htmlFor="releaseTime" className="text-gray-300">Release Time (UTC)</Label>
+                <Label htmlFor="releaseTime" className="text-gray-300">Release Time</Label>
                 <Input
                   id="releaseTime"
                   type="time"
@@ -3257,7 +3741,84 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   data-testid="upload-time"
                 />
               </div>
+              <div>
+                <Label className="text-gray-300">Release Timezone *</Label>
+                <Select value={releaseTimezone} onValueChange={setReleaseTimezone}>
+                  <SelectTrigger className="mt-1 bg-surface border-white/10 text-white" data-testid="release-timezone">
+                    <SelectValue placeholder="Select timezone" />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-72 bg-surface border-white/10">
+                    {releaseTimezoneOptions.map((timezone) => (
+                      <SelectItem key={timezone} value={timezone} className="text-white">{timezone.replace(/_/g, ' ')}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
+
+            {!isVideoDistribution && (
+              <div className="grid gap-6 sm:grid-cols-2">
+                <div>
+                  <Label htmlFor="originalReleaseDate" className="text-gray-300">Original Release Date</Label>
+                  <Input
+                    id="originalReleaseDate"
+                    type="date"
+                    value={originalReleaseDate}
+                    onChange={(event) => setOriginalReleaseDate(event.target.value)}
+                    className="mt-1 bg-surface border-white/10 text-white"
+                    data-testid="original-release-date"
+                  />
+                  <p className="mt-1 text-xs text-gray-500">Optional unless this release is transferring from another distributor.</p>
+                </div>
+                <div>
+                  <Label htmlFor="preorderDate" className="text-gray-300">Pre-order Date</Label>
+                  <Input
+                    id="preorderDate"
+                    type="date"
+                    value={preorderDate}
+                    max={releaseDate ? format(releaseDate, 'yyyy-MM-dd') : undefined}
+                    onChange={(event) => setPreorderDate(event.target.value)}
+                    className="mt-1 bg-surface border-white/10 text-white"
+                    data-testid="preorder-date"
+                  />
+                  <p className="mt-1 text-xs text-gray-500">Optional. Must be on or before the release date.</p>
+                </div>
+              </div>
+            )}
+
+            {!isVideoDistribution && (
+              <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                <div className="flex items-center justify-between gap-5">
+                  <div>
+                    <h3 className="font-medium text-white">Instrumental Release</h3>
+                    <p className="mt-1 text-sm text-gray-500">Marks every track as instrumental and disables lyrics, explicit, and clean-version fields.</p>
+                  </div>
+                  <Switch
+                    checked={releaseInstrumental}
+                    onCheckedChange={(checked) => {
+                      const nextValue = Boolean(checked);
+                      setReleaseInstrumental(nextValue);
+                      setTracks((current) => current.map((track) => ({
+                        ...track,
+                        isInstrumental: nextValue,
+                        ...(nextValue ? {
+                          language: 'Instrumental',
+                          isExplicit: false,
+                          cleanVersion: false,
+                          lyrics: '',
+                          lyricsOrigin: 'instrumental',
+                        } : {
+                          language: track.language === 'Instrumental' ? language : track.language,
+                          lyricsOrigin: track.lyricsOrigin === 'instrumental' ? 'unknown' : track.lyricsOrigin,
+                        }),
+                      })));
+                      if (nextValue) setExplicit(false);
+                    }}
+                    data-testid="release-instrumental-toggle"
+                  />
+                </div>
+              </div>
+            )}
 
             <div className="rounded-lg border border-[#0070f3]/25 bg-[#0070f3]/10 p-4">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -3312,7 +3873,16 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 </div>
                 <Switch
                   checked={explicit}
-                  onCheckedChange={setExplicit}
+                  disabled={releaseInstrumental}
+                  onCheckedChange={(checked) => {
+                    const nextValue = Boolean(checked);
+                    setExplicit(nextValue);
+                    setTracks((current) => current.map((track) => ({
+                      ...track,
+                      isExplicit: track.isInstrumental ? false : nextValue,
+                      cleanVersion: nextValue ? false : track.cleanVersion,
+                    })));
+                  }}
                   data-testid="explicit-toggle"
                 />
               </div>
@@ -3380,18 +3950,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     </div>
                   </div>
 
-                  <div className="grid sm:grid-cols-3 gap-4">
-                    <div>
-                      <Label htmlFor="originalReleaseDate" className="text-gray-300">Original Release Date *</Label>
-                      <Input
-                        id="originalReleaseDate"
-                        type="date"
-                        value={originalReleaseDate}
-                        onChange={(e) => setOriginalReleaseDate(e.target.value)}
-                        className="mt-1 bg-surface border-white/10 text-white"
-                        data-testid="original-release-date"
-                      />
-                    </div>
+                  <div className="grid sm:grid-cols-2 gap-4">
                     <div>
                       <Label htmlFor="originalUpc" className="text-gray-300">Original UPC *</Label>
                       <Input
@@ -3776,7 +4335,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             <div className="p-6 rounded-lg bg-surface-elevated border border-white/10">
               <div>
                 <div>
-                  <h3 className="font-semibold text-white">Album UPC</h3>
+                  <h3 className="font-semibold text-white">{releaseFormat} UPC &amp; Licensing</h3>
                   <p className="text-gray-400 text-sm mt-1">
                     Leave this blank if your distributor will generate it for you. Track ISRCs are entered on each track row.
                   </p>
@@ -3799,6 +4358,45 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               <p className="text-xs text-gray-500">
                 Only enter this if you already have a custom distributor-approved UPC.
               </p>
+            </div>
+
+            <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+              <div className="grid gap-5 sm:grid-cols-2">
+                <div>
+                  <Label className="text-gray-300">Licensing Type *</Label>
+                  <Select value={licenseType} onValueChange={setLicenseType}>
+                    <SelectTrigger className="mt-1 bg-surface border-white/10 text-white" data-testid="license-type">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="bg-surface border-white/10">
+                      {licenseTypes.map((type) => <SelectItem key={type} value={type} className="text-white">{type}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <Label htmlFor="territories" className="text-gray-300">Territories *</Label>
+                  <Input
+                    id="territories"
+                    value={territories}
+                    onChange={(event) => setTerritories(event.target.value)}
+                    placeholder="Worldwide or territory codes"
+                    className="mt-1 bg-surface border-white/10 text-white"
+                    data-testid="territories"
+                  />
+                  <p className="mt-1 text-xs text-gray-500">Use Worldwide, or list the territories covered by your rights.</p>
+                </div>
+                <div className="sm:col-span-2">
+                  <Label htmlFor="licenseInfo" className="text-gray-300">Licensing Information</Label>
+                  <Textarea
+                    id="licenseInfo"
+                    value={licenseInfo}
+                    onChange={(event) => setLicenseInfo(event.target.value)}
+                    placeholder="Optional license URL, identifier, or rights notes"
+                    className="mt-1 min-h-24 bg-surface border-white/10 text-white"
+                    data-testid="license-info"
+                  />
+                </div>
+              </div>
             </div>
           </div>
         );
@@ -4245,8 +4843,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
                   <Tabs value={activeTrackPanel} onValueChange={setActiveTrackPanel} className="mt-5">
                     <TabsList className="flex h-auto w-full justify-start gap-1 overflow-x-auto rounded-lg border border-white/10 bg-black/20 p-1">
-                      <TabsTrigger value="details" className="shrink-0 text-gray-400 data-[state=active]:bg-[#0070f3] data-[state=active]:text-white">
-                        Track Details
+                      <TabsTrigger value="information" className="shrink-0 text-gray-400 data-[state=active]:bg-[#0070f3] data-[state=active]:text-white">
+                        Information
                       </TabsTrigger>
                       <TabsTrigger value="artists" className="shrink-0 text-gray-400 data-[state=active]:bg-[#0070f3] data-[state=active]:text-white">
                         Artist Roles
@@ -4257,11 +4855,17 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                       <TabsTrigger value="credits" className="shrink-0 text-gray-400 data-[state=active]:bg-[#0070f3] data-[state=active]:text-white">
                         Credits
                       </TabsTrigger>
+                      <TabsTrigger value="audio" className="shrink-0 text-gray-400 data-[state=active]:bg-[#0070f3] data-[state=active]:text-white">
+                        Audio
+                      </TabsTrigger>
+                      <TabsTrigger value="lyrics" className="shrink-0 text-gray-400 data-[state=active]:bg-[#0070f3] data-[state=active]:text-white">
+                        Lyrics
+                      </TabsTrigger>
                     </TabsList>
 
-                    <TabsContent value="details" className="mt-5 space-y-4">
+                    <TabsContent value={activeTrackPanel === 'audio' ? 'audio' : 'information'} className="mt-5 space-y-4">
 
-                  <div className="grid sm:grid-cols-2 gap-4">
+                  <div className={`${activeTrackPanel === 'information' ? 'grid' : 'hidden'} gap-4 sm:grid-cols-2`}>
                     <div>
                       <Label className="text-gray-300">Track Title *</Label>
                       <Input
@@ -4282,7 +4886,95 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     </div>
                   </div>
 
-                  <div>
+                  <div className={`${activeTrackPanel === 'information' ? 'grid' : 'hidden'} gap-4 sm:grid-cols-2 lg:grid-cols-3`}>
+                    <div>
+                      <Label className="text-gray-300">Track Version</Label>
+                      <Input
+                        value={track.version || ''}
+                        onChange={(event) => updateTrack(trackIndex, 'version', event.target.value)}
+                        placeholder="Remix, Acoustic, Radio Edit"
+                        className="mt-1 bg-surface border-white/10 text-white"
+                        data-testid={`track-${trackIndex + 1}-version`}
+                      />
+                    </div>
+                    <div>
+                      <Label className="text-gray-300">ISWC</Label>
+                      <Input
+                        value={track.iswc || ''}
+                        onChange={(event) => updateTrack(trackIndex, 'iswc', event.target.value)}
+                        placeholder="Optional composition ISWC"
+                        className="mt-1 bg-surface border-white/10 text-white"
+                        data-testid={`track-${trackIndex + 1}-iswc`}
+                      />
+                    </div>
+                    <div>
+                      <Label className="text-gray-300">TikTok Start Time</Label>
+                      <Input
+                        value={track.tiktokStartTime || ''}
+                        onChange={(event) => updateTrack(trackIndex, 'tiktokStartTime', event.target.value)}
+                        placeholder="00:30"
+                        inputMode="numeric"
+                        className="mt-1 bg-surface border-white/10 text-white"
+                        data-testid={`track-${trackIndex + 1}-tiktok-start`}
+                      />
+                      <p className="mt-1 text-xs text-gray-500">Use MM:SS.</p>
+                    </div>
+                    <div>
+                      <Label className="text-gray-300">Track Language *</Label>
+                      <Select
+                        value={track.isInstrumental ? 'Instrumental' : (track.language || language)}
+                        disabled={track.isInstrumental}
+                        onValueChange={(value) => updateTrack(trackIndex, 'language', value)}
+                      >
+                        <SelectTrigger className="mt-1 bg-surface border-white/10 text-white" data-testid={`track-${trackIndex + 1}-language`}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent className="bg-surface border-white/10">
+                          {[...languages, 'Instrumental'].map((trackLanguage) => (
+                            <SelectItem key={trackLanguage} value={trackLanguage} className="text-white">{trackLanguage}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="rounded-lg border border-white/10 bg-black/20 p-3 sm:col-span-2">
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <p className="text-sm font-medium text-white">Instrumental Track</p>
+                          <p className="mt-1 text-xs text-gray-500">Instrumentals use the no-linguistic-content language code and do not send lyrics or explicit flags.</p>
+                        </div>
+                        <Switch
+                          checked={Boolean(track.isInstrumental)}
+                          onCheckedChange={(checked) => {
+                            const nextValue = Boolean(checked);
+                            updateTrackFields(trackIndex, nextValue ? {
+                              isInstrumental: true,
+                              language: 'Instrumental',
+                              isExplicit: false,
+                              cleanVersion: false,
+                              lyrics: '',
+                              lyricsOrigin: 'instrumental',
+                            } : {
+                              isInstrumental: false,
+                              language: language || 'English',
+                              lyricsOrigin: 'unknown',
+                            });
+                            if (nextValue && track.isExplicit) {
+                              setExplicit(tracks.some((candidate, candidateIndex) => candidateIndex !== trackIndex && candidate.isExplicit));
+                            }
+                            setReleaseInstrumental(nextValue
+                              ? tracks.every((candidate, candidateIndex) => candidateIndex === trackIndex || candidate.isInstrumental)
+                              : false);
+                          }}
+                          data-testid={`track-${trackIndex + 1}-instrumental`}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className={activeTrackPanel === 'audio' ? 'block' : 'hidden'}>
+                    <div className="mb-4 rounded-lg border border-[#66a8ff]/20 bg-[#0070f3]/10 px-4 py-3 text-xs leading-5 text-[#9fc8ff]">
+                      Stereo, Dolby Atmos, instrumental alternates, and Apple Digital Master files stay attached to this TRB review/export submission. The export team finalizes supported provider delivery after review.
+                    </div>
                     <Label className="text-gray-300">Audio Upload *</Label>
                     <label className={`mt-2 block relative border-2 border-dashed rounded-lg p-6 cursor-pointer transition-colors ${
                       track.audioFile ? 'border-[#0070f3]/50' : 'border-white/20 hover:border-white/40'
@@ -4343,7 +5035,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     )}
                   </div>
 
-                  <div className="rounded-lg border border-white/10 bg-surface p-4">
+                  <div className={`${activeTrackPanel === 'audio' ? 'block' : 'hidden'} rounded-lg border border-white/10 bg-surface p-4`}>
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                       <div>
                         <p className="text-sm font-medium text-white">Dolby Atmos / Spatial Audio</p>
@@ -4480,7 +5172,110 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     )}
                   </div>
 
-                  <div className="rounded-lg border border-white/10 bg-surface p-4">
+                  <div className={`${activeTrackPanel === 'audio' ? 'block' : 'hidden'} rounded-lg border border-white/10 bg-surface p-4`}>
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                      <div>
+                        <p className="text-sm font-medium text-white">Instrumental Alternate</p>
+                        <p className="mt-1 text-xs text-gray-500">Optional clean instrumental master paired with this track. This does not replace the primary stereo audio.</p>
+                      </div>
+                      {(track.instrumentalAlternateFile || track.existingInstrumentalAlternateUrl) && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => removeTrackAsset(trackIndex, 'instrumentalAlternate')}
+                          className="text-gray-400 hover:text-red-300"
+                        >
+                          <X className="mr-1 h-4 w-4" /> Remove
+                        </Button>
+                      )}
+                    </div>
+                    <label className={`mt-4 block cursor-pointer rounded-lg border-2 border-dashed p-5 transition-colors ${
+                      track.instrumentalAlternateFile ? 'border-[#0070f3]/50' : 'border-white/20 hover:border-white/40'
+                    }`}>
+                      <input
+                        type="file"
+                        accept="audio/wav,audio/x-wav,audio/mpeg,audio/flac,audio/mp4,audio/x-m4a,.wav,.mp3,.flac,.m4a"
+                        onChange={(event) => handleTrackInstrumentalAlternateChange(trackIndex, event.target.files?.[0])}
+                        className="hidden"
+                        data-testid={`track-${trackIndex + 1}-instrumental-alternate-file`}
+                      />
+                      <div className="flex items-center gap-3">
+                        <FileAudio className="h-7 w-7 text-[#66a8ff]" />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-white">
+                            {track.instrumentalAlternateFile?.name || (track.existingInstrumentalAlternateUrl ? 'Existing instrumental alternate attached' : 'Choose instrumental alternate')}
+                          </p>
+                          <p className="mt-1 text-xs text-gray-500">WAV, MP3, FLAC, or M4A up to 200MB.</p>
+                        </div>
+                      </div>
+                    </label>
+                    {instrumentalAlternateUploadStatus[trackIndex]?.message && (
+                      <p className={`mt-2 text-xs ${instrumentalAlternateUploadStatus[trackIndex].state === 'error' ? 'text-red-300' : instrumentalAlternateUploadStatus[trackIndex].state === 'done' ? 'text-emerald-300' : 'text-gray-400'}`}>
+                        {instrumentalAlternateUploadStatus[trackIndex].message}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className={`${activeTrackPanel === 'audio' ? 'block' : 'hidden'} rounded-lg border border-white/10 bg-surface p-4`}>
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                      <div>
+                        <p className="text-sm font-medium text-white">Apple Digital Master</p>
+                        <p className="mt-1 text-xs text-gray-500">Optional. Add the certified mastering engineer email and the Apple Digital Masters WAV/BWF source.</p>
+                      </div>
+                      {(track.appleDigitalMasterFile || track.existingAppleDigitalMasterUrl) && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => removeTrackAsset(trackIndex, 'appleDigitalMaster')}
+                          className="text-gray-400 hover:text-red-300"
+                        >
+                          <X className="mr-1 h-4 w-4" /> Remove
+                        </Button>
+                      )}
+                    </div>
+                    <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                      <div>
+                        <Label className="text-gray-300">Certified Engineer Email</Label>
+                        <Input
+                          type="email"
+                          value={track.appleDigitalMasterEmail || ''}
+                          onChange={(event) => updateTrack(trackIndex, 'appleDigitalMasterEmail', event.target.value)}
+                          placeholder="engineer@example.com"
+                          className="mt-1 bg-surface-elevated border-white/10 text-white"
+                          data-testid={`track-${trackIndex + 1}-apple-digital-master-email`}
+                        />
+                      </div>
+                      <label className={`cursor-pointer rounded-lg border-2 border-dashed p-4 transition-colors ${
+                        track.appleDigitalMasterFile ? 'border-[#0070f3]/50' : 'border-white/20 hover:border-white/40'
+                      }`}>
+                        <input
+                          type="file"
+                          accept="audio/wav,audio/x-wav,.wav"
+                          onChange={(event) => handleTrackAppleDigitalMasterChange(trackIndex, event.target.files?.[0])}
+                          className="hidden"
+                          data-testid={`track-${trackIndex + 1}-apple-digital-master-file`}
+                        />
+                        <div className="flex items-center gap-3">
+                          <FileAudio className="h-7 w-7 text-[#66a8ff]" />
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-medium text-white">
+                              {track.appleDigitalMasterFile?.name || (track.existingAppleDigitalMasterUrl ? 'Existing Apple Digital Master attached' : 'Choose WAV/BWF source')}
+                            </p>
+                            <p className="mt-1 text-xs text-gray-500">WAV up to 2GB.</p>
+                          </div>
+                        </div>
+                      </label>
+                    </div>
+                    {appleDigitalMasterUploadStatus[trackIndex]?.message && (
+                      <p className={`mt-2 text-xs ${appleDigitalMasterUploadStatus[trackIndex].state === 'error' ? 'text-red-300' : appleDigitalMasterUploadStatus[trackIndex].state === 'done' ? 'text-emerald-300' : 'text-gray-400'}`}>
+                        {appleDigitalMasterUploadStatus[trackIndex].message}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className={`${activeTrackPanel === 'information' ? 'block' : 'hidden'} rounded-lg border border-white/10 bg-surface p-4`}>
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                       <div>
                         <p className="text-sm font-medium text-white">AI Disclosure</p>
@@ -4605,7 +5400,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   </div>
 
                   {trackIndex === 0 && (
-                    <div>
+                    <div className={activeTrackPanel === 'audio' ? 'block' : 'hidden'}>
                       <Label className="text-gray-300">Beat / License Agreement</Label>
                       <p className="text-xs text-gray-500 mt-1">
                         Optional. Upload the beat lease, producer agreement, or license paperwork for this release.
@@ -4676,6 +5471,82 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     </div>
                   )}
 
+                    </TabsContent>
+
+                    <TabsContent value="lyrics" className="mt-5 space-y-4">
+                      <div className="rounded-lg border border-white/10 bg-black/20 p-4">
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <div className="flex items-center justify-between gap-4 rounded-lg border border-white/10 bg-surface p-3">
+                            <div>
+                              <p className="text-sm font-medium text-white">Explicit</p>
+                              <p className="mt-1 text-xs text-gray-500">Mark only this track as explicit.</p>
+                            </div>
+                            <Switch
+                              checked={Boolean(track.isExplicit)}
+                              disabled={track.isInstrumental}
+                              onCheckedChange={(checked) => {
+                                const nextValue = Boolean(checked);
+                                updateTrackFields(trackIndex, { isExplicit: nextValue, cleanVersion: nextValue ? false : track.cleanVersion });
+                                if (nextValue) {
+                                  setExplicit(true);
+                                } else {
+                                  setExplicit(tracks.some((candidate, candidateIndex) => candidateIndex !== trackIndex && candidate.isExplicit));
+                                }
+                              }}
+                              data-testid={`track-${trackIndex + 1}-explicit`}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between gap-4 rounded-lg border border-white/10 bg-surface p-3">
+                            <div>
+                              <p className="text-sm font-medium text-white">Clean Version</p>
+                              <p className="mt-1 text-xs text-gray-500">This file is the clean counterpart of an explicit recording.</p>
+                            </div>
+                            <Switch
+                              checked={Boolean(track.cleanVersion)}
+                              disabled={track.isInstrumental}
+                              onCheckedChange={(checked) => {
+                                const nextValue = Boolean(checked);
+                                updateTrackFields(trackIndex, { cleanVersion: nextValue, isExplicit: nextValue ? false : track.isExplicit });
+                                if (nextValue) {
+                                  setExplicit(tracks.some((candidate, candidateIndex) => candidateIndex !== trackIndex && candidate.isExplicit));
+                                }
+                              }}
+                              data-testid={`track-${trackIndex + 1}-clean-version`}
+                            />
+                          </div>
+                        </div>
+                        {track.isInstrumental ? (
+                          <p className="mt-4 rounded-lg border border-[#66a8ff]/20 bg-[#0070f3]/10 px-3 py-3 text-sm text-[#9fc8ff]">
+                            This track is instrumental, so lyrics and explicit/clean flags are disabled.
+                          </p>
+                        ) : (
+                          <div className="mt-4 grid gap-4 sm:grid-cols-[220px_minmax(0,1fr)]">
+                            <div>
+                              <Label className="text-gray-300">Lyrics Origin</Label>
+                              <Select value={track.lyricsOrigin || 'unknown'} onValueChange={(value) => updateTrack(trackIndex, 'lyricsOrigin', value)}>
+                                <SelectTrigger className="mt-1 bg-surface border-white/10 text-white">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent className="bg-surface border-white/10">
+                                  {Object.entries(lyricsOriginLabels).filter(([value]) => value !== 'instrumental').map(([value, label]) => (
+                                    <SelectItem key={value} value={value} className="text-white">{label}</SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                            <div>
+                              <Label className="text-gray-300">Lyrics</Label>
+                              <Textarea
+                                value={track.lyrics || ''}
+                                onChange={(event) => updateTrack(trackIndex, 'lyrics', event.target.value)}
+                                placeholder="Paste the complete lyrics exactly as performed. Leave blank only when lyrics are unavailable."
+                                className="mt-1 min-h-52 whitespace-pre-wrap bg-surface border-white/10 text-white"
+                                data-testid={`track-${trackIndex + 1}-lyrics`}
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     </TabsContent>
 
                     <TabsContent value="writers" className="mt-5">
@@ -4798,6 +5669,24 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                         const currentArtist = normalizeContributorEntry(artist);
                         return (
                           <div key={`track-contributor-${trackIndex}-${contributorIndex}`} className="rounded-lg border border-white/10 bg-surface p-3 space-y-3">
+                            {artistLibrary.length > 0 && (
+                              <div>
+                                <Label className="text-gray-400 text-xs">Use a saved artist</Label>
+                                <Select
+                                  value={currentArtist.libraryKey || undefined}
+                                  onValueChange={(value) => applySavedTrackContributor(trackIndex, contributorIndex, value)}
+                                >
+                                  <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white" data-testid={`track-${trackIndex + 1}-saved-artist-${contributorIndex + 1}`}>
+                                    <SelectValue placeholder="Choose from previously used artists" />
+                                  </SelectTrigger>
+                                  <SelectContent className="max-h-72 bg-surface border-white/10">
+                                    {artistLibrary.map((savedArtist) => (
+                                      <SelectItem key={savedArtist.key} value={savedArtist.key} className="text-white">{savedArtist.name}</SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                            )}
                             <div className="grid sm:grid-cols-[1.4fr_0.8fr_auto] gap-2">
                               <Input
                                 value={currentArtist.name || ''}
@@ -4926,9 +5815,10 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             </div>
 
             <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
-              <h3 className="font-semibold text-white mb-3">{isVideoDistribution ? 'Video Summary' : 'Album Summary'}</h3>
+              <h3 className="font-semibold text-white mb-3">{isVideoDistribution ? 'Video Summary' : `${releaseFormat} Summary`}</h3>
               <div className="grid sm:grid-cols-2 gap-3 text-sm">
                 <p className="text-gray-400">{reviewTitleLabel}: <span className="text-white">{title || '—'}</span></p>
+                {!isVideoDistribution && <p className="text-gray-400">Release Format: <span className="text-white">{releaseFormat}{releaseVersion ? ` — ${releaseVersion}` : ''}</span></p>}
                 <p className="text-gray-400">
                   {isVideoDistribution ? 'Channel setup' : 'Tracks'}:
                   <span className="text-white ml-1">
@@ -4939,12 +5829,61 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 </p>
                 <p className="text-gray-400">Primary Artist: <span className="text-white">{primaryArtists.filter((artist) => artist.name.trim()).map((artist) => artist.name).join(', ') || '—'}</span></p>
                 <p className="text-gray-400">UPC: <span className="text-white">{upc || 'Distributor generated'}</span></p>
+                <p className="text-gray-400">Release Date: <span className="text-white">{releaseDate ? format(releaseDate, 'PPP') : '—'} at {releaseTime} ({releaseTimezone})</span></p>
+                {!isVideoDistribution && <p className="text-gray-400">Original / Pre-order: <span className="text-white">{originalReleaseDate || 'Not set'} / {preorderDate || 'Not set'}</span></p>}
+                {!isVideoDistribution && <p className="text-gray-400">License: <span className="text-white">{licenseType} · {territories}</span></p>}
+                {!isVideoDistribution && <p className="text-gray-400">Instrumental: <span className="text-white">{tracks.every((track) => track.isInstrumental) ? 'Yes' : 'No / mixed'}</span></p>}
                 <p className="text-gray-400">Agreement: <span className="text-white">{agreementFile?.name || existingRelease?.agreement_document_original_filename || 'Not attached'}</span></p>
                 {!isVideoDistribution && (
                   <p className="text-gray-400">AI Disclosure: <span className="text-white">{releaseAiDisclosure.ai_usage === 'none' ? 'No AI disclosed' : `${releaseAiDisclosure.ai_track_count} track${releaseAiDisclosure.ai_track_count === 1 ? '' : 's'} disclosed`}</span></p>
                 )}
                 {isVideoDistribution && (
                   <p className="text-gray-400">Video File: <span className="text-white">{videoFile?.name || existingRelease?.video_original_filename || (existingRelease?.video_path ? 'Existing video attached' : 'Missing file')}</span></p>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+              <h3 className="font-semibold text-white">Notes for TRB Review</h3>
+              <p className="mt-1 text-sm text-gray-400">These notes and the optional attachment go only to The Record Base reviewers. They do not bypass the review or export queue.</p>
+              <Textarea
+                value={submissionNotes}
+                onChange={(event) => setSubmissionNotes(event.target.value)}
+                placeholder="Add anything our review team should verify before export."
+                className="mt-4 min-h-28 bg-surface border-white/10 text-white"
+                data-testid="submission-notes"
+              />
+              <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-white">Optional Review Attachment</p>
+                    <p className="mt-1 truncate text-xs text-gray-500">
+                      {submissionAttachmentFile?.name || existingRelease?.submission_attachment_original_filename || 'PDF, DOC, DOCX, TXT, JPG, PNG, or WEBP up to 20MB.'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <label className="inline-flex cursor-pointer items-center rounded-md border border-white/10 px-3 py-2 text-sm text-white hover:bg-white/5">
+                      <UploadCloud className="mr-2 h-4 w-4" />
+                      {submissionAttachmentFile || existingRelease?.submission_attachment_path ? 'Replace' : 'Attach file'}
+                      <input
+                        type="file"
+                        accept=".pdf,.doc,.docx,.txt,.jpg,.jpeg,.png,.webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,image/jpeg,image/png,image/webp"
+                        onChange={(event) => handleSubmissionAttachmentChange(event.target.files?.[0])}
+                        className="hidden"
+                        data-testid="submission-attachment"
+                      />
+                    </label>
+                    {(submissionAttachmentFile || existingRelease?.submission_attachment_path) && (
+                      <Button type="button" variant="ghost" size="sm" onClick={removeSubmissionAttachment} className="text-gray-400 hover:text-red-300">
+                        <X className="mr-1 h-4 w-4" /> Remove
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                {submissionAttachmentUploadStatus.message && (
+                  <p className={`mt-2 text-xs ${submissionAttachmentUploadStatus.state === 'error' ? 'text-red-300' : submissionAttachmentUploadStatus.state === 'done' ? 'text-emerald-300' : 'text-gray-400'}`}>
+                    {submissionAttachmentUploadStatus.message}
+                  </p>
                 )}
               </div>
             </div>
@@ -5069,16 +6008,20 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
                         <div>
                           <p className="text-white font-medium">
-                            {trackIndex + 1}. {getDisplayTrackTitle(track, trackIndex)}
+                            {trackIndex + 1}. {getDisplayTrackTitle(track, trackIndex)}{track.version ? ` (${track.version})` : ''}
                           </p>
                           <p className="text-xs text-gray-400 mt-1">
-                            {uniqueTrackArtistNames.join(', ') || 'Primary Artist'} • {track.inheritedGenre || genre || 'Genre'}{effectiveSecondaryGenre ? ` / ${effectiveSecondaryGenre}` : ''} • {track.inheritedLanguage || language || 'Language'}
+                            {uniqueTrackArtistNames.join(', ') || 'Primary Artist'} • {track.inheritedGenre || genre || 'Genre'}{effectiveSecondaryGenre ? ` / ${effectiveSecondaryGenre}` : ''} • {track.isInstrumental ? 'Instrumental' : (track.language || language || 'Language')}
                           </p>
                         </div>
                       <div className="text-sm text-gray-400 sm:text-right">
                         <p>ISRC: <span className="text-white">{track.isrc?.trim() || 'Distributor generated'}</span></p>
+                        <p className="mt-1">ISWC / TikTok: <span className="text-white">{track.iswc?.trim() || 'Not set'} / {track.tiktokStartTime || '00:30'}</span></p>
                         <p className="mt-1">Audio: <span className="text-white">{track.audioFile?.name || (track.existingAudioUrl ? 'Existing audio attached' : 'Missing file')}</span></p>
                         <p className="mt-1">Dolby Atmos: <span className="text-white">{track.atmosEnabled ? (track.atmosFile?.name || (track.existingAtmosUrl ? `Attached${track.atmosQcStatus ? ` (${track.atmosQcStatus})` : ''}` : 'Missing ADM BWF')) : 'Not selected'}</span></p>
+                        <p className="mt-1">Instrumental alternate: <span className="text-white">{track.instrumentalAlternateFile?.name || (track.existingInstrumentalAlternateUrl ? 'Attached' : 'Not attached')}</span></p>
+                        <p className="mt-1">Apple Digital Master: <span className="text-white">{track.appleDigitalMasterFile?.name || (track.existingAppleDigitalMasterUrl ? 'Attached' : 'Not attached')}</span></p>
+                        <p className="mt-1">Lyrics: <span className="text-white">{track.isInstrumental ? 'Instrumental' : track.isExplicit ? 'Explicit' : track.cleanVersion ? 'Clean version' : track.lyrics?.trim() ? 'Attached' : 'Not attached'}</span></p>
                         <p className="mt-1">AI: <span className="text-white">{aiUsageLabels[track.aiUsage || 'none'] || 'No AI used'}</span></p>
                       </div>
                       </div>
@@ -5675,7 +6618,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         )}
       </div>
       <Dialog open={publishConfirmOpen} onOpenChange={(open) => !isSubmitting && setPublishConfirmOpen(open)}>
-        <DialogContent className="border-white/10 bg-[#050505] text-white shadow-[0_0_100px_rgba(255,255,255,0.08)] sm:max-w-2xl">
+        <DialogContent className="max-h-[90vh] overflow-y-auto border-white/10 bg-[#050505] text-white shadow-[0_0_100px_rgba(255,255,255,0.08)] sm:max-w-2xl">
           <DialogHeader className="space-y-3">
             <DialogTitle className="font-unbounded text-2xl">{cmgMode ? 'Submit CMG Release' : 'Publish Release'}</DialogTitle>
             <DialogDescription className="text-sm leading-7 text-gray-300">
@@ -5698,7 +6641,14 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               </div>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+                <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Release Lead Time</p>
+                <p className={`mt-2 font-unbounded text-xl ${daysUntilRelease !== null && daysUntilRelease < 0 ? 'text-red-300' : 'text-white'}`}>
+                  {daysUntilRelease === null ? 'No date' : daysUntilRelease === 0 ? 'Today' : `${daysUntilRelease} day${daysUntilRelease === 1 ? '' : 's'}`}
+                </p>
+                <p className="mt-2 text-sm text-gray-400">Until {releaseDate ? format(releaseDate, 'PPP') : 'the selected date'}.</p>
+              </div>
               <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
                 <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Estimated Review Time</p>
                 <p className="mt-2 font-unbounded text-xl text-white">{reviewQueueDetails.estimate}</p>
@@ -5710,6 +6660,40 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 <p className="mt-2 text-sm text-gray-400">
                   {reviewQueueDetails.description}
                 </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+              <Label htmlFor="publishSubmissionNotes" className="text-gray-200">Notes for TRB Review</Label>
+              <Textarea
+                id="publishSubmissionNotes"
+                value={submissionNotes}
+                onChange={(event) => setSubmissionNotes(event.target.value)}
+                placeholder="Optional notes our team should review before export"
+                className="mt-2 min-h-24 bg-black/20 border-white/10 text-white"
+                data-testid="publish-submission-notes"
+              />
+              <div className="mt-3 flex flex-col gap-2 rounded-lg border border-white/10 bg-black/20 p-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-white">Optional attachment</p>
+                  <p className="truncate text-xs text-gray-500">{submissionAttachmentFile?.name || existingRelease?.submission_attachment_original_filename || 'No attachment selected'}</p>
+                </div>
+                <div className="flex gap-2">
+                  <label className="inline-flex cursor-pointer items-center rounded-md border border-white/10 px-3 py-2 text-sm text-white hover:bg-white/5">
+                    <UploadCloud className="mr-2 h-4 w-4" /> Choose file
+                    <input
+                      type="file"
+                      accept=".pdf,.doc,.docx,.txt,.jpg,.jpeg,.png,.webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,image/jpeg,image/png,image/webp"
+                      onChange={(event) => handleSubmissionAttachmentChange(event.target.files?.[0])}
+                      className="hidden"
+                    />
+                  </label>
+                  {(submissionAttachmentFile || existingRelease?.submission_attachment_path) && (
+                    <Button type="button" variant="ghost" size="sm" onClick={removeSubmissionAttachment} className="text-gray-400 hover:text-red-300">
+                      Remove
+                    </Button>
+                  )}
+                </div>
               </div>
             </div>
 

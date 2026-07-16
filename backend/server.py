@@ -931,6 +931,7 @@ def get_podcasting_addon_config(interval: str) -> dict:
 UPLOADS_ROOT = Path(os.environ.get("UPLOADS_DIR", "uploads"))
 AUDIO_UPLOAD_DIR = UPLOADS_ROOT / "audio"
 ATMOS_UPLOAD_DIR = UPLOADS_ROOT / "atmos"
+TRACK_VARIANT_UPLOAD_DIR = UPLOADS_ROOT / "track-variants"
 ARTWORK_UPLOAD_DIR = UPLOADS_ROOT / "artwork"
 VIDEO_UPLOAD_DIR = UPLOADS_ROOT / "video"
 RELEASE_DOC_UPLOAD_DIR = UPLOADS_ROOT / "release-docs"
@@ -1146,6 +1147,7 @@ def resolve_checkout_origin(origin_url: Optional[str]) -> str:
 def ensure_upload_dirs() -> None:
     AUDIO_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     ATMOS_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    TRACK_VARIANT_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     ARTWORK_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     VIDEO_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     RELEASE_DOC_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -1380,6 +1382,7 @@ OWNER_VAULT_SETTINGS_KEY = "owner_vault_password"
 OWNER_VAULT_FILE_SETTINGS_KEY = "owner_vault_file_password"
 TOOLOST_SANDBOX_TOKEN_SETTINGS_KEY = "toolost_sandbox_oauth_token"
 TOOLOST_SANDBOX_OAUTH_STATE_SETTINGS_KEY = "toolost_sandbox_oauth_state"
+TOOLOST_SANDBOX_USAGE_SETTINGS_KEY = "toolost_legacy_sandbox_api_usage"
 TOOLOST_SANDBOX_ENCRYPTION_MAGIC = "trb-toolost-v1:"
 TOOLOST_SANDBOX_TOKEN_REFRESH_MARGIN_SECONDS = 60
 TOOLOST_TOKEN_SETTINGS_KEY = f"toolost_queue_{TOOLOST_ENVIRONMENT}_oauth_token"
@@ -1612,26 +1615,6 @@ async def get_toolost_sandbox_access_token() -> str:
     return token_doc["access_token"]
 
 
-def get_toolost_sandbox_json(path: str, access_token: str) -> dict:
-    normalized_path = path if path.startswith("/") else f"/{path}"
-    try:
-        response = requests.get(
-            f"{TOOLOST_SANDBOX_API_BASE_URL}{normalized_path}",
-            headers={"Authorization": f"Bearer {access_token}"},
-            timeout=30,
-        )
-    except requests.RequestException as exc:
-        raise HTTPException(status_code=502, detail=f"Too Lost sandbox API request failed: {exc}") from exc
-    try:
-        payload = response.json()
-    except ValueError:
-        payload = {"message": response.text[:500]}
-    if response.status_code >= 400:
-        message = payload.get("error_description") or payload.get("message") or payload.get("error") or "Too Lost sandbox API request failed"
-        raise HTTPException(status_code=response.status_code, detail=message)
-    return payload
-
-
 def describe_http_status(status_code: int) -> str:
     try:
         return HTTPStatus(status_code).phrase
@@ -1650,53 +1633,15 @@ def build_toolost_http_response_envelope(method: str, path: str, status_code: in
     }
 
 
-def get_toolost_sandbox_response(path: str, access_token: str) -> dict:
-    normalized_path = path if path.startswith("/") else f"/{path}"
-    try:
-        response = requests.get(
-            f"{TOOLOST_SANDBOX_API_BASE_URL}{normalized_path}",
-            headers={"Authorization": f"Bearer {access_token}"},
-            timeout=30,
-        )
-    except requests.RequestException as exc:
-        raise HTTPException(status_code=502, detail=f"Too Lost sandbox API request failed: {exc}") from exc
-    try:
-        payload = response.json()
-    except ValueError:
-        payload = {"message": response.text[:1000]}
-    envelope = build_toolost_http_response_envelope("GET", normalized_path, response.status_code, payload)
-    if response.status_code >= 400:
-        message = payload.get("error_description") or payload.get("message") or payload.get("error") or "Too Lost sandbox API request failed"
-        raise HTTPException(status_code=response.status_code, detail={"message": message, "response": envelope})
-    return envelope
-
-
-def post_toolost_sandbox_json(path: str, access_token: str, payload: dict) -> dict:
-    normalized_path = path if path.startswith("/") else f"/{path}"
-    try:
-        response = requests.post(
-            f"{TOOLOST_SANDBOX_API_BASE_URL}{normalized_path}",
-            headers={
-                "Authorization": f"Bearer {access_token}",
-                "Content-Type": "application/json",
-            },
-            json=payload,
-            timeout=45,
-        )
-    except requests.RequestException as exc:
-        raise HTTPException(status_code=502, detail=f"Too Lost sandbox API request failed: {exc}") from exc
-    try:
-        response_payload = response.json()
-    except ValueError:
-        response_payload = {"message": response.text[:1000]}
-    envelope = build_toolost_http_response_envelope("POST", normalized_path, response.status_code, response_payload)
-    if response.status_code >= 400:
-        message = response_payload.get("error_description") or response_payload.get("message") or response_payload.get("error") or "Too Lost sandbox API request failed"
-        raise HTTPException(status_code=response.status_code, detail={"message": message, "response": envelope})
-    return envelope
-
-
 def infer_toolost_release_type(release: dict) -> str:
+    explicit_type = str(release.get("release_format") or "").strip().casefold()
+    if explicit_type in {"single", "ep", "album", "compilation"}:
+        return {
+            "single": "Single",
+            "ep": "EP",
+            "album": "Album",
+            "compilation": "Compilation",
+        }[explicit_type]
     track_count = len(release.get("tracks") or [])
     if track_count <= 3:
         return "Single"
@@ -1949,14 +1894,18 @@ def _toolost_int_header(headers: Any, name: str) -> Optional[int]:
         return None
 
 
-async def ensure_toolost_usage_window(now: Optional[datetime] = None) -> dict:
+async def ensure_toolost_usage_window(
+    now: Optional[datetime] = None,
+    *,
+    usage_settings_key: str = TOOLOST_USAGE_SETTINGS_KEY,
+) -> dict:
     now = now or datetime.now(timezone.utc)
     period = now.strftime("%Y-%m")
     minute_bucket = now.strftime("%Y-%m-%dT%H:%M")
     await db.site_settings.update_one(
-        {"key": TOOLOST_USAGE_SETTINGS_KEY},
+        {"key": usage_settings_key},
         {"$setOnInsert": {
-            "key": TOOLOST_USAGE_SETTINGS_KEY,
+            "key": usage_settings_key,
             "period": period,
             "local_calls": 0,
             "minute_bucket": minute_bucket,
@@ -1966,7 +1915,7 @@ async def ensure_toolost_usage_window(now: Optional[datetime] = None) -> dict:
         upsert=True,
     )
     await db.site_settings.update_one(
-        {"key": TOOLOST_USAGE_SETTINGS_KEY, "period": {"$ne": period}},
+        {"key": usage_settings_key, "period": {"$ne": period}},
         {"$set": {
             "period": period,
             "local_calls": 0,
@@ -1979,19 +1928,19 @@ async def ensure_toolost_usage_window(now: Optional[datetime] = None) -> dict:
         }},
     )
     await db.site_settings.update_one(
-        {"key": TOOLOST_USAGE_SETTINGS_KEY, "minute_bucket": {"$ne": minute_bucket}},
+        {"key": usage_settings_key, "minute_bucket": {"$ne": minute_bucket}},
         {"$set": {"minute_bucket": minute_bucket, "minute_calls": 0}},
     )
     await db.site_settings.update_one(
         {
-            "key": TOOLOST_USAGE_SETTINGS_KEY,
+            "key": usage_settings_key,
             "remote_in_flight": {"$gt": 0},
             "updated_at": {"$lt": (now - timedelta(minutes=10)).isoformat()},
         },
         {"$set": {"remote_in_flight": 0}},
     )
-    return await db.site_settings.find_one({"key": TOOLOST_USAGE_SETTINGS_KEY}, {"_id": 0}) or {
-        "key": TOOLOST_USAGE_SETTINGS_KEY,
+    return await db.site_settings.find_one({"key": usage_settings_key}, {"_id": 0}) or {
+        "key": usage_settings_key,
         "period": period,
         "local_calls": 0,
         "minute_bucket": minute_bucket,
@@ -1999,14 +1948,14 @@ async def ensure_toolost_usage_window(now: Optional[datetime] = None) -> dict:
     }
 
 
-async def reserve_toolost_api_call() -> dict:
+async def reserve_toolost_api_call(*, usage_settings_key: str = TOOLOST_USAGE_SETTINGS_KEY) -> dict:
     now = datetime.now(timezone.utc)
     period = now.strftime("%Y-%m")
     minute_bucket = now.strftime("%Y-%m-%dT%H:%M")
-    await ensure_toolost_usage_window(now)
+    await ensure_toolost_usage_window(now, usage_settings_key=usage_settings_key)
     usage = await db.site_settings.find_one_and_update(
         {
-            "key": TOOLOST_USAGE_SETTINGS_KEY,
+            "key": usage_settings_key,
             "period": period,
             "local_calls": {"$lt": TOOLOST_MONTHLY_CALL_BUDGET},
             "minute_calls": {"$lt": TOOLOST_REQUESTS_PER_MINUTE},
@@ -2024,7 +1973,7 @@ async def reserve_toolost_api_call() -> dict:
     )
     if usage:
         return usage
-    current = await db.site_settings.find_one({"key": TOOLOST_USAGE_SETTINGS_KEY}, {"_id": 0}) or {}
+    current = await db.site_settings.find_one({"key": usage_settings_key}, {"_id": 0}) or {}
     if int(current.get("minute_calls") or 0) >= TOOLOST_REQUESTS_PER_MINUTE:
         detail = "Too Lost safety rate limit reached. Wait until the next minute before retrying."
     elif current.get("remote_remaining") is not None and (
@@ -2036,17 +1985,17 @@ async def reserve_toolost_api_call() -> dict:
     raise HTTPException(status_code=429, detail=detail)
 
 
-async def release_toolost_api_call_reservation() -> None:
+async def release_toolost_api_call_reservation(*, usage_settings_key: str = TOOLOST_USAGE_SETTINGS_KEY) -> None:
     await db.site_settings.update_one(
-        {"key": TOOLOST_USAGE_SETTINGS_KEY, "remote_in_flight": {"$gt": 0}},
+        {"key": usage_settings_key, "remote_in_flight": {"$gt": 0}},
         {"$inc": {"remote_in_flight": -1}},
     )
 
 
-async def record_toolost_ambiguous_remote_call() -> None:
+async def record_toolost_ambiguous_remote_call(*, usage_settings_key: str = TOOLOST_USAGE_SETTINGS_KEY) -> None:
     """Pessimistically consume one remotely reported call after a network error."""
     await db.site_settings.update_one(
-        {"key": TOOLOST_USAGE_SETTINGS_KEY, "remote_remaining": {"$gt": 0}},
+        {"key": usage_settings_key, "remote_remaining": {"$gt": 0}},
         {
             "$inc": {"remote_remaining": -1},
             "$set": {"quota_checked_at": datetime.now(timezone.utc).isoformat()},
@@ -2054,7 +2003,11 @@ async def record_toolost_ambiguous_remote_call() -> None:
     )
 
 
-async def record_toolost_quota_headers(headers: Any) -> dict:
+async def record_toolost_quota_headers(
+    headers: Any,
+    *,
+    usage_settings_key: str = TOOLOST_USAGE_SETTINGS_KEY,
+) -> dict:
     plan = (_toolost_header_value(headers, "X-Api-Plan") or "").strip() or None
     remote_limit = _toolost_int_header(headers, "X-Api-Quota-Limit")
     remote_used = _toolost_int_header(headers, "X-Api-Quota-Used")
@@ -2079,7 +2032,7 @@ async def record_toolost_quota_headers(headers: Any) -> dict:
         # the displayed used count move backwards within the local period.
         base_update["$max"] = {"remote_used": remote_used}
     await db.site_settings.update_one(
-        {"key": TOOLOST_USAGE_SETTINGS_KEY},
+        {"key": usage_settings_key},
         base_update,
         upsert=True,
     )
@@ -2089,7 +2042,7 @@ async def record_toolost_quota_headers(headers: Any) -> dict:
         # without relying on BSON's null-vs-number ordering for $min.
         await db.site_settings.update_one(
             {
-                "key": TOOLOST_USAGE_SETTINGS_KEY,
+                "key": usage_settings_key,
                 "$or": [
                     {"remote_remaining": None},
                     {"remote_remaining": {"$exists": False}},
@@ -2098,12 +2051,12 @@ async def record_toolost_quota_headers(headers: Any) -> dict:
             {"$set": {"remote_remaining": remote_remaining}},
         )
         await db.site_settings.update_one(
-            {"key": TOOLOST_USAGE_SETTINGS_KEY, "remote_remaining": {"$gt": remote_remaining}},
+            {"key": usage_settings_key, "remote_remaining": {"$gt": remote_remaining}},
             {"$set": {"remote_remaining": remote_remaining}},
         )
     else:
         await db.site_settings.update_one(
-            {"key": TOOLOST_USAGE_SETTINGS_KEY, "remote_remaining": {"$gt": 0}},
+            {"key": usage_settings_key, "remote_remaining": {"$gt": 0}},
             {"$inc": {"remote_remaining": -1}},
         )
     return update_fields
@@ -2129,6 +2082,31 @@ def _request_toolost_api(method: str, path: str, access_token: str, payload: Opt
     return response.status_code, body, dict(response.headers)
 
 
+def _request_toolost_sandbox_api(
+    method: str,
+    path: str,
+    access_token: str,
+    payload: Optional[dict],
+) -> tuple[int, dict, dict]:
+    normalized_path = path if path.startswith("/") else f"/{path}"
+    try:
+        response = requests.request(
+            method.upper(),
+            f"{TOOLOST_SANDBOX_API_BASE_URL}{normalized_path}",
+            headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"},
+            json=payload,
+            timeout=60,
+            allow_redirects=False,
+        )
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail=f"Too Lost sandbox API request failed: {exc}") from exc
+    try:
+        body = response.json()
+    except ValueError:
+        body = {"message": response.text[:1000]}
+    return response.status_code, body, dict(response.headers)
+
+
 def toolost_response_looks_html(body: Any) -> bool:
     candidates = [body]
     if isinstance(body, dict):
@@ -2137,6 +2115,81 @@ def toolost_response_looks_html(body: Any) -> bool:
         isinstance(value, str) and re.search(r"<!doctype\s+html|<html(?:\s|>)", value, re.IGNORECASE)
         for value in candidates
     )
+
+
+async def request_toolost_sandbox_api(method: str, path: str, payload: Optional[dict] = None) -> dict:
+    """Run a legacy sandbox request through the same hard quota guard as production."""
+    access_token = await get_toolost_sandbox_access_token()
+    await reserve_toolost_api_call(usage_settings_key=TOOLOST_SANDBOX_USAGE_SETTINGS_KEY)
+    try:
+        try:
+            status_code, body, headers = await asyncio.to_thread(
+                _request_toolost_sandbox_api,
+                method,
+                path,
+                access_token,
+                payload,
+            )
+        except Exception:
+            try:
+                await record_toolost_ambiguous_remote_call(
+                    usage_settings_key=TOOLOST_SANDBOX_USAGE_SETTINGS_KEY,
+                )
+            except Exception as quota_exc:
+                logger.error("Could not record ambiguous Too Lost sandbox call: %s", quota_exc)
+            raise
+        try:
+            quota = await record_toolost_quota_headers(
+                headers,
+                usage_settings_key=TOOLOST_SANDBOX_USAGE_SETTINGS_KEY,
+            )
+        except Exception as exc:
+            logger.error("Could not record Too Lost sandbox quota response headers: %s", exc)
+            quota = {"tracking_error": True}
+    finally:
+        try:
+            await release_toolost_api_call_reservation(
+                usage_settings_key=TOOLOST_SANDBOX_USAGE_SETTINGS_KEY,
+            )
+        except Exception as exc:
+            logger.error("Could not release Too Lost sandbox quota reservation: %s", exc)
+
+    normalized_path = path if path.startswith("/") else f"/{path}"
+    envelope = build_toolost_http_response_envelope(method, normalized_path, status_code, body)
+    envelope["quota"] = quota
+    content_type = str(next(
+        (value for key, value in headers.items() if str(key).casefold() == "content-type"),
+        "",
+    )).casefold()
+    if 200 <= status_code < 300 and status_code != 204 and (
+        (content_type and "json" not in content_type) or toolost_response_looks_html(body)
+    ):
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "message": f"Too Lost sandbox API returned {content_type or 'non-JSON content'} instead of JSON",
+                "response": envelope,
+            },
+        )
+    if not 200 <= status_code < 300:
+        if isinstance(body, dict):
+            message = body.get("error_description") or body.get("message") or body.get("error")
+        elif isinstance(body, list):
+            message = "; ".join(
+                str(item.get("message") or item.get("msg") or item.get("error") or item)
+                if isinstance(item, dict) else str(item)
+                for item in body[:10]
+            )
+        else:
+            message = str(body or "").strip()
+        raise HTTPException(
+            status_code=status_code,
+            detail={
+                "message": message or "Too Lost sandbox API request failed",
+                "response": envelope,
+            },
+        )
+    return envelope
 
 
 async def request_toolost_api(method: str, path: str, payload: Optional[dict] = None) -> dict:
@@ -2526,7 +2579,9 @@ def build_toolost_metadata_payload(release: dict) -> dict:
         "label": release.get("label_name") or release.get("sublabel_name") or "The Record Base",
         "primaryGenre": normalize_toolost_genre(release.get("genre")),
         "secondaryGenre": normalize_toolost_genre(release.get("secondary_genre")),
-        "language": _toolost_language_code(release.get("language")).lower() or None,
+        "language": _toolost_language_code(
+            "Instrumental" if release.get("is_instrumental") is True else release.get("language")
+        ).lower() or None,
         "releaseDate": release.get("release_date"),
         "originalReleaseDate": release.get("original_release_date") or release.get("release_date"),
         "licenseType": release.get("license_type") if release.get("license_type") in {"Copyright", "Creative Commons", "CreativeCommons"} else "Copyright",
@@ -2574,16 +2629,32 @@ def build_toolost_track_payload(release: dict, track: dict, audio_file_key: str,
     artists = list(artists_by_name.values())
     writers = build_toolost_track_writers(release, track)
     credits = build_toolost_track_credits(release, track)
+    if track.get("is_explicit") is not None:
+        track_explicit = bool(track.get("is_explicit"))
+    elif track.get("explicit") is not None:
+        track_explicit = bool(track.get("explicit"))
+    else:
+        track_explicit = bool(release.get("is_explicit") or release.get("explicit"))
+    is_instrumental = (
+        track.get("is_instrumental") is True
+        or track.get("instrumental") is True
+        or (
+            track.get("is_instrumental") is None
+            and track.get("instrumental") is None
+            and release.get("is_instrumental") is True
+        )
+    )
+    track_language = "Instrumental" if is_instrumental else (track.get("language") or release.get("language"))
     payload = {
         "title": track.get("title") or release.get("title") or f"Track {index}",
         "version": track.get("version") or track.get("track_version"),
         "isrc": sanitize_export_code(track.get("isrc") or (release.get("isrc") if index == 1 else None)) or None,
-        "language": _toolost_language_code(track.get("language") or release.get("language")).lower() or None,
+        "language": _toolost_language_code(track_language).lower() or None,
         "audioFileKey": audio_file_key,
         "tiktokStartTime": track.get("tiktok_start_time") or "00:30",
         "lyrics": {
-            "explicit": bool(track.get("is_explicit") or track.get("explicit") or release.get("is_explicit") or release.get("explicit")),
-            "cleanVersion": False,
+            "explicit": track_explicit,
+            "cleanVersion": bool(track.get("clean_version") or track.get("cleanVersion")),
         },
         "aiAssisted": is_toolost_ai_assisted(track.get("ai_usage") if track.get("ai_usage") is not None else release.get("ai_usage")),
         "artists": artists,
@@ -2606,8 +2677,9 @@ def build_toolost_payload_preview(release: dict) -> dict:
 
 def build_toolost_source_fingerprint(release: dict) -> str:
     relevant_release_fields = (
-        "title", "genre", "secondary_genre", "language", "release_date", "release_time",
-        "original_release_date", "license_type", "license_info", "label_name", "sublabel_name",
+        "title", "release_format", "genre", "secondary_genre", "language",
+        "release_date", "release_time", "release_timezone", "original_release_date",
+        "license_type", "license_info", "is_instrumental", "label_name", "sublabel_name",
         "p_line", "c_line", "upc", "isrc", "artwork_path", "artwork_url", "artwork_external_url",
         "primary_artists", "primary_artists_full", "featured_artists", "featured_artists_full",
         "producers", "remixers", "remixers_full",
@@ -2619,8 +2691,8 @@ def build_toolost_source_fingerprint(release: dict) -> str:
         "id", "track_number", "title", "version", "track_version", "isrc", "language", "genre",
         "audio_path", "primary_artists", "primary_artists_full", "artists", "artists_full",
         "featured_artists", "featured_artists_full", "producers", "remixers", "remixers_full",
-        "songwriter_names", "credits", "ai_usage",
-        "is_explicit", "explicit", "tiktok_start_time",
+        "songwriter_names", "credits", "ai_usage", "is_instrumental", "instrumental",
+        "is_explicit", "explicit", "clean_version", "tiktok_start_time",
     )
     payload = {
         "release": {key: release.get(key) for key in relevant_release_fields},
@@ -2657,7 +2729,7 @@ def validate_toolost_release_preflight(release: dict) -> None:
         errors.append("choose a specific Too Lost-compatible primary genre instead of Other or Instrumental")
     if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(release.get("release_date") or "")):
         errors.append("release date is missing or invalid")
-    if not _toolost_language_code(release.get("language")):
+    if not _toolost_language_code("Instrumental" if release.get("is_instrumental") is True else release.get("language")):
         errors.append("release language is missing")
     artwork_url = build_export_artwork_url(release) or str(release.get("artwork_url") or release.get("artwork_external_url") or "").strip()
     if not is_supported_external_url(artwork_url):
@@ -3882,6 +3954,14 @@ def get_track_atmos_file_path(release_id: str, track_number: int, extension: str
     return ATMOS_UPLOAD_DIR / f"{release_id}_track_{max(1, int(track_number or 1))}_atmos.{extension}"
 
 
+def get_track_instrumental_alternate_file_path(release_id: str, track_number: int, extension: str = "wav") -> Path:
+    return TRACK_VARIANT_UPLOAD_DIR / f"{release_id}_track_{max(1, int(track_number or 1))}_instrumental_alternate.{extension}"
+
+
+def get_track_apple_digital_master_file_path(release_id: str, track_number: int, extension: str = "wav") -> Path:
+    return TRACK_VARIANT_UPLOAD_DIR / f"{release_id}_track_{max(1, int(track_number or 1))}_apple_digital_master.{extension}"
+
+
 def get_audio_file_candidates(release_id: str) -> List[Path]:
     return sorted(AUDIO_UPLOAD_DIR.glob(f"{release_id}_audio.*"))
 
@@ -3894,6 +3974,18 @@ def get_track_audio_file_candidates(release_id: str, track_number: int) -> List[
 
 def get_track_atmos_file_candidates(release_id: str, track_number: int) -> List[Path]:
     return sorted(ATMOS_UPLOAD_DIR.glob(f"{release_id}_track_{max(1, int(track_number or 1))}_atmos.*"))
+
+
+def get_track_instrumental_alternate_file_candidates(release_id: str, track_number: int) -> List[Path]:
+    return sorted(TRACK_VARIANT_UPLOAD_DIR.glob(
+        f"{release_id}_track_{max(1, int(track_number or 1))}_instrumental_alternate.*"
+    ))
+
+
+def get_track_apple_digital_master_file_candidates(release_id: str, track_number: int) -> List[Path]:
+    return sorted(TRACK_VARIANT_UPLOAD_DIR.glob(
+        f"{release_id}_track_{max(1, int(track_number or 1))}_apple_digital_master.*"
+    ))
 
 
 def get_artwork_file_candidates(release_id: str) -> List[Path]:
@@ -3963,6 +4055,40 @@ def resolve_track_atmos_path(release_id: str, track: Optional[dict]) -> Optional
     return None
 
 
+def resolve_track_instrumental_alternate_path(release_id: str, track: Optional[dict]) -> Optional[str]:
+    if not release_id or not isinstance(track, dict):
+        return None
+
+    stored_path = str(track.get("instrumental_alternate_path") or "").strip()
+    if stored_path and Path(stored_path).exists():
+        return stored_path
+
+    track_number = int(track.get("track_number") or 0)
+    if track_number <= 0:
+        return None
+    for candidate in get_track_instrumental_alternate_file_candidates(release_id, track_number):
+        if candidate.exists():
+            return str(candidate)
+    return None
+
+
+def resolve_track_apple_digital_master_path(release_id: str, track: Optional[dict]) -> Optional[str]:
+    if not release_id or not isinstance(track, dict):
+        return None
+
+    stored_path = str(track.get("apple_digital_master_path") or "").strip()
+    if stored_path and Path(stored_path).exists():
+        return stored_path
+
+    track_number = int(track.get("track_number") or 0)
+    if track_number <= 0:
+        return None
+    for candidate in get_track_apple_digital_master_file_candidates(release_id, track_number):
+        if candidate.exists():
+            return str(candidate)
+    return None
+
+
 def get_video_file_path(release_id: str, extension: str = "mp4") -> Path:
     return VIDEO_UPLOAD_DIR / f"{release_id}_video.{extension}"
 
@@ -3973,6 +4099,10 @@ def get_video_file_candidates(release_id: str) -> List[Path]:
 
 def get_release_document_file_candidates(release_id: str) -> List[Path]:
     return sorted(RELEASE_DOC_UPLOAD_DIR.glob(f"{release_id}_agreement.*"))
+
+
+def get_release_submission_attachment_file_candidates(release_id: str) -> List[Path]:
+    return sorted(RELEASE_DOC_UPLOAD_DIR.glob(f"{release_id}_submission_attachment.*"))
 
 
 def get_video_preview_file_path(release_id: str) -> Path:
@@ -6263,6 +6393,18 @@ def build_track_atmos_url(release_id: Optional[str], track_number: Optional[int]
     return f"/api/releases/{release_id}/tracks/{track_number}/atmos" if release_id and track_number else None
 
 
+def build_track_instrumental_alternate_url(release_id: Optional[str], track_number: Optional[int]) -> Optional[str]:
+    return f"/api/releases/{release_id}/tracks/{track_number}/instrumental-alternate" if release_id and track_number else None
+
+
+def build_track_apple_digital_master_url(release_id: Optional[str], track_number: Optional[int]) -> Optional[str]:
+    return f"/api/releases/{release_id}/tracks/{track_number}/apple-digital-master" if release_id and track_number else None
+
+
+def build_release_submission_attachment_url(release_id: Optional[str]) -> Optional[str]:
+    return f"/api/releases/{release_id}/submission-attachment" if release_id else None
+
+
 def build_release_video_url(release_id: Optional[str]) -> Optional[str]:
     return f"/api/releases/{release_id}/video" if release_id else None
 
@@ -6279,6 +6421,10 @@ def media_type_for_upload_path(path: Path) -> str:
         ".m4a": "audio/mp4",
         ".aif": "audio/aiff",
         ".aiff": "audio/aiff",
+        ".pdf": "application/pdf",
+        ".doc": "application/msword",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".txt": "text/plain; charset=utf-8",
         ".mp4": "video/mp4",
         ".mov": "video/quicktime",
         ".m4v": "video/x-m4v",
@@ -7824,6 +7970,23 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
         )
         raw_producers = track.get("producers") if "producers" in track else release_data.producers
         raw_remixers = track.get("remixers") if "remixers" in track else release_data.remixers
+        track_is_instrumental = bool(
+            track.get("is_instrumental")
+            if track.get("is_instrumental") is not None
+            else track.get("instrumental")
+            if track.get("instrumental") is not None
+            else release_data.is_instrumental
+        )
+        if track.get("is_explicit") is not None:
+            track_explicit: Optional[bool] = bool(track.get("is_explicit"))
+        elif track.get("explicit") is not None:
+            track_explicit = bool(track.get("explicit"))
+        else:
+            track_explicit = None
+        raw_lyrics = track.get("lyrics")
+        if isinstance(raw_lyrics, dict):
+            raw_lyrics = raw_lyrics.get("text") or raw_lyrics.get("content")
+        track_lyrics = str(raw_lyrics or "").strip() or None
         normalized_tracks.append({
             "id": str(track.get("id") or "").strip() or str(uuid.uuid4()),
             "track_number": index + 1,
@@ -7840,7 +8003,36 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
             "atmos_audio_uploaded": False,
             "atmos_qc_status": None,
             "atmos_qc_details": None,
+            "instrumental_alternate_path": None,
+            "instrumental_alternate_url": None,
+            "instrumental_alternate_uploaded": False,
+            "instrumental_alternate_original_filename": None,
+            "instrumental_alternate_size_bytes": None,
+            "instrumental_alternate_uploaded_at": None,
+            "apple_digital_master_enabled": bool(
+                track.get("apple_digital_master_enabled")
+                if track.get("apple_digital_master_enabled") is not None
+                else track.get("apple_digital_master")
+            ),
+            "apple_digital_master_email": str(
+                track.get("apple_digital_master_email") or track.get("adm_email") or ""
+            ).strip() or None,
+            "apple_digital_master_path": None,
+            "apple_digital_master_url": None,
+            "apple_digital_master_uploaded": False,
+            "apple_digital_master_original_filename": None,
+            "apple_digital_master_size_bytes": None,
+            "apple_digital_master_uploaded_at": None,
+            "version": str(track.get("version") or track.get("track_version") or "").strip() or None,
             "isrc": sanitize_export_code((track.get("isrc") or "").strip()) or None,
+            "iswc": sanitize_export_code(str(track.get("iswc") or "").strip()) or None,
+            "tiktok_start_time": normalize_tiktok_start_time(track.get("tiktok_start_time")),
+            "explicit": track_explicit,
+            "is_explicit": track_explicit,
+            "clean_version": bool(track.get("clean_version") or track.get("cleanVersion")),
+            "lyrics": track_lyrics,
+            "is_instrumental": track_is_instrumental,
+            "instrumental": track_is_instrumental,
             "credits": normalize_credit_entries(raw_credits or []),
             "songwriter_names": _toolost_name_list(raw_songwriter_names),
             "producers": _toolost_name_list(raw_producers),
@@ -7858,7 +8050,7 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
             **normalize_release_ai_disclosure(track, index),
             "genre": track.get("genre") or genre,
             "secondary_genre": track.get("secondary_genre") or release_data.secondary_genre or None,
-            "language": track.get("language") or language,
+            "language": "Instrumental" if track_is_instrumental else (track.get("language") or language),
         })
 
     if not normalized_tracks:
@@ -7880,7 +8072,30 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
             "atmos_audio_uploaded": False,
             "atmos_qc_status": None,
             "atmos_qc_details": None,
+            "instrumental_alternate_path": None,
+            "instrumental_alternate_url": None,
+            "instrumental_alternate_uploaded": False,
+            "instrumental_alternate_original_filename": None,
+            "instrumental_alternate_size_bytes": None,
+            "instrumental_alternate_uploaded_at": None,
+            "apple_digital_master_enabled": False,
+            "apple_digital_master_email": None,
+            "apple_digital_master_path": None,
+            "apple_digital_master_url": None,
+            "apple_digital_master_uploaded": False,
+            "apple_digital_master_original_filename": None,
+            "apple_digital_master_size_bytes": None,
+            "apple_digital_master_uploaded_at": None,
+            "version": str(release_data.release_version or "").strip() or None,
             "isrc": sanitize_export_code((release_data.isrc or "").strip()) or None,
+            "iswc": None,
+            "tiktok_start_time": "00:30",
+            "explicit": get_release_explicit_value(release_data),
+            "is_explicit": get_release_explicit_value(release_data),
+            "clean_version": False,
+            "lyrics": None,
+            "is_instrumental": bool(release_data.is_instrumental),
+            "instrumental": bool(release_data.is_instrumental),
             "credits": normalize_credit_entries(release_data.credits or []),
             "songwriter_names": _toolost_name_list(release_data.songwriter_names),
             "producers": _toolost_name_list(release_data.producers),
@@ -7905,7 +8120,7 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
             "ai_rights_confirmed": False,
             "genre": genre,
             "secondary_genre": release_data.secondary_genre or None,
-            "language": language,
+            "language": "Instrumental" if release_data.is_instrumental else language,
         })
 
     return normalized_tracks
@@ -8013,6 +8228,19 @@ def preserve_existing_track_audio_metadata(
         "atmos_uploaded_at",
         "atmos_qc_status",
         "atmos_qc_details",
+        "instrumental_alternate_path",
+        "instrumental_alternate_url",
+        "instrumental_alternate_uploaded",
+        "instrumental_alternate_original_filename",
+        "instrumental_alternate_size_bytes",
+        "instrumental_alternate_uploaded_at",
+        "apple_digital_master_enabled",
+        "apple_digital_master_path",
+        "apple_digital_master_url",
+        "apple_digital_master_uploaded",
+        "apple_digital_master_original_filename",
+        "apple_digital_master_size_bytes",
+        "apple_digital_master_uploaded_at",
     )
 
     merged_tracks = []
@@ -8052,6 +8280,14 @@ RELEASE_EDIT_FIELD_LABELS = {
     "language": "Language",
     "release_date": "Release date",
     "release_time": "Release time",
+    "release_format": "Release format",
+    "release_timezone": "Release timezone",
+    "preorder_date": "Preorder date",
+    "release_version": "Release version",
+    "license_type": "License type",
+    "license_info": "License information",
+    "territories": "Territories",
+    "is_instrumental": "Instrumental release",
     "label_name": "Label",
     "sublabel_name": "Sublabel",
     "upc": "UPC",
@@ -8067,6 +8303,8 @@ RELEASE_EDIT_FIELD_LABELS = {
     "tracks": "Tracks",
     "artwork_path": "Artwork file",
     "agreement_document": "Agreement document",
+    "submission_attachment": "Submission attachment",
+    "submitter_review_notes": "Submitter review notes",
     "video_path": "Video file",
     "p_line": "P-line",
     "c_line": "C-line",
@@ -8103,7 +8341,23 @@ def summarize_release_tracks_for_edit_summary(release: dict) -> str:
             or (Path(track.get("audio_path")).name if track.get("audio_path") else "")
             or "No audio"
         )
-        lines.append(f'{track_number}. {title} | ISRC: {isrc} | Audio: {audio_name}')
+        version = str(track.get("version") or track.get("track_version") or "").strip() or "Not set"
+        iswc = sanitize_display_code(track.get("iswc"))
+        language = str(track.get("language") or "").strip() or "Not set"
+        explicit_value = track.get("is_explicit") if track.get("is_explicit") is not None else track.get("explicit")
+        explicit_label = _format_release_edit_boolean(explicit_value)
+        clean_label = _format_release_edit_boolean(bool(track.get("clean_version")))
+        instrumental_label = _format_release_edit_boolean(
+            track.get("is_instrumental") if track.get("is_instrumental") is not None else track.get("instrumental")
+        )
+        instrumental_asset = track.get("instrumental_alternate_original_filename") or "None"
+        apple_master_asset = track.get("apple_digital_master_original_filename") or "None"
+        lines.append(
+            f'{track_number}. {title} | Version: {version} | ISRC: {isrc} | ISWC: {iswc} | '
+            f'Language: {language} | Explicit: {explicit_label} | Clean: {clean_label} | '
+            f'Instrumental: {instrumental_label} | Audio: {audio_name} | '
+            f'Instrumental alternate: {instrumental_asset} | Apple Digital Master: {apple_master_asset}'
+        )
     return "; ".join(lines) if lines else "No tracks"
 
 
@@ -8221,6 +8475,10 @@ def capture_release_edit_snapshot(release: dict) -> dict:
         release.get("agreement_document_original_filename")
         or (Path(release.get("agreement_document_path")).name if release.get("agreement_document_path") else "")
     )
+    submission_attachment_name = (
+        release.get("submission_attachment_original_filename")
+        or (Path(release.get("submission_attachment_path")).name if release.get("submission_attachment_path") else "")
+    )
 
     return {
         "title": _stringify_release_edit_value(release.get("title")),
@@ -8230,6 +8488,14 @@ def capture_release_edit_snapshot(release: dict) -> dict:
         "language": _stringify_release_edit_value(release.get("language")),
         "release_date": _stringify_release_edit_value(release.get("release_date")),
         "release_time": _stringify_release_edit_value(release.get("release_time")),
+        "release_format": _stringify_release_edit_value(release.get("release_format")),
+        "release_timezone": _stringify_release_edit_value(release.get("release_timezone")),
+        "preorder_date": _stringify_release_edit_value(release.get("preorder_date")),
+        "release_version": _stringify_release_edit_value(release.get("release_version")),
+        "license_type": _stringify_release_edit_value(release.get("license_type")),
+        "license_info": _stringify_release_edit_value(release.get("license_info")),
+        "territories": _stringify_release_edit_value(release.get("territories")),
+        "is_instrumental": _format_release_edit_boolean(release.get("is_instrumental")),
         "label_name": _stringify_release_edit_value(release.get("label_name")),
         "sublabel_name": _stringify_release_edit_value(release.get("sublabel_name")),
         "upc": sanitize_display_code(release.get("upc")),
@@ -8245,6 +8511,8 @@ def capture_release_edit_snapshot(release: dict) -> dict:
         "tracks": summarize_release_tracks_for_edit_summary(release),
         "artwork_path": _stringify_release_edit_value(Path(release.get("artwork_path")).name if release.get("artwork_path") else ""),
         "agreement_document": _stringify_release_edit_value(agreement_document_name),
+        "submission_attachment": _stringify_release_edit_value(submission_attachment_name),
+        "submitter_review_notes": _stringify_release_edit_value(release.get("submitter_review_notes")),
         "video_path": _stringify_release_edit_value(Path(release.get("video_path")).name if release.get("video_path") else ""),
         "p_line": _stringify_release_edit_value(release.get("p_line")),
         "c_line": _stringify_release_edit_value(release.get("c_line")),
@@ -8335,7 +8603,11 @@ async def reclaim_release_audio_links(release: Optional[dict], *, persist: bool 
     return updated_release
 
 
-async def sync_release_edit_change_summary(release_id: str) -> Optional[dict]:
+async def sync_release_edit_change_summary(
+    release_id: str,
+    *,
+    source_mutation_lock_id: Optional[str] = None,
+) -> Optional[dict]:
     release = await db.releases.find_one({"id": release_id})
     if not release:
         return None
@@ -8343,16 +8615,108 @@ async def sync_release_edit_change_summary(release_id: str) -> Optional[dict]:
     baseline_snapshot = release.get("edit_baseline_snapshot")
     change_summary = build_release_edit_change_summary(baseline_snapshot, release)
     updated_at = datetime.now(timezone.utc).isoformat()
-    await db.releases.update_one(
-        toolost_release_unlocked_query(release_id),
+    update_query = (
+        toolost_owned_source_mutation_query(release_id, source_mutation_lock_id)
+        if source_mutation_lock_id
+        else toolost_release_unlocked_query(release_id)
+    )
+    update_result = await db.releases.update_one(
+        update_query,
         {"$set": {
             "edit_change_summary": change_summary,
             "edit_change_summary_updated_at": updated_at,
         }},
     )
+    if source_mutation_lock_id:
+        ensure_toolost_safe_release_mutation(update_result)
     release["edit_change_summary"] = change_summary
     release["edit_change_summary_updated_at"] = updated_at
     return release
+
+
+DELIVERED_RELEASE_ASSET_MUTATION_STATUSES = {
+    "pending_distribution",
+    "delivered",
+    "distributed",
+    "live",
+    "released",
+    "completed",
+    "delivery_completed",
+    "store_rejected",
+    "taken_down",
+    "removed",
+}
+
+
+def build_release_asset_mutation_review_fields(release: dict, updated_at: str) -> dict:
+    """Return review-reset fields that must be committed with a mutable release asset."""
+    status = str(release.get("status") or "draft").strip().lower()
+    has_delivery_marker = bool(
+        release.get("is_exported")
+        or release.get("exported_at")
+        or release.get("distributed_at")
+        or release.get("live_at")
+        or release.get("toolost_production_export_status") == "submitted"
+        or "submitted" in (release.get("toolost_production_completed_stages") or [])
+    )
+    if status in DELIVERED_RELEASE_ASSET_MUTATION_STATUSES or status.startswith("takedown") or has_delivery_marker:
+        raise HTTPException(
+            status_code=409,
+            detail="This release has already been sent to a provider; supplemental assets can no longer be changed here",
+        )
+
+    requires_review = (
+        status in {"approved", "dummy_store_accepted"}
+        or (
+            str(release.get("moderation_status") or "").strip().upper() == "CLEARED"
+            and not release.get("edit_pending_review")
+        )
+    )
+    if not requires_review:
+        return {}
+
+    next_status = "owner_review" if release.get("owner_approval_required") else "pending"
+    edit_baseline_snapshot = release.get("edit_baseline_snapshot") if release.get("edit_pending_review") else None
+    if not edit_baseline_snapshot:
+        edit_baseline_snapshot = capture_release_edit_snapshot(release)
+    return {
+        "status": next_status,
+        "edit_pending_review": True,
+        "edit_submitted_at": updated_at,
+        "edit_revision_count": int(release.get("edit_revision_count", 0) or 0) + 1,
+        "edit_baseline_snapshot": edit_baseline_snapshot,
+        "rejection_reason": None,
+        "rejected_at": None,
+        "rejected_by": None,
+        "store_rejection_reason": None,
+        "store_rejected_at": None,
+        "store_rejected_by": None,
+        "moderation_status": "PENDING" if next_status == "owner_review" else "PROCESSING",
+        "moderation_reason": None,
+        "moderation_checked_at": None,
+        "moderation_details": None,
+        "verification_status": None,
+        "verification_requested_at": None,
+        "verification_notes": None,
+        "verification_response_at": None,
+        "verification_response_message": None,
+        "is_exported": False,
+        "exported_at": None,
+    }
+
+
+async def finalize_release_asset_mutation_review(
+    release_id: str,
+    review_fields: dict,
+    mutation_lock_id: str,
+) -> None:
+    if review_fields:
+        await _delete_internal_approved_catalog_entries(release_id)
+        await _delete_chromaprint_catalog_entries(release_id)
+    await sync_release_edit_change_summary(
+        release_id,
+        source_mutation_lock_id=mutation_lock_id,
+    )
 
 
 async def send_takedown_requested_email(release: dict) -> None:
@@ -23156,6 +23520,14 @@ class ReleaseCreate(BaseModel):
     language: str
     release_date: str
     release_time: Optional[str] = "00:00"
+    release_format: Optional[str] = None
+    release_timezone: Optional[str] = None
+    preorder_date: Optional[str] = None
+    release_version: Optional[str] = None
+    license_type: Optional[str] = None
+    license_info: Optional[str] = None
+    territories: Optional[str | List[str]] = None
+    is_instrumental: Optional[bool] = False
     primary_artists: List[dict | str] = []
     featured_artists: Optional[List[dict | str]] = []
     producers: Optional[List[str]] = []
@@ -23197,6 +23569,7 @@ class ReleaseCreate(BaseModel):
     assigned_artist_name: Optional[str] = None
     import_source: Optional[str] = None
     internal_notes: Optional[str] = None
+    submitter_review_notes: Optional[str] = None
     vevo_channel_action: Optional[str] = None
     vevo_channel_reference: Optional[str] = None
     vevo_channel_review_status: Optional[str] = None
@@ -23222,6 +23595,14 @@ class ReleaseUpdate(BaseModel):
     language: Optional[str] = None
     release_time: Optional[str] = None
     release_date: Optional[str] = None
+    release_format: Optional[str] = None
+    release_timezone: Optional[str] = None
+    preorder_date: Optional[str] = None
+    release_version: Optional[str] = None
+    license_type: Optional[str] = None
+    license_info: Optional[str] = None
+    territories: Optional[str | List[str]] = None
+    is_instrumental: Optional[bool] = None
     sublabel_name: Optional[str] = None
     is_transfer: Optional[bool] = None
     original_release_date: Optional[str] = None
@@ -23256,6 +23637,7 @@ class ReleaseUpdate(BaseModel):
     assigned_artist_key: Optional[str] = None
     assigned_artist_name: Optional[str] = None
     internal_notes: Optional[str] = None
+    submitter_review_notes: Optional[str] = None
     vevo_channel_action: Optional[str] = None
     vevo_channel_reference: Optional[str] = None
     video_beta_acknowledged: Optional[bool] = None
@@ -23766,6 +24148,12 @@ def serialize_release(release: dict) -> dict:
             "atmos_audio_url": build_track_atmos_url(serialized.get("id"), track.get("track_number") or index + 1)
             if track.get("atmos_audio_path")
             else None,
+            "instrumental_alternate_url": build_track_instrumental_alternate_url(
+                serialized.get("id"), track.get("track_number") or index + 1
+            ) if track.get("instrumental_alternate_path") else None,
+            "apple_digital_master_url": build_track_apple_digital_master_url(
+                serialized.get("id"), track.get("track_number") or index + 1
+            ) if track.get("apple_digital_master_path") else None,
         }
         for index, track in enumerate(serialized.get("tracks") or [])
     ]
@@ -23777,6 +24165,11 @@ def serialize_release(release: dict) -> dict:
     serialized["agreement_document_url"] = (
         f"/api/releases/{serialized['id']}/agreement-document"
         if serialized.get("id") and serialized.get("agreement_document_path")
+        else None
+    )
+    serialized["submission_attachment_url"] = (
+        build_release_submission_attachment_url(serialized.get("id"))
+        if serialized.get("submission_attachment_path")
         else None
     )
     serialized["agreement_document_review"] = _json_safe_value(serialized.get("agreement_document_review"))
@@ -23830,7 +24223,51 @@ def normalize_release_format_label(value: Optional[str]) -> Optional[str]:
         return "Single"
     if lowered == "album":
         return "Album"
+    if lowered == "compilation":
+        return "Compilation"
     return normalized
+
+
+def normalize_release_timezone(value: Optional[str]) -> Optional[str]:
+    normalized = str(value or "").strip() or None
+    if normalized is None:
+        return None
+    try:
+        ZoneInfo(normalized)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Choose a valid IANA release timezone") from exc
+    return normalized
+
+
+def normalize_release_license_type(value: Optional[str]) -> Optional[str]:
+    normalized = str(value or "").strip()
+    if not normalized:
+        return None
+    aliases = {
+        "copyright": "Copyright",
+        "creative commons": "Creative Commons",
+        "creativecommons": "Creative Commons",
+    }
+    return aliases.get(normalized.casefold(), normalized)
+
+
+def normalize_release_territories(value: Any) -> Optional[str]:
+    if isinstance(value, (list, tuple, set)):
+        values = []
+        for item in value:
+            normalized_item = str(item or "").strip()
+            if normalized_item and normalized_item not in values:
+                values.append(normalized_item)
+        return ", ".join(values) or None
+    return str(value or "").strip() or None
+
+
+def normalize_tiktok_start_time(value: Optional[str]) -> str:
+    normalized = str(value or "00:30").strip() or "00:30"
+    match = re.fullmatch(r"(\d{1,3}):(\d{2})", normalized)
+    if not match or int(match.group(2)) >= 60:
+        raise HTTPException(status_code=400, detail="TikTok start time must use MM:SS format")
+    return f"{int(match.group(1)):02d}:{int(match.group(2)):02d}"
 
 
 def infer_release_format(release: dict) -> Optional[str]:
@@ -23839,7 +24276,7 @@ def infer_release_format(release: dict) -> Optional[str]:
         return explicit_value
 
     genre_value = normalize_release_format_label(release.get("genre"))
-    if genre_value in {"Single", "EP", "Album"}:
+    if genre_value in {"Single", "EP", "Album", "Compilation"}:
         return genre_value
 
     tracks = release.get("tracks") or []
@@ -30137,6 +30574,14 @@ async def create_release_for_user(
     original_upc = sanitize_export_code(release_data.original_upc) or None
     original_isrc = sanitize_export_code(release_data.original_isrc) or None
     is_transfer = bool(release_data.is_transfer)
+    release_format = normalize_release_format_label(release_data.release_format)
+    release_timezone = normalize_release_timezone(release_data.release_timezone)
+    preorder_date = str(release_data.preorder_date or "").strip() or None
+    release_version = str(release_data.release_version or "").strip() or None
+    license_type = normalize_release_license_type(release_data.license_type) or "Copyright"
+    license_info = str(release_data.license_info or "").strip() or None
+    territories = normalize_release_territories(release_data.territories) or "Worldwide"
+    is_instrumental = bool(release_data.is_instrumental)
     collaborator_splits = merge_collaborator_splits(
         release_data.collaborator_splits,
         invited_by_user_id=str(user.get("_id") or ""),
@@ -30167,6 +30612,7 @@ async def create_release_for_user(
     
     secondary_genre = (release_data.secondary_genre or "").strip() or None
     tracks = normalize_release_tracks(release_data, genre=release_data.genre, language=release_data.language, primary_artists=primary_artists)
+    release_format = release_format or infer_toolost_release_type({"tracks": tracks})
     ai_disclosure_summary = summarize_release_ai_disclosure_from_tracks(tracks)
     primary_track = tracks[0]
     featured_artists = normalize_featured_artist_entries(release_data.featured_artists or [])
@@ -30206,6 +30652,14 @@ async def create_release_for_user(
         "language": release_data.language,
         "release_date": release_data.release_date,
         "release_time": release_data.release_time,
+        "release_format": release_format,
+        "release_timezone": release_timezone,
+        "preorder_date": preorder_date,
+        "release_version": release_version,
+        "license_type": license_type,
+        "license_info": license_info,
+        "territories": territories,
+        "is_instrumental": is_instrumental,
         "primary_artists": primary_names,
         "primary_artists_full": primary_artists,
         "featured_artists": featured_names,
@@ -30248,6 +30702,7 @@ async def create_release_for_user(
         "assigned_artist_name": (release_data.assigned_artist_name or "").strip() or None,
         "import_source": import_source,
         "internal_notes": (release_data.internal_notes or "").strip() or None,
+        "submitter_review_notes": (release_data.submitter_review_notes or "").strip() or None,
         "vevo_channel_action": vevo_channel_action,
         "vevo_channel_reference": vevo_channel_reference,
         "vevo_channel_review_status": "pending" if distribution_mode == "video" and vevo_channel_action == "create" else None,
@@ -30291,6 +30746,11 @@ async def create_release_for_user(
         "agreement_document_original_filename": None,
         "agreement_document_size_bytes": None,
         "agreement_document_uploaded_at": None,
+        "submission_attachment_path": None,
+        "submission_attachment_url": None,
+        "submission_attachment_original_filename": None,
+        "submission_attachment_size_bytes": None,
+        "submission_attachment_uploaded_at": None,
         "status": "draft",
         "takedown_date": None,
         "moderation_status": "PENDING",
@@ -30398,8 +30858,7 @@ async def refresh_admin_toolost_sandbox(request: Request):
 async def test_admin_toolost_sandbox_me(request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "queue")
-    access_token = await get_toolost_sandbox_access_token()
-    response = await asyncio.to_thread(get_toolost_sandbox_response, "/me", access_token)
+    response = await request_toolost_sandbox_api("GET", "/me")
     return {"message": "Too Lost sandbox /me request succeeded", "response": response, "data": response.get("body")}
 
 
@@ -30434,62 +30893,72 @@ async def get_admin_toolost_sandbox_exports(request: Request):
 
 @api_router.post("/admin/toolost/sandbox/releases/{release_id}/export")
 async def export_admin_toolost_sandbox_release(release_id: str, request: Request):
+    mutation_lock_id: Optional[str] = None
     user = await get_current_user(request)
     require_admin_panel_access(user, "queue")
     release = await db.releases.find_one({"id": release_id, "toolost_sandbox_test": True}, {"_id": 0})
     if not release:
         raise HTTPException(status_code=404, detail="Sandbox release not found")
-
-    release = await reclaim_release_audio_links(release)
-    payload = build_toolost_sandbox_release_payload(release)
-    access_token = await get_toolost_sandbox_access_token()
+    mutation_lock_id, release = await claim_toolost_source_file_mutation(release_id)
     try:
-        response_payload = await asyncio.to_thread(post_toolost_sandbox_json, "/releases", access_token, payload)
-    except HTTPException as exc:
-        error_detail = exc.detail
-        await create_toolost_sandbox_export_log(
+        if release.get("toolost_sandbox_test") is not True:
+            raise HTTPException(status_code=409, detail="This release is no longer an isolated Too Lost sandbox release")
+        release = await reclaim_release_audio_links(release)
+        validate_toolost_supplemental_assets(release)
+        payload = build_toolost_sandbox_release_payload(release)
+        try:
+            response_payload = await request_toolost_sandbox_api("POST", "/releases", payload)
+        except HTTPException as exc:
+            error_detail = exc.detail
+            await create_toolost_sandbox_export_log(
+                release=release,
+                actor=user,
+                request_payload=payload,
+                status="failed",
+                error=error_detail,
+            )
+            raise
+
+        now = datetime.now(timezone.utc).isoformat()
+        toolost_release_id = (
+            (response_payload.get("body") or {}).get("id")
+            or ((response_payload.get("body") or {}).get("data") or {}).get("id")
+            or (response_payload.get("body") or {}).get("release_id")
+        )
+        update_fields = {
+            "toolost_sandbox_exported_at": now,
+            "toolost_sandbox_exported_by": str(user.get("_id") or ""),
+            "toolost_sandbox_export_response": response_payload,
+            "updated_at": now,
+        }
+        if toolost_release_id:
+            update_fields["toolost_sandbox_release_id"] = str(toolost_release_id)
+        sandbox_export_update_result = await db.releases.update_one(
+            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
+            {"$set": update_fields},
+        )
+        ensure_toolost_safe_release_mutation(sandbox_export_update_result)
+        log_doc = await create_toolost_sandbox_export_log(
             release=release,
             actor=user,
             request_payload=payload,
-            status="failed",
-            error=error_detail,
+            response_payload=response_payload,
+            status="succeeded",
         )
-        raise
-
-    now = datetime.now(timezone.utc).isoformat()
-    toolost_release_id = (
-        (response_payload.get("body") or {}).get("id")
-        or ((response_payload.get("body") or {}).get("data") or {}).get("id")
-        or (response_payload.get("body") or {}).get("release_id")
-    )
-    update_fields = {
-        "toolost_sandbox_exported_at": now,
-        "toolost_sandbox_exported_by": str(user.get("_id") or ""),
-        "toolost_sandbox_export_response": response_payload,
-        "updated_at": now,
-    }
-    if toolost_release_id:
-        update_fields["toolost_sandbox_release_id"] = str(toolost_release_id)
-    sandbox_export_update_result = await db.releases.update_one(
-        toolost_release_unlocked_query(release_id, {"toolost_sandbox_test": True}),
-        {"$set": update_fields},
-    )
-    ensure_toolost_safe_release_mutation(sandbox_export_update_result)
-    log_doc = await create_toolost_sandbox_export_log(
-        release=release,
-        actor=user,
-        request_payload=payload,
-        response_payload=response_payload,
-        status="succeeded",
-    )
-    updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
-    return {
-        "message": "Sandbox release sent to Too Lost",
-        "release": serialize_release(updated_release or {**release, **update_fields}),
-        "request_payload": payload,
-        "response_payload": response_payload,
-        "log": log_doc,
-    }
+        updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+        return {
+            "message": "Sandbox release sent to Too Lost",
+            "release": serialize_release(updated_release or {**release, **update_fields}),
+            "request_payload": payload,
+            "response_payload": response_payload,
+            "log": log_doc,
+        }
+    finally:
+        if mutation_lock_id:
+            try:
+                await release_toolost_source_file_mutation(release_id, mutation_lock_id)
+            except Exception as exc:
+                logger.error("Could not release legacy Too Lost sandbox export lock for %s: %s", release_id, exc)
 
 
 @api_router.get("/admin/toolost/status")
@@ -30593,6 +31062,32 @@ async def _ensure_toolost_export_capacity(release: dict) -> None:
     )
     if remote_available is not None and remote_available - required_calls < TOOLOST_REMOTE_CALL_RESERVE:
         raise HTTPException(status_code=429, detail=f"This export would enter the protected {TOOLOST_REMOTE_CALL_RESERVE}-call Too Lost reserve.")
+
+
+def validate_toolost_supplemental_assets(release: dict) -> None:
+    """Fail before any API work when Too Lost needs manual asset completion."""
+    supplemental_fields = (
+        ("atmos_audio_path", "Dolby Atmos master"),
+        ("instrumental_alternate_path", "instrumental alternate master"),
+        ("apple_digital_master_path", "Apple Digital Master"),
+    )
+    pending_assets: list[str] = []
+    for index, track in enumerate(release.get("tracks") or [], start=1):
+        if not isinstance(track, dict):
+            continue
+        track_number = track.get("track_number") or index
+        for field_name, label in supplemental_fields:
+            if str(track.get(field_name) or "").strip():
+                pending_assets.append(f"track {track_number} {label}")
+    if pending_assets:
+        assets = ", ".join(pending_assets)
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Too Lost API export is paused because {assets} require manual provider completion. "
+                "The release remains in the TRB export queue."
+            ),
+        )
 
 
 def is_release_waiting_in_admin_export_queue(release: Optional[dict]) -> bool:
@@ -30757,6 +31252,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         raise HTTPException(status_code=404, detail="Release not found")
     if not is_release_waiting_in_admin_export_queue(source_release):
         raise HTTPException(status_code=400, detail="The release must be waiting in the admin export queue before it can be sent to Too Lost")
+    validate_toolost_supplemental_assets(source_release)
 
     now = datetime.now(timezone.utc)
     now_iso = now.isoformat()
@@ -30876,6 +31372,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         # The atomic claim above returns the newest source document. Rebuild
         # overrides and preflight from that snapshot so an edit immediately
         # before the claim is never overwritten by stale form data.
+        validate_toolost_supplemental_assets(source_release)
         source_release = _apply_toolost_code_overrides(source_release, payload)
         if not toolost_review_allows_export(source_release):
             raise HTTPException(status_code=400, detail="Only cleared releases with no pending edit review can be sent to Too Lost")
@@ -34694,6 +35191,23 @@ async def update_release(
     if "secondary_genre" in update_dict:
         update_dict["secondary_genre"] = (update_dict.get("secondary_genre") or "").strip() or None
 
+    if "release_format" in update_dict:
+        update_dict["release_format"] = normalize_release_format_label(update_dict.get("release_format"))
+    if "release_timezone" in update_dict:
+        update_dict["release_timezone"] = normalize_release_timezone(update_dict.get("release_timezone"))
+    if "preorder_date" in update_dict:
+        update_dict["preorder_date"] = str(update_dict.get("preorder_date") or "").strip() or None
+    if "release_version" in update_dict:
+        update_dict["release_version"] = str(update_dict.get("release_version") or "").strip() or None
+    if "license_type" in update_dict:
+        update_dict["license_type"] = normalize_release_license_type(update_dict.get("license_type")) or "Copyright"
+    if "license_info" in update_dict:
+        update_dict["license_info"] = str(update_dict.get("license_info") or "").strip() or None
+    if "territories" in update_dict:
+        update_dict["territories"] = normalize_release_territories(update_dict.get("territories")) or "Worldwide"
+    if "is_instrumental" in update_dict:
+        update_dict["is_instrumental"] = bool(update_dict.get("is_instrumental"))
+
     if "primary_artists" in update_dict:
         normalized_primary = []
         for artist in update_dict["primary_artists"] or []:
@@ -34738,6 +35252,16 @@ async def update_release(
                 language=language_value,
                 release_date=update_dict.get("release_date") or release.get("release_date"),
                 release_time=update_dict.get("release_time") or release.get("release_time") or "00:00",
+                release_version=(
+                    update_dict.get("release_version")
+                    if "release_version" in update_dict
+                    else release.get("release_version")
+                ),
+                is_instrumental=(
+                    update_dict.get("is_instrumental")
+                    if "is_instrumental" in update_dict
+                    else release.get("is_instrumental")
+                ),
                 primary_artists=normalized_primary_artists,
                 featured_artists=update_dict.get("featured_artists_full") or release.get("featured_artists_full") or [],
                 producers=(update_dict.get("producers") if "producers" in update_dict else release.get("producers")) or [],
@@ -34825,6 +35349,8 @@ async def update_release(
         update_dict["assigned_artist_name"] = (update_dict.get("assigned_artist_name") or "").strip() or None
     if "internal_notes" in update_dict:
         update_dict["internal_notes"] = (update_dict.get("internal_notes") or "").strip() or None
+    if "submitter_review_notes" in update_dict:
+        update_dict["submitter_review_notes"] = (update_dict.get("submitter_review_notes") or "").strip() or None
     if "vevo_channel_action" in update_dict:
         update_dict["vevo_channel_action"] = (update_dict.get("vevo_channel_action") or "").strip().lower() or None
     if "vevo_channel_reference" in update_dict:
@@ -35313,6 +35839,10 @@ async def upload_artwork(release_id: str, request: Request, file: UploadFile = F
         if not can_access_release(user, release):
             raise HTTPException(status_code=403, detail="Access denied")
         mutation_lock_id, release = await claim_toolost_source_file_mutation(release_id)
+        review_fields = build_release_asset_mutation_review_fields(
+            release,
+            datetime.now(timezone.utc).isoformat(),
+        )
 
         ext = validate_upload_file(
             file,
@@ -35329,14 +35859,16 @@ async def upload_artwork(release_id: str, request: Request, file: UploadFile = F
         path.write_bytes(content)
 
         stored_path = str(path)
+        uploaded_at = datetime.now(timezone.utc).isoformat()
         update_result = await db.releases.update_one(
             toolost_owned_source_mutation_query(release_id, mutation_lock_id),
             {"$set": {
                 "artwork_path": stored_path,
                 "artwork_original_filename": file.filename,
                 "artwork_size_bytes": len(content),
-                "artwork_uploaded_at": datetime.now(timezone.utc).isoformat(),
-                "updated_at": datetime.now(timezone.utc).isoformat(),
+                "artwork_uploaded_at": uploaded_at,
+                "updated_at": uploaded_at,
+                **review_fields,
             }}
         )
         if not toolost_safe_release_mutation_matched(update_result):
@@ -35345,8 +35877,7 @@ async def upload_artwork(release_id: str, request: Request, file: UploadFile = F
         for existing_path in get_artwork_file_candidates(release_id):
             if existing_path != path:
                 remove_file_if_exists(existing_path)
-        if release.get("edit_baseline_snapshot"):
-            await sync_release_edit_change_summary(release_id)
+        await finalize_release_asset_mutation_review(release_id, review_fields, mutation_lock_id)
 
         return {"message": "Artwork uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}
     except HTTPException:
@@ -35496,6 +36027,9 @@ async def download_release_agreement_document(release_id: str, request: Request)
 
 @api_router.post("/releases/{release_id}/agreement-document")
 async def upload_release_agreement_document(release_id: str, request: Request, background_tasks: BackgroundTasks, file: UploadFile = File(...)):
+    mutation_lock_id: Optional[str] = None
+    path: Optional[Path] = None
+    asset_committed = False
     try:
         user = await get_current_user(request)
         require_non_viewer(user, "Viewer accounts cannot upload release documents")
@@ -35505,6 +36039,11 @@ async def upload_release_agreement_document(release_id: str, request: Request, b
             raise HTTPException(status_code=404, detail="Release not found")
         if not can_access_release(user, release):
             raise HTTPException(status_code=403, detail="Access denied")
+        mutation_lock_id, release = await claim_toolost_source_file_mutation(release_id)
+        review_fields = build_release_asset_mutation_review_fields(
+            release,
+            datetime.now(timezone.utc).isoformat(),
+        )
 
         ext = validate_upload_file(
             file,
@@ -35517,16 +36056,13 @@ async def upload_release_agreement_document(release_id: str, request: Request, b
             raise HTTPException(status_code=400, detail="Agreement document exceeds the 20MB upload limit")
         validate_upload_content_signature(content[:512], ext, label="Agreement document")
 
-        for existing_path in get_release_document_file_candidates(release_id):
-            remove_file_if_exists(existing_path)
-
-        path = RELEASE_DOC_UPLOAD_DIR / f"{release_id}_agreement.{ext}"
+        path = RELEASE_DOC_UPLOAD_DIR / f"{release_id}_agreement.{mutation_lock_id}.{ext}"
         path.write_bytes(content)
         stored_path = str(path)
         uploaded_at = datetime.now(timezone.utc).isoformat()
 
-        await db.releases.update_one(
-            {"id": release_id},
+        update_result = await db.releases.update_one(
+            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
             {"$set": {
                 "agreement_document_path": stored_path,
                 "agreement_document_original_filename": file.filename,
@@ -35534,10 +36070,16 @@ async def upload_release_agreement_document(release_id: str, request: Request, b
                 "agreement_document_uploaded_at": uploaded_at,
                 "agreement_document_review": None,
                 "updated_at": uploaded_at,
+                **review_fields,
             }}
         )
-        if release.get("edit_baseline_snapshot"):
-            await sync_release_edit_change_summary(release_id)
+        if not toolost_safe_release_mutation_matched(update_result):
+            raise HTTPException(status_code=409, detail="Agreement document changed while the release was being locked; please retry")
+        asset_committed = True
+        for existing_path in get_release_document_file_candidates(release_id):
+            if existing_path != path:
+                remove_file_if_exists(existing_path)
+        await finalize_release_asset_mutation_review(release_id, review_fields, mutation_lock_id)
         if release.get("moderation_details") or release.get("is_cover_song"):
             merged_release = {
                 **release,
@@ -35547,6 +36089,7 @@ async def upload_release_agreement_document(release_id: str, request: Request, b
                 "agreement_document_uploaded_at": uploaded_at,
                 "updated_at": uploaded_at,
                 "agreement_document_review": None,
+                **review_fields,
             }
             background_tasks.add_task(
                 maybe_refresh_release_agreement_document_review,
@@ -35562,6 +36105,161 @@ async def upload_release_agreement_document(release_id: str, request: Request, b
     except Exception as exc:
         logger.exception("Agreement document upload failed for release %s", release_id)
         raise HTTPException(status_code=500, detail=f"Agreement document upload failed: {exc}")
+    finally:
+        if path and not asset_committed:
+            remove_file_if_exists(path)
+        if mutation_lock_id:
+            try:
+                await release_toolost_source_file_mutation(release_id, mutation_lock_id)
+            except Exception as exc:
+                logger.error("Could not release agreement document lock for %s: %s", release_id, exc)
+
+
+@api_router.get("/releases/{release_id}/submission-attachment")
+async def download_release_submission_attachment(release_id: str, request: Request):
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    stored_path = str(release.get("submission_attachment_path") or "").strip()
+    path = Path(stored_path) if stored_path else None
+    if not path or not path.exists() or not path.is_file():
+        raise HTTPException(status_code=404, detail="Submission attachment not found")
+    return FileResponse(
+        path,
+        media_type=media_type_for_upload_path(path),
+        filename=release.get("submission_attachment_original_filename") or path.name,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
+
+
+@api_router.post("/releases/{release_id}/submission-attachment")
+async def upload_release_submission_attachment(release_id: str, request: Request, file: UploadFile = File(...)):
+    mutation_lock_id: Optional[str] = None
+    try:
+        user = await get_current_user(request)
+        require_non_viewer(user, "Viewer accounts cannot upload submission attachments")
+        require_not_manual_review(user, "upload release documents")
+        release = await db.releases.find_one({"id": release_id})
+        if not release:
+            raise HTTPException(status_code=404, detail="Release not found")
+        if not can_access_release(user, release):
+            raise HTTPException(status_code=403, detail="Access denied")
+        mutation_lock_id, release = await claim_toolost_source_file_mutation(release_id)
+        review_fields = build_release_asset_mutation_review_fields(
+            release,
+            datetime.now(timezone.utc).isoformat(),
+        )
+
+        extension = validate_upload_file(
+            file,
+            allowed_extensions={"pdf", "doc", "docx", "txt", "jpg", "jpeg", "png", "webp"},
+            max_bytes=20 * 1024 * 1024,
+            label="Submission attachment",
+        )
+        base_path = RELEASE_DOC_UPLOAD_DIR / f"{release_id}_submission_attachment.{extension}"
+        path = base_path.with_name(f"{base_path.stem}.{mutation_lock_id}{base_path.suffix}")
+        temp_path = path.with_name(f"{path.name}.part")
+        try:
+            bytes_written = await stream_upload_file_to_path(
+                file,
+                temp_path,
+                max_bytes=20 * 1024 * 1024,
+                size_error_detail="Submission attachment exceeds the 20MB upload limit",
+                extension=extension,
+                label="Submission attachment",
+            )
+            os.replace(temp_path, path)
+        except Exception:
+            remove_file_if_exists(temp_path)
+            raise
+
+        uploaded_at = datetime.now(timezone.utc).isoformat()
+        stored_path = str(path)
+        attachment_url = build_release_submission_attachment_url(release_id)
+        update_result = await db.releases.update_one(
+            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
+            {"$set": {
+                "submission_attachment_path": stored_path,
+                "submission_attachment_url": attachment_url,
+                "submission_attachment_original_filename": file.filename,
+                "submission_attachment_size_bytes": bytes_written,
+                "submission_attachment_uploaded_at": uploaded_at,
+                "updated_at": uploaded_at,
+                **review_fields,
+            }},
+        )
+        if not toolost_safe_release_mutation_matched(update_result):
+            remove_file_if_exists(path)
+            raise HTTPException(status_code=409, detail="Submission attachment changed while the release was being locked; please retry")
+        for candidate in get_release_submission_attachment_file_candidates(release_id):
+            if candidate != path:
+                remove_file_if_exists(candidate)
+        await finalize_release_asset_mutation_review(release_id, review_fields, mutation_lock_id)
+        return {
+            "message": "Submission attachment uploaded",
+            "path": stored_path,
+            "url": attachment_url,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Submission attachment upload failed for release %s", release_id)
+        raise HTTPException(status_code=500, detail=f"Submission attachment upload failed: {exc}")
+    finally:
+        if mutation_lock_id:
+            try:
+                await release_toolost_source_file_mutation(release_id, mutation_lock_id)
+            except Exception as exc:
+                logger.error("Could not release submission attachment lock for %s: %s", release_id, exc)
+
+
+@api_router.delete("/releases/{release_id}/submission-attachment")
+async def delete_release_submission_attachment(release_id: str, request: Request):
+    mutation_lock_id: Optional[str] = None
+    try:
+        user = await get_current_user(request)
+        require_non_viewer(user, "Viewer accounts cannot delete submission attachments")
+        require_not_manual_review(user, "delete release documents")
+        release = await db.releases.find_one({"id": release_id})
+        if not release:
+            raise HTTPException(status_code=404, detail="Release not found")
+        if not can_access_release(user, release):
+            raise HTTPException(status_code=403, detail="Access denied")
+        mutation_lock_id, release = await claim_toolost_source_file_mutation(release_id)
+        updated_at = datetime.now(timezone.utc).isoformat()
+        review_fields = build_release_asset_mutation_review_fields(release, updated_at)
+        update_result = await db.releases.update_one(
+            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
+            {"$set": {
+                "submission_attachment_path": None,
+                "submission_attachment_url": None,
+                "submission_attachment_original_filename": None,
+                "submission_attachment_size_bytes": None,
+                "submission_attachment_uploaded_at": None,
+                "updated_at": updated_at,
+                **review_fields,
+            }},
+        )
+        ensure_toolost_safe_release_mutation(update_result)
+        for candidate in get_release_submission_attachment_file_candidates(release_id):
+            remove_file_if_exists(candidate)
+        await finalize_release_asset_mutation_review(release_id, review_fields, mutation_lock_id)
+        return {"message": "Submission attachment deleted", "path": None, "url": None}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Submission attachment deletion failed for release %s", release_id)
+        raise HTTPException(status_code=500, detail=f"Submission attachment deletion failed: {exc}")
+    finally:
+        if mutation_lock_id:
+            try:
+                await release_toolost_source_file_mutation(release_id, mutation_lock_id)
+            except Exception as exc:
+                logger.error("Could not release submission attachment lock for %s: %s", release_id, exc)
 
 
 @api_router.get("/releases/{release_id}/audio")
@@ -35622,6 +36320,10 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
         if not can_access_release(user, release):
             raise HTTPException(status_code=403, detail="Access denied")
         mutation_lock_id, release = await claim_toolost_source_file_mutation(release_id)
+        review_fields = build_release_asset_mutation_review_fields(
+            release,
+            datetime.now(timezone.utc).isoformat(),
+        )
         tracks = release.get("tracks") or []
         if not isinstance(tracks, list):
             raise HTTPException(status_code=400, detail="Release track list is invalid")
@@ -35677,7 +36379,8 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
                 "moderation_reason": None,
                 "moderation_checked_at": None,
                 "moderation_details": None,
-                "updated_at": uploaded_at
+                "updated_at": uploaded_at,
+                **review_fields,
             }}
         )
         if not toolost_safe_release_mutation_matched(update_result):
@@ -35692,8 +36395,7 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
                 requested_by=str(user.get("_id") or user.get("id") or "upload"),
                 reason="audio_reupload",
             )
-        if release.get("edit_baseline_snapshot"):
-            await sync_release_edit_change_summary(release_id)
+        await finalize_release_asset_mutation_review(release_id, review_fields, mutation_lock_id)
         task_id = await create_audio_processing_task(
             release_id,
             track_number,
@@ -35757,6 +36459,9 @@ async def download_track_atmos_audio(release_id: str, track_number: int, request
 
 @api_router.post("/releases/{release_id}/tracks/{track_number}/atmos")
 async def upload_track_atmos_audio(release_id: str, track_number: int, request: Request, file: UploadFile = File(...)):
+    mutation_lock_id: Optional[str] = None
+    path: Optional[Path] = None
+    asset_committed = False
     try:
         user = await get_current_user(request)
         require_non_viewer(user, "Viewer accounts cannot upload Dolby Atmos audio")
@@ -35766,6 +36471,11 @@ async def upload_track_atmos_audio(release_id: str, track_number: int, request: 
             raise HTTPException(status_code=404, detail="Release not found")
         if not can_access_release(user, release):
             raise HTTPException(status_code=403, detail="Access denied")
+        mutation_lock_id, release = await claim_toolost_source_file_mutation(release_id)
+        review_fields = build_release_asset_mutation_review_fields(
+            release,
+            datetime.now(timezone.utc).isoformat(),
+        )
         tracks = release.get("tracks") or []
         if not isinstance(tracks, list):
             raise HTTPException(status_code=400, detail="Release track list is invalid")
@@ -35792,7 +36502,8 @@ async def upload_track_atmos_audio(release_id: str, track_number: int, request: 
             label="Dolby Atmos file",
         )
 
-        path = get_track_atmos_file_path(release_id, track_number, extension)
+        base_path = get_track_atmos_file_path(release_id, track_number, extension)
+        path = base_path.with_name(f"{base_path.stem}.{mutation_lock_id}{base_path.suffix}")
         temp_path = path.with_name(f"{path.name}.part")
         try:
             bytes_written = await stream_upload_file_to_path(
@@ -35808,10 +36519,6 @@ async def upload_track_atmos_audio(release_id: str, track_number: int, request: 
         except Exception:
             remove_file_if_exists(temp_path)
             raise
-        for candidate in get_track_atmos_file_candidates(release_id, track_number):
-            if candidate != path:
-                remove_file_if_exists(candidate)
-
         stored_path = str(path)
         stereo_path = resolve_track_audio_path(release_id, track_entry)
         qc_result = await run_dolby_atmos_preflight_check(stored_path, stereo_path)
@@ -35819,8 +36526,8 @@ async def upload_track_atmos_audio(release_id: str, track_number: int, request: 
         atmos_qc_status = "passed" if qc_result.get("passed") else "failed"
         track_index = track_number - 1
 
-        await db.releases.update_one(
-            {"id": release_id},
+        update_result = await db.releases.update_one(
+            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
             {"$set": {
                 f"tracks.{track_index}.atmos_audio_path": stored_path,
                 f"tracks.{track_index}.atmos_audio_url": build_track_atmos_url(release_id, track_number),
@@ -35831,10 +36538,16 @@ async def upload_track_atmos_audio(release_id: str, track_number: int, request: 
                 f"tracks.{track_index}.atmos_qc_status": atmos_qc_status,
                 f"tracks.{track_index}.atmos_qc_details": qc_result,
                 "updated_at": uploaded_at,
+                **review_fields,
             }}
         )
-        if release.get("edit_baseline_snapshot"):
-            await sync_release_edit_change_summary(release_id)
+        if not toolost_safe_release_mutation_matched(update_result):
+            raise HTTPException(status_code=409, detail="Dolby Atmos audio changed while the release was being locked; please retry")
+        asset_committed = True
+        for candidate in get_track_atmos_file_candidates(release_id, track_number):
+            if candidate != path:
+                remove_file_if_exists(candidate)
+        await finalize_release_asset_mutation_review(release_id, review_fields, mutation_lock_id)
 
         return {
             "message": "Dolby Atmos file uploaded and checked",
@@ -35848,6 +36561,295 @@ async def upload_track_atmos_audio(release_id: str, track_number: int, request: 
     except Exception as exc:
         logger.exception("Atmos upload failed for release %s track %s", release_id, track_number)
         raise HTTPException(status_code=500, detail=f"Dolby Atmos upload failed: {exc}")
+    finally:
+        if path and not asset_committed:
+            remove_file_if_exists(path)
+        if mutation_lock_id:
+            try:
+                await release_toolost_source_file_mutation(release_id, mutation_lock_id)
+            except Exception as exc:
+                logger.error("Could not release Atmos lock for %s track %s: %s", release_id, track_number, exc)
+
+
+TRACK_VARIANT_ASSET_CONFIG = {
+    "instrumental_alternate": {
+        "label": "Instrumental alternate",
+        "path_field": "instrumental_alternate_path",
+        "url_field": "instrumental_alternate_url",
+        "uploaded_field": "instrumental_alternate_uploaded",
+        "original_filename_field": "instrumental_alternate_original_filename",
+        "size_field": "instrumental_alternate_size_bytes",
+        "uploaded_at_field": "instrumental_alternate_uploaded_at",
+        "allowed_extensions": {"wav", "mp3", "flac", "m4a", "aif", "aiff"},
+        "max_bytes": 200 * 1024 * 1024,
+        "path_builder": get_track_instrumental_alternate_file_path,
+        "candidate_builder": get_track_instrumental_alternate_file_candidates,
+        "path_resolver": resolve_track_instrumental_alternate_path,
+        "url_builder": build_track_instrumental_alternate_url,
+    },
+    "apple_digital_master": {
+        "label": "Apple Digital Master",
+        "path_field": "apple_digital_master_path",
+        "url_field": "apple_digital_master_url",
+        "uploaded_field": "apple_digital_master_uploaded",
+        "original_filename_field": "apple_digital_master_original_filename",
+        "size_field": "apple_digital_master_size_bytes",
+        "uploaded_at_field": "apple_digital_master_uploaded_at",
+        "allowed_extensions": {"wav"},
+        "max_bytes": 2 * 1024 * 1024 * 1024,
+        "path_builder": get_track_apple_digital_master_file_path,
+        "candidate_builder": get_track_apple_digital_master_file_candidates,
+        "path_resolver": resolve_track_apple_digital_master_path,
+        "url_builder": build_track_apple_digital_master_url,
+        "enabled_field": "apple_digital_master_enabled",
+    },
+}
+
+
+def get_release_track_or_404(release: dict, track_number: int) -> dict:
+    tracks = release.get("tracks") or []
+    if not isinstance(tracks, list) or track_number < 1 or track_number > len(tracks):
+        raise HTTPException(status_code=404, detail="Track not found")
+    track = tracks[track_number - 1]
+    if not isinstance(track, dict):
+        raise HTTPException(status_code=400, detail=f"Track {track_number} is invalid")
+    return track
+
+
+async def download_track_variant_asset(
+    release_id: str,
+    track_number: int,
+    request: Request,
+    asset_key: str,
+):
+    config = TRACK_VARIANT_ASSET_CONFIG[asset_key]
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+    track = get_release_track_or_404(release, track_number)
+    stored_path = config["path_resolver"](release_id, track)
+    path = Path(stored_path) if stored_path else None
+    if not path or not path.exists() or not path.is_file():
+        raise HTTPException(status_code=404, detail=f'{config["label"]} file not found')
+    return FileResponse(
+        path,
+        media_type=media_type_for_upload_path(path),
+        filename=track.get(config["original_filename_field"]) or path.name,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
+
+
+async def upload_track_variant_asset(
+    release_id: str,
+    track_number: int,
+    request: Request,
+    file: UploadFile,
+    asset_key: str,
+    metadata_email: Optional[str] = None,
+) -> dict:
+    config = TRACK_VARIANT_ASSET_CONFIG[asset_key]
+    mutation_lock_id: Optional[str] = None
+    try:
+        user = await get_current_user(request)
+        require_non_viewer(user, f'Viewer accounts cannot upload {config["label"].lower()} files')
+        require_not_manual_review(user, "upload release audio")
+        release = await db.releases.find_one({"id": release_id})
+        if not release:
+            raise HTTPException(status_code=404, detail="Release not found")
+        if not can_access_release(user, release):
+            raise HTTPException(status_code=403, detail="Access denied")
+        mutation_lock_id, release = await claim_toolost_source_file_mutation(release_id)
+        review_fields = build_release_asset_mutation_review_fields(
+            release,
+            datetime.now(timezone.utc).isoformat(),
+        )
+        track_entry = get_release_track_or_404(release, track_number)
+        validated_metadata_email: Optional[str] = None
+        if asset_key == "apple_digital_master":
+            validated_metadata_email = str(
+                metadata_email if metadata_email is not None else track_entry.get("apple_digital_master_email") or ""
+            ).strip().lower()
+            if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", validated_metadata_email):
+                raise HTTPException(
+                    status_code=400,
+                    detail="A valid certified Apple Digital Masters engineer email is required",
+                )
+
+        extension = validate_upload_file(
+            file,
+            allowed_extensions=config["allowed_extensions"],
+            max_bytes=config["max_bytes"],
+            label=f'{config["label"]} file',
+        )
+        base_path = config["path_builder"](release_id, track_number, extension)
+        path = base_path.with_name(f"{base_path.stem}.{mutation_lock_id}{base_path.suffix}")
+        temp_path = path.with_name(f"{path.name}.part")
+        try:
+            bytes_written = await stream_upload_file_to_path(
+                file,
+                temp_path,
+                max_bytes=config["max_bytes"],
+                size_error_detail=f'{config["label"]} file exceeds the maximum supported size',
+                extension=extension,
+                label=f'{config["label"]} file',
+            )
+            os.replace(temp_path, path)
+        except Exception:
+            remove_file_if_exists(temp_path)
+            raise
+
+        track_index = track_number - 1
+        stored_path = str(path)
+        uploaded_at = datetime.now(timezone.utc).isoformat()
+        asset_url = config["url_builder"](release_id, track_number)
+        set_fields = {
+            f'tracks.{track_index}.{config["path_field"]}': stored_path,
+            f'tracks.{track_index}.{config["url_field"]}': asset_url,
+            f'tracks.{track_index}.{config["uploaded_field"]}': True,
+            f'tracks.{track_index}.{config["original_filename_field"]}': file.filename,
+            f'tracks.{track_index}.{config["size_field"]}': bytes_written,
+            f'tracks.{track_index}.{config["uploaded_at_field"]}': uploaded_at,
+            "updated_at": uploaded_at,
+        }
+        if config.get("enabled_field"):
+            set_fields[f'tracks.{track_index}.{config["enabled_field"]}'] = True
+        if asset_key == "apple_digital_master":
+            set_fields[f"tracks.{track_index}.apple_digital_master_email"] = validated_metadata_email
+        set_fields.update(review_fields)
+        update_result = await db.releases.update_one(
+            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
+            {"$set": set_fields},
+        )
+        if not toolost_safe_release_mutation_matched(update_result):
+            remove_file_if_exists(path)
+            raise HTTPException(status_code=409, detail=f'{config["label"]} changed while the release was being locked; please retry')
+        for candidate in config["candidate_builder"](release_id, track_number):
+            if candidate != path:
+                remove_file_if_exists(candidate)
+        await finalize_release_asset_mutation_review(release_id, review_fields, mutation_lock_id)
+        return {"message": f'{config["label"]} uploaded', "path": stored_path, "url": asset_url}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("%s upload failed for release %s track %s", config["label"], release_id, track_number)
+        raise HTTPException(status_code=500, detail=f'{config["label"]} upload failed: {exc}')
+    finally:
+        if mutation_lock_id:
+            try:
+                await release_toolost_source_file_mutation(release_id, mutation_lock_id)
+            except Exception as exc:
+                logger.error("Could not release %s lock for %s track %s: %s", asset_key, release_id, track_number, exc)
+
+
+async def delete_track_variant_asset(
+    release_id: str,
+    track_number: int,
+    request: Request,
+    asset_key: str,
+) -> dict:
+    config = TRACK_VARIANT_ASSET_CONFIG[asset_key]
+    mutation_lock_id: Optional[str] = None
+    try:
+        user = await get_current_user(request)
+        require_non_viewer(user, f'Viewer accounts cannot delete {config["label"].lower()} files')
+        require_not_manual_review(user, "delete release audio")
+        release = await db.releases.find_one({"id": release_id})
+        if not release:
+            raise HTTPException(status_code=404, detail="Release not found")
+        if not can_access_release(user, release):
+            raise HTTPException(status_code=403, detail="Access denied")
+        mutation_lock_id, release = await claim_toolost_source_file_mutation(release_id)
+        review_fields = build_release_asset_mutation_review_fields(
+            release,
+            datetime.now(timezone.utc).isoformat(),
+        )
+        get_release_track_or_404(release, track_number)
+
+        track_index = track_number - 1
+        updated_at = datetime.now(timezone.utc).isoformat()
+        set_fields = {
+            f'tracks.{track_index}.{config["path_field"]}': None,
+            f'tracks.{track_index}.{config["url_field"]}': None,
+            f'tracks.{track_index}.{config["uploaded_field"]}': False,
+            f'tracks.{track_index}.{config["original_filename_field"]}': None,
+            f'tracks.{track_index}.{config["size_field"]}': None,
+            f'tracks.{track_index}.{config["uploaded_at_field"]}': None,
+            "updated_at": updated_at,
+        }
+        if config.get("enabled_field"):
+            set_fields[f'tracks.{track_index}.{config["enabled_field"]}'] = False
+        set_fields.update(review_fields)
+        update_result = await db.releases.update_one(
+            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
+            {"$set": set_fields},
+        )
+        ensure_toolost_safe_release_mutation(update_result)
+        for candidate in config["candidate_builder"](release_id, track_number):
+            remove_file_if_exists(candidate)
+        await finalize_release_asset_mutation_review(release_id, review_fields, mutation_lock_id)
+        return {"message": f'{config["label"]} deleted', "path": None, "url": None}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("%s deletion failed for release %s track %s", config["label"], release_id, track_number)
+        raise HTTPException(status_code=500, detail=f'{config["label"]} deletion failed: {exc}')
+    finally:
+        if mutation_lock_id:
+            try:
+                await release_toolost_source_file_mutation(release_id, mutation_lock_id)
+            except Exception as exc:
+                logger.error("Could not release %s lock for %s track %s: %s", asset_key, release_id, track_number, exc)
+
+
+@api_router.get("/releases/{release_id}/tracks/{track_number}/instrumental-alternate")
+async def download_track_instrumental_alternate(release_id: str, track_number: int, request: Request):
+    return await download_track_variant_asset(release_id, track_number, request, "instrumental_alternate")
+
+
+@api_router.post("/releases/{release_id}/tracks/{track_number}/instrumental-alternate")
+async def upload_track_instrumental_alternate(
+    release_id: str,
+    track_number: int,
+    request: Request,
+    file: UploadFile = File(...),
+):
+    return await upload_track_variant_asset(release_id, track_number, request, file, "instrumental_alternate")
+
+
+@api_router.delete("/releases/{release_id}/tracks/{track_number}/instrumental-alternate")
+async def delete_track_instrumental_alternate(release_id: str, track_number: int, request: Request):
+    return await delete_track_variant_asset(release_id, track_number, request, "instrumental_alternate")
+
+
+@api_router.get("/releases/{release_id}/tracks/{track_number}/apple-digital-master")
+async def download_track_apple_digital_master(release_id: str, track_number: int, request: Request):
+    return await download_track_variant_asset(release_id, track_number, request, "apple_digital_master")
+
+
+@api_router.post("/releases/{release_id}/tracks/{track_number}/apple-digital-master")
+async def upload_track_apple_digital_master(
+    release_id: str,
+    track_number: int,
+    request: Request,
+    file: UploadFile = File(...),
+    email: Optional[str] = Form(None),
+):
+    return await upload_track_variant_asset(
+        release_id,
+        track_number,
+        request,
+        file,
+        "apple_digital_master",
+        metadata_email=email,
+    )
+
+
+@api_router.delete("/releases/{release_id}/tracks/{track_number}/apple-digital-master")
+async def delete_track_apple_digital_master(release_id: str, track_number: int, request: Request):
+    return await delete_track_variant_asset(release_id, track_number, request, "apple_digital_master")
 
 
 @api_router.post("/mobile/releases/{release_id}/tracks/{track_number}/audio")
