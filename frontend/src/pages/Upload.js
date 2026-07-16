@@ -151,6 +151,13 @@ const lyricsOriginLabels = {
   unknown: 'Unknown',
 };
 
+const participantTrackTabs = [
+  { value: 'artists', label: 'Artist Roles' },
+  { value: 'writers', label: 'Writers' },
+  { value: 'credits', label: 'Credits' },
+];
+const participantTrackPanels = new Set(participantTrackTabs.map((panel) => panel.value));
+
 const steps = [
   { id: 1, name: 'Metadata', description: 'Basic release info' },
   { id: 2, name: 'Artists', description: 'Credits & store profiles' },
@@ -158,6 +165,74 @@ const steps = [
   { id: 4, name: 'Splits', description: 'Collaborator revenue splits' },
   { id: 5, name: 'Tracks', description: 'Tracklist & audio uploads' },
   { id: 6, name: 'Review', description: 'Final details' }
+];
+
+const uploadWorkspaceSections = [
+  {
+    key: 'metadata',
+    step: 1,
+    parent: 'basic',
+    parentLabel: 'Basic Information',
+    label: 'Metadata',
+    description: 'Release title, format, genre, language, and schedule',
+  },
+  {
+    key: 'artists',
+    step: 2,
+    parent: 'basic',
+    parentLabel: 'Basic Information',
+    label: 'Artists',
+    description: 'Primary, featured, and store-profile mapping',
+  },
+  {
+    key: 'artwork',
+    step: 5,
+    view: 'artwork',
+    parent: 'artwork',
+    parentLabel: 'Artwork',
+    label: 'Artwork',
+    description: 'Upload and verify the release cover',
+  },
+  {
+    key: 'codes',
+    step: 3,
+    parent: 'release',
+    parentLabel: 'Release Information',
+    label: 'Codes & Rights',
+    description: 'UPC, licensing, territories, and transfer details',
+  },
+  {
+    key: 'splits',
+    step: 4,
+    parent: 'release',
+    parentLabel: 'Release Information',
+    label: 'Splits & Delivery',
+    description: 'Collaborator shares and delivery ownership',
+  },
+  {
+    key: 'tracks',
+    step: 5,
+    view: 'tracks',
+    parent: 'tracks',
+    parentLabel: 'Manage Tracks',
+    label: 'Manage Tracks',
+    description: 'Audio, participants, writers, credits, and lyrics',
+  },
+  {
+    key: 'review',
+    step: 6,
+    parent: 'review',
+    parentLabel: 'Review',
+    label: 'Review',
+    description: 'Preview the complete release before publishing',
+  },
+];
+
+const uploadWorkspaceGroups = [
+  { key: 'basic', label: 'Basic Information', icon: Info, sections: ['metadata', 'artists'] },
+  { key: 'artwork', label: 'Artwork', icon: Image, sections: ['artwork'] },
+  { key: 'release', label: 'Release Information', icon: FileText, sections: ['codes', 'splits'] },
+  { key: 'tracks', label: 'Manage Tracks', icon: Disc3, sections: ['tracks'] },
 ];
 
 const uploadStepGuidance = {
@@ -864,6 +939,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const adminReturnTo = searchParams.get('returnTo') || '/admin/releases';
   const isEditMode = Boolean(editingReleaseId);
   const [currentStep, setCurrentStep] = useState(1);
+  const [stepFiveView, setStepFiveView] = useState('artwork');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitMode, setSubmitMode] = useState('');
   const [error, setError] = useState('');
@@ -1000,6 +1076,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const [tracks, setTracks] = useState([createEmptyTrack(1)]);
   const [activeTrackIndex, setActiveTrackIndex] = useState(0);
   const [activeTrackPanel, setActiveTrackPanel] = useState('information');
+  const [trackEditorOpen, setTrackEditorOpen] = useState(false);
   const [trackFocusRequest, setTrackFocusRequest] = useState(0);
   const [errorFocusRequest, setErrorFocusRequest] = useState(0);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -1009,6 +1086,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const artworkRef = useRef(null);
   const bulkAudioRef = useRef(null);
   const audioPollingRef = useRef(null);
+  const trackManagerRef = useRef(null);
   const activeTrackEditorRef = useRef(null);
   const pendingTrackFocusRef = useRef(false);
   const validationErrorRef = useRef(null);
@@ -1199,6 +1277,24 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     }
     return step;
   }), [isVideoDistribution]);
+  const activeWorkspaceSections = useMemo(() => {
+    if (!isVideoDistribution) return uploadWorkspaceSections;
+    return flowSteps.map((step) => ({
+      key: `video-${step.id}`,
+      step: step.id,
+      parent: 'video',
+      parentLabel: 'Video Distribution',
+      label: step.name,
+      description: step.description,
+    }));
+  }, [flowSteps, isVideoDistribution]);
+  const activeWorkspaceSectionKeys = activeWorkspaceSections.map((section) => section.key);
+  const currentWorkspaceSection = activeWorkspaceSections.find((section) => (
+    section.step === currentStep
+    && (!section.view || section.view === stepFiveView)
+  )) || activeWorkspaceSections[0];
+  const currentWorkspaceSectionKey = currentWorkspaceSection.key;
+  const currentWorkspaceSectionIndex = activeWorkspaceSectionKeys.indexOf(currentWorkspaceSectionKey);
   const effectiveGenre = genre === 'Other' ? customGenre.trim() : genre;
   const effectiveSecondaryGenre = secondaryGenre === 'Other' ? customSecondaryGenre.trim() : secondaryGenre;
   const daysUntilRelease = useMemo(() => {
@@ -1237,7 +1333,46 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       ],
     }
     : uploadStepGuidance[currentStep];
+  const contextualGuidance = !isVideoDistribution && currentWorkspaceSectionKey === 'artwork'
+    ? {
+      eyebrow: 'Artwork',
+      title: 'Prepare the release cover',
+      description: 'Upload the final square cover before moving into release rights and track delivery details.',
+      tips: [
+        'Use a clean JPG, PNG, or WEBP without store logos or URLs.',
+        'TRB normalizes the delivery copy to 3000x3000.',
+        'The original artwork stays attached to this release draft.',
+      ],
+    }
+    : currentGuidance;
   const incompleteReadinessChecks = readiness.checks.filter((check) => !check.pass);
+  const isParticipantTrackPanel = participantTrackPanels.has(activeTrackPanel);
+
+  const isWorkspaceSectionComplete = (sectionKey) => {
+    switch (sectionKey) {
+      case 'metadata':
+        return Boolean(title.trim() && effectiveGenre && releaseDate && releaseTimezone.trim());
+      case 'artists':
+        return primaryArtists.some((artist) => artist.name.trim())
+          && primaryArtists.every((artist) => !artist.name.trim() || artist.isNewArtist || artist.spotifyUri || artist.appleId);
+      case 'artwork':
+        return Boolean(artworkFile || existingRelease?.artwork_path);
+      case 'codes':
+        return licenseTypes.includes(licenseType) && Boolean(territories.trim());
+      case 'splits':
+        return collaboratorTotal <= 100 && collaboratorSplits.every((split) => (
+          Boolean(split.email.trim()) && Number(split.sharePercent) > 0
+        ));
+      case 'tracks':
+        return tracks.length > 0 && tracks.every((track) => (
+          Boolean(track.title.trim() && (track.audioFile || track.existingAudioUrl) && trackHasCompleteWriter(track))
+        ));
+      case 'review':
+        return readiness.score === 100;
+      default:
+        return false;
+    }
+  };
 
   const containsEmoji = (value) => /\p{Extended_Pictographic}/u.test(value);
   const getMetadataValidationError = (label, value) => {
@@ -2183,6 +2318,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     setTrackFocusRequest((current) => current + 1);
     setActiveTrackIndex(index);
     setActiveTrackPanel(panel);
+    setTrackEditorOpen(true);
+    setStepFiveView('tracks');
     if (currentStep === 6) setCurrentStep(5);
     setError(message);
     return false;
@@ -2191,6 +2328,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const failReleaseValidation = (step, message) => {
     pendingErrorFocusRef.current = true;
     setErrorFocusRequest((current) => current + 1);
+    if (step === 5) setStepFiveView(isVideoDistribution ? 'tracks' : 'artwork');
     if (currentStep !== step) setCurrentStep(step);
     setError(message);
     return false;
@@ -2345,7 +2483,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
   const validateStep = () => {
     setError('');
-    if (!isVideoDistribution && currentStep === 5 && !validateTrackCreditRequirements()) {
+    if (!isVideoDistribution && currentStep === 5 && stepFiveView === 'tracks' && !validateTrackCreditRequirements()) {
       return false;
     }
     if (currentStep === 6 && !validatePublishRequirements()) {
@@ -2457,10 +2595,13 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           }
           break;
         }
-        if (!artworkFile && !existingRelease?.artwork_path) { setError('Artwork is required'); return false; }
-        if (artworkFile) {
-          const artworkValidationError = validateArtworkFile(artworkFile);
-          if (artworkValidationError) { setError(artworkValidationError); return false; }
+        if (stepFiveView === 'artwork') {
+          if (!artworkFile && !existingRelease?.artwork_path) { setError('Artwork is required'); return false; }
+          if (artworkFile) {
+            const artworkValidationError = validateArtworkFile(artworkFile);
+            if (artworkValidationError) { setError(artworkValidationError); return false; }
+          }
+          break;
         }
         for (const [index, track] of tracks.entries()) {
           if (!track.title.trim()) return failTrackValidation(index, `Track ${index + 1} title is required`);
@@ -2540,15 +2681,36 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     if (currentStep === 6) {
       setPublishConfirmOpen(true);
     } else {
-      setCurrentStep(currentStep + 1);
+      const nextSectionKey = activeWorkspaceSectionKeys[currentWorkspaceSectionIndex + 1];
+      if (nextSectionKey) {
+        handleStepNavigation(nextSectionKey);
+      }
     }
   };
 
-  const handleStepNavigation = (targetStep) => {
-    if (isSubmitting || targetStep === currentStep) return;
+  const handleStepNavigation = (targetSectionKey) => {
+    const normalizedTargetSectionKey = isVideoDistribution && targetSectionKey === 'review'
+      ? 'video-6'
+      : targetSectionKey;
+    const targetSection = activeWorkspaceSections.find((section) => section.key === normalizedTargetSectionKey);
+    if (!targetSection || isSubmitting || normalizedTargetSectionKey === currentWorkspaceSectionKey) return;
     setError('');
     setSuccessMessage('');
-    setCurrentStep(targetStep);
+    if (targetSection.view) setStepFiveView(targetSection.view);
+    setCurrentStep(targetSection.step);
+  };
+
+  const handleBack = () => {
+    const previousSectionKey = activeWorkspaceSectionKeys[currentWorkspaceSectionIndex - 1];
+    if (previousSectionKey) handleStepNavigation(previousSectionKey);
+  };
+
+  const handleWorkspacePublish = () => {
+    if (currentStep !== 6) {
+      handleStepNavigation('review');
+      return;
+    }
+    handleNext();
   };
 
   const handlePublishConfirm = async () => {
@@ -3371,6 +3533,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     }
     setSearchParams(nextParams, { replace: true });
     setCurrentStep(1);
+    setStepFiveView('artwork');
     setError('');
   };
 
@@ -4643,7 +4806,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         return (
           <div className="space-y-6">
             {/* Artwork */}
-            <div>
+            <div className={stepFiveView === 'artwork' ? 'block' : 'hidden'}>
               <Label className="text-gray-300">Album Artwork *</Label>
               <p className="text-xs text-gray-500 mt-1 mb-3">
                 Upload the release cover here. We will auto crop, resize, and upscale it to 3000x3000 for you if needed.
@@ -4709,7 +4872,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               )}
             </div>
 
-            <div className="space-y-4">
+            <div className={stepFiveView === 'tracks' ? 'space-y-4' : 'hidden'}>
               <div className="flex items-center justify-between gap-4">
                 <div>
                   <Label className="text-gray-300">Track Uploads *</Label>
@@ -4745,7 +4908,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 <p className="text-xs text-gray-500 mt-1">Supported: WAV, MP3, FLAC, M4A up to 200MB each.</p>
               </div>
 
-              <div className="overflow-hidden rounded-xl border border-white/10 bg-black/20" data-testid="track-manager">
+              <div ref={trackManagerRef} className="overflow-hidden rounded-xl border border-white/10 bg-black/20" data-testid="track-manager">
                 <div className="flex flex-col gap-3 border-b border-white/10 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Manage Tracks</p>
@@ -4761,12 +4924,16 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   {tracks.map((track, trackIndex) => {
                     const hasAudio = Boolean(track.audioFile || track.existingAudioUrl);
                     const hasWriter = trackHasCompleteWriter(track);
-                    const isActive = trackIndex === activeTrackIndex;
+                    const isActive = trackEditorOpen && trackIndex === activeTrackIndex;
                     return (
                       <button
                         key={`track-manager-${trackIndex}`}
                         type="button"
-                        onClick={() => setActiveTrackIndex(trackIndex)}
+                        onClick={() => {
+                          setActiveTrackIndex(trackIndex);
+                          setActiveTrackPanel('information');
+                          setTrackEditorOpen(true);
+                        }}
                         className={`flex w-full min-w-0 items-center gap-3 px-4 py-3 text-left transition-colors ${
                           isActive ? 'bg-[#0070f3]/10' : 'hover:bg-white/[0.04]'
                         }`}
@@ -4805,13 +4972,14 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                             {hasWriter ? 'Writer ready' : 'Needs writer'}
                           </span>
                         </span>
+                        <span className="shrink-0 text-xs font-medium text-[#66a8ff]">Edit</span>
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              {tracks.map((track, trackIndex) => (
+              {trackEditorOpen && tracks.map((track, trackIndex) => (
                 <div
                   key={`track-${trackIndex}`}
                   ref={trackIndex === activeTrackIndex ? activeTrackEditorRef : null}
@@ -4838,30 +5006,106 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                           <X className="w-4 h-4" />
                         </Button>
                       )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => {
+                          setTrackEditorOpen(false);
+                          window.requestAnimationFrame(() => {
+                            trackManagerRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+                          });
+                        }}
+                        className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
+                        data-testid={`track-editor-${trackIndex + 1}-done`}
+                      >
+                        Done
+                        <Check className="ml-2 h-4 w-4" />
+                      </Button>
                     </div>
                   </div>
 
                   <Tabs value={activeTrackPanel} onValueChange={setActiveTrackPanel} className="mt-5">
-                    <TabsList className="flex h-auto w-full justify-start gap-1 overflow-x-auto rounded-lg border border-white/10 bg-black/20 p-1">
-                      <TabsTrigger value="information" className="shrink-0 text-gray-400 data-[state=active]:bg-[#0070f3] data-[state=active]:text-white">
-                        Information
-                      </TabsTrigger>
-                      <TabsTrigger value="artists" className="shrink-0 text-gray-400 data-[state=active]:bg-[#0070f3] data-[state=active]:text-white">
-                        Artist Roles
-                      </TabsTrigger>
-                      <TabsTrigger value="writers" className="shrink-0 text-gray-400 data-[state=active]:bg-[#0070f3] data-[state=active]:text-white">
-                        Writers
-                      </TabsTrigger>
-                      <TabsTrigger value="credits" className="shrink-0 text-gray-400 data-[state=active]:bg-[#0070f3] data-[state=active]:text-white">
-                        Credits
-                      </TabsTrigger>
-                      <TabsTrigger value="audio" className="shrink-0 text-gray-400 data-[state=active]:bg-[#0070f3] data-[state=active]:text-white">
-                        Audio
-                      </TabsTrigger>
-                      <TabsTrigger value="lyrics" className="shrink-0 text-gray-400 data-[state=active]:bg-[#0070f3] data-[state=active]:text-white">
-                        Lyrics
-                      </TabsTrigger>
-                    </TabsList>
+                    <div className="grid min-w-0 gap-5 lg:grid-cols-[176px_minmax(0,1fr)]">
+                      <div className="min-w-0 lg:sticky lg:top-24 lg:self-start">
+                        <p className="mb-2 hidden px-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-gray-600 lg:block">
+                          Track sections
+                        </p>
+                        <TabsList className="flex h-auto w-full justify-start gap-1 overflow-x-auto rounded-lg border border-white/10 bg-black/20 p-1 lg:flex-col lg:items-stretch lg:overflow-visible">
+                          <TabsTrigger
+                            value="information"
+                            className="shrink-0 justify-start gap-2 text-gray-400 data-[state=active]:bg-[#0070f3]/15 data-[state=active]:text-white lg:w-full"
+                          >
+                            <Music className="h-4 w-4" aria-hidden="true" />
+                            Information
+                          </TabsTrigger>
+                          <TabsTrigger
+                            value={isParticipantTrackPanel ? activeTrackPanel : 'artists'}
+                            className="shrink-0 justify-start gap-2 text-gray-400 data-[state=active]:bg-[#0070f3]/15 data-[state=active]:text-white lg:w-full"
+                            data-testid={`track-${trackIndex + 1}-participants-tab`}
+                          >
+                            <Users className="h-4 w-4" aria-hidden="true" />
+                            Participants
+                          </TabsTrigger>
+                          <TabsTrigger
+                            value="audio"
+                            className="shrink-0 justify-start gap-2 text-gray-400 data-[state=active]:bg-[#0070f3]/15 data-[state=active]:text-white lg:w-full"
+                          >
+                            <FileAudio className="h-4 w-4" aria-hidden="true" />
+                            Audio
+                          </TabsTrigger>
+                          <TabsTrigger
+                            value="lyrics"
+                            className="shrink-0 justify-start gap-2 text-gray-400 data-[state=active]:bg-[#0070f3]/15 data-[state=active]:text-white lg:w-full"
+                          >
+                            <FileText className="h-4 w-4" aria-hidden="true" />
+                            Lyrics
+                          </TabsTrigger>
+                        </TabsList>
+                      </div>
+
+                      <div className="min-w-0">
+                        {isParticipantTrackPanel && (
+                          <div
+                            className="mb-5 flex w-full gap-1 overflow-x-auto rounded-lg border border-white/10 bg-black/20 p-1"
+                            role="tablist"
+                            aria-label={`Track ${trackIndex + 1} participant details`}
+                          >
+                            {participantTrackTabs.map((panel, panelIndex) => (
+                              <button
+                                key={panel.value}
+                                type="button"
+                                role="tab"
+                                id={`track-${trackIndex + 1}-${panel.value}-tab`}
+                                aria-controls={`track-${trackIndex + 1}-${panel.value}-panel`}
+                                aria-selected={activeTrackPanel === panel.value}
+                                tabIndex={activeTrackPanel === panel.value ? 0 : -1}
+                                onClick={() => setActiveTrackPanel(panel.value)}
+                                onKeyDown={(event) => {
+                                  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+                                  event.preventDefault();
+                                  const nextPanelIndex = event.key === 'Home'
+                                    ? 0
+                                    : event.key === 'End'
+                                      ? participantTrackTabs.length - 1
+                                      : (panelIndex + (event.key === 'ArrowRight' ? 1 : -1) + participantTrackTabs.length) % participantTrackTabs.length;
+                                  const nextPanel = participantTrackTabs[nextPanelIndex];
+                                  setActiveTrackPanel(nextPanel.value);
+                                  window.requestAnimationFrame(() => {
+                                    document.getElementById(`track-${trackIndex + 1}-${nextPanel.value}-tab`)?.focus();
+                                  });
+                                }}
+                                className={`shrink-0 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+                                  activeTrackPanel === panel.value
+                                    ? 'bg-[#0070f3] text-white'
+                                    : 'text-gray-400 hover:bg-white/5 hover:text-white'
+                                }`}
+                                data-testid={`track-${trackIndex + 1}-${panel.value}-tab`}
+                              >
+                                {panel.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
 
                     <TabsContent value={activeTrackPanel === 'audio' ? 'audio' : 'information'} className="mt-5 space-y-4">
 
@@ -5551,7 +5795,13 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
                     <TabsContent value="writers" className="mt-5">
 
-                  <div className="rounded-lg border border-white/10 bg-black/20 p-4">
+                  <div
+                    id={`track-${trackIndex + 1}-writers-panel`}
+                    role="tabpanel"
+                    aria-labelledby={`track-${trackIndex + 1}-writers-tab`}
+                    tabIndex={0}
+                    className="rounded-lg border border-white/10 bg-black/20 p-4"
+                  >
                     <Label className="text-gray-300">Writer Roles</Label>
                     <p className="text-xs text-gray-500 mt-1">
                       Every track needs at least one songwriter. Enter each legal name and choose Composer and/or Lyricist.
@@ -5607,7 +5857,13 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
                     <TabsContent value="credits" className="mt-5">
 
-                  <div className="rounded-lg border border-white/10 bg-black/20 p-4">
+                  <div
+                    id={`track-${trackIndex + 1}-credits-panel`}
+                    role="tabpanel"
+                    aria-labelledby={`track-${trackIndex + 1}-credits-tab`}
+                    tabIndex={0}
+                    className="rounded-lg border border-white/10 bg-black/20 p-4"
+                  >
                     <Label className="text-gray-300">Additional Credits</Label>
                     <p className="text-xs text-gray-500 mt-1">Add optional production and performance credits separately from the required writer roles.</p>
                     <div className="space-y-3 mt-2">
@@ -5661,7 +5917,13 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
                     <TabsContent value="artists" className="mt-5">
 
-                  <div className="rounded-lg border border-white/10 bg-black/20 p-4">
+                  <div
+                    id={`track-${trackIndex + 1}-artists-panel`}
+                    role="tabpanel"
+                    aria-labelledby={`track-${trackIndex + 1}-artists-tab`}
+                    tabIndex={0}
+                    className="rounded-lg border border-white/10 bg-black/20 p-4"
+                  >
                     <Label className="text-gray-300">Track Guest Artists</Label>
                     <p className="text-xs text-gray-500 mt-1 mb-2">Featured artists belong to the specific track they appear on.</p>
                     <div className="space-y-3 mt-2">
@@ -5770,18 +6032,20 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   </div>
 
                     </TabsContent>
+                      </div>
+                    </div>
                   </Tabs>
                 </div>
               ))}
             </div>
 
-            {audioProcessingMessage && (
+            {stepFiveView === 'tracks' && audioProcessingMessage && (
               <Badge className="border-[#66a8ff]/30 bg-[#0070f3]/10 text-[#9fc8ff]" data-testid="audio-processing-badge">
                 {audioProcessingMessage}
               </Badge>
             )}
 
-            {uploadProgress > 0 && uploadProgress < 100 && (
+            {stepFiveView === 'tracks' && uploadProgress > 0 && uploadProgress < 100 && (
               <div>
                 <Progress value={uploadProgress} className="h-2" />
                 <p className="text-sm text-gray-400 mt-2">{uploadPhase} {uploadProgress}%</p>
@@ -6399,51 +6663,176 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           )}
         </div>
 
-        <div className="grid min-w-0 gap-6 xl:grid-cols-[240px_minmax(0,1fr)_280px]">
-          <aside className="min-w-0 self-start xl:sticky xl:top-24 xl:max-h-[calc(100vh-7rem)] xl:overflow-y-auto xl:overscroll-contain xl:pr-1">
+        <div className="grid min-w-0 gap-6 lg:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[220px_minmax(0,1fr)_280px]">
+          <aside className="min-w-0 self-start lg:sticky lg:top-24 lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-1">
             <div className="overflow-hidden rounded-xl border border-white/10 bg-surface">
-              <div className="hidden border-b border-white/10 p-4 xl:block">
-                <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Release Builder</p>
-                <p className="mt-1 text-sm text-gray-400">Work through each section, then publish to the TRB review queue.</p>
+              <div className="hidden border-b border-white/10 p-4 lg:block">
+                <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Upload Workspace</p>
+                <p className="mt-1 text-xs leading-5 text-gray-500">Build the release in order, then preview it before publishing.</p>
               </div>
-              <nav className="flex min-w-0 gap-2 overflow-x-auto p-2 xl:block xl:space-y-1 xl:overflow-visible" aria-label="Release upload steps">
-                {flowSteps.map((step) => {
-                  const isActive = currentStep === step.id;
-                  const isVisited = currentStep > step.id;
+              <nav className="flex min-w-0 gap-2 overflow-x-auto p-2 lg:hidden" aria-label="Release upload sections">
+                {activeWorkspaceSections.map((section) => {
+                  const isActive = currentWorkspaceSectionKey === section.key;
+                  const isComplete = isVideoDistribution
+                    ? section.step < currentStep
+                    : isWorkspaceSectionComplete(section.key);
                   return (
                     <button
-                      key={`workspace-step-${step.id}`}
+                      key={`mobile-workspace-section-${section.key}`}
                       type="button"
-                      onClick={() => handleStepNavigation(step.id)}
+                      onClick={() => handleStepNavigation(section.key)}
                       disabled={isSubmitting}
-                      className={`group flex shrink-0 items-center gap-2 rounded-full border px-3 py-2.5 text-left transition-colors xl:w-full xl:items-start xl:gap-3 xl:rounded-lg xl:border-transparent xl:px-3 xl:py-3 ${
+                      className={`flex shrink-0 items-center gap-2 rounded-full border px-3 py-2.5 text-left text-sm transition-colors ${
                         isActive
                           ? 'border-[#0070f3]/40 bg-[#0070f3]/10'
-                          : 'border-white/10 bg-black/20 hover:bg-white/[0.04] xl:bg-transparent'
+                          : 'border-white/10 bg-black/20 hover:bg-white/[0.04]'
                       }`}
                       aria-current={isActive ? 'step' : undefined}
-                      data-testid={`step-${step.id}`}
+                      data-testid={`mobile-workspace-section-${section.key}`}
                     >
-                      <span className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${
+                      <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
                         isActive
                           ? 'border-[#0070f3] bg-[#0070f3] text-white'
-                          : isVisited
-                            ? 'border-[#0070f3]/40 bg-[#0070f3]/10 text-[#66a8ff]'
-                            : 'border-white/10 bg-white/5 text-gray-500'
+                          : isComplete
+                            ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-300'
+                            : 'border-white/10 bg-white/5 text-gray-600'
                       }`}>
-                        {isVisited ? <Check className="h-3.5 w-3.5" /> : step.id}
+                        {isComplete ? <Check className="h-3 w-3" /> : <Circle className="h-2.5 w-2.5" />}
                       </span>
-                      <span className="min-w-0">
-                        <span className={`block text-sm font-medium ${isActive ? 'text-white' : 'text-gray-300'}`}>{step.name}</span>
-                        <span className="mt-0.5 hidden text-xs leading-5 text-gray-500 xl:block">{step.description}</span>
-                      </span>
+                      <span className={isActive ? 'text-white' : 'text-gray-300'}>{section.label}</span>
                     </button>
                   );
                 })}
               </nav>
+
+              <nav className="hidden p-3 lg:block" aria-label="Release upload side sections">
+                <div className="space-y-2">
+                  {isVideoDistribution ? activeWorkspaceSections.map((section) => {
+                    const isActive = currentWorkspaceSectionKey === section.key;
+                    const isComplete = section.step < currentStep;
+                    return (
+                      <button
+                        key={section.key}
+                        type="button"
+                        onClick={() => handleStepNavigation(section.key)}
+                        disabled={isSubmitting}
+                        className={`flex w-full items-center gap-3 rounded-lg border px-3 py-3 text-left transition-colors ${
+                          isActive
+                            ? 'border-[#0070f3]/35 bg-[#0070f3]/10 text-white'
+                            : 'border-transparent text-gray-300 hover:bg-white/[0.04]'
+                        }`}
+                        aria-current={isActive ? 'step' : undefined}
+                        data-testid={`step-${section.step}`}
+                      >
+                        <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold ${
+                          isActive
+                            ? 'border-[#0070f3] bg-[#0070f3] text-white'
+                            : isComplete
+                              ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-300'
+                              : 'border-white/10 bg-white/5 text-gray-500'
+                        }`}>
+                          {isComplete ? <Check className="h-3.5 w-3.5" /> : section.step}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-sm font-medium">{section.label}</span>
+                          <span className="mt-0.5 block text-xs leading-5 text-gray-500">{section.description}</span>
+                        </span>
+                      </button>
+                    );
+                  }) : (
+                    <>
+                  {uploadWorkspaceGroups.map((group) => {
+                    const GroupIcon = group.icon;
+                    const groupSections = group.sections.map((sectionKey) => (
+                      uploadWorkspaceSections.find((section) => section.key === sectionKey)
+                    )).filter(Boolean);
+                    const hasNestedSections = groupSections.length > 1;
+
+                    if (!hasNestedSections) {
+                      const section = groupSections[0];
+                      const isActive = currentWorkspaceSectionKey === section.key;
+                      const isComplete = isWorkspaceSectionComplete(section.key);
+                      return (
+                        <button
+                          key={group.key}
+                          type="button"
+                          onClick={() => handleStepNavigation(section.key)}
+                          disabled={isSubmitting}
+                          className={`flex w-full items-center gap-3 rounded-lg border px-3 py-3 text-left transition-colors ${
+                            isActive
+                              ? 'border-[#0070f3]/35 bg-[#0070f3]/10 text-white'
+                              : 'border-transparent text-gray-300 hover:bg-white/[0.04]'
+                          }`}
+                          aria-current={isActive ? 'step' : undefined}
+                          data-testid={section.key === 'artwork' ? 'step-artwork' : 'step-5'}
+                        >
+                          <GroupIcon className={`h-4 w-4 shrink-0 ${isActive ? 'text-[#66a8ff]' : 'text-gray-600'}`} aria-hidden="true" />
+                          <span className="min-w-0 flex-1 text-sm font-medium">{group.label}</span>
+                          {isComplete && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-300" />}
+                        </button>
+                      );
+                    }
+
+                    return (
+                      <div key={group.key} className="rounded-lg border border-white/[0.06] bg-black/10 p-2">
+                        <div className="flex items-center gap-2 px-2 py-2">
+                          <GroupIcon className="h-4 w-4 text-gray-600" aria-hidden="true" />
+                          <p className="text-[11px] font-semibold uppercase tracking-[0.15em] text-gray-500">{group.label}</p>
+                        </div>
+                        <div className="ml-2 border-l border-white/10 pl-2">
+                          {groupSections.map((section) => {
+                            const isActive = currentWorkspaceSectionKey === section.key;
+                            const isComplete = isWorkspaceSectionComplete(section.key);
+                            return (
+                              <button
+                                key={section.key}
+                                type="button"
+                                onClick={() => handleStepNavigation(section.key)}
+                                disabled={isSubmitting}
+                                className={`flex w-full items-center gap-2 rounded-md px-2 py-2.5 text-left text-sm transition-colors ${
+                                  isActive
+                                    ? 'bg-[#0070f3]/12 text-white'
+                                    : 'text-gray-400 hover:bg-white/[0.04] hover:text-white'
+                                }`}
+                                aria-current={isActive ? 'step' : undefined}
+                                data-testid={`step-${section.step}`}
+                              >
+                                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${isActive ? 'bg-[#0070f3]' : isComplete ? 'bg-emerald-400' : 'bg-gray-700'}`} />
+                                <span className="min-w-0 flex-1">{section.label}</span>
+                                {isComplete && <Check className="h-3 w-3 shrink-0 text-emerald-300" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  <div className="border-t border-white/10 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => handleStepNavigation('review')}
+                      disabled={isSubmitting}
+                      className={`flex w-full items-center gap-3 rounded-lg border px-3 py-3 text-left transition-colors ${
+                        currentWorkspaceSectionKey === 'review'
+                          ? 'border-[#0070f3]/35 bg-[#0070f3]/10 text-white'
+                          : 'border-transparent text-gray-300 hover:bg-white/[0.04]'
+                      }`}
+                      aria-current={currentWorkspaceSectionKey === 'review' ? 'step' : undefined}
+                      data-testid="step-6"
+                    >
+                      <ListChecks className={`h-4 w-4 shrink-0 ${currentWorkspaceSectionKey === 'review' ? 'text-[#66a8ff]' : 'text-gray-600'}`} />
+                      <span className="min-w-0 flex-1 text-sm font-medium">Review</span>
+                      {isWorkspaceSectionComplete('review') && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-300" />}
+                    </button>
+                  </div>
+                    </>
+                  )}
+                </div>
+              </nav>
             </div>
 
-            <div className="mt-3 rounded-xl border border-white/10 bg-surface p-4 xl:mt-4" data-testid="upload-readiness-card">
+            <div className="mt-3 rounded-xl border border-white/10 bg-surface p-3 lg:mt-4 lg:p-4" data-testid="upload-readiness-card">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Release Readiness</p>
@@ -6452,7 +6841,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 <ListChecks className="h-5 w-5 text-[#66a8ff]" />
               </div>
               <Progress value={readiness.score} className="mt-3 h-2" />
-              <div className="mt-4 space-y-2">
+              <div className="mt-4 hidden space-y-2 lg:block">
                 {incompleteReadinessChecks.length > 0 ? (
                   incompleteReadinessChecks.slice(0, 4).map((check) => (
                     <div key={check.label} className="flex items-start gap-2 text-xs leading-5 text-gray-400">
@@ -6473,21 +6862,26 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             </div>
           </aside>
 
-          <section className="min-w-0" aria-label={`${flowSteps[currentStep - 1].name} upload section`}>
+          <section className="min-w-0" aria-label={`${currentWorkspaceSection.label} upload section`}>
 
         {/* Form */}
         <motion.div
-          key={currentStep}
+          key={currentWorkspaceSectionKey}
           initial={{ opacity: 0, x: 20 }}
           animate={{ opacity: 1, x: 0 }}
           transition={{ duration: 0.3 }}
           className="rounded-xl border border-white/10 bg-surface p-5 sm:p-8"
         >
-          <div className="mb-6">
+          <div className="mb-6 border-b border-white/10 pb-5">
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#66a8ff]">
+              {currentWorkspaceSection.parentLabel}
+            </p>
             <h2 className="font-unbounded text-xl font-semibold text-white">
-              {flowSteps[currentStep - 1].name}
+              {currentWorkspaceSection.label}
             </h2>
-            <p className="text-gray-400 text-sm">{flowSteps[currentStep - 1].description}</p>
+            <p className="mt-1 text-sm leading-6 text-gray-400">
+              {isVideoDistribution ? flowSteps[currentStep - 1].description : currentWorkspaceSection.description}
+            </p>
           </div>
 
           {error && (
@@ -6515,8 +6909,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               <Button
                 type="button"
                 variant="ghost"
-                onClick={() => setCurrentStep(currentStep - 1)}
-                disabled={currentStep === 1 || isSubmitting}
+                onClick={handleBack}
+                disabled={currentWorkspaceSectionIndex === 0 || isSubmitting}
                 className="text-gray-400 hover:text-white"
                 data-testid="upload-back"
               >
@@ -6577,40 +6971,94 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           </section>
 
           <aside className="hidden self-start xl:sticky xl:top-24 xl:block xl:max-h-[calc(100vh-7rem)] xl:overflow-y-auto xl:overscroll-contain xl:pr-1">
-            <div className="rounded-xl border border-white/10 bg-surface p-5">
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#0070f3]/20 bg-[#0070f3]/10">
-                <BookOpen className="h-5 w-5 text-[#66a8ff]" />
-              </div>
-              <p className="mt-5 text-xs uppercase tracking-[0.2em] text-[#66a8ff]">{currentGuidance.eyebrow}</p>
-              <h3 className="mt-2 font-unbounded text-lg leading-7 text-white">{currentGuidance.title}</h3>
-              <p className="mt-3 text-sm leading-6 text-gray-400">{currentGuidance.description}</p>
-
-              <div className="mt-5 border-t border-white/10 pt-5">
-                <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Helpful checks</p>
-                <ul className="mt-3 space-y-3">
-                  {currentGuidance.tips.map((tip) => (
-                    <li key={tip} className="flex items-start gap-3 text-sm leading-6 text-gray-300">
-                      <Circle className="mt-2 h-2 w-2 shrink-0 fill-[#0070f3] text-[#0070f3]" />
-                      <span>{tip}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              {currentStep === 5 && !isVideoDistribution && (
-                <div className="mt-5 rounded-lg border border-white/10 bg-black/20 p-4">
-                  <div className="flex items-center gap-2">
-                    <Disc3 className="h-4 w-4 text-[#66a8ff]" />
-                    <p className="text-sm font-medium text-white">Accepted audio</p>
-                  </div>
-                  <p className="mt-2 text-xs leading-5 text-gray-400">WAV, MP3, FLAC, or M4A. Up to 200MB for each track.</p>
+            <div className="rounded-xl border border-white/10 bg-surface p-5" data-testid="upload-issue-panel">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.2em] text-amber-300">Issues</p>
+                  <h3 className="mt-2 font-unbounded text-lg text-white">
+                    {incompleteReadinessChecks.length === 0
+                      ? 'Ready to preview'
+                      : `${incompleteReadinessChecks.length} item${incompleteReadinessChecks.length === 1 ? '' : 's'} left`}
+                  </h3>
                 </div>
-              )}
-
-              <div className="mt-5 rounded-lg border border-emerald-400/15 bg-emerald-500/[0.06] p-4">
-                <p className="text-xs font-medium uppercase tracking-[0.16em] text-emerald-300">TRB workflow</p>
-                <p className="mt-2 text-xs leading-5 text-gray-400">Drafts stay inside The Record Base. Publishing enters our review and export queue first.</p>
+                <AlertTriangle className={`h-5 w-5 ${incompleteReadinessChecks.length === 0 ? 'text-emerald-300' : 'text-amber-300'}`} />
               </div>
+
+              <div className="mt-4 space-y-2">
+                {incompleteReadinessChecks.length > 0 ? (
+                  incompleteReadinessChecks.slice(0, 5).map((check) => (
+                    <div key={`issue-${check.label}`} className="flex items-start gap-2 rounded-lg border border-white/[0.07] bg-black/20 px-3 py-2.5 text-xs leading-5 text-gray-400">
+                      <Circle className="mt-1 h-2.5 w-2.5 shrink-0 fill-amber-300 text-amber-300" />
+                      <span>{check.label}</span>
+                    </div>
+                  ))
+                ) : (
+                  <div className="flex items-start gap-2 rounded-lg border border-emerald-400/15 bg-emerald-500/[0.06] px-3 py-3 text-xs leading-5 text-emerald-200">
+                    <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>All release-readiness checks are complete.</span>
+                  </div>
+                )}
+                {incompleteReadinessChecks.length > 5 && (
+                  <p className="px-1 text-xs text-gray-600">+{incompleteReadinessChecks.length - 5} more in Review</p>
+                )}
+              </div>
+
+              <div className="mt-5 space-y-2 border-t border-white/10 pt-5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => handleStepNavigation('review')}
+                  disabled={isSubmitting}
+                  className="w-full justify-center border-white/10 bg-black/20 text-white hover:bg-white/[0.06]"
+                  data-testid="upload-preview-release"
+                >
+                  <Search className="mr-2 h-4 w-4" />
+                  Preview Release
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => handleSubmit('draft')}
+                  disabled={isSubmitting}
+                  className="w-full justify-center border-white/10 bg-black/20 text-white hover:bg-white/[0.06]"
+                  data-testid="upload-save-changes"
+                >
+                  {isSubmitting && submitMode === 'draft' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Pencil className="mr-2 h-4 w-4" />}
+                  Save Changes
+                </Button>
+                <Button
+                  type="button"
+                  onClick={handleWorkspacePublish}
+                  disabled={isSubmitting}
+                  className="w-full justify-center bg-[#0070f3] text-white hover:bg-[#328bf6]"
+                  data-testid="upload-workspace-publish"
+                >
+                  Publish
+                  <ArrowRight className="ml-2 h-4 w-4" />
+                </Button>
+              </div>
+
+              <div className="mt-4 rounded-lg border border-emerald-400/15 bg-emerald-500/[0.06] p-3">
+                <p className="text-xs font-medium uppercase tracking-[0.16em] text-emerald-300">TRB workflow</p>
+                <p className="mt-2 text-xs leading-5 text-gray-400">Publishing enters The Record Base review and export queue first.</p>
+              </div>
+            </div>
+
+            <div className="mt-4 rounded-xl border border-white/10 bg-surface p-5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#0070f3]/20 bg-[#0070f3]/10">
+                <BookOpen className="h-4 w-4 text-[#66a8ff]" />
+              </div>
+              <p className="mt-4 text-xs uppercase tracking-[0.2em] text-[#66a8ff]">{contextualGuidance.eyebrow}</p>
+              <h3 className="mt-2 text-sm font-semibold leading-6 text-white">{contextualGuidance.title}</h3>
+              <p className="mt-2 text-xs leading-5 text-gray-500">{contextualGuidance.description}</p>
+              <ul className="mt-4 space-y-2 border-t border-white/10 pt-4">
+                {contextualGuidance.tips.slice(0, 3).map((tip) => (
+                  <li key={tip} className="flex items-start gap-2 text-xs leading-5 text-gray-400">
+                    <Circle className="mt-1.5 h-2 w-2 shrink-0 fill-[#0070f3] text-[#0070f3]" />
+                    <span>{tip}</span>
+                  </li>
+                ))}
+              </ul>
             </div>
           </aside>
         </div>
