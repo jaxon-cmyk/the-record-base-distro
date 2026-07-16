@@ -17,6 +17,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popove
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '../components/ui/dialog';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import {
   Tooltip,
   TooltipContent,
@@ -27,7 +28,8 @@ import { RadioGroup, RadioGroupItem } from '../components/ui/radio-group';
 import {
   Music, ArrowRight, ArrowLeft, Check,
   CalendarIcon, Plus, X, Loader2, Image, FileAudio, Info,
-  ExternalLink, Instagram, RefreshCcw, UploadCloud, Video, Building2, Users, FileText, Shield, Lock, Pencil, Search, Store
+  ExternalLink, Instagram, RefreshCcw, UploadCloud, Video, Building2, Users, FileText, Shield, Lock, Pencil, Search, Store,
+  AlertTriangle, BookOpen, Circle, Disc3, ListChecks
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { adminAPI, cmgAPI, paymentsAPI, releasesAPI } from '../lib/api';
@@ -56,8 +58,10 @@ const languages = [
 const writerRoles = ['Composer', 'Lyricist'];
 
 const additionalCreditRoles = [
-  'Producer', 'Mixer', 'Mastering Engineer', 'Vocalist', 'Instrumentalist',
-  'Performer', 'Arranger', 'Recording Engineer', 'Contributor'
+  'Producer', 'Mixer', 'Mastering Engineer', 'Recording Engineer', 'Sound Design',
+  'Vocalist', 'Background Vocals', 'Guitarist', 'Bass Guitarist', 'Drummer',
+  'Percussion', 'Piano', 'Keyboards', 'Instrumentalist', 'Performer', 'Arranger',
+  'Music Director', 'Manager', 'Marketing & PR', 'Contributor'
 ];
 
 const writerRoleSet = new Set(writerRoles.map((role) => role.toLowerCase()));
@@ -126,6 +130,69 @@ const steps = [
   { id: 5, name: 'Tracks', description: 'Tracklist & audio uploads' },
   { id: 6, name: 'Review', description: 'Final details' }
 ];
+
+const uploadStepGuidance = {
+  1: {
+    eyebrow: 'Release setup',
+    title: 'Start with the release foundation',
+    description: 'These details become the shared metadata stores use to identify and schedule the release.',
+    tips: [
+      'Match the title and capitalization exactly to the artwork.',
+      'Choose the closest primary genre and use a secondary genre only when it adds useful context.',
+      'Leave enough lead time for TRB review and store processing.',
+    ],
+  },
+  2: {
+    eyebrow: 'Artist mapping',
+    title: 'Send music to the right profiles',
+    description: 'Confirm every primary and featured artist before delivery so stores do not create duplicate artist pages.',
+    tips: [
+      'Use the existing Spotify URI and Apple Music ID whenever an artist already has profiles.',
+      'Mark an artist as new only when no matching store profile exists.',
+      'Put track-only guests in the Tracks step instead of the release-level artist list.',
+    ],
+  },
+  3: {
+    eyebrow: 'Identifiers',
+    title: 'Keep or generate the UPC',
+    description: 'A UPC identifies the release as a whole. TRB can generate one when you do not already have it.',
+    tips: [
+      'Reuse a UPC only when this is the same previously released product.',
+      'Leave the field blank for a distributor-generated code.',
+      'Track ISRCs are managed separately in the Tracks step.',
+    ],
+  },
+  4: {
+    eyebrow: 'Royalty splits',
+    title: 'Set collaborator shares',
+    description: 'Invite collaborators by account email and confirm the total before moving to files and credits.',
+    tips: [
+      'The collaborator total cannot exceed 100%.',
+      'Pending or rejected invitations remain with the owner share.',
+      'Use the email tied to the collaborator\'s TRB account when possible.',
+    ],
+  },
+  5: {
+    eyebrow: 'Files and credits',
+    title: 'Build each track completely',
+    description: 'Attach final assets, then review each track\'s audio, writers, artists, and production credits.',
+    tips: [
+      'Upload WAV, MP3, FLAC, or M4A audio up to 200MB per track.',
+      'Every track needs at least one legal songwriter name with Composer or Lyricist selected.',
+      'Artwork is normalized to a square 3000x3000 delivery file while keeping your original release data.',
+    ],
+  },
+  6: {
+    eyebrow: 'Final review',
+    title: 'Check the release before publishing',
+    description: 'Publishing sends the completed release into the existing TRB review and export queue.',
+    tips: [
+      'Resolve every readiness item and recheck spelling, files, rights, and store choices.',
+      'Save Draft remains available if the release is not ready for review.',
+      'Nothing is sent to a delivery partner directly from this screen.',
+    ],
+  },
+};
 
 const limitedDeliveryStoreIds = ['tiktok', 'instagram', 'facebook', 'youtube'];
 const legacyLimitedDeliveryStoreIds = ['spotify', 'apple_music', 'youtube'];
@@ -310,6 +377,17 @@ const normalizeCreditRole = (role = '') => {
     performer: 'Performer',
     arranger: 'Arranger',
     'recording engineer': 'Recording Engineer',
+    'sound design': 'Sound Design',
+    guitarist: 'Guitarist',
+    'bass guitarist': 'Bass Guitarist',
+    drummer: 'Drummer',
+    percussion: 'Percussion',
+    piano: 'Piano',
+    keyboards: 'Keyboards',
+    'background vocals': 'Background Vocals',
+    'music director': 'Music Director',
+    manager: 'Manager',
+    'marketing & pr': 'Marketing & PR',
     contributor: 'Contributor',
   };
   if (additionalRoleAliases[normalizedRole]) return additionalRoleAliases[normalizedRole];
@@ -829,6 +907,10 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const [artworkDetails, setArtworkDetails] = useState(null);
   const [agreementFile, setAgreementFile] = useState(null);
   const [tracks, setTracks] = useState([createEmptyTrack(1)]);
+  const [activeTrackIndex, setActiveTrackIndex] = useState(0);
+  const [activeTrackPanel, setActiveTrackPanel] = useState('details');
+  const [trackFocusRequest, setTrackFocusRequest] = useState(0);
+  const [errorFocusRequest, setErrorFocusRequest] = useState(0);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadPhase, setUploadPhase] = useState('');
   const [audioProcessingTaskIds, setAudioProcessingTaskIds] = useState([]);
@@ -836,6 +918,10 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const artworkRef = useRef(null);
   const bulkAudioRef = useRef(null);
   const audioPollingRef = useRef(null);
+  const activeTrackEditorRef = useRef(null);
+  const pendingTrackFocusRef = useRef(false);
+  const validationErrorRef = useRef(null);
+  const pendingErrorFocusRef = useRef(false);
   const [trackUploadStatus, setTrackUploadStatus] = useState({});
   const [atmosUploadStatus, setAtmosUploadStatus] = useState({});
   const [artworkUploadStatus, setArtworkUploadStatus] = useState({ state: 'idle', message: '' });
@@ -931,6 +1017,30 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const [videoUploadStatus, setVideoUploadStatus] = useState({ state: 'idle', message: '' });
 
   useEffect(() => {
+    setActiveTrackIndex((current) => Math.min(current, Math.max(tracks.length - 1, 0)));
+  }, [tracks.length]);
+
+  useEffect(() => {
+    if (!pendingTrackFocusRef.current || currentStep !== 5) return undefined;
+    pendingTrackFocusRef.current = false;
+    const frameId = window.requestAnimationFrame(() => {
+      activeTrackEditorRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      activeTrackEditorRef.current?.focus?.({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, [activeTrackIndex, activeTrackPanel, currentStep, error, trackFocusRequest]);
+
+  useEffect(() => {
+    if (!pendingErrorFocusRef.current || !error) return undefined;
+    pendingErrorFocusRef.current = false;
+    const frameId = window.requestAnimationFrame(() => {
+      validationErrorRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      validationErrorRef.current?.focus?.({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, [currentStep, error, errorFocusRequest]);
+
+  useEffect(() => {
     if (cmgMode && isVideoDistribution) {
       const nextParams = new URLSearchParams(searchParams);
       nextParams.set('mode', 'music');
@@ -1013,6 +1123,19 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     videoReady: isVideoDistribution ? Boolean(videoFile || existingRelease?.video_path) : true,
     videoDistributionPaid,
   }), [title, effectiveGenre, releaseDate, primaryArtists, collaboratorTotal, artworkFile, existingRelease?.artwork_path, tracks, rightsCertified, aiDisclosureReady, isVideoDistribution, vevoChannelAction, videoBetaAcknowledged, videoFile, existingRelease?.video_path, videoDistributionPaid]);
+  const currentGuidance = isVideoDistribution && currentStep === 5
+    ? {
+      eyebrow: 'Video delivery',
+      title: 'Prepare the final video package',
+      description: 'Attach the approved master and confirm the channel, asset, and delivery requirements before review.',
+      tips: [
+        'Use the final MP4, MOV, or M4V master associated with this release.',
+        'Confirm the selected TRB channel setup and required lead time.',
+        'Publishing still sends the request into the TRB review queue before any delivery work starts.',
+      ],
+    }
+    : uploadStepGuidance[currentStep];
+  const incompleteReadinessChecks = readiness.checks.filter((check) => !check.pass);
 
   const containsEmoji = (value) => /\p{Extended_Pictographic}/u.test(value);
   const getMetadataValidationError = (label, value) => {
@@ -1586,6 +1709,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
   const addTrack = () => {
     const primaryNames = primaryArtists.filter((artist) => artist.name.trim()).map((artist) => artist.name.trim());
+    setActiveTrackIndex(tracks.length);
+    setActiveTrackPanel('details');
     setTracks((current) => [
       ...current,
       {
@@ -1615,6 +1740,19 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       ...track,
       trackNumber: trackIndex + 1,
     })));
+    setActiveTrackIndex((current) => {
+      if (current > index) return current - 1;
+      if (current === index) return Math.max(0, Math.min(index, tracks.length - 2));
+      return current;
+    });
+    const reindexStatuses = (current) => Object.entries(current).reduce((next, [key, value]) => {
+      const statusIndex = Number(key);
+      if (statusIndex === index) return next;
+      next[statusIndex > index ? statusIndex - 1 : statusIndex] = value;
+      return next;
+    }, {});
+    setTrackUploadStatus(reindexStatuses);
+    setAtmosUploadStatus(reindexStatuses);
   };
 
   const addTrackCredit = (trackIndex) => {
@@ -1789,37 +1927,143 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     window.open(url, '_blank');
   };
 
+  const failTrackValidation = (index, message, panel = 'details') => {
+    pendingTrackFocusRef.current = true;
+    setTrackFocusRequest((current) => current + 1);
+    setActiveTrackIndex(index);
+    setActiveTrackPanel(panel);
+    if (currentStep === 6) setCurrentStep(5);
+    setError(message);
+    return false;
+  };
+
+  const failReleaseValidation = (step, message) => {
+    pendingErrorFocusRef.current = true;
+    setErrorFocusRequest((current) => current + 1);
+    if (currentStep !== step) setCurrentStep(step);
+    setError(message);
+    return false;
+  };
+
   const validateTrackCreditRequirements = () => {
     for (const [index, track] of tracks.entries()) {
       const trackWriters = (track.writers || []).map(normalizeCreditEntry);
       if (!trackWriters.some((writer) => writer.name.trim() && writer.roles.some((role) => writerRoleSet.has(role.toLowerCase())))) {
-        setError(`Track ${index + 1} needs at least one writer with a legal name and a Composer or Lyricist role.`);
-        return false;
+        return failTrackValidation(index, `Track ${index + 1} needs at least one writer with a legal name and a Composer or Lyricist role.`, 'writers');
       }
       for (const writer of trackWriters) {
         const hasStartedWriter = writer.name.trim() || writer.roles.length > 0;
         if (!hasStartedWriter) continue;
-        if (!writer.name.trim()) { setError(`Track ${index + 1} has a writer role without a legal name.`); return false; }
-        if (writer.name.trim().length > 120) { setError(`Track ${index + 1} writer names must be 120 characters or fewer.`); return false; }
+        if (!writer.name.trim()) return failTrackValidation(index, `Track ${index + 1} has a writer role without a legal name.`, 'writers');
+        if (writer.name.trim().length > 120) return failTrackValidation(index, `Track ${index + 1} writer names must be 120 characters or fewer.`, 'writers');
         if (!writer.roles.some((role) => writerRoleSet.has(role.toLowerCase()))) {
-          setError(`Track ${index + 1} writer ${writer.name.trim()} needs a Composer or Lyricist role.`);
-          return false;
+          return failTrackValidation(index, `Track ${index + 1} writer ${writer.name.trim()} needs a Composer or Lyricist role.`, 'writers');
         }
       }
       for (const credit of (track.credits || []).map(normalizeCreditEntry)) {
         const hasStartedCredit = credit.name.trim() || credit.roles.length > 0;
         if (!hasStartedCredit) continue;
-        if (!credit.name.trim()) { setError(`Track ${index + 1} has a credit role without a name.`); return false; }
-        if (credit.name.trim().length > 120) { setError(`Track ${index + 1} credit names must be 120 characters or fewer.`); return false; }
-        if (credit.roles.length === 0) { setError(`Track ${index + 1} credit ${credit.name.trim()} needs at least one role.`); return false; }
+        if (!credit.name.trim()) return failTrackValidation(index, `Track ${index + 1} has a credit role without a name.`, 'credits');
+        if (credit.name.trim().length > 120) return failTrackValidation(index, `Track ${index + 1} credit names must be 120 characters or fewer.`, 'credits');
+        if (credit.roles.length === 0) return failTrackValidation(index, `Track ${index + 1} credit ${credit.name.trim()} needs at least one role.`, 'credits');
       }
     }
     return true;
   };
 
+  const validatePublishRequirements = () => {
+    if (!title.trim()) return failReleaseValidation(1, 'Title is required');
+    if (!effectiveGenre) return failReleaseValidation(1, 'Genre is required');
+    if (!releaseDate) return failReleaseValidation(1, 'Release date is required');
+    const titleError = getMetadataValidationError('Song title', title);
+    if (titleError) return failReleaseValidation(1, titleError);
+    if (isTransfer) {
+      if (!originalReleaseDate) return failReleaseValidation(1, 'Original release date is required for transfers');
+      if (!originalUpc.trim()) return failReleaseValidation(1, 'Original UPC is required for transfers');
+      if (!originalIsrc.trim()) return failReleaseValidation(1, 'Original ISRC is required for transfers');
+    }
+    if (isVideoDistribution) {
+      if (!vevoChannelAction) return failReleaseValidation(1, 'Choose whether you already have a YouTube/OAC channel or need TRB to create one.');
+      if (vevoChannelAction === 'existing' && !vevoChannelReference.trim()) {
+        return failReleaseValidation(1, 'Please add your existing YouTube/OAC channel ID or URL.');
+      }
+      if (vevoChannelAction === 'create') {
+        const releaseDays = Math.floor((new Date(releaseDate).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000);
+        if (releaseDays < 21) return failReleaseValidation(1, 'TRB Managed Channels must be submitted at least 21 days before the release date.');
+      }
+    }
+
+    if (primaryArtists.filter((artist) => artist.name.trim()).length === 0) {
+      return failReleaseValidation(2, 'At least one primary artist is required');
+    }
+    for (const artist of primaryArtists) {
+      const artistError = getMetadataValidationError('Artist name', artist.name);
+      if (artistError) return failReleaseValidation(2, artistError);
+      if (!artist.isNewArtist && artist.name.trim() && !artist.spotifyUri && !artist.appleId) {
+        return failReleaseValidation(2, `Please provide Spotify URI or Apple ID for "${artist.name}", or mark as new artist`);
+      }
+    }
+
+    if (collaboratorTotal > 100) return failReleaseValidation(4, 'Collaborator split percentages cannot exceed 100%');
+    for (const split of collaboratorSplits) {
+      if (!split.email.trim()) return failReleaseValidation(4, 'Each collaborator split needs an email address');
+      if (!split.sharePercent || Number(split.sharePercent) <= 0) {
+        return failReleaseValidation(4, 'Each collaborator split needs a valid percentage');
+      }
+    }
+
+    if (isVideoDistribution) {
+      if (!vevoChannelReady) return failReleaseValidation(5, 'Set up a TRB Managed Channel in the dashboard before you upload the video.');
+      if (videoUploadUnlocked && !videoFile && !existingRelease?.video_path) {
+        return failReleaseValidation(5, 'A video file is required for video distribution.');
+      }
+      if (videoFile) {
+        const videoValidationError = validateVideoFile(videoFile);
+        if (videoValidationError) return failReleaseValidation(5, videoValidationError);
+      }
+      return true;
+    }
+
+    if (!artworkFile && !existingRelease?.artwork_path) return failReleaseValidation(5, 'Artwork is required');
+    if (artworkFile) {
+      const artworkValidationError = validateArtworkFile(artworkFile);
+      if (artworkValidationError) return failReleaseValidation(5, artworkValidationError);
+    }
+    for (const [index, track] of tracks.entries()) {
+      if (!track.title.trim()) return failTrackValidation(index, `Track ${index + 1} title is required`);
+      const trackTitleError = getMetadataValidationError(`Track ${index + 1} title`, track.title);
+      if (trackTitleError) return failTrackValidation(index, trackTitleError);
+      if (!track.audioFile && !track.existingAudioUrl) return failTrackValidation(index, `Track ${index + 1} audio file is required`);
+      if (track.audioFile) {
+        const audioValidationError = validateAudioFile(track.audioFile);
+        if (audioValidationError) return failTrackValidation(index, `Track ${index + 1}: ${audioValidationError}`);
+      }
+      if (track.atmosEnabled) {
+        const stereoIsrc = (track.isrc || '').trim().toUpperCase();
+        const atmosIsrc = (track.atmosSecondaryIsrc || '').trim().toUpperCase();
+        if (!atmosIsrc) return failTrackValidation(index, `Track ${index + 1} needs a secondary ISRC for Dolby Atmos.`);
+        if (stereoIsrc && atmosIsrc === stereoIsrc) return failTrackValidation(index, `Track ${index + 1} Dolby Atmos secondary ISRC must be different from the stereo ISRC.`);
+        if (!track.atmosSourceCertified) return failTrackValidation(index, `Track ${index + 1}: confirm the Atmos file was created from multitracks or stems.`);
+        if (!track.atmosSyncConfirmed) return failTrackValidation(index, `Track ${index + 1}: confirm the Atmos file is synced to the stereo master.`);
+        if (!track.atmosFile && !track.existingAtmosUrl) return failTrackValidation(index, `Track ${index + 1} needs an ADM BWF WAV file for Dolby Atmos.`);
+        if (track.atmosFile) {
+          const atmosValidationError = validateAtmosFile(track.atmosFile);
+          if (atmosValidationError) return failTrackValidation(index, `Track ${index + 1}: ${atmosValidationError}`);
+        }
+        if (!track.atmosFile && track.existingAtmosUrl && track.atmosQcStatus !== 'passed') {
+          return failTrackValidation(index, `Track ${index + 1} Dolby Atmos QC must pass before submission.`);
+        }
+      }
+    }
+    return validateTrackCreditRequirements();
+  };
+
   const validateStep = () => {
     setError('');
-    if (!isVideoDistribution && (currentStep === 5 || currentStep === 6) && !validateTrackCreditRequirements()) {
+    if (!isVideoDistribution && currentStep === 5 && !validateTrackCreditRequirements()) {
+      return false;
+    }
+    if (currentStep === 6 && !validatePublishRequirements()) {
       return false;
     }
     
@@ -1918,31 +2162,30 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           if (artworkValidationError) { setError(artworkValidationError); return false; }
         }
         for (const [index, track] of tracks.entries()) {
-          if (!track.title.trim()) { setError(`Track ${index + 1} title is required`); return false; }
+          if (!track.title.trim()) return failTrackValidation(index, `Track ${index + 1} title is required`);
           {
             const trackTitleError = getMetadataValidationError(`Track ${index + 1} title`, track.title);
-            if (trackTitleError) { setError(trackTitleError); return false; }
+            if (trackTitleError) return failTrackValidation(index, trackTitleError);
           }
-          if (!track.audioFile && !track.existingAudioUrl) { setError(`Track ${index + 1} audio file is required`); return false; }
+          if (!track.audioFile && !track.existingAudioUrl) return failTrackValidation(index, `Track ${index + 1} audio file is required`);
           if (track.audioFile) {
             const audioValidationError = validateAudioFile(track.audioFile);
-            if (audioValidationError) { setError(`Track ${index + 1}: ${audioValidationError}`); return false; }
+            if (audioValidationError) return failTrackValidation(index, `Track ${index + 1}: ${audioValidationError}`);
           }
           if (track.atmosEnabled) {
             const stereoIsrc = (track.isrc || '').trim().toUpperCase();
             const atmosIsrc = (track.atmosSecondaryIsrc || '').trim().toUpperCase();
-            if (!atmosIsrc) { setError(`Track ${index + 1} needs a secondary ISRC for Dolby Atmos.`); return false; }
-            if (stereoIsrc && atmosIsrc === stereoIsrc) { setError(`Track ${index + 1} Dolby Atmos secondary ISRC must be different from the stereo ISRC.`); return false; }
-            if (!track.atmosSourceCertified) { setError(`Track ${index + 1}: confirm the Atmos file was created from multitracks or stems.`); return false; }
-            if (!track.atmosSyncConfirmed) { setError(`Track ${index + 1}: confirm the Atmos file is synced to the stereo master.`); return false; }
-            if (!track.atmosFile && !track.existingAtmosUrl) { setError(`Track ${index + 1} needs an ADM BWF WAV file for Dolby Atmos.`); return false; }
+            if (!atmosIsrc) return failTrackValidation(index, `Track ${index + 1} needs a secondary ISRC for Dolby Atmos.`);
+            if (stereoIsrc && atmosIsrc === stereoIsrc) return failTrackValidation(index, `Track ${index + 1} Dolby Atmos secondary ISRC must be different from the stereo ISRC.`);
+            if (!track.atmosSourceCertified) return failTrackValidation(index, `Track ${index + 1}: confirm the Atmos file was created from multitracks or stems.`);
+            if (!track.atmosSyncConfirmed) return failTrackValidation(index, `Track ${index + 1}: confirm the Atmos file is synced to the stereo master.`);
+            if (!track.atmosFile && !track.existingAtmosUrl) return failTrackValidation(index, `Track ${index + 1} needs an ADM BWF WAV file for Dolby Atmos.`);
             if (track.atmosFile) {
               const atmosValidationError = validateAtmosFile(track.atmosFile);
-              if (atmosValidationError) { setError(`Track ${index + 1}: ${atmosValidationError}`); return false; }
+              if (atmosValidationError) return failTrackValidation(index, `Track ${index + 1}: ${atmosValidationError}`);
             }
             if (!track.atmosFile && track.existingAtmosUrl && track.atmosQcStatus !== 'passed') {
-              setError(`Track ${index + 1} Dolby Atmos QC must pass before submission.`);
-              return false;
+              return failTrackValidation(index, `Track ${index + 1} Dolby Atmos QC must pass before submission.`);
             }
           }
         }
@@ -1951,27 +2194,22 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         break;
     }
     if (isVideoDistribution && currentStep === 6 && !videoBetaAcknowledged) {
-      setError('Please acknowledge the video distribution checklist.');
-      return false;
+      return failReleaseValidation(6, 'Please acknowledge the video distribution checklist.');
     }
     if (currentStep === 6 && !rightsCertified) {
-      setError('You must certify that you own all rights to this audio and artwork and agree to the Distribution Terms');
-      return false;
+      return failReleaseValidation(6, 'You must certify that you own all rights to this audio and artwork and agree to the Distribution Terms');
     }
     if (currentStep === 6 && !aiDisclosureReady) {
-      setError('Complete the AI disclosure for every track made with AI before submitting.');
-      return false;
+      return failReleaseValidation(6, 'Complete the AI disclosure for every track made with AI before submitting.');
     }
     if (currentStep === 6 && !isVideoDistribution && !hasLimitedDeliveryPlan && deliveryStoreMode === 'manual' && selectedDeliveryStores.length === 0) {
-      setError('Choose at least one delivery store or switch back to all-store delivery.');
-      return false;
+      return failReleaseValidation(6, 'Choose at least one delivery store or switch back to all-store delivery.');
     }
     if (currentStep === 6 && !isVideoDistribution) {
       const missingRights = additionalDeliveryServices.find((serviceId) => additionalDeliveryRights[serviceId] !== true);
       if (missingRights) {
         const service = additionalDeliveryOptions.find((item) => item.id === missingRights);
-        setError(`Confirm the separate rights statement for ${service?.label || 'each additional delivery service'}.`);
-        return false;
+        return failReleaseValidation(6, `Confirm the separate rights statement for ${service?.label || 'each additional delivery service'}.`);
       }
     }
     return true;
@@ -1996,6 +2234,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
   const handlePublishConfirm = async () => {
     setPublishConfirmOpen(false);
+    if (!validateStep()) return;
     await handleSubmit('publish');
   };
 
@@ -3212,6 +3451,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                           size="icon"
                           onClick={() => removeTrack(trackIndex)}
                           className="text-gray-400 hover:text-red-400"
+                          aria-label={`Remove track ${trackIndex + 1}`}
                         >
                           <X className="w-4 h-4" />
                         </Button>
@@ -3567,8 +3807,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         return (
           <div className="space-y-6">
             <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
-              <div className="flex items-center justify-between gap-4">
-                <div>
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
                   <h3 className="font-semibold text-white">Collaborator Splits</h3>
                   <p className="text-sm text-gray-400 mt-1">
                     Add collaborators by email and assign their royalty percentage. Your owner share updates automatically.
@@ -3879,7 +4119,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     Track titles come from the Metadata step. Upload audio and finish credits here.
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex w-full flex-wrap gap-2 sm:w-auto">
                   <input
                     ref={bulkAudioRef}
                     type="file"
@@ -3888,7 +4128,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     onChange={(e) => applyBulkAudioFiles(e.target.files)}
                     className="hidden"
                   />
-                  <Button type="button" variant="outline" onClick={() => bulkAudioRef.current?.click()} className="border-white/10 text-white hover:bg-white/5">
+                  <Button type="button" variant="outline" onClick={() => bulkAudioRef.current?.click()} className="w-full border-white/10 text-white hover:bg-white/5 sm:w-auto">
                     <UploadCloud className="w-4 h-4 mr-2" />
                     Bulk Add Audio
                   </Button>
@@ -3907,28 +4147,119 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 <p className="text-xs text-gray-500 mt-1">Supported: WAV, MP3, FLAC, M4A up to 200MB each.</p>
               </div>
 
+              <div className="overflow-hidden rounded-xl border border-white/10 bg-black/20" data-testid="track-manager">
+                <div className="flex flex-col gap-3 border-b border-white/10 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Manage Tracks</p>
+                    <p className="mt-1 text-sm text-gray-400">
+                      Select one track at a time to finish its information, audio, artists, writers, and credits.
+                    </p>
+                  </div>
+                  <Badge className="w-fit border-white/10 bg-white/5 text-gray-200">
+                    {tracks.length} track{tracks.length === 1 ? '' : 's'}
+                  </Badge>
+                </div>
+                <div className="divide-y divide-white/10">
+                  {tracks.map((track, trackIndex) => {
+                    const hasAudio = Boolean(track.audioFile || track.existingAudioUrl);
+                    const hasWriter = trackHasCompleteWriter(track);
+                    const isActive = trackIndex === activeTrackIndex;
+                    return (
+                      <button
+                        key={`track-manager-${trackIndex}`}
+                        type="button"
+                        onClick={() => setActiveTrackIndex(trackIndex)}
+                        className={`flex w-full min-w-0 items-center gap-3 px-4 py-3 text-left transition-colors ${
+                          isActive ? 'bg-[#0070f3]/10' : 'hover:bg-white/[0.04]'
+                        }`}
+                        aria-current={isActive ? 'true' : undefined}
+                        data-testid={`track-manager-${trackIndex + 1}`}
+                      >
+                        <Music className="h-4 w-4 shrink-0 text-gray-600" aria-hidden="true" />
+                        <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${
+                          isActive
+                            ? 'border-[#0070f3] bg-[#0070f3] text-white'
+                            : 'border-white/10 bg-white/5 text-gray-400'
+                        }`}>
+                          {trackIndex + 1}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium text-white">
+                            {track.title?.trim() || `Untitled Track ${trackIndex + 1}`}
+                          </span>
+                          <span className="mt-0.5 block truncate text-xs text-gray-500">
+                            {track.audioFile?.name || (track.existingAudioUrl ? 'Existing audio attached' : 'Audio needed')}
+                          </span>
+                        </span>
+                        <span className="hidden shrink-0 items-center gap-2 sm:flex">
+                          <span className={`rounded-full border px-2 py-1 text-[11px] ${
+                            hasAudio
+                              ? 'border-emerald-400/20 bg-emerald-500/10 text-emerald-300'
+                              : 'border-amber-400/20 bg-amber-500/10 text-amber-300'
+                          }`}>
+                            {hasAudio ? 'Audio ready' : 'Needs audio'}
+                          </span>
+                          <span className={`rounded-full border px-2 py-1 text-[11px] ${
+                            hasWriter
+                              ? 'border-emerald-400/20 bg-emerald-500/10 text-emerald-300'
+                              : 'border-amber-400/20 bg-amber-500/10 text-amber-300'
+                          }`}>
+                            {hasWriter ? 'Writer ready' : 'Needs writer'}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {tracks.map((track, trackIndex) => (
-                <div key={`track-${trackIndex}`} className="rounded-lg border border-white/10 bg-surface-elevated p-4 space-y-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <p className="text-white font-semibold">Track {trackIndex + 1}</p>
+                <div
+                  key={`track-${trackIndex}`}
+                  ref={trackIndex === activeTrackIndex ? activeTrackEditorRef : null}
+                  className={`${trackIndex === activeTrackIndex ? 'block' : 'hidden'} rounded-xl border border-white/10 bg-surface-elevated p-4 sm:p-5`}
+                  data-testid={`track-editor-${trackIndex + 1}`}
+                  tabIndex={trackIndex === activeTrackIndex ? -1 : undefined}
+                >
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0">
+                      <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Editing Track {trackIndex + 1}</p>
+                      <p className="mt-1 text-white font-semibold">{track.title?.trim() || `Untitled Track ${trackIndex + 1}`}</p>
                       <p className="text-xs text-gray-500">
                         Inherits {track.inheritedPrimaryArtists.join(', ') || 'Primary Artist'}, {track.inheritedGenre || 'Genre'}, {track.inheritedLanguage || 'Language'}
                       </p>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
                       {trackIndex > 0 && (
-                        <Button type="button" variant="ghost" size="sm" onClick={() => copyCreditsFromTrackOne(trackIndex)} className="text-[#66a8ff]">
+                        <Button type="button" variant="ghost" size="sm" onClick={() => copyCreditsFromTrackOne(trackIndex)} className="h-auto whitespace-normal text-left text-[#66a8ff]">
                           Copy Writers &amp; Credits from Track 1
                         </Button>
                       )}
                       {tracks.length > 1 && (
-                        <Button type="button" variant="ghost" size="icon" onClick={() => removeTrack(trackIndex)} className="text-gray-400 hover:text-red-400">
+                        <Button type="button" variant="ghost" size="icon" onClick={() => removeTrack(trackIndex)} className="text-gray-400 hover:text-red-400" aria-label={`Remove track ${trackIndex + 1}`}>
                           <X className="w-4 h-4" />
                         </Button>
                       )}
                     </div>
                   </div>
+
+                  <Tabs value={activeTrackPanel} onValueChange={setActiveTrackPanel} className="mt-5">
+                    <TabsList className="flex h-auto w-full justify-start gap-1 overflow-x-auto rounded-lg border border-white/10 bg-black/20 p-1">
+                      <TabsTrigger value="details" className="shrink-0 text-gray-400 data-[state=active]:bg-[#0070f3] data-[state=active]:text-white">
+                        Track Details
+                      </TabsTrigger>
+                      <TabsTrigger value="artists" className="shrink-0 text-gray-400 data-[state=active]:bg-[#0070f3] data-[state=active]:text-white">
+                        Artist Roles
+                      </TabsTrigger>
+                      <TabsTrigger value="writers" className="shrink-0 text-gray-400 data-[state=active]:bg-[#0070f3] data-[state=active]:text-white">
+                        Writers
+                      </TabsTrigger>
+                      <TabsTrigger value="credits" className="shrink-0 text-gray-400 data-[state=active]:bg-[#0070f3] data-[state=active]:text-white">
+                        Credits
+                      </TabsTrigger>
+                    </TabsList>
+
+                    <TabsContent value="details" className="mt-5 space-y-4">
 
                   <div className="grid sm:grid-cols-2 gap-4">
                     <div>
@@ -4345,49 +4676,54 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     </div>
                   )}
 
-                  <div>
+                    </TabsContent>
+
+                    <TabsContent value="writers" className="mt-5">
+
+                  <div className="rounded-lg border border-white/10 bg-black/20 p-4">
                     <Label className="text-gray-300">Writer Roles</Label>
                     <p className="text-xs text-gray-500 mt-1">
-                      Too Lost requires at least one writer on every track. Enter each legal name and choose Composer and/or Lyricist.
+                      Every track needs at least one songwriter. Enter each legal name and choose Composer and/or Lyricist.
                     </p>
                     <div className="space-y-3 mt-2">
                       {(track.writers || []).map((writer, writerIndex) => (
-                        <div key={writerIndex} className="rounded-lg border border-white/10 bg-surface p-3 space-y-3">
-                          <div className="flex gap-2">
-                            <Input
-                              value={normalizeCreditEntry(writer).name}
-                              onChange={(e) => updateTrackWriter(trackIndex, writerIndex, 'name', e.target.value)}
-                              placeholder="Writer legal name"
-                              maxLength={120}
-                              className="bg-surface border-white/10 text-white flex-1"
-                            />
-                            <Button type="button" variant="ghost" size="icon" onClick={() => removeTrackWriter(trackIndex, writerIndex)} className="text-gray-400 hover:text-red-400">
-                              <X className="w-4 h-4" />
-                            </Button>
-                          </div>
-                          <div>
-                            <p className="text-xs text-gray-500 mb-2">Writer role</p>
-                            <div className="grid sm:grid-cols-2 gap-2">
-                              {writerRoles.map((role) => {
-                                const checked = normalizeCreditEntry(writer).roles.includes(role);
-                                return (
-                                  <button
-                                    key={role}
-                                    type="button"
-                                    onClick={() => toggleTrackWriterRole(trackIndex, writerIndex, role)}
-                                    className={`flex items-center gap-2 rounded-md border px-3 py-2 text-left text-sm transition-colors ${
-                                      checked
-                                        ? 'border-[#0070f3]/50 bg-[#0070f3]/10 text-white'
-                                        : 'border-white/10 bg-surface-elevated text-gray-300 hover:border-white/20'
-                                    }`}
-                                  >
-                                    <Checkbox checked={checked} className="border-white/20 data-[state=checked]:bg-[#0070f3] data-[state=checked]:border-[#0070f3]" />
-                                    <span>{role}</span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
+                        <div key={writerIndex} className="grid gap-2 rounded-lg border border-white/10 bg-surface p-3 sm:grid-cols-[minmax(0,1fr)_minmax(180px,0.7fr)_auto] sm:items-start">
+                          <Input
+                            value={normalizeCreditEntry(writer).name}
+                            onChange={(e) => updateTrackWriter(trackIndex, writerIndex, 'name', e.target.value)}
+                            placeholder="Writer legal name"
+                            maxLength={120}
+                            className="bg-surface border-white/10 text-white"
+                          />
+                          <Popover>
+                            <PopoverTrigger asChild>
+                              <Button type="button" variant="outline" className="min-w-0 justify-between border-white/10 bg-surface-elevated text-gray-200 hover:bg-white/5 hover:text-white">
+                                <span className="truncate">{normalizeCreditEntry(writer).roles.join(', ') || 'Select writer roles'}</span>
+                                <ListChecks className="ml-2 h-4 w-4 shrink-0 text-[#66a8ff]" />
+                              </Button>
+                            </PopoverTrigger>
+                            <PopoverContent align="start" className="w-64 border-white/10 bg-surface-elevated p-3 text-white">
+                              <p className="mb-2 text-xs uppercase tracking-[0.18em] text-gray-500">Writer roles</p>
+                              <div className="space-y-2">
+                                {writerRoles.map((role) => {
+                                  const checked = normalizeCreditEntry(writer).roles.includes(role);
+                                  return (
+                                    <label key={role} className="flex cursor-pointer items-center gap-3 rounded-md border border-white/10 bg-black/20 px-3 py-2 text-sm text-gray-200">
+                                      <Checkbox
+                                        checked={checked}
+                                        onCheckedChange={() => toggleTrackWriterRole(trackIndex, writerIndex, role)}
+                                        className="border-white/20 data-[state=checked]:border-[#0070f3] data-[state=checked]:bg-[#0070f3]"
+                                      />
+                                      <span>{role}</span>
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </PopoverContent>
+                          </Popover>
+                          <Button type="button" variant="ghost" size="icon" onClick={() => removeTrackWriter(trackIndex, writerIndex)} className="text-gray-400 hover:text-red-400" aria-label={`Remove writer ${writerIndex + 1}`}>
+                            <X className="w-4 h-4" />
+                          </Button>
                         </div>
                       ))}
                       <Button type="button" variant="ghost" size="sm" onClick={() => addTrackWriter(trackIndex)} className="text-[#0070f3]">
@@ -4396,47 +4732,52 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     </div>
                   </div>
 
-                  <div>
+                    </TabsContent>
+
+                    <TabsContent value="credits" className="mt-5">
+
+                  <div className="rounded-lg border border-white/10 bg-black/20 p-4">
                     <Label className="text-gray-300">Additional Credits</Label>
                     <p className="text-xs text-gray-500 mt-1">Add optional production and performance credits separately from the required writer roles.</p>
                     <div className="space-y-3 mt-2">
                       {(track.credits || []).map((credit, creditIndex) => (
-                        <div key={creditIndex} className="rounded-lg border border-white/10 bg-surface p-3 space-y-3">
-                          <div className="flex gap-2">
-                            <Input
-                              value={normalizeCreditEntry(credit).name}
-                              onChange={(e) => updateTrackCredit(trackIndex, creditIndex, 'name', e.target.value)}
-                              placeholder="Credit name"
-                              maxLength={120}
-                              className="bg-surface border-white/10 text-white flex-1"
-                            />
-                            <Button type="button" variant="ghost" size="icon" onClick={() => removeTrackCredit(trackIndex, creditIndex)} className="text-gray-400 hover:text-red-400">
-                              <X className="w-4 h-4" />
-                            </Button>
-                          </div>
-                          <div>
-                            <p className="text-xs text-gray-500 mb-2">Credit role</p>
-                            <div className="grid sm:grid-cols-2 gap-2">
-                              {Array.from(new Set([...additionalCreditRoles, ...normalizeCreditEntry(credit).roles])).map((role) => {
-                                const checked = normalizeCreditEntry(credit).roles.includes(role);
-                                return (
-                                  <button
-                                    key={role}
-                                    type="button"
-                                    onClick={() => toggleTrackCreditRole(trackIndex, creditIndex, role)}
-                                    className={`flex items-center gap-2 rounded-md border px-3 py-2 text-left text-sm transition-colors ${
-                                      checked
-                                        ? 'border-[#0070f3]/50 bg-[#0070f3]/10 text-white'
-                                        : 'border-white/10 bg-surface-elevated text-gray-300 hover:border-white/20'
-                                    }`}
-                                  >
-                                    <Checkbox checked={checked} className="border-white/20 data-[state=checked]:bg-[#0070f3] data-[state=checked]:border-[#0070f3]" />
-                                    <span>{role}</span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
+                        <div key={creditIndex} className="grid gap-2 rounded-lg border border-white/10 bg-surface p-3 sm:grid-cols-[minmax(0,1fr)_minmax(200px,0.8fr)_auto] sm:items-start">
+                          <Input
+                            value={normalizeCreditEntry(credit).name}
+                            onChange={(e) => updateTrackCredit(trackIndex, creditIndex, 'name', e.target.value)}
+                            placeholder="Credit legal name"
+                            maxLength={120}
+                            className="bg-surface border-white/10 text-white"
+                          />
+                          <Popover>
+                            <PopoverTrigger asChild>
+                              <Button type="button" variant="outline" className="min-w-0 justify-between border-white/10 bg-surface-elevated text-gray-200 hover:bg-white/5 hover:text-white">
+                                <span className="truncate">{normalizeCreditEntry(credit).roles.join(', ') || 'Select credit roles'}</span>
+                                <ListChecks className="ml-2 h-4 w-4 shrink-0 text-[#66a8ff]" />
+                              </Button>
+                            </PopoverTrigger>
+                            <PopoverContent align="start" className="max-h-80 w-72 overflow-y-auto border-white/10 bg-surface-elevated p-3 text-white">
+                              <p className="mb-2 text-xs uppercase tracking-[0.18em] text-gray-500">Credit roles</p>
+                              <div className="space-y-2">
+                                {Array.from(new Set([...additionalCreditRoles, ...normalizeCreditEntry(credit).roles])).map((role) => {
+                                  const checked = normalizeCreditEntry(credit).roles.includes(role);
+                                  return (
+                                    <label key={role} className="flex cursor-pointer items-center gap-3 rounded-md border border-white/10 bg-black/20 px-3 py-2 text-sm text-gray-200">
+                                      <Checkbox
+                                        checked={checked}
+                                        onCheckedChange={() => toggleTrackCreditRole(trackIndex, creditIndex, role)}
+                                        className="border-white/20 data-[state=checked]:border-[#0070f3] data-[state=checked]:bg-[#0070f3]"
+                                      />
+                                      <span>{role}</span>
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </PopoverContent>
+                          </Popover>
+                          <Button type="button" variant="ghost" size="icon" onClick={() => removeTrackCredit(trackIndex, creditIndex)} className="text-gray-400 hover:text-red-400" aria-label={`Remove credit ${creditIndex + 1}`}>
+                            <X className="w-4 h-4" />
+                          </Button>
                         </div>
                       ))}
                       <Button type="button" variant="ghost" size="sm" onClick={() => addTrackCredit(trackIndex)} className="text-[#0070f3]">
@@ -4445,7 +4786,11 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     </div>
                   </div>
 
-                  <div>
+                    </TabsContent>
+
+                    <TabsContent value="artists" className="mt-5">
+
+                  <div className="rounded-lg border border-white/10 bg-black/20 p-4">
                     <Label className="text-gray-300">Track Guest Artists</Label>
                     <p className="text-xs text-gray-500 mt-1 mb-2">Featured artists belong to the specific track they appear on.</p>
                     <div className="space-y-3 mt-2">
@@ -4534,6 +4879,9 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                       </Button>
                     </div>
                   </div>
+
+                    </TabsContent>
+                  </Tabs>
                 </div>
               ))}
             </div>
@@ -5026,7 +5374,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
   return (
     <Shell {...shellProps}>
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <div className="mx-auto max-w-[1600px] px-4 py-8 sm:px-6 lg:px-8">
         {initializingEdit ? (
           <div className="flex items-center justify-center py-20">
             <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
@@ -5056,12 +5404,12 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           )}
           {!isEditMode && !cmgMode && (
             <div className="flex flex-col sm:items-end gap-3">
-              <div className="flex gap-2">
+              <div className="grid w-full gap-2 sm:flex sm:w-auto">
                 <Button
                   type="button"
                   variant={isVideoDistribution ? 'outline' : 'default'}
                   onClick={() => setDistributionMode('music')}
-                  className={isVideoDistribution ? 'border-white/10 text-white hover:bg-white/5' : 'bg-[#0070f3] hover:bg-[#328bf6] text-white'}
+                  className={`${isVideoDistribution ? 'border-white/10 text-white hover:bg-white/5' : 'bg-[#0070f3] hover:bg-[#328bf6] text-white'} w-full sm:w-auto`}
                   data-testid="upload-mode-music"
                 >
                   <Music className="w-4 h-4 mr-2" />
@@ -5070,15 +5418,15 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 <TooltipProvider>
                   <Tooltip>
                     <TooltipTrigger asChild>
-                      <span>
+                      <span className="block w-full sm:w-auto">
                         <Button
                           type="button"
                           variant={isVideoDistribution ? 'default' : 'outline'}
                           onClick={() => setDistributionMode('video')}
                           disabled
                           className={isVideoDistribution
-                            ? 'bg-amber-500 hover:bg-amber-400 text-black'
-                            : 'border-white/10 text-white hover:bg-white/5'}
+                            ? 'w-full bg-amber-500 text-black hover:bg-amber-400 sm:w-auto'
+                            : 'w-full border-white/10 text-white hover:bg-white/5 sm:w-auto'}
                           data-testid="upload-mode-video"
                         >
                           <Video className="w-4 h-4 mr-2" />
@@ -5108,40 +5456,81 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           )}
         </div>
 
-        {/* Progress Steps */}
-        <div className="mb-8">
-          <div className="flex items-center justify-between">
-            {flowSteps.map((step, i) => (
-              <div key={step.id} className="flex items-center">
-                <div className="flex flex-col items-center">
-                  <button
-                    type="button"
-                    onClick={() => handleStepNavigation(step.id)}
-                    disabled={isSubmitting}
-                    className={`w-10 h-10 rounded-full flex items-center justify-center font-semibold text-sm transition-colors ${
-                      currentStep > step.id
-                        ? 'bg-[#0070f3] text-white'
-                        : currentStep === step.id
-                        ? 'bg-[#0070f3]/20 text-[#0070f3] border-2 border-[#0070f3]'
-                        : 'bg-white/10 text-gray-400 hover:bg-white/15 hover:text-white'
-                    }`}
-                    data-testid={`step-${step.id}`}
-                  >
-                    {currentStep > step.id ? <Check className="w-5 h-5" /> : step.id}
-                  </button>
-                  <span className="text-xs text-gray-400 mt-2 hidden sm:block">{step.name}</span>
+        <div className="grid min-w-0 gap-6 xl:grid-cols-[240px_minmax(0,1fr)_280px]">
+          <aside className="min-w-0 self-start xl:sticky xl:top-24 xl:max-h-[calc(100vh-7rem)] xl:overflow-y-auto xl:overscroll-contain xl:pr-1">
+            <div className="overflow-hidden rounded-xl border border-white/10 bg-surface">
+              <div className="hidden border-b border-white/10 p-4 xl:block">
+                <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Release Builder</p>
+                <p className="mt-1 text-sm text-gray-400">Work through each section, then publish to the TRB review queue.</p>
+              </div>
+              <nav className="flex min-w-0 gap-2 overflow-x-auto p-2 xl:block xl:space-y-1 xl:overflow-visible" aria-label="Release upload steps">
+                {flowSteps.map((step) => {
+                  const isActive = currentStep === step.id;
+                  const isVisited = currentStep > step.id;
+                  return (
+                    <button
+                      key={`workspace-step-${step.id}`}
+                      type="button"
+                      onClick={() => handleStepNavigation(step.id)}
+                      disabled={isSubmitting}
+                      className={`group flex shrink-0 items-center gap-2 rounded-full border px-3 py-2.5 text-left transition-colors xl:w-full xl:items-start xl:gap-3 xl:rounded-lg xl:border-transparent xl:px-3 xl:py-3 ${
+                        isActive
+                          ? 'border-[#0070f3]/40 bg-[#0070f3]/10'
+                          : 'border-white/10 bg-black/20 hover:bg-white/[0.04] xl:bg-transparent'
+                      }`}
+                      aria-current={isActive ? 'step' : undefined}
+                      data-testid={`step-${step.id}`}
+                    >
+                      <span className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${
+                        isActive
+                          ? 'border-[#0070f3] bg-[#0070f3] text-white'
+                          : isVisited
+                            ? 'border-[#0070f3]/40 bg-[#0070f3]/10 text-[#66a8ff]'
+                            : 'border-white/10 bg-white/5 text-gray-500'
+                      }`}>
+                        {isVisited ? <Check className="h-3.5 w-3.5" /> : step.id}
+                      </span>
+                      <span className="min-w-0">
+                        <span className={`block text-sm font-medium ${isActive ? 'text-white' : 'text-gray-300'}`}>{step.name}</span>
+                        <span className="mt-0.5 hidden text-xs leading-5 text-gray-500 xl:block">{step.description}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
+
+            <div className="mt-3 rounded-xl border border-white/10 bg-surface p-4 xl:mt-4" data-testid="upload-readiness-card">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Release Readiness</p>
+                  <p className="mt-1 font-unbounded text-lg text-white">{readiness.score}%</p>
                 </div>
-                {i < flowSteps.length - 1 && (
-                  <div 
-                    className={`h-0.5 w-12 sm:w-20 mx-2 ${
-                      currentStep > step.id ? 'bg-[#0070f3]' : 'bg-white/10'
-                    }`}
-                  />
+                <ListChecks className="h-5 w-5 text-[#66a8ff]" />
+              </div>
+              <Progress value={readiness.score} className="mt-3 h-2" />
+              <div className="mt-4 space-y-2">
+                {incompleteReadinessChecks.length > 0 ? (
+                  incompleteReadinessChecks.slice(0, 4).map((check) => (
+                    <div key={check.label} className="flex items-start gap-2 text-xs leading-5 text-gray-400">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+                      <span>{check.label}</span>
+                    </div>
+                  ))
+                ) : (
+                  <div className="flex items-start gap-2 text-xs leading-5 text-emerald-300">
+                    <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>All readiness checks are complete.</span>
+                  </div>
+                )}
+                {incompleteReadinessChecks.length > 4 && (
+                  <p className="pl-5 text-xs text-gray-500">+{incompleteReadinessChecks.length - 4} more item{incompleteReadinessChecks.length - 4 === 1 ? '' : 's'}</p>
                 )}
               </div>
-            ))}
-          </div>
-        </div>
+            </div>
+          </aside>
+
+          <section className="min-w-0" aria-label={`${flowSteps[currentStep - 1].name} upload section`}>
 
         {/* Form */}
         <motion.div
@@ -5149,7 +5538,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           initial={{ opacity: 0, x: 20 }}
           animate={{ opacity: 1, x: 0 }}
           transition={{ duration: 0.3 }}
-          className="p-6 sm:p-8 rounded-lg bg-surface border border-white/10"
+          className="rounded-xl border border-white/10 bg-surface p-5 sm:p-8"
         >
           <div className="mb-6">
             <h2 className="font-unbounded text-xl font-semibold text-white">
@@ -5158,25 +5547,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             <p className="text-gray-400 text-sm">{flowSteps[currentStep - 1].description}</p>
           </div>
 
-          <div className="mb-6 rounded-lg border border-white/10 bg-surface-elevated p-4" data-testid="upload-readiness-card">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3">
-              <div>
-                <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Readiness Score</p>
-                <p className="text-white font-semibold">{readiness.score}% ready for delivery</p>
-              </div>
-              <div className="w-full sm:w-56">
-                <Progress value={readiness.score} className="h-2" />
-              </div>
-            </div>
-            <p className="text-sm text-gray-400">
-              {readiness.score >= 85
-                ? 'Strong shape. Review the remaining details and submit when ready.'
-              : 'Keep filling in metadata, credits, and assets to reduce review delays.'}
-            </p>
-          </div>
-
           {error && (
-            <div className="p-3 rounded bg-red-500/10 border border-red-500/50 text-red-400 text-sm mb-6" data-testid="upload-error">
+            <div ref={validationErrorRef} className="p-3 rounded bg-red-500/10 border border-red-500/50 text-red-400 text-sm mb-6" data-testid="upload-error" role="alert" aria-live="assertive" tabIndex={-1}>
               {error}
             </div>
           )}
@@ -5259,6 +5631,46 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               </div>
           </div>
         </motion.div>
+          </section>
+
+          <aside className="hidden self-start xl:sticky xl:top-24 xl:block xl:max-h-[calc(100vh-7rem)] xl:overflow-y-auto xl:overscroll-contain xl:pr-1">
+            <div className="rounded-xl border border-white/10 bg-surface p-5">
+              <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#0070f3]/20 bg-[#0070f3]/10">
+                <BookOpen className="h-5 w-5 text-[#66a8ff]" />
+              </div>
+              <p className="mt-5 text-xs uppercase tracking-[0.2em] text-[#66a8ff]">{currentGuidance.eyebrow}</p>
+              <h3 className="mt-2 font-unbounded text-lg leading-7 text-white">{currentGuidance.title}</h3>
+              <p className="mt-3 text-sm leading-6 text-gray-400">{currentGuidance.description}</p>
+
+              <div className="mt-5 border-t border-white/10 pt-5">
+                <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Helpful checks</p>
+                <ul className="mt-3 space-y-3">
+                  {currentGuidance.tips.map((tip) => (
+                    <li key={tip} className="flex items-start gap-3 text-sm leading-6 text-gray-300">
+                      <Circle className="mt-2 h-2 w-2 shrink-0 fill-[#0070f3] text-[#0070f3]" />
+                      <span>{tip}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              {currentStep === 5 && !isVideoDistribution && (
+                <div className="mt-5 rounded-lg border border-white/10 bg-black/20 p-4">
+                  <div className="flex items-center gap-2">
+                    <Disc3 className="h-4 w-4 text-[#66a8ff]" />
+                    <p className="text-sm font-medium text-white">Accepted audio</p>
+                  </div>
+                  <p className="mt-2 text-xs leading-5 text-gray-400">WAV, MP3, FLAC, or M4A. Up to 200MB for each track.</p>
+                </div>
+              )}
+
+              <div className="mt-5 rounded-lg border border-emerald-400/15 bg-emerald-500/[0.06] p-4">
+                <p className="text-xs font-medium uppercase tracking-[0.16em] text-emerald-300">TRB workflow</p>
+                <p className="mt-2 text-xs leading-5 text-gray-400">Drafts stay inside The Record Base. Publishing enters our review and export queue first.</p>
+              </div>
+            </div>
+          </aside>
+        </div>
           </>
         )}
       </div>
