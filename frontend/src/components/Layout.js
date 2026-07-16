@@ -914,6 +914,7 @@ export function Layout({ children }) {
                     variant="ghost"
                     className="relative flex h-10 w-10 items-center justify-center rounded-full p-0 text-gray-300 hover:bg-white/5 hover:text-white"
                     data-testid="notifications-trigger"
+                    aria-label="Open notifications"
                   >
                     <Bell className="w-5 h-5" />
                     {notificationsUnreadCount > 0 && (
@@ -1084,6 +1085,7 @@ export function Layout({ children }) {
                 onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
                 className="md:hidden p-2 text-gray-400 hover:text-white"
                 data-testid="mobile-menu-btn"
+                aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
               >
                 {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
               </button>

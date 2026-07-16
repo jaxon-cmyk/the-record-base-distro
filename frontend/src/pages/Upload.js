@@ -57,6 +57,17 @@ const languages = [
 
 const releaseFormats = ['Single', 'EP', 'Album', 'Compilation'];
 const licenseTypes = ['Copyright', 'Creative Commons'];
+const forbiddenTitlePhrases = ['exclusive', 'produced by'];
+const containsEmoji = (value) => /\p{Extended_Pictographic}/u.test(value);
+const getMetadataValidationError = (label, value) => {
+  const trimmed = (value || '').trim();
+  if (!trimmed) return '';
+  if (containsEmoji(trimmed)) return `${label} cannot contain emojis`;
+  if (forbiddenTitlePhrases.some((phrase) => trimmed.toLowerCase().includes(phrase))) {
+    return `${label} cannot contain words like "Exclusive" or "Produced by"`;
+  }
+  return '';
+};
 const defaultReleaseTimezone = (() => {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Etc/UTC';
@@ -880,27 +891,30 @@ const getApiErrorMessage = (err, fallback = 'Something went wrong') => {
 };
 
 const buildReadinessScore = ({
-  title,
-  genre,
-  releaseDate,
-  primaryArtists,
-  collaboratorTotal,
+  releaseMetadataReady,
+  primaryArtistsReady,
+  splitReady,
+  licensingReady,
   artworkReady,
-  tracks,
+  trackAssetsReady,
+  trackWritersReady,
   rightsCertified,
   aiDisclosureReady,
+  deliverySelectionReady,
+  additionalDeliveryRightsReady,
   distributionMode,
-  vevoChannelAction,
+  videoChannelReady,
   videoBetaAcknowledged,
   videoReady,
   videoDistributionPaid,
 }) => {
   if (distributionMode === 'video') {
     const checks = [
-      { label: 'Title, genre, and release date are set', pass: Boolean(title.trim() && genre && releaseDate) },
-      { label: 'Primary artist mapping is complete', pass: primaryArtists.filter((artist) => artist.name.trim()).length > 0 && primaryArtists.every((artist) => !artist.name.trim() || artist.isNewArtist || artist.spotifyUri || artist.appleId) },
+      { label: 'Release metadata and format are valid', pass: releaseMetadataReady },
+      { label: 'Primary artist mapping is complete', pass: primaryArtistsReady },
+      { label: 'Licensing and territories are complete', pass: licensingReady },
       { label: 'Video file is uploaded', pass: videoReady },
-      { label: 'TRB channel action is selected', pass: Boolean(vevoChannelAction) },
+      { label: 'TRB channel setup is ready', pass: videoChannelReady },
       { label: 'Checklist acknowledgement is complete', pass: Boolean(videoBetaAcknowledged) },
       { label: 'Payment is complete', pass: Boolean(videoDistributionPaid) },
       { label: 'Rights certification is complete', pass: rightsCertified },
@@ -912,13 +926,16 @@ const buildReadinessScore = ({
     };
   }
   const checks = [
-    { label: 'Title, genre, and release date are set', pass: Boolean(title.trim() && genre && releaseDate) },
-    { label: 'Primary artist mapping is complete', pass: primaryArtists.filter((artist) => artist.name.trim()).length > 0 && primaryArtists.every((artist) => !artist.name.trim() || artist.isNewArtist || artist.spotifyUri || artist.appleId) },
+    { label: 'Release metadata and format are valid', pass: releaseMetadataReady },
+    { label: 'Primary artist mapping is complete', pass: primaryArtistsReady },
+    { label: 'Licensing and territories are complete', pass: licensingReady },
     { label: 'Artwork is attached', pass: artworkReady },
-    { label: 'Tracks have titles and audio', pass: tracks.length > 0 && tracks.every((track) => track.title.trim() && (track.audioFile || track.existingAudioUrl)) },
-    { label: 'Every track has a writer credit', pass: tracks.length > 0 && tracks.every(trackHasCompleteWriter) },
-    { label: 'Split math is valid', pass: collaboratorTotal <= 100 },
+    { label: 'Track metadata and audio are valid', pass: trackAssetsReady },
+    { label: 'Every track has a writer credit', pass: trackWritersReady },
+    { label: 'Collaborator splits are valid', pass: splitReady },
     { label: 'AI disclosure is complete', pass: aiDisclosureReady },
+    { label: 'Store delivery selection is complete', pass: deliverySelectionReady },
+    { label: 'Additional-delivery rights are confirmed', pass: additionalDeliveryRightsReady },
     { label: 'Rights certification is complete', pass: rightsCertified },
   ];
   const completed = checks.filter((check) => check.pass).length;
@@ -1076,6 +1093,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const [tracks, setTracks] = useState([createEmptyTrack(1)]);
   const [activeTrackIndex, setActiveTrackIndex] = useState(0);
   const [activeTrackPanel, setActiveTrackPanel] = useState('information');
+  const [trackTabsOrientation, setTrackTabsOrientation] = useState('horizontal');
   const [trackEditorOpen, setTrackEditorOpen] = useState(false);
   const [trackFocusRequest, setTrackFocusRequest] = useState(0);
   const [errorFocusRequest, setErrorFocusRequest] = useState(0);
@@ -1086,9 +1104,12 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const artworkRef = useRef(null);
   const bulkAudioRef = useRef(null);
   const audioPollingRef = useRef(null);
+  const mobileWorkspaceSectionRefs = useRef({});
   const trackManagerRef = useRef(null);
   const activeTrackEditorRef = useRef(null);
+  const workspaceSectionHeadingRef = useRef(null);
   const pendingTrackFocusRef = useRef(false);
+  const pendingWorkspaceFocusRef = useRef(false);
   const validationErrorRef = useRef(null);
   const pendingErrorFocusRef = useRef(false);
   const [trackUploadStatus, setTrackUploadStatus] = useState({});
@@ -1141,6 +1162,18 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     : limitedDeliveryStoreIds;
   const availableDeliveryStoreIds = useMemo(() => deliveryStoreCatalog.map((store) => store.id), [deliveryStoreCatalog]);
   const availableDeliveryStoreLabels = useMemo(() => deliveryStoreCatalog.reduce((labels, store) => ({ ...labels, [store.id]: store.label }), { ...deliveryStoreLabels }), [deliveryStoreCatalog]);
+  const editingStoredDraft = (existingRelease?.status || '').trim().toLowerCase() === 'draft';
+  const importedEditMode = Boolean(isEditMode && existingRelease?.imported_from_catalog);
+  const canSaveAsDraft = !isEditMode || editingStoredDraft;
+  const submittedEditMode = Boolean(isEditMode && existingRelease && !editingStoredDraft && !importedEditMode);
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia('(min-width: 1024px)');
+    const updateOrientation = () => setTrackTabsOrientation(mediaQuery.matches ? 'vertical' : 'horizontal');
+    updateOrientation();
+    mediaQuery.addEventListener?.('change', updateOrientation);
+    return () => mediaQuery.removeEventListener?.('change', updateOrientation);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -1253,7 +1286,6 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     setError('Video distribution is available to all non-viewer accounts.');
   }, [canAccessVideoDistribution, isVideoDistribution, searchParams, setSearchParams]);
 
-  const forbiddenTitlePhrases = ['exclusive', 'produced by'];
   const collaboratorTotal = collaboratorSplits.reduce((sum, split) => sum + (Number(split.sharePercent) || 0), 0);
   const ownerShare = Math.max(0, 100 - collaboratorTotal);
   const isSingleRelease = releaseFormat === 'Single';
@@ -1295,6 +1327,32 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   )) || activeWorkspaceSections[0];
   const currentWorkspaceSectionKey = currentWorkspaceSection.key;
   const currentWorkspaceSectionIndex = activeWorkspaceSectionKeys.indexOf(currentWorkspaceSectionKey);
+  useEffect(() => {
+    if (typeof window === 'undefined' || window.matchMedia('(min-width: 1024px)').matches) return;
+    const button = mobileWorkspaceSectionRefs.current[currentWorkspaceSectionKey];
+    const nav = button?.parentElement;
+    if (!button || !nav) return;
+    const leftEdge = button.offsetLeft - 8;
+    const rightEdge = button.offsetLeft + button.offsetWidth + 8;
+    let nextScrollLeft = nav.scrollLeft;
+    if (leftEdge < nav.scrollLeft) {
+      nextScrollLeft = leftEdge;
+    } else if (rightEdge > nav.scrollLeft + nav.clientWidth) {
+      nextScrollLeft = rightEdge - nav.clientWidth;
+    }
+    if (nextScrollLeft !== nav.scrollLeft) {
+      nav.scrollTo({ left: Math.max(0, nextScrollLeft), behavior: 'smooth' });
+    }
+  }, [currentWorkspaceSectionKey]);
+  useEffect(() => {
+    if (!pendingWorkspaceFocusRef.current) return undefined;
+    pendingWorkspaceFocusRef.current = false;
+    const frameId = window.requestAnimationFrame(() => {
+      workspaceSectionHeadingRef.current?.focus?.({ preventScroll: true });
+      workspaceSectionHeadingRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, [currentWorkspaceSectionKey]);
   const effectiveGenre = genre === 'Other' ? customGenre.trim() : genre;
   const effectiveSecondaryGenre = secondaryGenre === 'Other' ? customSecondaryGenre.trim() : secondaryGenre;
   const daysUntilRelease = useMemo(() => {
@@ -1305,22 +1363,112 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     today.setHours(0, 0, 0, 0);
     return Math.ceil((releaseDay.getTime() - today.getTime()) / 86400000);
   }, [releaseDate]);
-  const readiness = useMemo(() => buildReadinessScore({
-    title,
-    genre: effectiveGenre,
-    releaseDate,
-    primaryArtists,
-    collaboratorTotal,
-    artworkReady: Boolean(artworkFile || existingRelease?.artwork_path),
-    tracks,
-    rightsCertified,
-    aiDisclosureReady,
-    distributionMode: isVideoDistribution ? 'video' : 'music',
-    vevoChannelAction: isVideoDistribution ? vevoChannelAction : '',
-    videoBetaAcknowledged,
-    videoReady: isVideoDistribution ? Boolean(videoFile || existingRelease?.video_path) : true,
-    videoDistributionPaid,
-  }), [title, effectiveGenre, releaseDate, primaryArtists, collaboratorTotal, artworkFile, existingRelease?.artwork_path, tracks, rightsCertified, aiDisclosureReady, isVideoDistribution, vevoChannelAction, videoBetaAcknowledged, videoFile, existingRelease?.video_path, videoDistributionPaid]);
+  const readiness = useMemo(() => {
+    const releaseFormatTrackCountReady = releaseFormats.includes(releaseFormat) && (
+      releaseFormat === 'Single'
+        ? tracks.length >= 1 && tracks.length <= 3
+        : releaseFormat === 'EP'
+          ? tracks.length >= 4 && tracks.length <= 6
+          : releaseFormat === 'Album'
+            ? tracks.length >= 6
+            : tracks.length > 0
+    );
+    const preorderReady = !preorderDate || !releaseDate || preorderDate <= format(releaseDate, 'yyyy-MM-dd');
+    const transferReady = !isTransfer || Boolean(originalReleaseDate && originalUpc.trim() && originalIsrc.trim());
+    const releaseMetadataReady = Boolean(
+      title.trim()
+      && effectiveGenre
+      && releaseDate
+      && releaseTimezone.trim()
+      && releaseFormatTrackCountReady
+      && preorderReady
+      && transferReady
+      && !getMetadataValidationError('Song title', title)
+    );
+    const licensingReady = licenseTypes.includes(licenseType) && Boolean(territories.trim());
+    const primaryArtistsReady = primaryArtists.filter((artist) => artist.name.trim()).length > 0 && primaryArtists.every((artist) => (
+      !artist.name.trim()
+      || (!getMetadataValidationError('Artist name', artist.name) && (artist.isNewArtist || artist.spotifyUri || artist.appleId))
+    ));
+    const splitReady = collaboratorTotal <= 100 && collaboratorSplits.every((split) => (
+      Boolean(split.email.trim()) && Number(split.sharePercent) > 0
+    ));
+    const artworkReady = Boolean(artworkFile || existingRelease?.artwork_path)
+      && (!artworkFile || !validateArtworkFile(artworkFile));
+    const trackAssetsReady = tracks.length > 0 && tracks.every((track, index) => {
+      const trackLanguage = track.language || track.inheritedLanguage || language;
+      const tiktokStartReady = !track.tiktokStartTime || /^\d{1,3}:[0-5]\d$/.test(track.tiktokStartTime.trim());
+      const appleMasterReady = !(track.appleDigitalMasterFile || track.existingAppleDigitalMasterUrl)
+        || /^\S+@\S+\.\S+$/.test((track.appleDigitalMasterEmail || '').trim());
+      const atmosReady = !track.atmosEnabled || Boolean(
+        track.atmosSecondaryIsrc?.trim()
+        && (!track.isrc?.trim() || track.atmosSecondaryIsrc.trim().toUpperCase() !== track.isrc.trim().toUpperCase())
+        && track.atmosSourceCertified
+        && track.atmosSyncConfirmed
+        && (track.atmosFile || track.existingAtmosUrl)
+        && (track.atmosFile || track.atmosQcStatus === 'passed')
+      );
+      return Boolean(
+        track.title.trim()
+        && !getMetadataValidationError(`Track ${index + 1} title`, track.title)
+        && (track.audioFile || track.existingAudioUrl)
+        && trackLanguage.trim()
+        && tiktokStartReady
+        && !(track.isExplicit && track.cleanVersion)
+        && appleMasterReady
+        && (!track.audioFile || !validateAudioFile(track.audioFile))
+        && (!track.instrumentalAlternateFile || !validateAudioFile(track.instrumentalAlternateFile))
+        && (!track.appleDigitalMasterFile || !validateAtmosFile(track.appleDigitalMasterFile))
+        && (!track.atmosFile || !validateAtmosFile(track.atmosFile))
+        && atmosReady
+      );
+    });
+    const deliverySelectionReady = isVideoDistribution
+      || hasLimitedDeliveryPlan
+      || deliveryStoreMode !== 'manual'
+      || selectedDeliveryStores.length > 0;
+    const additionalDeliveryRightsReady = isVideoDistribution || additionalDeliveryServices.every(
+      (serviceId) => additionalDeliveryRights[serviceId] === true
+    );
+    const trackWritersReady = tracks.length > 0 && tracks.every((track) => {
+      const writers = (track.writers || []).map(normalizeCreditEntry);
+      const credits = (track.credits || []).map(normalizeCreditEntry);
+      return writers.some((writer) => writer.name.trim() && writer.roles.some((role) => writerRoleSet.has(role.toLowerCase())))
+        && writers.every((writer) => {
+          const started = writer.name.trim() || writer.roles.length > 0;
+          return !started || Boolean(
+            writer.name.trim()
+            && writer.name.trim().length <= 120
+            && writer.roles.some((role) => writerRoleSet.has(role.toLowerCase()))
+          );
+        })
+        && credits.every((credit) => {
+          const started = credit.name.trim() || credit.roles.length > 0;
+          return !started || Boolean(credit.name.trim() && credit.name.trim().length <= 120 && credit.roles.length > 0);
+        });
+    });
+
+    return buildReadinessScore({
+      releaseMetadataReady,
+      primaryArtistsReady,
+      splitReady,
+      licensingReady,
+      artworkReady,
+      trackAssetsReady,
+      trackWritersReady,
+      rightsCertified,
+      aiDisclosureReady,
+      deliverySelectionReady,
+      additionalDeliveryRightsReady,
+      distributionMode: isVideoDistribution ? 'video' : 'music',
+      videoChannelReady: isVideoDistribution ? vevoChannelReady : true,
+      videoBetaAcknowledged,
+      videoReady: isVideoDistribution
+        ? Boolean(videoFile || existingRelease?.video_path) && (!videoFile || !validateVideoFile(videoFile))
+        : true,
+      videoDistributionPaid,
+    });
+  }, [additionalDeliveryRights, additionalDeliveryServices, aiDisclosureReady, artworkFile, collaboratorSplits, collaboratorTotal, deliveryStoreMode, effectiveGenre, existingRelease?.artwork_path, existingRelease?.video_path, hasLimitedDeliveryPlan, isTransfer, isVideoDistribution, language, licenseType, originalIsrc, originalReleaseDate, originalUpc, preorderDate, primaryArtists, releaseDate, releaseFormat, releaseTimezone, rightsCertified, selectedDeliveryStores.length, territories, title, tracks, vevoChannelReady, videoBetaAcknowledged, videoDistributionPaid, videoFile]);
   const currentGuidance = isVideoDistribution && currentStep === 5
     ? {
       eyebrow: 'Video delivery',
@@ -1372,17 +1520,6 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       default:
         return false;
     }
-  };
-
-  const containsEmoji = (value) => /\p{Extended_Pictographic}/u.test(value);
-  const getMetadataValidationError = (label, value) => {
-    const trimmed = (value || '').trim();
-    if (!trimmed) return '';
-    if (containsEmoji(trimmed)) return `${label} cannot contain emojis`;
-    if (forbiddenTitlePhrases.some((phrase) => trimmed.toLowerCase().includes(phrase))) {
-      return `${label} cannot contain words like "Exclusive" or "Produced by"`;
-    }
-    return '';
   };
 
   const findArtistLibraryMatch = useCallback((name) => {
@@ -1482,7 +1619,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             ? { state: 'done', message: `${data.submission_attachment_original_filename} already attached.` }
             : { state: 'idle', message: '' }
         );
-        setRightsCertified(true);
+        setRightsCertified(Boolean(data.rights_certified));
         setIsCoverSong(Boolean(data.is_cover_song));
         setCoverSongLicenseRequested(Boolean(data.cover_song_license_requested));
         setPriorityReleaseRequested(Boolean(data.priority_release_requested));
@@ -2694,6 +2831,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       : targetSectionKey;
     const targetSection = activeWorkspaceSections.find((section) => section.key === normalizedTargetSectionKey);
     if (!targetSection || isSubmitting || normalizedTargetSectionKey === currentWorkspaceSectionKey) return;
+    pendingWorkspaceFocusRef.current = true;
     setError('');
     setSuccessMessage('');
     if (targetSection.view) setStepFiveView(targetSection.view);
@@ -2703,6 +2841,14 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const handleBack = () => {
     const previousSectionKey = activeWorkspaceSectionKeys[currentWorkspaceSectionIndex - 1];
     if (previousSectionKey) handleStepNavigation(previousSectionKey);
+  };
+
+  const handleTrackEditorDone = () => {
+    setTrackEditorOpen(false);
+    window.requestAnimationFrame(() => {
+      trackManagerRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      trackManagerRef.current?.querySelector?.(`[data-testid="track-manager-${activeTrackIndex + 1}"]`)?.focus?.({ preventScroll: true });
+    });
   };
 
   const handleWorkspacePublish = () => {
@@ -2761,7 +2907,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         </div>
 
         <div className="mt-5 flex items-start gap-3">
-          <Switch checked={!hasLimitedDeliveryPlan && deliveryStoreMode === 'manual'} disabled={hasLimitedDeliveryPlan} onCheckedChange={(checked) => checked ? setManualDeliveryMode() : setDeliveryStoreMode('all_stores')} />
+          <Switch aria-label="Manually select stores and services" checked={!hasLimitedDeliveryPlan && deliveryStoreMode === 'manual'} disabled={hasLimitedDeliveryPlan} onCheckedChange={(checked) => checked ? setManualDeliveryMode() : setDeliveryStoreMode('all_stores')} />
           <div><p className="text-sm font-medium text-white">Manually select stores/services</p><p className="mt-1 text-sm text-gray-400">{hasLimitedDeliveryPlan ? 'Manual selection is available on Musician and higher plans.' : 'By default, your release is delivered to every eligible store. Enable this to choose specific destinations.'}</p></div>
         </div>
 
@@ -2781,17 +2927,17 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         <Dialog open={storeSelectionOpen} onOpenChange={setStoreSelectionOpen}>
           <DialogContent className="max-h-[82vh] overflow-hidden border-white/10 bg-[#101010] text-white sm:max-w-2xl">
             <DialogHeader><DialogTitle>Select Stores / Services</DialogTitle><DialogDescription className="text-gray-400">{includedStoreIds.length} out of {availableDeliveryStoreIds.length} included{hasLimitedDeliveryPlan ? ' · fixed by your current plan' : ''}</DialogDescription></DialogHeader>
-            <div className="relative mt-2"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-500" /><Input value={storeSearch} onChange={(event) => setStoreSearch(event.target.value)} placeholder="Search stores…" className="border-white/10 bg-black/20 pl-10 text-white" /></div>
+            <div className="relative mt-2"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" /><Input value={storeSearch} onChange={(event) => setStoreSearch(event.target.value)} placeholder="Search stores…" className="border-white/10 bg-black/20 pl-10 text-white" /></div>
             <div className="mt-2 grid grid-cols-2 border-b border-white/10">
-              {['included', 'excluded'].map((view) => <button key={view} type="button" onClick={() => setStoreListView(view)} className={`border-b-2 px-3 py-3 text-sm capitalize ${storeListView === view ? 'border-violet-400 text-white' : 'border-transparent text-gray-500'}`}>{view} <span className="ml-1 rounded-full bg-white/10 px-2 py-0.5 text-xs">{view === 'included' ? includedStoreIds.length : availableDeliveryStoreIds.length - includedStoreIds.length}</span></button>)}
+              {['included', 'excluded'].map((view) => <button key={view} type="button" onClick={() => setStoreListView(view)} className={`border-b-2 px-3 py-3 text-sm capitalize ${storeListView === view ? 'border-violet-400 text-white' : 'border-transparent text-gray-400'}`}>{view} <span className="ml-1 rounded-full bg-white/10 px-2 py-0.5 text-xs">{view === 'included' ? includedStoreIds.length : availableDeliveryStoreIds.length - includedStoreIds.length}</span></button>)}
             </div>
             {!hasLimitedDeliveryPlan && <label className="mt-3 flex items-center gap-3 rounded-lg border border-white/10 p-3 text-sm text-gray-300"><Checkbox checked={deliveryStoreMode === 'all_stores'} onCheckedChange={(checked) => { setDeliveryStoreMode(checked ? 'all_stores' : 'manual'); setSelectedDeliveryStores(availableDeliveryStoreIds); }} />Include all stores</label>}
             <div className="mt-3 max-h-[42vh] space-y-2 overflow-y-auto pr-1">
               {visibleStores.map((store) => {
                 const included = includedStoreIds.includes(store.id);
-                return <label key={store.id} className={`flex items-center justify-between rounded-lg border px-4 py-3 ${included ? 'border-violet-400/25 bg-violet-400/[0.07]' : 'border-white/10 bg-black/20'} ${hasLimitedDeliveryPlan ? 'cursor-default' : 'cursor-pointer'}`}><span><span className="block text-sm text-white">{store.label}</span><span className="text-xs text-gray-500">{store.group}</span></span><Checkbox checked={included} disabled={hasLimitedDeliveryPlan} onCheckedChange={() => { if (deliveryStoreMode === 'all_stores') { setDeliveryStoreMode('manual'); setSelectedDeliveryStores(availableDeliveryStoreIds.filter((id) => id !== store.id)); } else { toggleDeliveryStore(store.id); } }} /></label>;
+                return <label key={store.id} className={`flex items-center justify-between rounded-lg border px-4 py-3 ${included ? 'border-violet-400/25 bg-violet-400/[0.07]' : 'border-white/10 bg-black/20'} ${hasLimitedDeliveryPlan ? 'cursor-default' : 'cursor-pointer'}`}><span><span className="block text-sm text-white">{store.label}</span><span className="text-xs text-gray-400">{store.group}</span></span><Checkbox checked={included} disabled={hasLimitedDeliveryPlan} onCheckedChange={() => { if (deliveryStoreMode === 'all_stores') { setDeliveryStoreMode('manual'); setSelectedDeliveryStores(availableDeliveryStoreIds.filter((id) => id !== store.id)); } else { toggleDeliveryStore(store.id); } }} /></label>;
               })}
-              {visibleStores.length === 0 && <p className="py-10 text-center text-sm text-gray-500">No stores in this view.</p>}
+              {visibleStores.length === 0 && <p className="py-10 text-center text-sm text-gray-400">No stores in this view.</p>}
             </div>
             <DialogFooter><Button type="button" onClick={() => setStoreSelectionOpen(false)} className="bg-violet-600 text-white hover:bg-violet-500">Done</Button></DialogFooter>
           </DialogContent>
@@ -3022,7 +3168,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         original_release_date: originalReleaseDate || null,
         original_upc: isTransfer ? (originalUpc.trim() || null) : null,
         original_isrc: isTransfer ? (originalIsrc.trim() || null) : null,
-        rights_certified: isDraftSave ? true : rightsCertified,
+        rights_certified: rightsCertified,
         primary_artists: primaryData,
         featured_artists: featuredData,
         producers: producerData,
@@ -3560,7 +3706,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   <div>
                     <Label className="text-gray-300">CMG Label / Imprint *</Label>
                     <Select value={cmgLabelId || 'none'} onValueChange={(value) => setCmgLabelId(value === 'none' ? '' : value)}>
-                      <SelectTrigger className="mt-1 bg-surface border-white/10 text-white">
+                      <SelectTrigger aria-label="CMG label or imprint" className="mt-1 bg-surface border-white/10 text-white">
                         <SelectValue placeholder="Select CMG label" />
                       </SelectTrigger>
                       <SelectContent className="bg-surface border-white/10">
@@ -3572,12 +3718,12 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                         ))}
                       </SelectContent>
                     </Select>
-                    <p className="mt-1 text-xs text-gray-500">Parent label is Christian Music Group. This sets the imprint/sublabel.</p>
+                    <p className="mt-1 text-xs text-gray-400">Parent label is Christian Music Group. This sets the imprint/sublabel.</p>
                   </div>
                   <div>
                     <Label className="text-gray-300">CMG Roster Artist</Label>
                     <Select value={cmgArtistId || 'none'} onValueChange={(value) => setCmgArtistId(value === 'none' ? '' : value)}>
-                      <SelectTrigger className="mt-1 bg-surface border-white/10 text-white">
+                      <SelectTrigger aria-label="CMG roster artist" className="mt-1 bg-surface border-white/10 text-white">
                         <SelectValue placeholder="Optional CMG artist" />
                       </SelectTrigger>
                       <SelectContent className="bg-surface border-white/10">
@@ -3590,7 +3736,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                         ))}
                       </SelectContent>
                     </Select>
-                    <p className="mt-1 text-xs text-gray-500">Assign the release to the public CMG roster or create the artist from this upload.</p>
+                    <p className="mt-1 text-xs text-gray-400">Assign the release to the public CMG roster or create the artist from this upload.</p>
                   </div>
                   <div className="sm:col-span-2">
                     <Label htmlFor="cmgInternalNotes" className="text-gray-300">CMG Internal Notes</Label>
@@ -3651,7 +3797,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                       data-testid={`release-format-${formatOption.toLowerCase()}`}
                     >
                       <span className="block font-medium">{formatOption}</span>
-                      <span className="mt-1 block text-[11px] text-gray-500">
+                      <span className="mt-1 block text-[11px] text-gray-400">
                         {formatOption === 'Single' ? '1–3 tracks' : formatOption === 'EP' ? '4–6 tracks' : formatOption === 'Album' ? '6+ tracks' : 'Various artists'}
                       </span>
                     </button>
@@ -3667,7 +3813,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   setGenre(value);
                   if (value !== 'Other') setCustomGenre('');
                 }}>
-                  <SelectTrigger className="mt-1 bg-surface border-white/10 text-white" data-testid="upload-genre">
+                  <SelectTrigger aria-label="Genre" className="mt-1 bg-surface border-white/10 text-white" data-testid="upload-genre">
                     <SelectValue placeholder="Select genre" />
                   </SelectTrigger>
                   <SelectContent className="bg-surface border-white/10">
@@ -3690,7 +3836,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     />
                   </div>
                 )}
-                <p className="text-xs text-gray-500 mt-2">
+                <p className="text-xs text-gray-400 mt-2">
                   If your genre is not listed, choose `Other` and type exactly what fits your music.
                 </p>
               </div>
@@ -3701,7 +3847,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   setSecondaryGenre(value);
                   if (value !== 'Other') setCustomSecondaryGenre('');
                 }}>
-                  <SelectTrigger className="mt-1 bg-surface border-white/10 text-white" data-testid="upload-secondary-genre">
+                  <SelectTrigger aria-label="Secondary genre" className="mt-1 bg-surface border-white/10 text-white" data-testid="upload-secondary-genre">
                     <SelectValue placeholder="Select secondary genre" />
                   </SelectTrigger>
                   <SelectContent className="bg-surface border-white/10">
@@ -3729,7 +3875,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               <div>
                 <Label className="text-gray-300">Language</Label>
                 <Select value={language} onValueChange={setLanguage}>
-                  <SelectTrigger className="mt-1 bg-surface border-white/10 text-white" data-testid="upload-language">
+                  <SelectTrigger aria-label="Release language" className="mt-1 bg-surface border-white/10 text-white" data-testid="upload-language">
                     <SelectValue placeholder="Select language" />
                   </SelectTrigger>
                   <SelectContent className="bg-surface border-white/10">
@@ -3770,14 +3916,14 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     <RadioGroupItem value="existing" id="vevo-existing" className="mt-1" />
                     <label htmlFor="vevo-existing" className="cursor-pointer">
                       <p className="text-sm text-white font-medium">I already have a YouTube/OAC channel</p>
-                      <p className="text-xs text-gray-500 mt-1">Use this if the channel is already set up.</p>
+                      <p className="text-xs text-gray-400 mt-1">Use this if the channel is already set up.</p>
                     </label>
                   </div>
                   <div className="flex items-start gap-3 rounded-lg border border-white/10 bg-surface p-3">
                     <RadioGroupItem value="create" id="vevo-create" className="mt-1" />
                     <label htmlFor="vevo-create" className="cursor-pointer">
                       <p className="text-sm text-white font-medium">Create a TRB Managed Channel</p>
-                      <p className="text-xs text-gray-500 mt-1">Pick this if TRB should create and manage the channel.</p>
+                      <p className="text-xs text-gray-400 mt-1">Pick this if TRB should create and manage the channel.</p>
                     </label>
                   </div>
                 </RadioGroup>
@@ -3827,7 +3973,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   className="mt-1 bg-surface border-white/10 text-white"
                   data-testid="upload-sublabel-name"
                 />
-                <p className="text-xs text-gray-500 mt-1">
+                <p className="text-xs text-gray-400 mt-1">
                   Optional. Use this if the release should go out under a sublabel instead of your main label.
                 </p>
               </div>
@@ -3838,7 +3984,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 <div>
                   <Label className="text-gray-300">Assigned Roster Artist</Label>
                   <Select value={assignedArtistKey || 'none'} onValueChange={(value) => setAssignedArtistKey(value === 'none' ? '' : value)}>
-                    <SelectTrigger className="mt-1 bg-surface border-white/10 text-white">
+                    <SelectTrigger aria-label="Assigned roster artist" className="mt-1 bg-surface border-white/10 text-white">
                       <SelectValue placeholder="Optional roster assignment" />
                     </SelectTrigger>
                     <SelectContent className="bg-surface border-white/10">
@@ -3850,7 +3996,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                       ))}
                     </SelectContent>
                   </Select>
-                  <p className="text-xs text-gray-500 mt-1">
+                  <p className="text-xs text-gray-400 mt-1">
                     Link this release to a saved roster profile for manager and label workflow tracking.
                   </p>
                 </div>
@@ -3907,7 +4053,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               <div>
                 <Label className="text-gray-300">Release Timezone *</Label>
                 <Select value={releaseTimezone} onValueChange={setReleaseTimezone}>
-                  <SelectTrigger className="mt-1 bg-surface border-white/10 text-white" data-testid="release-timezone">
+                  <SelectTrigger aria-label="Release timezone" className="mt-1 bg-surface border-white/10 text-white" data-testid="release-timezone">
                     <SelectValue placeholder="Select timezone" />
                   </SelectTrigger>
                   <SelectContent className="max-h-72 bg-surface border-white/10">
@@ -3931,7 +4077,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     className="mt-1 bg-surface border-white/10 text-white"
                     data-testid="original-release-date"
                   />
-                  <p className="mt-1 text-xs text-gray-500">Optional unless this release is transferring from another distributor.</p>
+                  <p className="mt-1 text-xs text-gray-400">Optional unless this release is transferring from another distributor.</p>
                 </div>
                 <div>
                   <Label htmlFor="preorderDate" className="text-gray-300">Pre-order Date</Label>
@@ -3944,7 +4090,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     className="mt-1 bg-surface border-white/10 text-white"
                     data-testid="preorder-date"
                   />
-                  <p className="mt-1 text-xs text-gray-500">Optional. Must be on or before the release date.</p>
+                  <p className="mt-1 text-xs text-gray-400">Optional. Must be on or before the release date.</p>
                 </div>
               </div>
             )}
@@ -3954,9 +4100,10 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 <div className="flex items-center justify-between gap-5">
                   <div>
                     <h3 className="font-medium text-white">Instrumental Release</h3>
-                    <p className="mt-1 text-sm text-gray-500">Marks every track as instrumental and disables lyrics, explicit, and clean-version fields.</p>
+                    <p className="mt-1 text-sm text-gray-400">Marks every track as instrumental and disables lyrics, explicit, and clean-version fields.</p>
                   </div>
                   <Switch
+                    aria-label="Instrumental release"
                     checked={releaseInstrumental}
                     onCheckedChange={(checked) => {
                       const nextValue = Boolean(checked);
@@ -3999,16 +4146,17 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                         : 'Musician Pro releases are routed for approval within the day or next day.'
                       : 'Artist and Musician plans can add ASAP review for $1 to move this release up to the Musician Pro review level.'}
                   </p>
-                  <p className="mt-2 text-xs text-gray-500">
+                  <p className="mt-2 text-xs text-gray-400">
                     Current plan: {asapReleasePlanLabel}. ASAP affects TRB review priority; stores still control their own go-live timing after delivery.
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-3 rounded-lg border border-white/10 bg-black/20 px-3 py-2">
                   <div className="text-right">
                     <p className="text-sm font-medium text-white">{asapReleaseIncluded ? 'Use ASAP' : 'Add ASAP'}</p>
-                    <p className="text-xs text-gray-500">{asapReleaseIncluded ? 'No extra charge' : 'Checkout after submit'}</p>
+                    <p className="text-xs text-gray-400">{asapReleaseIncluded ? 'No extra charge' : 'Checkout after submit'}</p>
                   </div>
                   <Switch
+                    aria-label="ASAP release review"
                     checked={priorityReleaseSelected}
                     onCheckedChange={(checked) => setPriorityReleaseRequested(Boolean(checked))}
                     disabled={priorityReleaseActive}
@@ -4030,11 +4178,12 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="font-medium text-white">Explicit Content (Parental Advisory)</h3>
-                  <p className="text-gray-500 text-sm mt-1">
+                  <p className="text-gray-400 text-sm mt-1">
                     Does this release contain explicit language or content?
                   </p>
                 </div>
                 <Switch
+                  aria-label="Explicit content"
                   checked={explicit}
                   disabled={releaseInstrumental}
                   onCheckedChange={(checked) => {
@@ -4065,8 +4214,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     <h3 className="font-medium text-white">Transferring from another Distributor?</h3>
                     <TooltipProvider>
                       <Tooltip>
-                        <TooltipTrigger>
-                          <Info className="w-4 h-4 text-gray-500" />
+                        <TooltipTrigger aria-label="Transfer identifier help">
+                          <Info className="w-4 h-4 text-gray-400" />
                         </TooltipTrigger>
                         <TooltipContent className="bg-surface border-white/10 max-w-xs">
                           <p className="text-sm">Ensure these match your previous distributor exactly to preserve play counts.</p>
@@ -4074,11 +4223,12 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                       </Tooltip>
                     </TooltipProvider>
                   </div>
-                  <p className="text-gray-500 text-sm mt-1">
+                  <p className="text-gray-400 text-sm mt-1">
                     Turn this on if you are migrating an existing release and need to preserve historical identifiers.
                   </p>
                 </div>
                 <Switch
+                  aria-label="Transfer from another distributor"
                   checked={isTransfer}
                   onCheckedChange={setIsTransfer}
                   data-testid="transfer-toggle"
@@ -4124,7 +4274,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                         className="mt-1 bg-surface border-white/10 text-white"
                         data-testid="original-upc"
                       />
-                      <p className="mt-1 text-xs text-gray-500">This will auto-fill the release UPC field unless you already set a different UPC.</p>
+                      <p className="mt-1 text-xs text-gray-400">This will auto-fill the release UPC field unless you already set a different UPC.</p>
                     </div>
                     <div>
                       <Label htmlFor="originalIsrc" className="text-gray-300">Original ISRC *</Label>
@@ -4136,7 +4286,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                         className="mt-1 bg-surface border-white/10 text-white"
                         data-testid="original-isrc"
                       />
-                      <p className="mt-1 text-xs text-gray-500">For single-track transfers, this auto-fills the track ISRC field too.</p>
+                      <p className="mt-1 text-xs text-gray-400">For single-track transfers, this auto-fills the track ISRC field too.</p>
                     </div>
                   </div>
                 </div>
@@ -4147,7 +4297,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               <div className="flex items-center justify-between gap-4 mb-4">
                 <div>
                   <Label className="text-gray-300 text-base font-semibold">Track Metadata *</Label>
-                  <p className="text-xs text-gray-500 mt-1">
+                  <p className="text-xs text-gray-400 mt-1">
                     Add every track here first. You&apos;ll upload artwork and audio files in the Tracks step.
                   </p>
                 </div>
@@ -4162,7 +4312,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     <div className="flex items-start justify-between gap-3 mb-4">
                       <div>
                         <p className="text-white font-semibold">Track {trackIndex + 1}</p>
-                        <p className="text-xs text-gray-500 mt-1">
+                        <p className="text-xs text-gray-400 mt-1">
                           This title will carry into the track upload step and final review.
                         </p>
                       </div>
@@ -4214,7 +4364,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               {/* Primary Artists with Smart Mapping */}
               <div>
                 <Label className="text-gray-300 text-base font-semibold">Primary Artist(s) *</Label>
-                <p className="text-xs text-gray-500 mb-4">Add artist details to prevent profile splitting on stores</p>
+                <p className="text-xs text-gray-400 mb-4">Add artist details to prevent profile splitting on stores</p>
                 
                 <div className="space-y-6">
                   {primaryArtists.map((artist, i) => (
@@ -4226,7 +4376,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                             value={artist.libraryKey || undefined}
                             onValueChange={(value) => applySavedPrimaryArtist(i, value)}
                           >
-                            <SelectTrigger className="mt-1 bg-surface border-white/10 text-white" data-testid={`used-primary-artist-${i}`}>
+                            <SelectTrigger aria-label={`Use a saved primary artist for artist ${i + 1}`} className="mt-1 bg-surface border-white/10 text-white" data-testid={`used-primary-artist-${i}`}>
                               <SelectValue placeholder="Choose from previously used artists" />
                             </SelectTrigger>
                             <SelectContent className="bg-surface border-white/10">
@@ -4254,6 +4404,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                             size="icon"
                             onClick={() => removePrimaryArtist(i)}
                             className="text-gray-400 hover:text-red-400 shrink-0"
+                            aria-label={`Remove primary artist ${i + 1}`}
                           >
                             <X className="w-4 h-4" />
                           </Button>
@@ -4272,14 +4423,14 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                               <RadioGroupItem value="existing" id={`existing-${i}`} />
                               <label htmlFor={`existing-${i}`} className="flex-1 cursor-pointer">
                                 <p className="text-white text-sm font-medium">Existing Artist</p>
-                                <p className="text-xs text-gray-500">This artist already has music on Spotify/Apple</p>
+                                <p className="text-xs text-gray-400">This artist already has music on Spotify/Apple</p>
                               </label>
                             </div>
                             <div className="flex items-center space-x-3 p-3 rounded-lg bg-surface border border-white/10 cursor-pointer hover:border-white/20">
                               <RadioGroupItem value="new" id={`new-${i}`} />
                               <label htmlFor={`new-${i}`} className="flex-1 cursor-pointer">
                                 <p className="text-white text-sm font-medium">New Artist</p>
-                                <p className="text-xs text-gray-500">This is a brand new artist's first release</p>
+                                <p className="text-xs text-gray-400">This is a brand new artist's first release</p>
                               </label>
                             </div>
                           </RadioGroup>
@@ -4290,8 +4441,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                               <div className="flex items-center gap-2 mb-4">
                                 <h4 className="text-sm font-medium text-white">Store Profile Mapping</h4>
                                 <Tooltip>
-                                  <TooltipTrigger>
-                                    <Info className="w-4 h-4 text-gray-500" />
+                                  <TooltipTrigger aria-label="Store profile mapping help">
+                                    <Info className="w-4 h-4 text-gray-400" />
                                   </TooltipTrigger>
                                   <TooltipContent className="bg-surface border-white/10 max-w-xs">
                                     <p className="text-sm">Link to existing profiles to prevent duplicate artist pages on streaming platforms.</p>
@@ -4305,8 +4456,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                                   <div className="flex items-center gap-2 mb-1">
                                     <Label className="text-gray-400 text-sm">Spotify Artist URI</Label>
                                     <Tooltip>
-                                      <TooltipTrigger>
-                                        <Info className="w-3 h-3 text-gray-500" />
+                                      <TooltipTrigger aria-label="Spotify artist URI help">
+                                        <Info className="w-3 h-3 text-gray-400" />
                                       </TooltipTrigger>
                                       <TooltipContent className="bg-surface border-white/10 max-w-xs">
                                         <p className="text-sm">Paste the Spotify artist link people already copy, or a `spotify:artist:...` URI.</p>
@@ -4367,6 +4518,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                                 <span className="text-sm text-gray-300">Add social profiles for {artist.name}?</span>
                               </div>
                               <Switch
+                                aria-label={`Add social profiles for ${artist.name || `artist ${i + 1}`}`}
                                 checked={artist.showSocials || false}
                                 onCheckedChange={(v) => updatePrimaryArtist(i, 'showSocials', v)}
                                 data-testid={`socials-toggle-${i}`}
@@ -4422,7 +4574,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               {/* Release Remixers */}
               <div>
                 <Label className="text-gray-300">Release Remixers</Label>
-                <p className="text-xs text-gray-500 mb-2">Featured artists are assigned per track below. Use this area for release-level remixers.</p>
+                <p className="text-xs text-gray-400 mb-2">Featured artists are assigned per track below. Use this area for release-level remixers.</p>
                 <div className="space-y-3 mt-2">
                   {featuredArtists.map((artist, i) => {
                     const currentArtist = { ...normalizeContributorEntry(artist), roleType: 'remixer' };
@@ -4436,7 +4588,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                               value={currentArtist.libraryKey || undefined}
                               onValueChange={(value) => applySavedFeaturedArtist(i, value)}
                             >
-                              <SelectTrigger className="mt-1 bg-surface border-white/10 text-white" data-testid={`used-featured-artist-${i}`}>
+                              <SelectTrigger aria-label={`Use a saved remixer for remixer ${i + 1}`} className="mt-1 bg-surface border-white/10 text-white" data-testid={`used-featured-artist-${i}`}>
                                 <SelectValue placeholder="Choose from previously used artists" />
                               </SelectTrigger>
                               <SelectContent className="bg-surface border-white/10">
@@ -4470,6 +4622,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                             size="icon"
                             onClick={() => setFeaturedArtists(featuredArtists.filter((_, idx) => idx !== i))}
                             className="text-gray-400 hover:text-red-400 shrink-0"
+                            aria-label={`Remove remixer ${i + 1}`}
                           >
                             <X className="w-4 h-4" />
                           </Button>
@@ -4518,7 +4671,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   data-testid="upload-upc"
                 />
               </div>
-              <p className="text-xs text-gray-500">
+              <p className="text-xs text-gray-400">
                 Only enter this if you already have a custom distributor-approved UPC.
               </p>
             </div>
@@ -4528,7 +4681,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 <div>
                   <Label className="text-gray-300">Licensing Type *</Label>
                   <Select value={licenseType} onValueChange={setLicenseType}>
-                    <SelectTrigger className="mt-1 bg-surface border-white/10 text-white" data-testid="license-type">
+                    <SelectTrigger aria-label="Licensing type" className="mt-1 bg-surface border-white/10 text-white" data-testid="license-type">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="bg-surface border-white/10">
@@ -4546,7 +4699,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     className="mt-1 bg-surface border-white/10 text-white"
                     data-testid="territories"
                   />
-                  <p className="mt-1 text-xs text-gray-500">Use Worldwide, or list the territories covered by your rights.</p>
+                  <p className="mt-1 text-xs text-gray-400">Use Worldwide, or list the territories covered by your rights.</p>
                 </div>
                 <div className="sm:col-span-2">
                   <Label htmlFor="licenseInfo" className="text-gray-300">Licensing Information</Label>
@@ -4576,7 +4729,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   </p>
                 </div>
                 <div className="text-right">
-                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Owner Share</p>
+                  <p className="text-xs uppercase tracking-[0.2em] text-gray-400">Owner Share</p>
                   <p className="font-unbounded text-2xl text-white">{ownerShare.toFixed(2)}%</p>
                 </div>
               </div>
@@ -4614,6 +4767,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     size="icon"
                     onClick={() => removeCollaboratorSplit(index)}
                     className="text-gray-400 hover:text-red-400"
+                    aria-label={`Remove collaborator split ${index + 1}`}
                   >
                     <X className="w-4 h-4" />
                   </Button>
@@ -4640,7 +4794,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 <span className="text-gray-400">Your Net Share</span>
                 <span className="text-emerald-400">{ownerShare.toFixed(2)}%</span>
               </div>
-              <p className="text-xs text-gray-500">
+              <p className="text-xs text-gray-400">
                 Royalties imported later only pay collaborator shares that have been accepted by the matching account email. Pending or rejected splits stay with the owner share until accepted.
                 Invite emails are sent automatically, and accepted splits route future earnings straight to the matched collaborator account.
               </p>
@@ -4704,7 +4858,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                       <div className="text-center">
                         <UploadCloud className="w-10 h-10 text-gray-400 mx-auto mb-3" />
                         <p className="text-gray-300">Click or drop your video file</p>
-                        <p className="text-xs text-gray-500 mt-1">MP4, MOV, or M4V up to 5GB</p>
+                        <p className="text-xs text-gray-400 mt-1">MP4, MOV, or M4V up to 5GB</p>
                       </div>
                     )}
                   </label>
@@ -4764,7 +4918,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
                 <div className="mt-5 grid gap-4 sm:grid-cols-2">
                   <div className="rounded-lg border border-white/10 bg-surface p-4">
-                    <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Required assets</p>
+                    <p className="text-xs uppercase tracking-[0.2em] text-gray-400">Required assets</p>
                     <ul className="mt-3 space-y-2 text-sm text-gray-300">
                       {videoAssetChecklist.map((item) => (
                         <li key={item} className="flex gap-2">
@@ -4775,7 +4929,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     </ul>
                   </div>
                   <div className="rounded-lg border border-white/10 bg-surface p-4">
-                    <p className="text-xs uppercase tracking-[0.2em] text-gray-500">What you can expect</p>
+                    <p className="text-xs uppercase tracking-[0.2em] text-gray-400">What you can expect</p>
                     <ul className="mt-3 space-y-2 text-sm text-gray-300">
                       <li className="flex gap-2">
                         <span className="mt-1 h-1.5 w-1.5 rounded-full bg-emerald-400" />
@@ -4808,7 +4962,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             {/* Artwork */}
             <div className={stepFiveView === 'artwork' ? 'block' : 'hidden'}>
               <Label className="text-gray-300">Album Artwork *</Label>
-              <p className="text-xs text-gray-500 mt-1 mb-3">
+              <p className="text-xs text-gray-400 mt-1 mb-3">
                 Upload the release cover here. We will auto crop, resize, and upscale it to 3000x3000 for you if needed.
               </p>
               <div 
@@ -4850,7 +5004,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     <div className="text-center">
                       <Image className="w-12 h-12 text-gray-400 mx-auto mb-3" />
                       <p className="text-gray-300">Click or drop artwork here</p>
-                      <p className="text-xs text-gray-500 mt-1">JPG, PNG, or WEBP up to 15MB. We auto crop and normalize to 3000x3000.</p>
+                      <p className="text-xs text-gray-400 mt-1">JPG, PNG, or WEBP up to 15MB. We auto crop and normalize to 3000x3000.</p>
                     </div>
                 )}
               </div>
@@ -4873,10 +5027,10 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             </div>
 
             <div className={stepFiveView === 'tracks' ? 'space-y-4' : 'hidden'}>
-              <div className="flex items-center justify-between gap-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div>
                   <Label className="text-gray-300">Track Uploads *</Label>
-                  <p className="text-xs text-gray-500 mt-1">
+                  <p className="text-xs text-gray-400 mt-1">
                     Track titles come from the Metadata step. Upload audio and finish credits here.
                   </p>
                 </div>
@@ -4905,7 +5059,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 className="rounded-lg border border-dashed border-white/10 bg-surface-elevated px-4 py-5 text-center"
               >
                 <p className="text-sm text-white">Drop multiple audio files here to auto-match them by track title or number.</p>
-                <p className="text-xs text-gray-500 mt-1">Supported: WAV, MP3, FLAC, M4A up to 200MB each.</p>
+                <p className="text-xs text-gray-400 mt-1">Supported: WAV, MP3, FLAC, M4A up to 200MB each.</p>
               </div>
 
               <div ref={trackManagerRef} className="overflow-hidden rounded-xl border border-white/10 bg-black/20" data-testid="track-manager">
@@ -4930,6 +5084,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                         key={`track-manager-${trackIndex}`}
                         type="button"
                         onClick={() => {
+                          pendingTrackFocusRef.current = true;
+                          setTrackFocusRequest((current) => current + 1);
                           setActiveTrackIndex(trackIndex);
                           setActiveTrackPanel('information');
                           setTrackEditorOpen(true);
@@ -4952,7 +5108,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                           <span className="block truncate text-sm font-medium text-white">
                             {track.title?.trim() || `Untitled Track ${trackIndex + 1}`}
                           </span>
-                          <span className="mt-0.5 block truncate text-xs text-gray-500">
+                          <span className="mt-0.5 block truncate text-xs text-gray-400">
                             {track.audioFile?.name || (track.existingAudioUrl ? 'Existing audio attached' : 'Audio needed')}
                           </span>
                         </span>
@@ -4987,17 +5143,17 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   data-testid={`track-editor-${trackIndex + 1}`}
                   tabIndex={trackIndex === activeTrackIndex ? -1 : undefined}
                 >
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between lg:sticky lg:top-20 lg:z-20 lg:-mx-5 lg:-mt-5 lg:h-24 lg:flex-nowrap lg:border-b lg:border-white/10 lg:bg-surface-elevated/95 lg:px-5 lg:py-4 lg:backdrop-blur">
+                    <div className="min-w-0 sm:flex-1">
                       <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Editing Track {trackIndex + 1}</p>
-                      <p className="mt-1 text-white font-semibold">{track.title?.trim() || `Untitled Track ${trackIndex + 1}`}</p>
-                      <p className="text-xs text-gray-500">
+                      <p className="mt-1 truncate text-white font-semibold">{track.title?.trim() || `Untitled Track ${trackIndex + 1}`}</p>
+                      <p className="truncate text-xs text-gray-400">
                         Inherits {track.inheritedPrimaryArtists.join(', ') || 'Primary Artist'}, {track.inheritedGenre || 'Genre'}, {track.inheritedLanguage || 'Language'}
                       </p>
                     </div>
-                    <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
+                    <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end lg:shrink-0 lg:flex-nowrap">
                       {trackIndex > 0 && (
-                        <Button type="button" variant="ghost" size="sm" onClick={() => copyCreditsFromTrackOne(trackIndex)} className="h-auto whitespace-normal text-left text-[#66a8ff]">
+                        <Button type="button" variant="ghost" size="sm" onClick={() => copyCreditsFromTrackOne(trackIndex)} className="h-auto whitespace-normal text-left text-[#66a8ff] lg:whitespace-nowrap">
                           Copy Writers &amp; Credits from Track 1
                         </Button>
                       )}
@@ -5009,12 +5165,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                       <Button
                         type="button"
                         size="sm"
-                        onClick={() => {
-                          setTrackEditorOpen(false);
-                          window.requestAnimationFrame(() => {
-                            trackManagerRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-                          });
-                        }}
+                        onClick={handleTrackEditorDone}
                         className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
                         data-testid={`track-editor-${trackIndex + 1}-done`}
                       >
@@ -5024,9 +5175,9 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     </div>
                   </div>
 
-                  <Tabs value={activeTrackPanel} onValueChange={setActiveTrackPanel} className="mt-5">
+                  <Tabs value={activeTrackPanel} onValueChange={setActiveTrackPanel} orientation={trackTabsOrientation} className="mt-5">
                     <div className="grid min-w-0 gap-5 lg:grid-cols-[176px_minmax(0,1fr)]">
-                      <div className="min-w-0 lg:sticky lg:top-24 lg:self-start">
+                      <div className="min-w-0 lg:sticky lg:top-48 lg:self-start">
                         <p className="mb-2 hidden px-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-gray-600 lg:block">
                           Track sections
                         </p>
@@ -5161,7 +5312,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                         className="mt-1 bg-surface border-white/10 text-white"
                         data-testid={`track-${trackIndex + 1}-tiktok-start`}
                       />
-                      <p className="mt-1 text-xs text-gray-500">Use MM:SS.</p>
+                      <p className="mt-1 text-xs text-gray-400">Use MM:SS.</p>
                     </div>
                     <div>
                       <Label className="text-gray-300">Track Language *</Label>
@@ -5170,7 +5321,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                         disabled={track.isInstrumental}
                         onValueChange={(value) => updateTrack(trackIndex, 'language', value)}
                       >
-                        <SelectTrigger className="mt-1 bg-surface border-white/10 text-white" data-testid={`track-${trackIndex + 1}-language`}>
+                        <SelectTrigger aria-label={`Track ${trackIndex + 1} language`} className="mt-1 bg-surface border-white/10 text-white" data-testid={`track-${trackIndex + 1}-language`}>
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent className="bg-surface border-white/10">
@@ -5184,7 +5335,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                       <div className="flex items-center justify-between gap-4">
                         <div>
                           <p className="text-sm font-medium text-white">Instrumental Track</p>
-                          <p className="mt-1 text-xs text-gray-500">Instrumentals use the no-linguistic-content language code and do not send lyrics or explicit flags.</p>
+                          <p className="mt-1 text-xs text-gray-400">Instrumentals use the no-linguistic-content language code and do not send lyrics or explicit flags.</p>
                         </div>
                         <Switch
                           checked={Boolean(track.isInstrumental)}
@@ -5209,6 +5360,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                               ? tracks.every((candidate, candidateIndex) => candidateIndex === trackIndex || candidate.isInstrumental)
                               : false);
                           }}
+                          aria-label={`Track ${trackIndex + 1} instrumental`}
                           data-testid={`track-${trackIndex + 1}-instrumental`}
                         />
                       </div>
@@ -5248,7 +5400,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                         <div className="text-center">
                           <FileAudio className="w-10 h-10 text-gray-400 mx-auto mb-3" />
                           <p className="text-gray-300">Click or drop track audio</p>
-                          <p className="text-xs text-gray-500 mt-1">WAV, MP3, FLAC, or M4A</p>
+                          <p className="text-xs text-gray-400 mt-1">WAV, MP3, FLAC, or M4A</p>
                         </div>
                       )}
                     </label>
@@ -5283,11 +5435,12 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                       <div>
                         <p className="text-sm font-medium text-white">Dolby Atmos / Spatial Audio</p>
-                        <p className="mt-1 text-xs text-gray-500">
+                        <p className="mt-1 text-xs text-gray-400">
                           Optional and free. Upload an ADM BWF WAV only if this track has a real Atmos master.
                         </p>
                       </div>
                       <Switch
+                        aria-label={`Track ${trackIndex + 1} Dolby Atmos`}
                         checked={Boolean(track.atmosEnabled)}
                         onCheckedChange={(checked) => {
                           updateTrackFields(trackIndex, checked
@@ -5321,7 +5474,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                             className="mt-1 bg-surface-elevated border-white/10 text-white"
                             data-testid={`track-${trackIndex + 1}-atmos-isrc`}
                           />
-                          <p className="mt-1 text-xs text-gray-500">
+                          <p className="mt-1 text-xs text-gray-400">
                             The Record Base will not generate this ISRC. It must be different from the stereo ISRC.
                           </p>
                         </div>
@@ -5357,7 +5510,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                             <div className="text-center">
                               <FileAudio className="w-10 h-10 text-gray-400 mx-auto mb-3" />
                               <p className="text-gray-300">Click or drop ADM BWF WAV</p>
-                              <p className="text-xs text-gray-500 mt-1">WAV up to 2GB. Stereo upmixes are not accepted.</p>
+                              <p className="text-xs text-gray-400 mt-1">WAV up to 2GB. Stereo upmixes are not accepted.</p>
                             </div>
                           )}
                         </label>
@@ -5420,7 +5573,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                       <div>
                         <p className="text-sm font-medium text-white">Instrumental Alternate</p>
-                        <p className="mt-1 text-xs text-gray-500">Optional clean instrumental master paired with this track. This does not replace the primary stereo audio.</p>
+                        <p className="mt-1 text-xs text-gray-400">Optional clean instrumental master paired with this track. This does not replace the primary stereo audio.</p>
                       </div>
                       {(track.instrumentalAlternateFile || track.existingInstrumentalAlternateUrl) && (
                         <Button
@@ -5450,7 +5603,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                           <p className="truncate text-sm font-medium text-white">
                             {track.instrumentalAlternateFile?.name || (track.existingInstrumentalAlternateUrl ? 'Existing instrumental alternate attached' : 'Choose instrumental alternate')}
                           </p>
-                          <p className="mt-1 text-xs text-gray-500">WAV, MP3, FLAC, or M4A up to 200MB.</p>
+                          <p className="mt-1 text-xs text-gray-400">WAV, MP3, FLAC, or M4A up to 200MB.</p>
                         </div>
                       </div>
                     </label>
@@ -5465,7 +5618,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                       <div>
                         <p className="text-sm font-medium text-white">Apple Digital Master</p>
-                        <p className="mt-1 text-xs text-gray-500">Optional. Add the certified mastering engineer email and the Apple Digital Masters WAV/BWF source.</p>
+                        <p className="mt-1 text-xs text-gray-400">Optional. Add the certified mastering engineer email and the Apple Digital Masters WAV/BWF source.</p>
                       </div>
                       {(track.appleDigitalMasterFile || track.existingAppleDigitalMasterUrl) && (
                         <Button
@@ -5507,7 +5660,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                             <p className="truncate text-sm font-medium text-white">
                               {track.appleDigitalMasterFile?.name || (track.existingAppleDigitalMasterUrl ? 'Existing Apple Digital Master attached' : 'Choose WAV/BWF source')}
                             </p>
-                            <p className="mt-1 text-xs text-gray-500">WAV up to 2GB.</p>
+                            <p className="mt-1 text-xs text-gray-400">WAV up to 2GB.</p>
                           </div>
                         </div>
                       </label>
@@ -5523,7 +5676,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                       <div>
                         <p className="text-sm font-medium text-white">AI Disclosure</p>
-                        <p className="mt-1 text-xs text-gray-500">Required for every track, including Suno, Udio, AI vocals, AI beats, AI lyrics, or AI-assisted production.</p>
+                        <p className="mt-1 text-xs text-gray-400">Required for every track, including Suno, Udio, AI vocals, AI beats, AI lyrics, or AI-assisted production.</p>
                       </div>
                       {isAiTrackDisclosureComplete(track) ? (
                         <Badge className="w-fit border-emerald-400/30 bg-emerald-500/10 text-emerald-200">Complete</Badge>
@@ -5550,7 +5703,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                               : { aiUsage: value });
                           }}
                         >
-                          <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white">
+                          <SelectTrigger aria-label={`Track ${trackIndex + 1} AI use`} className="mt-1 bg-surface-elevated border-white/10 text-white">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent className="bg-surface border-white/10">
@@ -5563,7 +5716,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                       <div>
                         <Label className="text-gray-300">Lyrics</Label>
                         <Select value={track.lyricsOrigin || 'unknown'} onValueChange={(value) => updateTrack(trackIndex, 'lyricsOrigin', value)}>
-                          <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white">
+                          <SelectTrigger aria-label={`Track ${trackIndex + 1} lyrics origin`} className="mt-1 bg-surface-elevated border-white/10 text-white">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent className="bg-surface border-white/10">
@@ -5589,7 +5742,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                           <div>
                             <Label className="text-gray-300">Plan / License *</Label>
                             <Select value={track.aiPlan || 'unknown'} onValueChange={(value) => updateTrack(trackIndex, 'aiPlan', value)}>
-                              <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white">
+                              <SelectTrigger aria-label={`Track ${trackIndex + 1} AI plan or license`} className="mt-1 bg-surface-elevated border-white/10 text-white">
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent className="bg-surface border-white/10">
@@ -5646,7 +5799,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   {trackIndex === 0 && (
                     <div className={activeTrackPanel === 'audio' ? 'block' : 'hidden'}>
                       <Label className="text-gray-300">Beat / License Agreement</Label>
-                      <p className="text-xs text-gray-500 mt-1">
+                      <p className="text-xs text-gray-400 mt-1">
                         Optional. Upload the beat lease, producer agreement, or license paperwork for this release.
                       </p>
                       <label
@@ -5679,7 +5832,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                           <div className="text-center">
                             <FileText className="w-10 h-10 text-gray-400 mx-auto mb-3" />
                             <p className="text-gray-300">Click or drop agreement file here</p>
-                            <p className="text-xs text-gray-500 mt-1">PDF, DOC, DOCX, JPG, PNG, or WEBP up to 20MB.</p>
+                            <p className="text-xs text-gray-400 mt-1">PDF, DOC, DOCX, JPG, PNG, or WEBP up to 20MB.</p>
                           </div>
                         )}
                       </label>
@@ -5723,7 +5876,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                           <div className="flex items-center justify-between gap-4 rounded-lg border border-white/10 bg-surface p-3">
                             <div>
                               <p className="text-sm font-medium text-white">Explicit</p>
-                              <p className="mt-1 text-xs text-gray-500">Mark only this track as explicit.</p>
+                              <p className="mt-1 text-xs text-gray-400">Mark only this track as explicit.</p>
                             </div>
                             <Switch
                               checked={Boolean(track.isExplicit)}
@@ -5737,13 +5890,14 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                                   setExplicit(tracks.some((candidate, candidateIndex) => candidateIndex !== trackIndex && candidate.isExplicit));
                                 }
                               }}
+                              aria-label={`Track ${trackIndex + 1} explicit`}
                               data-testid={`track-${trackIndex + 1}-explicit`}
                             />
                           </div>
                           <div className="flex items-center justify-between gap-4 rounded-lg border border-white/10 bg-surface p-3">
                             <div>
                               <p className="text-sm font-medium text-white">Clean Version</p>
-                              <p className="mt-1 text-xs text-gray-500">This file is the clean counterpart of an explicit recording.</p>
+                              <p className="mt-1 text-xs text-gray-400">This file is the clean counterpart of an explicit recording.</p>
                             </div>
                             <Switch
                               checked={Boolean(track.cleanVersion)}
@@ -5755,6 +5909,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                                   setExplicit(tracks.some((candidate, candidateIndex) => candidateIndex !== trackIndex && candidate.isExplicit));
                                 }
                               }}
+                              aria-label={`Track ${trackIndex + 1} clean version`}
                               data-testid={`track-${trackIndex + 1}-clean-version`}
                             />
                           </div>
@@ -5768,7 +5923,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                             <div>
                               <Label className="text-gray-300">Lyrics Origin</Label>
                               <Select value={track.lyricsOrigin || 'unknown'} onValueChange={(value) => updateTrack(trackIndex, 'lyricsOrigin', value)}>
-                                <SelectTrigger className="mt-1 bg-surface border-white/10 text-white">
+                                <SelectTrigger aria-label={`Track ${trackIndex + 1} lyrics origin`} className="mt-1 bg-surface border-white/10 text-white">
                                   <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent className="bg-surface border-white/10">
@@ -5803,7 +5958,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     className="rounded-lg border border-white/10 bg-black/20 p-4"
                   >
                     <Label className="text-gray-300">Writer Roles</Label>
-                    <p className="text-xs text-gray-500 mt-1">
+                    <p className="text-xs text-gray-400 mt-1">
                       Every track needs at least one songwriter. Enter each legal name and choose Composer and/or Lyricist.
                     </p>
                     <div className="space-y-3 mt-2">
@@ -5824,7 +5979,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                               </Button>
                             </PopoverTrigger>
                             <PopoverContent align="start" className="w-64 border-white/10 bg-surface-elevated p-3 text-white">
-                              <p className="mb-2 text-xs uppercase tracking-[0.18em] text-gray-500">Writer roles</p>
+                              <p className="mb-2 text-xs uppercase tracking-[0.18em] text-gray-400">Writer roles</p>
                               <div className="space-y-2">
                                 {writerRoles.map((role) => {
                                   const checked = normalizeCreditEntry(writer).roles.includes(role);
@@ -5865,7 +6020,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     className="rounded-lg border border-white/10 bg-black/20 p-4"
                   >
                     <Label className="text-gray-300">Additional Credits</Label>
-                    <p className="text-xs text-gray-500 mt-1">Add optional production and performance credits separately from the required writer roles.</p>
+                    <p className="text-xs text-gray-400 mt-1">Add optional production and performance credits separately from the required writer roles.</p>
                     <div className="space-y-3 mt-2">
                       {(track.credits || []).map((credit, creditIndex) => (
                         <div key={creditIndex} className="grid gap-2 rounded-lg border border-white/10 bg-surface p-3 sm:grid-cols-[minmax(0,1fr)_minmax(200px,0.8fr)_auto] sm:items-start">
@@ -5884,7 +6039,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                               </Button>
                             </PopoverTrigger>
                             <PopoverContent align="start" className="max-h-80 w-72 overflow-y-auto border-white/10 bg-surface-elevated p-3 text-white">
-                              <p className="mb-2 text-xs uppercase tracking-[0.18em] text-gray-500">Credit roles</p>
+                              <p className="mb-2 text-xs uppercase tracking-[0.18em] text-gray-400">Credit roles</p>
                               <div className="space-y-2">
                                 {Array.from(new Set([...additionalCreditRoles, ...normalizeCreditEntry(credit).roles])).map((role) => {
                                   const checked = normalizeCreditEntry(credit).roles.includes(role);
@@ -5925,7 +6080,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     className="rounded-lg border border-white/10 bg-black/20 p-4"
                   >
                     <Label className="text-gray-300">Track Guest Artists</Label>
-                    <p className="text-xs text-gray-500 mt-1 mb-2">Featured artists belong to the specific track they appear on.</p>
+                    <p className="text-xs text-gray-400 mt-1 mb-2">Featured artists belong to the specific track they appear on.</p>
                     <div className="space-y-3 mt-2">
                       {(track.guestContributors || []).map((artist, contributorIndex) => {
                         const currentArtist = normalizeContributorEntry(artist);
@@ -5938,7 +6093,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                                   value={currentArtist.libraryKey || undefined}
                                   onValueChange={(value) => applySavedTrackContributor(trackIndex, contributorIndex, value)}
                                 >
-                                  <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white" data-testid={`track-${trackIndex + 1}-saved-artist-${contributorIndex + 1}`}>
+                                  <SelectTrigger aria-label={`Use a saved artist for track ${trackIndex + 1} contributor ${contributorIndex + 1}`} className="mt-1 bg-surface-elevated border-white/10 text-white" data-testid={`track-${trackIndex + 1}-saved-artist-${contributorIndex + 1}`}>
                                     <SelectValue placeholder="Choose from previously used artists" />
                                   </SelectTrigger>
                                   <SelectContent className="max-h-72 bg-surface border-white/10">
@@ -5960,7 +6115,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                                 value={currentArtist.roleType || 'featured'}
                                 onValueChange={(value) => updateTrackContributor(trackIndex, contributorIndex, { roleType: value, libraryKey: '' })}
                               >
-                                <SelectTrigger className="bg-surface border-white/10 text-white">
+                                <SelectTrigger aria-label={`Track ${trackIndex + 1} contributor ${contributorIndex + 1} role`} className="bg-surface border-white/10 text-white">
                                   <SelectValue placeholder="Artist type" />
                                 </SelectTrigger>
                                 <SelectContent className="bg-surface border-white/10">
@@ -5969,7 +6124,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                                   ))}
                                 </SelectContent>
                               </Select>
-                              <Button type="button" variant="ghost" size="icon" onClick={() => removeTrackContributor(trackIndex, contributorIndex)} className="text-gray-400 hover:text-red-400">
+                              <Button type="button" variant="ghost" size="icon" onClick={() => removeTrackContributor(trackIndex, contributorIndex)} className="text-gray-400 hover:text-red-400" aria-label={`Remove track ${trackIndex + 1} contributor ${contributorIndex + 1}`}>
                                 <X className="w-4 h-4" />
                               </Button>
                             </div>
@@ -6000,6 +6155,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                                     <Instagram className="w-3 h-3" /> Add socials?
                                   </span>
                                   <Switch
+                                    aria-label={`Add social profiles for track ${trackIndex + 1} contributor ${contributorIndex + 1}`}
                                     checked={currentArtist.showSocials || false}
                                     onCheckedChange={(value) => updateTrackContributor(trackIndex, contributorIndex, { showSocials: value, libraryKey: '' })}
                                   />
@@ -6035,6 +6191,18 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                       </div>
                     </div>
                   </Tabs>
+                  <div className="mt-5 flex justify-end border-t border-white/10 pt-4 lg:hidden">
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={handleTrackEditorDone}
+                      className="w-full bg-[#0070f3] text-white hover:bg-[#328bf6] sm:w-auto"
+                      data-testid={`track-editor-${trackIndex + 1}-done-mobile`}
+                    >
+                      Done Editing
+                      <Check className="ml-2 h-4 w-4" />
+                    </Button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -6047,7 +6215,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
             {stepFiveView === 'tracks' && uploadProgress > 0 && uploadProgress < 100 && (
               <div>
-                <Progress value={uploadProgress} className="h-2" />
+                <Progress value={uploadProgress} aria-label="Release upload progress" className="h-2" />
                 <p className="text-sm text-gray-400 mt-2">{uploadPhase} {uploadProgress}%</p>
               </div>
             )}
@@ -6065,7 +6233,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   <p className="text-sm text-gray-400 mt-1">This score helps catch common delivery blockers before you submit.</p>
                 </div>
                 <div className="w-full sm:w-56">
-                  <Progress value={readiness.score} className="h-2" />
+                  <Progress value={readiness.score} aria-label="Release readiness" className="h-2" />
                 </div>
               </div>
               <div className="grid sm:grid-cols-2 gap-3 text-sm">
@@ -6121,7 +6289,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-white">Optional Review Attachment</p>
-                    <p className="mt-1 truncate text-xs text-gray-500">
+                    <p className="mt-1 truncate text-xs text-gray-400">
                       {submissionAttachmentFile?.name || existingRelease?.submission_attachment_original_filename || 'PDF, DOC, DOCX, TXT, JPG, PNG, or WEBP up to 20MB.'}
                     </p>
                   </div>
@@ -6163,14 +6331,14 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     <p className="text-sm text-gray-400">This request is queued for the delivery team once you submit it.</p>
                   </div>
                   <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-sm text-gray-200">
-                    <p className="text-xs uppercase tracking-[0.18em] text-gray-500">TRB video channel</p>
+                    <p className="text-xs uppercase tracking-[0.18em] text-gray-400">TRB video channel</p>
                     <p className="mt-1 text-white">{vevoChannelAction === 'create' ? 'Create a new channel' : 'Use existing channel'}</p>
                   </div>
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="rounded-lg border border-white/10 bg-black/20 p-4 text-sm text-gray-300">
-                    <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Specs</p>
+                    <p className="text-xs uppercase tracking-[0.2em] text-gray-400 mb-2">Specs</p>
                     <ul className="space-y-2">
                       {videoDeliverySpecs.concat(videoAudioSpecs).map((item) => (
                         <li key={item} className="flex gap-2">
@@ -6181,7 +6349,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     </ul>
                   </div>
                   <div className="rounded-lg border border-white/10 bg-black/20 p-4 text-sm text-gray-300">
-                    <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Visual assets</p>
+                    <p className="text-xs uppercase tracking-[0.2em] text-gray-400 mb-2">Visual assets</p>
                     <ul className="space-y-2">
                       {videoAssetChecklist.map((item) => (
                         <li key={item} className="flex gap-2">
@@ -6223,7 +6391,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 </div>
 
                 <div className="rounded-lg border border-white/10 bg-black/20 p-4 text-sm text-gray-300">
-                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Channel notes</p>
+                  <p className="text-xs uppercase tracking-[0.2em] text-gray-400 mb-2">Channel notes</p>
                   <p className="text-white">{vevoChannelAction === 'create' ? 'New TRB Managed Channel request included.' : 'Existing YouTube/OAC channel reference attached.'}</p>
                   {vevoChannelAction === 'existing' && vevoChannelReference.trim() && (
                     <p className="mt-1 text-gray-400 font-mono break-all">{vevoChannelReference.trim()}</p>
@@ -6292,16 +6460,16 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
                       {(track.aiUsage || 'none') !== 'none' && (
                         <div className="mt-3 rounded-lg border border-[#0070f3]/20 bg-[#0070f3]/10 px-3 py-2 text-sm text-gray-300">
-                          <p><span className="text-gray-500">Tool:</span> <span className="text-white">{track.aiTool || 'Missing'}</span></p>
-                          <p className="mt-1"><span className="text-gray-500">Plan:</span> <span className="text-white">{aiPlanOptions.find((option) => option.value === track.aiPlan)?.label || track.aiPlan || 'Missing'}</span></p>
-                          <p className="mt-1"><span className="text-gray-500">Lyrics:</span> <span className="text-white">{lyricsOriginLabels[track.lyricsOrigin || 'unknown'] || 'Unknown'}</span></p>
+                          <p><span className="text-gray-400">Tool:</span> <span className="text-white">{track.aiTool || 'Missing'}</span></p>
+                          <p className="mt-1"><span className="text-gray-400">Plan:</span> <span className="text-white">{aiPlanOptions.find((option) => option.value === track.aiPlan)?.label || track.aiPlan || 'Missing'}</span></p>
+                          <p className="mt-1"><span className="text-gray-400">Lyrics:</span> <span className="text-white">{lyricsOriginLabels[track.lyricsOrigin || 'unknown'] || 'Unknown'}</span></p>
                         </div>
                       )}
 
                       {(track.writers?.length > 0 || track.credits?.length > 0) && (
                         <div className="mt-3 grid sm:grid-cols-2 gap-3 text-sm">
                           <div>
-                            <p className="text-gray-500 uppercase tracking-[0.2em] text-[11px] mb-2">Writer Roles</p>
+                            <p className="text-gray-400 uppercase tracking-[0.2em] text-[11px] mb-2">Writer Roles</p>
                             {track.writers?.length > 0 ? (
                               <div className="space-y-1">
                                 {track.writers.map((writer, writerIndex) => (
@@ -6316,7 +6484,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                             )}
                           </div>
                           <div>
-                            <p className="text-gray-500 uppercase tracking-[0.2em] text-[11px] mb-2">Additional Credits</p>
+                            <p className="text-gray-400 uppercase tracking-[0.2em] text-[11px] mb-2">Additional Credits</p>
                             {track.credits?.length > 0 ? (
                               <div className="space-y-1">
                                 {track.credits.map((credit, creditIndex) => (
@@ -6327,7 +6495,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                                 ))}
                               </div>
                             ) : (
-                              <p className="text-gray-500">No additional credits added</p>
+                              <p className="text-gray-400">No additional credits added</p>
                             )}
                           </div>
                         </div>
@@ -6351,9 +6519,10 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 <div className="flex items-center gap-3 rounded-lg border border-white/10 bg-black/20 px-3 py-2">
                   <div className="text-right">
                     <p className="text-sm font-medium text-white">Cover song</p>
-                    <p className="text-xs text-gray-500">Required for licensing workflow</p>
+                    <p className="text-xs text-gray-400">Required for licensing workflow</p>
                   </div>
                   <Switch
+                    aria-label="Cover song"
                     checked={isCoverSong}
                     onCheckedChange={(checked) => {
                       const nextChecked = Boolean(checked);
@@ -6372,9 +6541,10 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 <div className="mt-4 flex items-center justify-between gap-4 rounded-lg border border-white/10 bg-black/20 px-4 py-3">
                   <div>
                     <p className="text-sm font-medium text-white">$15 cover song licensing add-on</p>
-                    <p className="text-xs text-gray-500">We’ll send you to Stripe after submission to complete the licensing payment.</p>
+                    <p className="text-xs text-gray-400">We’ll send you to Stripe after submission to complete the licensing payment.</p>
                   </div>
                   <Switch
+                    aria-label="Cover song licensing add-on"
                     checked={coverSongLicenseSelected}
                     onCheckedChange={(checked) => setCoverSongLicenseRequested(Boolean(checked))}
                     disabled={coverSongLicenseActive}
@@ -6387,7 +6557,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   Cover song licensing is already paid on this release.
                 </p>
               ) : isCoverSong ? (
-                <p className="mt-3 text-xs text-gray-500">
+                <p className="mt-3 text-xs text-gray-400">
                   If selected, this add-on is billed together with any priority add-on in one Stripe checkout.
                 </p>
               ) : null}
@@ -6407,9 +6577,10 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 <div className="flex items-center gap-3 rounded-lg border border-white/10 bg-black/20 px-3 py-2">
                   <div className="text-right">
                     <p className="text-sm font-medium text-white">{asapReleaseIncluded ? 'Included' : '$1 add-on'}</p>
-                    <p className="text-xs text-gray-500">{asapReleaseIncluded ? 'No extra charge' : 'Moves to priority review'}</p>
+                    <p className="text-xs text-gray-400">{asapReleaseIncluded ? 'No extra charge' : 'Moves to priority review'}</p>
                   </div>
                   <Switch
+                    aria-label="ASAP release review"
                     checked={priorityReleaseSelected}
                     onCheckedChange={(checked) => setPriorityReleaseRequested(Boolean(checked))}
                     disabled={priorityReleaseActive}
@@ -6422,7 +6593,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   Priority is already active on this release.
                 </p>
               ) : (
-                <p className="mt-3 text-xs text-gray-500">
+                <p className="mt-3 text-xs text-gray-400">
                   {asapReleaseIncluded
                     ? 'Included ASAP review applies only when this switch is on.'
                     : 'You will be sent to Stripe after submission. If you cancel the checkout, the release still stays in the normal queue.'}
@@ -6435,11 +6606,11 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               <h3 className="font-semibold text-white mb-4">Branding Preview</h3>
               <div className="space-y-2 text-sm">
                 {cmgMode ? (
-                  <p className="text-gray-500 text-xs mb-3">
+                  <p className="text-gray-400 text-xs mb-3">
                     Parent label: <span className="text-white">Christian Music Group</span>
                   </p>
                 ) : canUseReleaseBranding && sublabelName.trim() && (
-                  <p className="text-gray-500 text-xs mb-3">
+                  <p className="text-gray-400 text-xs mb-3">
                     Parent label: <span className="text-white">{user?.label_name}</span>
                   </p>
                 )}
@@ -6475,7 +6646,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   </div>
                 </div>
               ) : (
-                <p className="mt-4 text-xs text-gray-500">
+                <p className="mt-4 text-xs text-gray-400">
                   P-Line and C-Line remain locked to {lockedImprintName} on this plan.
                 </p>
               )}
@@ -6493,7 +6664,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   <p className="text-white font-medium">
                     I certify that I own all rights to this audio and artwork and agree to the Distribution Terms.
                   </p>
-                  <p className="text-sm text-gray-500 mt-2">
+                  <p className="text-sm text-gray-400 mt-2">
                     This agreement is stored with the release submission for compliance and audit history.
                   </p>
                 </div>
@@ -6504,7 +6675,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <h3 className="font-semibold text-white">Digital Fingerprints</h3>
-                  <p className="text-gray-500 text-sm mt-1">
+                  <p className="text-gray-400 text-sm mt-1">
                     Auto-generated UPC and ISRC codes are the identifiers tied to this release.
                   </p>
                 </div>
@@ -6514,11 +6685,11 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               </div>
               <div className="mt-4 grid gap-3 sm:grid-cols-2">
                 <div className="rounded-lg border border-white/10 bg-surface p-4">
-                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-1">UPC</p>
+                  <p className="text-xs uppercase tracking-[0.2em] text-gray-400 mb-1">UPC</p>
                   <p className="font-mono text-white">{upc || 'Distributor generated'}</p>
                 </div>
                 <div className="rounded-lg border border-white/10 bg-surface p-4">
-                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-1">ISRC</p>
+                  <p className="text-xs uppercase tracking-[0.2em] text-gray-400 mb-1">ISRC</p>
                   <p className="font-mono text-white">{tracks[0]?.isrc?.trim() || 'Distributor generated'}</p>
                 </div>
               </div>
@@ -6663,12 +6834,12 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           )}
         </div>
 
-        <div className="grid min-w-0 gap-6 lg:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[220px_minmax(0,1fr)_280px]">
+        <div className="grid min-w-0 gap-6 lg:grid-cols-[220px_minmax(0,1fr)] 2xl:grid-cols-[220px_minmax(0,1fr)_280px]">
           <aside className="min-w-0 self-start lg:sticky lg:top-24 lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-1">
             <div className="overflow-hidden rounded-xl border border-white/10 bg-surface">
               <div className="hidden border-b border-white/10 p-4 lg:block">
                 <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Upload Workspace</p>
-                <p className="mt-1 text-xs leading-5 text-gray-500">Build the release in order, then preview it before publishing.</p>
+                <p className="mt-1 text-xs leading-5 text-gray-400">Build the release in order, then preview it before publishing.</p>
               </div>
               <nav className="flex min-w-0 gap-2 overflow-x-auto p-2 lg:hidden" aria-label="Release upload sections">
                 {activeWorkspaceSections.map((section) => {
@@ -6679,6 +6850,10 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   return (
                     <button
                       key={`mobile-workspace-section-${section.key}`}
+                      ref={(node) => {
+                        if (node) mobileWorkspaceSectionRefs.current[section.key] = node;
+                        else delete mobileWorkspaceSectionRefs.current[section.key];
+                      }}
                       type="button"
                       onClick={() => handleStepNavigation(section.key)}
                       disabled={isSubmitting}
@@ -6729,13 +6904,13 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                             ? 'border-[#0070f3] bg-[#0070f3] text-white'
                             : isComplete
                               ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-300'
-                              : 'border-white/10 bg-white/5 text-gray-500'
+                              : 'border-white/10 bg-white/5 text-gray-400'
                         }`}>
                           {isComplete ? <Check className="h-3.5 w-3.5" /> : section.step}
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className="block text-sm font-medium">{section.label}</span>
-                          <span className="mt-0.5 block text-xs leading-5 text-gray-500">{section.description}</span>
+                          <span className="mt-0.5 block text-xs leading-5 text-gray-400">{section.description}</span>
                         </span>
                       </button>
                     );
@@ -6777,7 +6952,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                       <div key={group.key} className="rounded-lg border border-white/[0.06] bg-black/10 p-2">
                         <div className="flex items-center gap-2 px-2 py-2">
                           <GroupIcon className="h-4 w-4 text-gray-600" aria-hidden="true" />
-                          <p className="text-[11px] font-semibold uppercase tracking-[0.15em] text-gray-500">{group.label}</p>
+                          <p className="text-[11px] font-semibold uppercase tracking-[0.15em] text-gray-400">{group.label}</p>
                         </div>
                         <div className="ml-2 border-l border-white/10 pl-2">
                           {groupSections.map((section) => {
@@ -6835,13 +7010,26 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             <div className="mt-3 rounded-xl border border-white/10 bg-surface p-3 lg:mt-4 lg:p-4" data-testid="upload-readiness-card">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Release Readiness</p>
+                  <p className="text-xs uppercase tracking-[0.2em] text-gray-400">Release Readiness</p>
                   <p className="mt-1 font-unbounded text-lg text-white">{readiness.score}%</p>
                 </div>
                 <ListChecks className="h-5 w-5 text-[#66a8ff]" />
               </div>
-              <Progress value={readiness.score} className="mt-3 h-2" />
-              <div className="mt-4 hidden space-y-2 lg:block">
+              <Progress value={readiness.score} aria-label="Release readiness" className="mt-3 h-2" />
+              <div className="mt-3 flex items-start gap-2 text-xs leading-5 lg:hidden">
+                {incompleteReadinessChecks.length > 0 ? (
+                  <>
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+                    <span className="text-gray-400">Next issue: {incompleteReadinessChecks[0].label}</span>
+                  </>
+                ) : (
+                  <>
+                    <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                    <span className="text-emerald-300">All readiness checks are complete.</span>
+                  </>
+                )}
+              </div>
+              <div className="mt-4 hidden space-y-2 lg:block 2xl:hidden">
                 {incompleteReadinessChecks.length > 0 ? (
                   incompleteReadinessChecks.slice(0, 4).map((check) => (
                     <div key={check.label} className="flex items-start gap-2 text-xs leading-5 text-gray-400">
@@ -6856,7 +7044,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   </div>
                 )}
                 {incompleteReadinessChecks.length > 4 && (
-                  <p className="pl-5 text-xs text-gray-500">+{incompleteReadinessChecks.length - 4} more item{incompleteReadinessChecks.length - 4 === 1 ? '' : 's'}</p>
+                  <p className="pl-5 text-xs text-gray-400">+{incompleteReadinessChecks.length - 4} more item{incompleteReadinessChecks.length - 4 === 1 ? '' : 's'}</p>
                 )}
               </div>
             </div>
@@ -6876,7 +7064,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#66a8ff]">
               {currentWorkspaceSection.parentLabel}
             </p>
-            <h2 className="font-unbounded text-xl font-semibold text-white">
+            <h2 ref={workspaceSectionHeadingRef} tabIndex={-1} className="font-unbounded text-xl font-semibold text-white focus:outline-none">
               {currentWorkspaceSection.label}
             </h2>
             <p className="mt-1 text-sm leading-6 text-gray-400">
@@ -6891,7 +7079,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           )}
 
           {successMessage && (
-            <div className="p-3 rounded bg-emerald-500/10 border border-emerald-500/40 text-emerald-300 text-sm mb-6" data-testid="upload-success">
+            <div className="p-3 rounded bg-emerald-500/10 border border-emerald-500/40 text-emerald-300 text-sm mb-6" data-testid="upload-success" role="status" aria-live="polite">
               {successMessage}
             </div>
           )}
@@ -6918,19 +7106,21 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 Back
               </Button>
               <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => handleSubmit('draft')}
-                  disabled={isSubmitting}
-                  className="border-white/10 bg-surface text-gray-200 hover:bg-white/10 hover:text-white"
-                  data-testid="upload-save-draft"
-                >
-                  {isSubmitting && submitMode === 'draft' ? (
-                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  ) : null}
-                  {isSubmitting && submitMode === 'draft' ? (uploadPhase || 'Saving Draft...') : 'Save Draft'}
-                </Button>
+                {canSaveAsDraft && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => handleSubmit('draft')}
+                    disabled={isSubmitting}
+                    className="border-white/10 bg-surface text-gray-200 hover:bg-white/10 hover:text-white"
+                    data-testid="upload-save-draft"
+                  >
+                    {isSubmitting && submitMode === 'draft' ? (
+                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    ) : null}
+                    {isSubmitting && submitMode === 'draft' ? (uploadPhase || 'Saving Draft...') : 'Save Draft'}
+                  </Button>
+                )}
                 <Button
                   type="button"
                   onClick={handleNext}
@@ -6955,7 +7145,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     <>
                       {isVideoDistribution
                         ? videoSubmitButtonLabel
-                        : (isEditMode ? 'Save Changes' : cmgMode ? 'Submit CMG Release' : 'Publish Release')}
+                        : (submittedEditMode ? 'Submit Changes' : importedEditMode ? 'Save Changes' : isEditMode ? 'Publish Release' : cmgMode ? 'Submit CMG Release' : 'Publish Release')}
                       <Check className="w-4 h-4 ml-2" />
                     </>
                   ) : (
@@ -6970,7 +7160,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         </motion.div>
           </section>
 
-          <aside className="hidden self-start xl:sticky xl:top-24 xl:block xl:max-h-[calc(100vh-7rem)] xl:overflow-y-auto xl:overscroll-contain xl:pr-1">
+          <aside className="hidden self-start 2xl:sticky 2xl:top-24 2xl:block 2xl:max-h-[calc(100vh-7rem)] 2xl:overflow-y-auto 2xl:overscroll-contain 2xl:pr-1">
             <div className="rounded-xl border border-white/10 bg-surface p-5" data-testid="upload-issue-panel">
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -7015,17 +7205,19 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   <Search className="mr-2 h-4 w-4" />
                   Preview Release
                 </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => handleSubmit('draft')}
-                  disabled={isSubmitting}
-                  className="w-full justify-center border-white/10 bg-black/20 text-white hover:bg-white/[0.06]"
-                  data-testid="upload-save-changes"
-                >
-                  {isSubmitting && submitMode === 'draft' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Pencil className="mr-2 h-4 w-4" />}
-                  Save Changes
-                </Button>
+                {canSaveAsDraft && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => handleSubmit('draft')}
+                    disabled={isSubmitting}
+                    className="w-full justify-center border-white/10 bg-black/20 text-white hover:bg-white/[0.06]"
+                    data-testid="upload-save-changes"
+                  >
+                    {isSubmitting && submitMode === 'draft' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Pencil className="mr-2 h-4 w-4" />}
+                    Save Draft
+                  </Button>
+                )}
                 <Button
                   type="button"
                   onClick={handleWorkspacePublish}
@@ -7033,7 +7225,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   className="w-full justify-center bg-[#0070f3] text-white hover:bg-[#328bf6]"
                   data-testid="upload-workspace-publish"
                 >
-                  Publish
+                  {submittedEditMode ? 'Submit Changes' : importedEditMode ? 'Save Changes' : 'Publish'}
                   <ArrowRight className="ml-2 h-4 w-4" />
                 </Button>
               </div>
@@ -7050,7 +7242,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               </div>
               <p className="mt-4 text-xs uppercase tracking-[0.2em] text-[#66a8ff]">{contextualGuidance.eyebrow}</p>
               <h3 className="mt-2 text-sm font-semibold leading-6 text-white">{contextualGuidance.title}</h3>
-              <p className="mt-2 text-xs leading-5 text-gray-500">{contextualGuidance.description}</p>
+              <p className="mt-2 text-xs leading-5 text-gray-400">{contextualGuidance.description}</p>
               <ul className="mt-4 space-y-2 border-t border-white/10 pt-4">
                 {contextualGuidance.tips.slice(0, 3).map((tip) => (
                   <li key={tip} className="flex items-start gap-2 text-xs leading-5 text-gray-400">
@@ -7068,7 +7260,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       <Dialog open={publishConfirmOpen} onOpenChange={(open) => !isSubmitting && setPublishConfirmOpen(open)}>
         <DialogContent className="max-h-[90vh] overflow-y-auto border-white/10 bg-[#050505] text-white shadow-[0_0_100px_rgba(255,255,255,0.08)] sm:max-w-2xl">
           <DialogHeader className="space-y-3">
-            <DialogTitle className="font-unbounded text-2xl">{cmgMode ? 'Submit CMG Release' : 'Publish Release'}</DialogTitle>
+            <DialogTitle className="font-unbounded text-2xl">{submittedEditMode ? 'Submit Changes for Review' : importedEditMode ? 'Save Release Changes' : cmgMode ? 'Submit CMG Release' : 'Publish Release'}</DialogTitle>
             <DialogDescription className="text-sm leading-7 text-gray-300">
               Double-check your spelling, cover artwork, credits, and audio files before publishing. Once submitted, your release enters our review queue for quality control, rights checks, and store-readiness review. {cmgMode ? 'CMG releases are attached privately first, so they will not appear on the public CMG site until you toggle them public.' : ''} Most reviews are completed within {reviewQueueDetails.estimate.toLowerCase()} depending on release complexity and any issues we need you to fix.
             </DialogDescription>
@@ -7091,19 +7283,19 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
-                <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Release Lead Time</p>
+                <p className="text-xs uppercase tracking-[0.2em] text-gray-400">Release Lead Time</p>
                 <p className={`mt-2 font-unbounded text-xl ${daysUntilRelease !== null && daysUntilRelease < 0 ? 'text-red-300' : 'text-white'}`}>
                   {daysUntilRelease === null ? 'No date' : daysUntilRelease === 0 ? 'Today' : `${daysUntilRelease} day${daysUntilRelease === 1 ? '' : 's'}`}
                 </p>
                 <p className="mt-2 text-sm text-gray-400">Until {releaseDate ? format(releaseDate, 'PPP') : 'the selected date'}.</p>
               </div>
               <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
-                <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Estimated Review Time</p>
+                <p className="text-xs uppercase tracking-[0.2em] text-gray-400">Estimated Review Time</p>
                 <p className="mt-2 font-unbounded text-xl text-white">{reviewQueueDetails.estimate}</p>
                 <p className="mt-2 text-sm text-gray-400">Faster when files, rights, and credits are complete on first submission.</p>
               </div>
               <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
-                <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Queue Status</p>
+                <p className="text-xs uppercase tracking-[0.2em] text-gray-400">Queue Status</p>
                 <p className="mt-2 font-unbounded text-xl text-white">{reviewQueueDetails.status}</p>
                 <p className="mt-2 text-sm text-gray-400">
                   {reviewQueueDetails.description}
@@ -7124,7 +7316,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               <div className="mt-3 flex flex-col gap-2 rounded-lg border border-white/10 bg-black/20 p-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-white">Optional attachment</p>
-                  <p className="truncate text-xs text-gray-500">{submissionAttachmentFile?.name || existingRelease?.submission_attachment_original_filename || 'No attachment selected'}</p>
+                  <p className="truncate text-xs text-gray-400">{submissionAttachmentFile?.name || existingRelease?.submission_attachment_original_filename || 'No attachment selected'}</p>
                 </div>
                 <div className="flex gap-2">
                   <label className="inline-flex cursor-pointer items-center rounded-md border border-white/10 px-3 py-2 text-sm text-white hover:bg-white/5">

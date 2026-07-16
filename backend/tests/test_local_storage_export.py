@@ -245,6 +245,7 @@ def test_create_release_uses_record_base_branding_for_free_plan(monkeypatch):
         apple_uri="apple:should_be_blank",
         is_new_artist=True,
         is_explicit=True,
+        rights_certified=True,
     )
 
     result = run(server.create_release(payload, make_request()))
@@ -260,6 +261,38 @@ def test_create_release_uses_record_base_branding_for_free_plan(monkeypatch):
     assert sent_email["to_email"] == "free@example.com"
     assert sent_email["release_id"] == result["id"]
     assert sent_email["promo_slug"]
+
+
+def test_create_release_draft_does_not_invent_rights_certification(monkeypatch):
+    fake_db = FakeDB([])
+    monkeypatch.setattr(server, "db", fake_db)
+
+    async def fake_user(_request):
+        return {
+            "_id": "user-draft-rights",
+            "team_id": None,
+            "plan": "artist",
+            "label_name": None,
+        }
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    payload = server.ReleaseCreate(
+        title="Uncertified Draft",
+        genre="Pop",
+        language="English",
+        release_date="2026-04-07",
+        primary_artists=["Draft Artist"],
+        save_as_draft=True,
+    )
+
+    result = run(server.create_release(payload, make_request()))
+    stored = fake_db.releases.docs[result["id"]]
+
+    assert payload.rights_certified is False
+    assert stored["rights_certified"] is False
+    assert stored["rights_certified_at"] is None
+    assert stored["rights_certified_ip"] is None
 
 
 def test_create_release_normalizes_pasted_store_profile_links(monkeypatch):

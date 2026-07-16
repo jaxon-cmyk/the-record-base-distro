@@ -23556,7 +23556,7 @@ class ReleaseCreate(BaseModel):
     is_cover_song: Optional[bool] = False
     cover_song_license_requested: Optional[bool] = False
     priority_release_requested: Optional[bool] = False
-    rights_certified: bool = True
+    rights_certified: bool = False
     ai_usage: Optional[str] = "none"
     ai_tools: Optional[List[str]] = []
     ai_plans: Optional[List[str]] = []
@@ -23626,6 +23626,7 @@ class ReleaseUpdate(BaseModel):
     is_explicit: Optional[bool] = Field(default=None, alias="is_explicit")
     is_cover_song: Optional[bool] = None
     cover_song_license_requested: Optional[bool] = None
+    rights_certified: Optional[bool] = None
     ai_usage: Optional[str] = None
     ai_tools: Optional[List[str]] = None
     ai_plans: Optional[List[str]] = None
@@ -30540,6 +30541,7 @@ async def create_release_for_user(
     if import_source == "bulk_upload" and not has_bulk_upload_access(user):
         raise HTTPException(status_code=403, detail="Bulk upload access must be enabled by an admin")
     save_as_draft = bool(release_data.save_as_draft)
+    rights_certified = bool(release_data.rights_certified)
     vevo_channel_action = (release_data.vevo_channel_action or "").strip().lower() or None
     vevo_channel_reference = (release_data.vevo_channel_reference or "").strip() or None
     vevo_channel_review_status = normalize_vevo_channel_review_status(release_data.vevo_channel_review_status)
@@ -30694,7 +30696,7 @@ async def create_release_for_user(
         "priority_release_requested": priority_release_requested,
         "priority_release_payment_status": "included" if priority_release_requested and included_asap_release else None,
         "priority_release_requested_at": datetime.now(timezone.utc).isoformat() if priority_release_requested else None,
-        "rights_certified": True,
+        "rights_certified": rights_certified,
         **ai_disclosure_summary,
         "social_media_sound_pack": bool(release_data.social_media_sound_pack),
         "social_media_sound_pack_rights_confirmed": bool(release_data.social_media_sound_pack_rights_confirmed),
@@ -30737,8 +30739,8 @@ async def create_release_for_user(
         "admin_internal_notes": None,
         "marketing_settings": normalize_marketing_settings(release_data.marketing_settings.model_dump() if release_data.marketing_settings else None),
         "owner_approval_required": requires_label_owner_qc(user),
-        "rights_certified_at": datetime.now(timezone.utc).isoformat(),
-        "rights_certified_ip": request.client.host if request.client else None,
+        "rights_certified_at": datetime.now(timezone.utc).isoformat() if rights_certified else None,
+        "rights_certified_ip": request.client.host if rights_certified and request.client else None,
         "artwork_path": None,
         "video_path": None,
         "audio_path": None,
@@ -35125,8 +35127,22 @@ async def update_release(
 
     update_dict = {k: v for k, v in update_data.model_dump(by_alias=True).items() if v is not None}
     save_as_draft = bool(update_dict.pop("save_as_draft", False))
+    if save_as_draft and release.get("status") != "draft":
+        raise HTTPException(
+            status_code=409,
+            detail="Only releases that are still drafts can be saved as drafts. Submit these changes for review instead.",
+        )
     update_dict = remove_server_owned_release_update_fields(update_dict, user)
     now = datetime.now(timezone.utc).isoformat()
+    if "rights_certified" in update_dict:
+        rights_certified = bool(update_dict["rights_certified"])
+        update_dict["rights_certified"] = rights_certified
+        if rights_certified and release.get("rights_certified") is not True:
+            update_dict["rights_certified_at"] = now
+            update_dict["rights_certified_ip"] = request.client.host if request.client else None
+        elif not rights_certified:
+            update_dict["rights_certified_at"] = None
+            update_dict["rights_certified_ip"] = None
     update_dict["updated_at"] = now
     plan_rules = get_plan_compliance_rules(get_user_entitlement_plan(user))
     distribution_mode = (update_dict.get("distribution_mode") or release.get("distribution_mode") or "music").strip().lower()
@@ -35391,6 +35407,9 @@ async def update_release(
 
     split_only_update = release_update_is_split_only(update_dict, release)
     should_resubmit_for_review = release.get("status") != "draft" and not split_only_update and not is_imported_catalog_release
+    effective_rights_certified = update_dict.get("rights_certified") if "rights_certified" in update_dict else release.get("rights_certified")
+    if should_resubmit_for_review and effective_rights_certified is not True:
+        raise HTTPException(status_code=400, detail="You must certify that you own the rights to this audio and artwork")
     if should_resubmit_for_review:
         next_status = "owner_review" if release.get("owner_approval_required") else "pending"
         edit_baseline_snapshot = release.get("edit_baseline_snapshot") if release.get("edit_pending_review") else None
@@ -35587,6 +35606,8 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
         raise HTTPException(status_code=403, detail="Access denied")
     if release.get("imported_from_catalog"):
         raise HTTPException(status_code=400, detail="Imported catalog releases cannot be submitted for review")
+    if release.get("rights_certified") is not True:
+        raise HTTPException(status_code=400, detail="You must certify that you own the rights to this audio and artwork")
 
     additional_services, additional_rights = normalize_additional_delivery_services(
         release.get("additional_delivery_services") or [],

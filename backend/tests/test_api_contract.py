@@ -581,6 +581,7 @@ def test_admin_resubmit_release_preserves_existing_artwork_and_audio(monkeypatch
         "user_id": "user-1",
         "title": "Rejected Song",
         "status": "rejected",
+        "rights_certified": True,
         "artwork_path": "uploads/artwork/release-1.jpg",
         "tracks": [{"track_number": 1, "title": "Rejected Song", "audio_path": "uploads/audio/release-1.wav"}],
         "rejection_reason": "Needs fixes",
@@ -628,6 +629,7 @@ def test_user_submit_rejected_release_clears_needs_fixes_state(monkeypatch):
         "user_id": "user-1",
         "title": "Rejected Song",
         "status": "rejected",
+        "rights_certified": True,
         "artwork_path": "uploads/artwork/release-1.jpg",
         "tracks": [{"track_number": 1, "title": "Rejected Song", "audio_path": "uploads/audio/release-1.wav"}],
         "rejection_reason": "ACRCloud audio match found.",
@@ -679,6 +681,169 @@ def test_user_submit_rejected_release_clears_needs_fixes_state(monkeypatch):
     assert update_fields["moderation_reason"] is None
     assert update_fields["moderation_checked_at"] is None
     assert update_fields["moderation_details"] is None
+
+
+def test_user_submit_requires_explicit_rights_certification(monkeypatch):
+    release = {
+        "id": "release-without-rights",
+        "user_id": "user-1",
+        "title": "Uncertified Song",
+        "status": "draft",
+        "rights_certified": False,
+        "artwork_path": "uploads/artwork/release-without-rights.jpg",
+        "tracks": [{"track_number": 1, "title": "Uncertified Song", "audio_path": "uploads/audio/release-without-rights.wav"}],
+    }
+
+    class FakeReleaseCollection:
+        async def find_one(self, query, *_args, **_kwargs):
+            return dict(release) if query == {"id": release["id"]} else None
+
+    async def fake_current_user(_request):
+        return {"_id": "user-1", "email": "artist@example.com", "role": "artist"}
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleaseCollection()))
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "require_non_viewer", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "can_access_release", lambda *_args, **_kwargs: True)
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.submit_release(release["id"], SimpleNamespace(), BackgroundTasks()))
+
+    assert exc_info.value.status_code == 400
+    assert "certify" in exc_info.value.detail.lower()
+
+
+def test_submitted_release_cannot_be_saved_back_as_a_draft(monkeypatch):
+    release = {
+        "id": "submitted-release",
+        "user_id": "user-1",
+        "title": "Submitted Song",
+        "status": "approved",
+        "rights_certified": True,
+    }
+
+    class FakeReleaseCollection:
+        async def find_one(self, query, *_args, **_kwargs):
+            return dict(release) if query == {"id": release["id"]} else None
+
+    async def fake_current_user(_request):
+        return {"_id": "user-1", "email": "artist@example.com", "role": "artist"}
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleaseCollection()))
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "require_non_viewer", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "require_not_manual_review", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "can_access_release", lambda *_args, **_kwargs: True)
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.update_release(
+            release["id"],
+            server.ReleaseUpdate(title="Edited Song", save_as_draft=True),
+            SimpleNamespace(),
+            BackgroundTasks(),
+        ))
+
+    assert exc_info.value.status_code == 409
+    assert "submit these changes for review" in exc_info.value.detail.lower()
+
+
+def test_draft_update_records_explicit_rights_certification(monkeypatch):
+    release = {
+        "id": "draft-release",
+        "user_id": "user-1",
+        "title": "Draft Song",
+        "status": "draft",
+        "rights_certified": False,
+    }
+
+    class FakeReleaseCollection:
+        def __init__(self):
+            self.doc = dict(release)
+
+        async def find_one(self, query, *_args, **_kwargs):
+            return dict(self.doc) if query.get("id") == release["id"] else None
+
+        async def update_one(self, _query, update):
+            self.doc.update(update.get("$set", {}))
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+    releases = FakeReleaseCollection()
+
+    async def fake_current_user(_request):
+        return {"_id": "user-1", "email": "artist@example.com", "role": "artist", "plan": "artist"}
+
+    async def async_noop(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases))
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "require_non_viewer", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "require_not_manual_review", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "can_access_release", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(server, "sync_release_split_records", async_noop)
+    monkeypatch.setattr(server, "log_activity_event", async_noop)
+
+    result = asyncio.run(server.update_release(
+        release["id"],
+        server.ReleaseUpdate(rights_certified=True, save_as_draft=True),
+        SimpleNamespace(client=SimpleNamespace(host="127.0.0.1")),
+        BackgroundTasks(),
+    ))
+
+    assert result["message"] == "Release updated"
+    assert releases.doc["rights_certified"] is True
+    assert releases.doc["rights_certified_at"]
+    assert releases.doc["rights_certified_ip"] == "127.0.0.1"
+
+
+def test_imported_catalog_update_does_not_require_submission_certification(monkeypatch):
+    release = {
+        "id": "imported-release",
+        "user_id": "user-1",
+        "title": "Imported Song",
+        "status": "approved",
+        "imported_from_catalog": True,
+        "rights_certified": False,
+    }
+
+    class FakeReleaseCollection:
+        def __init__(self):
+            self.doc = dict(release)
+
+        async def find_one(self, query, *_args, **_kwargs):
+            return dict(self.doc) if query.get("id") == release["id"] else None
+
+        async def update_one(self, _query, update):
+            self.doc.update(update.get("$set", {}))
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+    releases = FakeReleaseCollection()
+
+    async def fake_current_user(_request):
+        return {"_id": "user-1", "email": "artist@example.com", "role": "artist", "plan": "artist"}
+
+    async def async_noop(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases))
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "require_non_viewer", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "require_not_manual_review", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "can_access_release", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(server, "sync_release_split_records", async_noop)
+    monkeypatch.setattr(server, "log_activity_event", async_noop)
+
+    result = asyncio.run(server.update_release(
+        release["id"],
+        server.ReleaseUpdate(submitter_review_notes="Catalog cleanup", rights_certified=False),
+        SimpleNamespace(client=SimpleNamespace(host="127.0.0.1")),
+        BackgroundTasks(),
+    ))
+
+    assert result["message"] == "Release updated"
+    assert releases.doc["status"] == "approved"
+    assert releases.doc["submitter_review_notes"] == "Catalog cleanup"
+    assert releases.doc["rights_certified"] is False
 
 
 def test_label_team_non_owner_uploads_require_owner_qc():
