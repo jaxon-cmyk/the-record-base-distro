@@ -158,7 +158,6 @@ HighResAudio
 Himalayan FM
 HMV
 hmv PLAY (Soliton)
-Hook
 HTC One
 Huawei Global Radio
 HUAWEI Hi-Res
@@ -242,7 +241,6 @@ Love Music
 Love Music (China Telecom)
 lrts
 Lutong
-Lyricfind
 Mach by Mariposa
 Manbo
 mangguofm
@@ -363,7 +361,6 @@ Snapchat
 Sohu Video
 Sonos
 Soribada
-Soundexchange
 Soundhound
 Soundmouse
 Soundtrack by Twitch
@@ -402,7 +399,6 @@ Top Music
 TouchTunes
 Toutiao
 Trackdrip
-Tracklib
 Tradebit
 Traxsource
 Triplay
@@ -463,6 +459,5 @@ Yingyintonghua
 Yiqixiu
 Youku&Tudou
 YouTube
-YouTube Content ID
 yunting
 Zvooq

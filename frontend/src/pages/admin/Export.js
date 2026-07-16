@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   AlertCircle,
@@ -8,7 +8,9 @@ import {
   Eye,
   FileSpreadsheet,
   Loader2,
+  RefreshCw,
   Save,
+  Send,
 } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
@@ -64,20 +66,43 @@ const deliveryStoreLabels = {
   napster: 'Napster',
 };
 
+const additionalDeliveryLabels = {
+  youtube_content_id: 'YouTube Content ID',
+  meta_rights_manager: 'Meta Rights Manager',
+  soundcloud_monetization: 'SoundCloud Monetization',
+  soundexchange: 'SoundExchange',
+  beatport_additional: 'Beatport',
+  tracklib: 'Tracklib',
+  hook: 'Hook',
+  lyricfind: 'LyricFind',
+  roblox: 'Roblox',
+  udio: 'Udio',
+};
+
 function formatDeliveryStores(release) {
   const mode = (release?.delivery_store_mode || '').toLowerCase();
+  const savedLabels = release?.delivery_store_labels || {};
+  const getStoreLabel = (storeId) => savedLabels[storeId] || deliveryStoreLabels[storeId] || 'Legacy delivery store';
   if (mode === 'limited' || release?.distribution_target === 'limited') {
     const stores = Array.isArray(release?.selected_delivery_stores) && release.selected_delivery_stores.length
       ? release.selected_delivery_stores
       : ['tiktok', 'instagram', 'facebook', 'youtube'];
-    const savedLabels = release?.delivery_store_labels || {};
-    return stores.map((storeId) => savedLabels[storeId] || deliveryStoreLabels[storeId] || storeId).join(', ');
+    return stores.map(getStoreLabel).join(', ');
   }
   if (mode === 'manual') {
     const stores = Array.isArray(release?.selected_delivery_stores) ? release.selected_delivery_stores : [];
-    return stores.map((storeId) => deliveryStoreLabels[storeId] || storeId).join(', ') || 'Manual selection - no stores saved';
+    return stores.map(getStoreLabel).join(', ') || 'Manual selection - no stores saved';
   }
   return 'All eligible stores';
+}
+
+function formatAdditionalDeliveries(release) {
+  const services = Array.isArray(release?.additional_delivery_services) ? release.additional_delivery_services : [];
+  const confirmations = release?.additional_delivery_rights_confirmations || {};
+  if (!services.length) return 'None requested';
+  return services
+    .map((serviceId) => `${additionalDeliveryLabels[serviceId] || serviceId}${confirmations[serviceId] ? ' — rights confirmed' : ' — rights confirmation missing'}`)
+    .join(', ');
 }
 
 function sanitizeDisplayCode(value) {
@@ -102,6 +127,22 @@ function formatDateTime(value) {
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return value;
   return parsed.toLocaleString();
+}
+
+function formatApiErrorMessage(detail, fallback) {
+  if (!detail) return fallback;
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    const messages = detail.map((item) => item?.msg || item?.message || String(item || '')).filter(Boolean);
+    return messages.join('; ') || fallback;
+  }
+  if (typeof detail?.message === 'string' && detail.message.trim()) {
+    return detail.message;
+  }
+  if (typeof detail?.detail === 'string' && detail.detail.trim()) {
+    return detail.detail;
+  }
+  return fallback;
 }
 
 function formatArtistMappings(artists = []) {
@@ -197,6 +238,9 @@ export default function AdminExport() {
   const [releases, setReleases] = useState([]);
   const [loading, setLoading] = useState(true);
   const [toolostExportLoading, setToolostExportLoading] = useState(false);
+  const [toolostStatus, setToolostStatus] = useState(null);
+  const [toolostStatusError, setToolostStatusError] = useState('');
+  const [toolostAuthLoading, setToolostAuthLoading] = useState(false);
   const [pendingCount, setPendingCount] = useState(null);
   const [selectedRelease, setSelectedRelease] = useState(null);
   const [formState, setFormState] = useState({});
@@ -208,15 +252,29 @@ export default function AdminExport() {
   const [rejectDialogRelease, setRejectDialogRelease] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
 
-  const loadPageData = async () => {
+  const loadPageData = useCallback(async () => {
     setLoading(true);
     try {
-      const [{ data: countData }, { data: releasesData }] = await Promise.all([
+      const [countResult, releasesResult, toolostResult] = await Promise.allSettled([
         adminAPI.exportPendingCount(),
         adminAPI.getPendingSubmissions(),
+        adminAPI.getTooLostStatus(),
       ]);
+      if (countResult.status !== 'fulfilled' || releasesResult.status !== 'fulfilled') {
+        throw countResult.status === 'rejected' ? countResult.reason : releasesResult.reason;
+      }
+      const { data: countData } = countResult.value;
+      const { data: releasesData } = releasesResult.value;
       setPendingCount(countData.pending_count);
       setReleases(releasesData);
+      if (toolostResult.status === 'fulfilled') {
+        setToolostStatus(toolostResult.value.data);
+        setToolostStatusError('');
+      } else {
+        const err = toolostResult.reason;
+        setToolostStatus(null);
+        setToolostStatusError(formatApiErrorMessage(err?.response?.data?.detail, err?.message || 'Too Lost status is temporarily unavailable.'));
+      }
       setSelectedIds((current) => current.filter((id) => releasesData.some((release) => release.id === id)));
       setFormState(
         Object.fromEntries(
@@ -233,15 +291,27 @@ export default function AdminExport() {
       setErrorMessage('');
     } catch (err) {
       console.error('Failed to load pending submissions:', err);
-      setErrorMessage(err.response?.data?.detail || err.message || 'Failed to load pending submissions.');
+      setErrorMessage(formatApiErrorMessage(err.response?.data?.detail, err.message || 'Failed to load pending submissions.'));
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    loadPageData();
-  }, []);
+    const initialize = async () => {
+      await loadPageData();
+      const params = new URLSearchParams(window.location.search);
+      const callbackStatus = params.get('toolost');
+      if (callbackStatus === 'connected') {
+        setSuccessMessage('Too Lost OAuth connected for the configured environment.');
+        window.history.replaceState({}, document.title, window.location.pathname);
+      } else if (callbackStatus === 'error') {
+        setErrorMessage(params.get('message') || 'Too Lost OAuth failed for the configured environment.');
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+    };
+    initialize();
+  }, [loadPageData]);
 
   const selectedForm = selectedRelease ? formState[selectedRelease.id] || { upc: '', isrc: '', external_pre_save_url: '', trackIsrcs: {} } : { upc: '', isrc: '', external_pre_save_url: '', trackIsrcs: {} };
 
@@ -262,15 +332,6 @@ export default function AdminExport() {
     } catch (err) {
       return String(value);
     }
-  };
-
-  const formatApiErrorMessage = (detail, fallback) => {
-    if (!detail) return fallback;
-    if (typeof detail === 'string') return detail;
-    if (typeof detail?.message === 'string' && detail.message.trim()) {
-      return detail.message;
-    }
-    return fallback;
   };
 
   const buildUploadUrl = (release, type) => {
@@ -468,6 +529,7 @@ export default function AdminExport() {
       ['Delivery Target', selectedRelease.distribution_target],
       ['Delivery Store Mode', selectedRelease.delivery_store_mode],
       ['Selected Delivery Stores', formatDeliveryStores(selectedRelease)],
+      ['Additional Delivery', formatAdditionalDeliveries(selectedRelease)],
       ['Collaborator Splits', buildSplitSummary(selectedRelease)],
       ['Audio URL', buildUploadUrl(selectedRelease, 'audio')],
       ['Artwork URL', buildUploadUrl(selectedRelease, 'artwork')],
@@ -511,6 +573,7 @@ export default function AdminExport() {
           ['Distribution Target', selectedRelease.distribution_target],
           ['Delivery Store Mode', selectedRelease.delivery_store_mode],
           ['Selected Delivery Stores', formatDeliveryStores(selectedRelease)],
+          ['Additional Delivery', formatAdditionalDeliveries(selectedRelease)],
           ['Release URLs', releaseUrls.join('\n')],
         ],
       },
@@ -620,8 +683,89 @@ export default function AdminExport() {
     }));
   };
 
+  const connectTooLost = async () => {
+    if (toolostAuthLoading) return;
+    setToolostAuthLoading(true);
+    setErrorMessage('');
+    try {
+      const { data } = await adminAPI.getTooLostAuthorizeUrl();
+      window.location.assign(data.authorize_url);
+    } catch (err) {
+      setErrorMessage(formatApiErrorMessage(err.response?.data?.detail, err.message || 'Failed to start Too Lost OAuth.'));
+      setToolostAuthLoading(false);
+    }
+  };
+
+  const refreshTooLost = async () => {
+    if (toolostAuthLoading) return;
+    setToolostAuthLoading(true);
+    setErrorMessage('');
+    try {
+      await adminAPI.refreshTooLostToken();
+      const { data } = await adminAPI.getTooLostStatus();
+      setToolostStatus(data);
+      setSuccessMessage(`Too Lost ${data?.environment || toolostStatus?.environment || ''} token refreshed.`.replace('  ', ' '));
+    } catch (err) {
+      setErrorMessage(formatApiErrorMessage(err.response?.data?.detail, err.message || 'Failed to refresh Too Lost OAuth.'));
+    } finally {
+      setToolostAuthLoading(false);
+    }
+  };
+
+  const testTooLost = async () => {
+    if (toolostAuthLoading) return;
+    setToolostAuthLoading(true);
+    setErrorMessage('');
+    try {
+      const { data } = await adminAPI.testTooLostMe();
+      const refreshed = await adminAPI.getTooLostStatus();
+      setToolostStatus(refreshed.data);
+      setSuccessMessage(`Too Lost ${refreshed.data?.environment || ''} test returned ${data.response?.status_code || 200} ${data.response?.status_text || 'OK'}.`);
+    } catch (err) {
+      const detail = err.response?.data?.detail;
+      setErrorMessage(formatApiErrorMessage(detail, err.message || 'Too Lost connection test failed.'));
+    } finally {
+      setToolostAuthLoading(false);
+    }
+  };
+
+  const handleTooLostExport = async (release) => {
+    if (!release?.id || actionLoading) return;
+    const form = formState[release.id] || { upc: '', isrc: '', trackIsrcs: {} };
+    const tracks = (release.tracks || []).map((track, index) => {
+      const trackNumber = getTrackNumber(track, index);
+      return {
+        track_number: trackNumber,
+        isrc: (form.trackIsrcs || {})[trackNumber] || track.isrc || (release.tracks?.length === 1 ? form.isrc : '') || '',
+      };
+    });
+    setActionLoading(`toolost-${release.id}`);
+    setErrorMessage('');
+    try {
+      const { data } = await adminAPI.exportTooLostRelease(release.id, {
+        upc: form.upc || release.upc || '',
+        isrc: form.isrc || release.isrc || (tracks.length === 1 ? tracks[0].isrc : '') || '',
+        external_pre_save_url: form.external_pre_save_url || release.external_pre_save_url || '',
+        tracks,
+      });
+      setSuccessMessage(data.message || `${release.title} was submitted to Too Lost.`);
+      if (data.usage) {
+        setToolostStatus((current) => ({ ...(current || {}), usage: data.usage }));
+      }
+      setSelectedRelease(null);
+      setSelectedIds((current) => current.filter((id) => id !== release.id));
+      await loadPageData();
+    } catch (err) {
+      const detail = err.response?.data?.detail;
+      setErrorMessage(formatApiErrorMessage(detail, err.message || 'Too Lost export failed. The saved checkpoint can be retried safely.'));
+    } finally {
+      setActionLoading('');
+    }
+  };
+
   const handleMarkDistributed = async (release, force = false) => {
-    if (!release?.id) return;
+    if (!release?.id || actionLoading) return;
+    if (toolostStatus?.is_sandbox && !window.confirm('This is a live queue action, not a sandbox test. It will move the original release out of the export queue. Continue?')) return;
     const form = formState[release.id] || { upc: '', isrc: '', trackIsrcs: {} };
     const tracks = (release.tracks || []).map((track, index) => {
       const trackNumber = getTrackNumber(track, index);
@@ -656,7 +800,8 @@ export default function AdminExport() {
   };
 
   const handleBulkSendToStores = async () => {
-    if (selectedIds.length === 0) return;
+    if (selectedIds.length === 0 || actionLoading) return;
+    if (toolostStatus?.is_sandbox && !window.confirm('Bulk Queue without API is a live action. It will move the selected original releases out of the export queue. Continue?')) return;
     const eligibleReleaseIds = selectedIds.filter((id) => {
       const release = releases.find((item) => item.id === id);
       return release && release.moderation_status === 'CLEARED' && !release.edit_pending_review;
@@ -710,13 +855,14 @@ export default function AdminExport() {
     setRejectReason(release?.moderation_reason || '');
   };
 
-  const closeRejectDialog = () => {
+  const closeRejectDialog = (force = false) => {
+    if (actionLoading && !force) return;
     setRejectDialogRelease(null);
     setRejectReason('');
   };
 
   const handleRejectRelease = async () => {
-    if (!rejectDialogRelease) return;
+    if (!rejectDialogRelease || actionLoading) return;
 
     const reason = rejectReason.trim();
     if (!reason) return;
@@ -728,11 +874,12 @@ export default function AdminExport() {
       if (selectedRelease?.id === rejectDialogRelease.id) {
         setSelectedRelease(null);
       }
-      closeRejectDialog();
+      closeRejectDialog(true);
       await loadPageData();
       window.setTimeout(() => setSuccessMessage(''), 2500);
     } catch (err) {
       console.error('Failed to reject release:', err);
+      setErrorMessage(formatApiErrorMessage(err.response?.data?.detail, err.message || 'Failed to reject release.'));
     } finally {
       setActionLoading('');
     }
@@ -756,7 +903,7 @@ export default function AdminExport() {
       window.setTimeout(() => setSuccessMessage(''), 3000);
     } catch (err) {
       console.error('Failed to download Too Lost test export:', err);
-      setErrorMessage(err.response?.data?.detail || err.message || 'Failed to download Too Lost test export.');
+      setErrorMessage(formatApiErrorMessage(err.response?.data?.detail, err.message || 'Failed to download Too Lost test export.'));
     } finally {
       setToolostExportLoading(false);
     }
@@ -808,6 +955,65 @@ export default function AdminExport() {
             <p className="max-w-sm text-xs text-gray-500 lg:text-right">
               Pull every release in the system into a Too Lost-style CSV without changing the current export flow.
             </p>
+          </div>
+        </div>
+
+        <div className="mb-6 rounded-xl border border-[#0070f3]/25 bg-[#0070f3]/[0.07] p-5">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">
+                Too Lost {toolostStatus ? (toolostStatus.is_sandbox ? 'Sandbox' : 'Production') : 'API'}
+              </p>
+              <h2 className="mt-1 font-unbounded text-lg text-white">
+                {toolostStatusError
+                  ? 'Status unavailable — export queue is still usable'
+                  : !toolostStatus
+                    ? 'Checking configuration…'
+                    : toolostStatus.connected
+                      ? 'Connected'
+                      : toolostStatus.configured
+                        ? 'Ready to connect'
+                        : 'Credentials required'}
+              </h2>
+              <p className="mt-2 text-sm text-gray-400">
+                {toolostStatus?.is_sandbox
+                  ? 'Sandbox sends use a hidden copy and leave the real release waiting in this export queue.'
+                  : `TRB stops at ${Number(toolostStatus?.usage?.local_budget || 4500).toLocaleString()} calls per month and preserves a ${Number(toolostStatus?.usage?.remote_reserve || 500).toLocaleString()}-call reserve.`}
+              </p>
+              {toolostStatusError && <p className="mt-2 text-xs text-amber-200">{toolostStatusError}</p>}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" onClick={connectTooLost} disabled={toolostAuthLoading || !toolostStatus?.configured} className="bg-white text-black hover:bg-white/90">
+                {toolostAuthLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                {toolostStatus?.connected ? 'Reconnect Too Lost' : 'Connect Too Lost'}
+              </Button>
+              {toolostStatus?.connected && (
+                <>
+                  <Button type="button" onClick={testTooLost} disabled={toolostAuthLoading} variant="outline" className="border-white/10 text-white hover:bg-white/5">
+                    {toolostAuthLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}
+                    Test connection
+                  </Button>
+                  <Button type="button" onClick={refreshTooLost} disabled={toolostAuthLoading} variant="outline" className="border-white/10 text-white hover:bg-white/5">
+                    <RefreshCw className="mr-2 h-4 w-4" />
+                    Refresh token
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            <div className="rounded-lg border border-white/10 bg-black/10 p-3">
+              <p className="text-xs text-gray-500">TRB safety usage</p>
+              <p className="mt-1 text-white">{Number(toolostStatus?.usage?.local_calls || 0).toLocaleString()} / {Number(toolostStatus?.usage?.local_budget || 4500).toLocaleString()}</p>
+            </div>
+            <div className="rounded-lg border border-white/10 bg-black/10 p-3">
+              <p className="text-xs text-gray-500">Too Lost reported usage</p>
+              <p className="mt-1 text-white">{toolostStatus?.usage?.remote_used == null ? 'Available after first call' : `${Number(toolostStatus.usage.remote_used).toLocaleString()} / ${Number(toolostStatus.usage.remote_limit || 5000).toLocaleString()}`}</p>
+            </div>
+            <div className="rounded-lg border border-white/10 bg-black/10 p-3">
+              <p className="text-xs text-gray-500">Rate guard</p>
+              <p className="mt-1 text-white">{toolostStatus?.usage?.requests_per_minute || 25} / minute</p>
+            </div>
           </div>
         </div>
 
@@ -866,11 +1072,11 @@ export default function AdminExport() {
             <Button
               type="button"
               onClick={handleBulkSendToStores}
-              disabled={selectedIds.length === 0 || actionLoading === 'bulk-distribute'}
+              disabled={selectedIds.length === 0 || Boolean(actionLoading)}
               className="bg-emerald-500 hover:bg-emerald-600 text-white"
             >
               {actionLoading === 'bulk-distribute' ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
-              Bulk Send to Distribution
+              {toolostStatus?.is_sandbox ? 'Bulk Queue without API (live)' : 'Bulk Queue without API'}
             </Button>
           </div>
         )}
@@ -885,6 +1091,7 @@ export default function AdminExport() {
               <Checkbox
                 checked={selectableReleaseIds.length > 0 && selectedIds.length === selectableReleaseIds.length}
                 onCheckedChange={(checked) => toggleAll(Boolean(checked))}
+                disabled={Boolean(actionLoading)}
                 aria-label="Select all submissions"
               />
             </span>
@@ -921,6 +1128,7 @@ export default function AdminExport() {
                   <Checkbox
                     checked={selectedIds.includes(release.id)}
                     onCheckedChange={(checked) => toggleSelected(release.id, Boolean(checked))}
+                    disabled={Boolean(actionLoading) || selectedRelease.toolost_export_locked}
                     aria-label={`Select ${release.title}`}
                   />
                 </div>
@@ -933,6 +1141,16 @@ export default function AdminExport() {
                     {release.title}
                   </button>
                   <p className="text-xs text-gray-500 truncate">{release.release_date}</p>
+                  {release.toolost_sandbox_test_passed && (
+                    <span className="mt-1 inline-flex rounded-full border border-sky-400/30 bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-200">
+                      Sandbox passed
+                    </span>
+                  )}
+                  {release.toolost_export_locked && (
+                    <span className="mt-1 ml-1 inline-flex rounded-full border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-200">
+                      API export running
+                    </span>
+                  )}
                 </div>
                 <p className="text-gray-300 text-sm truncate">{release.primary_artists?.join(', ') || 'Unknown artist'}</p>
                 <div>
@@ -980,7 +1198,7 @@ export default function AdminExport() {
         </motion.div>
 
         <Dialog open={!!selectedRelease} onOpenChange={(open) => {
-          if (!open) {
+          if (!open && !actionLoading) {
             setSelectedRelease(null);
           }
         }}>
@@ -998,6 +1216,11 @@ export default function AdminExport() {
               <div className="space-y-6">
                 <div className="rounded-xl border border-white/10 bg-surface-elevated px-4 py-3 text-sm text-gray-400">
                   {copiedField ? `${copiedField} copied to clipboard.` : 'Copy any field below for fast manual entry.'}
+                  {selectedRelease.toolost_sandbox_test_passed && (
+                    <p className="mt-2 text-xs text-sky-200">
+                      This exact queued version passed the Too Lost sandbox{selectedRelease.toolost_sandbox_tested_at ? ` on ${formatDateTime(selectedRelease.toolost_sandbox_tested_at)}` : ''}.
+                    </p>
+                  )}
                 </div>
 
                 {renderAcoustIdInsight(selectedRelease)}
@@ -1212,7 +1435,7 @@ export default function AdminExport() {
                     type="button"
                     variant="outline"
                     onClick={() => openRejectDialog(selectedRelease)}
-                    disabled={actionLoading === selectedRelease.id}
+                    disabled={Boolean(actionLoading)}
                     className="border-red-500/20 text-red-300 hover:bg-red-500/10"
                   >
                     {actionLoading === selectedRelease.id ? (
@@ -1222,19 +1445,31 @@ export default function AdminExport() {
                   </Button>
                   <Button
                     type="button"
-                    onClick={() => handleMarkDistributed(selectedRelease)}
-                    disabled={actionLoading === selectedRelease.id || selectedRelease.moderation_status !== 'CLEARED' || selectedRelease.edit_pending_review || selectedRelease.is_exported || selectedRelease.exported_at}
+                    onClick={() => handleTooLostExport(selectedRelease)}
+                    disabled={Boolean(actionLoading) || selectedRelease.toolost_export_locked || !toolostStatus?.connected || selectedRelease.moderation_status !== 'CLEARED' || selectedRelease.edit_pending_review || selectedRelease.is_exported || selectedRelease.exported_at}
                     className="bg-emerald-500 hover:bg-emerald-600 text-white"
                   >
-                    {actionLoading === selectedRelease.id ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
-                    Send to Distribution
+                    {actionLoading === `toolost-${selectedRelease.id}` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Send className="w-4 h-4 mr-2" />}
+                    {toolostStatus?.is_sandbox ? 'Test in Too Lost Sandbox' : 'Send via Too Lost API'}
                   </Button>
+                  {selectedRelease.moderation_status === 'CLEARED' && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => handleMarkDistributed(selectedRelease)}
+                      disabled={Boolean(actionLoading) || selectedRelease.toolost_export_locked || selectedRelease.edit_pending_review || selectedRelease.is_exported || selectedRelease.exported_at}
+                      className="border-white/10 text-gray-300 hover:bg-white/5"
+                    >
+                      <Save className="w-4 h-4 mr-2" />
+                      {toolostStatus?.is_sandbox ? 'Queue without API (live)' : 'Queue without API'}
+                    </Button>
+                  )}
                   {selectedRelease.moderation_status !== 'CLEARED' && (
                     <Button
                       type="button"
                       variant="outline"
                       onClick={() => handleMarkDistributed(selectedRelease, true)}
-                      disabled={actionLoading === selectedRelease.id || selectedRelease.is_exported || selectedRelease.exported_at}
+                      disabled={Boolean(actionLoading) || selectedRelease.toolost_export_locked || selectedRelease.is_exported || selectedRelease.exported_at}
                       className="border-amber-400/30 text-amber-200 hover:bg-amber-500/10"
                     >
                       {actionLoading === selectedRelease.id ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
@@ -1255,7 +1490,7 @@ export default function AdminExport() {
         <Dialog
           open={!!rejectDialogRelease}
           onOpenChange={(open) => {
-            if (!open) closeRejectDialog();
+            if (!open && !actionLoading) closeRejectDialog();
           }}
         >
           <DialogContent className="bg-[#111111] border-white/10 text-white max-w-xl">
@@ -1277,6 +1512,7 @@ export default function AdminExport() {
                   <Textarea
                     value={rejectReason}
                     onChange={(e) => setRejectReason(e.target.value)}
+                    disabled={Boolean(actionLoading)}
                     placeholder="Explain what needs to be fixed before this can move forward..."
                     className="min-h-[140px] bg-surface-elevated border-white/10 text-white resize-y"
                   />
@@ -1285,13 +1521,13 @@ export default function AdminExport() {
             )}
 
             <DialogFooter className="gap-3 sm:gap-3">
-              <Button type="button" variant="ghost" onClick={closeRejectDialog} className="text-gray-300 hover:text-white">
+              <Button type="button" variant="ghost" onClick={closeRejectDialog} disabled={Boolean(actionLoading)} className="text-gray-300 hover:text-white">
                 Cancel
               </Button>
               <Button
                 type="button"
                 onClick={handleRejectRelease}
-                disabled={!rejectReason.trim() || actionLoading === rejectDialogRelease?.id}
+                disabled={!rejectReason.trim() || Boolean(actionLoading)}
                 className="bg-red-500 hover:bg-red-600 text-white"
               >
                 {actionLoading === rejectDialogRelease?.id ? (

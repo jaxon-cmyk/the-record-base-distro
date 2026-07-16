@@ -569,7 +569,7 @@ def test_delete_takedown_release_hides_it_from_catalog(monkeypatch):
     result = asyncio.run(server.delete_release("release-1", SimpleNamespace()))
 
     assert result["message"] == "Release deleted from website"
-    assert fake_releases.update[0] == {"id": "release-1"}
+    assert {"id": "release-1"} in fake_releases.update[0]["$and"]
     assert fake_releases.update[1]["$set"]["catalog_hidden"] is True
     assert fake_releases.update[1]["$set"]["hidden_from_catalog"] is True
 
@@ -610,7 +610,7 @@ def test_admin_resubmit_release_preserves_existing_artwork_and_audio(monkeypatch
     result = asyncio.run(server.admin_resubmit_release("release-1", SimpleNamespace(), BackgroundTasks()))
 
     assert result["status"] == "pending"
-    assert fake_releases.update[0] == {"id": "release-1"}
+    assert {"id": "release-1"} in fake_releases.update[0]["$and"]
     update_fields = fake_releases.update[1]["$set"]
     assert update_fields["status"] == "pending"
     assert update_fields["rejection_reason"] is None
@@ -667,7 +667,7 @@ def test_user_submit_rejected_release_clears_needs_fixes_state(monkeypatch):
     result = asyncio.run(server.submit_release("release-1", SimpleNamespace(), BackgroundTasks()))
 
     assert result["message"] == "Release submitted for review"
-    assert fake_releases.update[0] == {"id": "release-1"}
+    assert {"id": "release-1"} in fake_releases.update[0]["$and"]
     update_fields = fake_releases.update[1]["$set"]
     assert update_fields["status"] == "pending"
     assert update_fields["edit_pending_review"] is False
@@ -1080,6 +1080,160 @@ def test_song_metadata_import_keeps_not_assigned_rows_from_overwriting_isrc(monk
     assert updated_release["isrc"] == "QZTB32668768"
     assert updated_release["tracks"][0]["isrc"] == "QZTB32668768"
     assert updated_release["tracks"][1]["isrc"] is None
+
+
+def test_catalog_takedown_sync_persists_and_full_catalog_sync_preserves_status(monkeypatch):
+    class FakeCursor:
+        def __init__(self, items):
+            self.items = list(items)
+
+        async def to_list(self, _limit):
+            return list(self.items)
+
+    class FakeReleasesCollection:
+        def __init__(self, docs):
+            self.docs = [dict(doc) for doc in docs]
+
+        def find(self, query, projection=None):
+            return FakeCursor(self.docs)
+
+        async def update_one(self, query, update):
+            for doc in self.docs:
+                if all(str(doc.get(key)) == str(value) for key, value in query.items()):
+                    doc.update(update.get("$set", {}))
+                    return SimpleNamespace(matched_count=1, modified_count=1)
+            return SimpleNamespace(matched_count=0, modified_count=0)
+
+    csv_content = "\n".join([
+        "User Email,Release ID,Catalog Number,UPC,Primary Artist,Release Title,Release Date,Track Listing,Track ID,Track Title,ISRC",
+        "artist@example.com,1054561,TOOLOST3001054561,672896052632,B&J,not to mention,2026-04-17,1,1977412420,not to mention,QT4K32621351",
+        "artist@example.com,1054562,TOOLOST3001054562,111111111111,B&J,Same Upload New UPC,2026-04-18,1,1977412421,Same Upload New UPC,QT4K32621352",
+    ])
+    fake_db = SimpleNamespace(
+        releases=FakeReleasesCollection([
+            {
+                "id": "trb-release-1",
+                "catalog_source_release_id": "1054561",
+                "catalog_number": "TOOLOST3001054561",
+                "upc": "672896052632",
+                "title": "not to mention",
+                "release_date": "2026-04-17",
+                "primary_artists": ["B&J"],
+                "tracks": [{"title": "not to mention", "isrc": "QT4K32621351"}],
+                "status": "distributed",
+                "is_exported": True,
+            },
+            {
+                "id": "trb-release-2",
+                "catalog_source_release_id": "1054562",
+                "catalog_number": "TOOLOST3001054562",
+                "upc": "222222222222",
+                "title": "Same Upload New UPC",
+                "release_date": "2026-04-18",
+                "primary_artists": ["B&J"],
+                "tracks": [{"title": "Same Upload New UPC", "isrc": "QT4K32621352"}],
+                "status": "distributed",
+                "is_exported": True,
+            }
+        ]),
+    )
+    removed = []
+
+    async def fake_delete_internal(release_id):
+        removed.append(("internal", release_id))
+
+    async def fake_delete_chromaprint(release_id):
+        removed.append(("chromaprint", release_id))
+
+    async def fake_log_activity(**_kwargs):
+        return None
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "_delete_internal_approved_catalog_entries", fake_delete_internal)
+    monkeypatch.setattr(server, "_delete_chromaprint_catalog_entries", fake_delete_chromaprint)
+    monkeypatch.setattr(server, "log_activity_event", fake_log_activity)
+
+    actor = {"_id": "admin-1", "email": "admin@example.com", "role": "admin"}
+    takedown_result = asyncio.run(server.sync_live_catalog_takedowns(csv_content, actor))
+
+    stored = fake_db.releases.docs[0]
+    assert takedown_result["taken_down_count"] == 1
+    assert takedown_result["upc_mismatch_count"] == 1
+    assert stored["status"] == "takedown_completed"
+    assert stored["catalog_takedown_locked"] is True
+    assert stored["catalog_takedown_synced_at"]
+    assert removed == [("internal", "trb-release-1"), ("chromaprint", "trb-release-1")]
+    assert fake_db.releases.docs[1]["status"] == "distributed"
+    assert "catalog_takedown_locked" not in fake_db.releases.docs[1]
+
+    full_sync_result = asyncio.run(server.sync_live_catalog_distribution_statuses(csv_content, actor))
+
+    assert full_sync_result["protected_takedown_count"] == 1
+    assert fake_db.releases.docs[0]["status"] == "takedown_completed"
+    assert fake_db.releases.docs[0]["catalog_takedown_locked"] is True
+
+
+def test_serialize_release_hydrates_dynamic_delivery_store_labels():
+    dynamic_store = next(item for item in server.DELIVERY_STORE_CATALOG if item["id"].startswith("provider_"))
+
+    serialized = server.serialize_release({
+        "id": "release-with-dynamic-store",
+        "title": "Dynamic Store Release",
+        "selected_delivery_stores": [dynamic_store["id"]],
+        "delivery_store_mode": "manual",
+    })
+
+    assert serialized["delivery_store_labels"] == {dynamic_store["id"]: dynamic_store["label"]}
+
+
+def test_additional_delivery_requires_an_individual_rights_confirmation():
+    with pytest.raises(server.HTTPException) as exc_info:
+        server.normalize_additional_delivery_services(
+            ["youtube_content_id", "soundexchange"],
+            {"youtube_content_id": True, "soundexchange": False},
+            require_confirmations=True,
+        )
+
+    assert exc_info.value.status_code == 400
+    assert "SoundExchange" in exc_info.value.detail
+
+
+def test_additional_content_id_creates_sourceaudio_queue_applications(monkeypatch):
+    class FakeContentIdCases:
+        def __init__(self):
+            self.docs = []
+
+        async def find_one(self, _query, _projection=None):
+            return None
+
+        async def insert_one(self, doc):
+            self.docs.append(dict(doc))
+            return SimpleNamespace(inserted_id=doc["id"])
+
+    cases = FakeContentIdCases()
+    monkeypatch.setattr(server, "db", SimpleNamespace(youtube_content_id_cases=cases))
+    background_tasks = server.BackgroundTasks()
+    release = {
+        "id": "release-additional-content-id",
+        "title": "Rights Owned",
+        "label_name": "Owned Label",
+        "primary_artists": ["Owned Artist"],
+        "additional_delivery_services": ["youtube_content_id"],
+        "tracks": [
+            {"track_number": 1, "title": "Track One", "isrc": "OWNED000001"},
+            {"track_number": 2, "title": "Track Two", "isrc": "OWNED000002"},
+        ],
+    }
+    user = {"_id": "user-1", "email": "owner@example.com", "name": "Rights Owner"}
+
+    created = asyncio.run(server.ensure_release_additional_content_id_applications(release, user, background_tasks))
+
+    assert created == 2
+    assert len(cases.docs) == 2
+    assert all(item["processing_target"] == "sourceaudio" for item in cases.docs)
+    assert all(item["rights_attestation"] is True for item in cases.docs)
+    assert all(item["content_id_terms_accepted"] is True for item in cases.docs)
+    assert all(item["application_origin"] == "release_additional_delivery" for item in cases.docs)
 
 
 def test_catalog_isrc_import_matches_by_release_id_and_track_id(monkeypatch):
@@ -2722,16 +2876,33 @@ class FakeCollection:
 
     def _matches(self, query, doc):
         for key, value in query.items():
+            if key == "$and":
+                if not all(self._matches(clause, doc) for clause in value):
+                    return False
+                continue
             if key == "$or":
                 if not any(self._matches(clause, doc) for clause in value):
                     return False
                 continue
 
             doc_value = doc.get(key)
-            if isinstance(value, dict) and "$in" in value:
-                if not any(str(doc_value) == str(candidate) for candidate in value["$in"]):
-                    return False
-                continue
+            if isinstance(value, dict):
+                if "$exists" in value:
+                    if bool(value["$exists"]) != (key in doc):
+                        return False
+                    continue
+                if "$in" in value:
+                    if not any(str(doc_value) == str(candidate) for candidate in value["$in"]):
+                        return False
+                    continue
+                if "$ne" in value:
+                    if str(doc_value) == str(value["$ne"]):
+                        return False
+                    continue
+                if "$lt" in value:
+                    if doc_value is None or not (str(doc_value) < str(value["$lt"])):
+                        return False
+                    continue
 
             if str(doc_value) != str(value):
                 return False
@@ -2740,10 +2911,17 @@ class FakeCollection:
     def find(self, query, projection=None):
         return FakeCursor(doc for doc in self.docs if self._matches(query, doc))
 
+    def _project(self, doc, projection=None):
+        if not projection:
+            return dict(doc)
+        if all(not enabled for enabled in projection.values()):
+            return {key: value for key, value in doc.items() if projection.get(key, 1)}
+        return {key: value for key, value in doc.items() if projection.get(key)}
+
     async def find_one(self, query, projection=None):
         for doc in self.docs:
             if self._matches(query, doc):
-                return dict(doc)
+                return self._project(doc, projection)
         return None
 
 
@@ -6635,3 +6813,283 @@ def test_trb_public_base_url_normalizes_api_path_and_dead_api_subdomain():
     assert server._normalize_trb_public_base_url("https://therecordbase.com/api") == "https://therecordbase.com"
     assert server._normalize_trb_public_base_url("https://api.therecordbase.com") == "https://therecordbase.com"
     assert server._normalize_trb_public_base_url("https://admin.therecordbase.com") == "https://therecordbase.com"
+
+
+def test_toolost_production_routes_are_exposed_in_openapi():
+    paths = server.app.openapi().get("paths", {})
+    expected = {
+        "/api/admin/toolost/status": {"GET"},
+        "/api/admin/toolost/authorize-url": {"GET"},
+        "/api/admin/toolost/refresh": {"POST"},
+        "/api/admin/toolost/test-me": {"POST"},
+        "/api/admin/toolost/releases/{release_id}/export": {"POST"},
+    }
+    missing = []
+    for path, methods in expected.items():
+        available = {method.upper() for method in paths.get(path, {}).keys()}
+        if not methods.issubset(available):
+            missing.append((path, sorted(methods - available)))
+    assert not missing, f"Too Lost production routes missing from OpenAPI: {missing}"
+
+
+def test_toolost_metadata_payload_matches_production_contract(monkeypatch):
+    monkeypatch.setattr(server, "build_export_artwork_url", lambda _release: "https://cdn.example.com/artwork.jpg")
+    payload = server.build_toolost_metadata_payload({
+        "title": "Midnight Echoes",
+        "genre": "Alternative/Gothic",
+        "secondary_genre": "Alternative/Grunge",
+        "language": "English",
+        "release_date": "2026-04-04",
+        "release_time": "05:55",
+        "label_name": "Too Lost Records",
+        "p_line": "℗ 2026 Too Lost Records",
+        "c_line": "© 2026 Too Lost Records",
+        "upc": "123456789012",
+        "primary_artists": ["Nova Waves"],
+        "featured_artists": ["Guest Artist"],
+        "tracks": [{"title": "Midnight Echoes"}],
+    })
+
+    assert payload["type"] == "Single"
+    assert payload["primaryGenre"] == "Alternative/Gothic"
+    assert payload["language"] == "en"
+    assert payload["releaseDate"] == "2026-04-04"
+    assert payload["coverUrl"] == "https://cdn.example.com/artwork.jpg"
+    assert payload["participants"] == [
+        {"name": "Nova Waves", "role": ["primary"]},
+        {"name": "Guest Artist", "role": ["featuring"]},
+    ]
+
+
+def test_toolost_track_payload_uses_uploaded_file_key_and_writers():
+    payload = server.build_toolost_track_payload(
+        {
+            "title": "Midnight Echoes",
+            "language": "English",
+            "primary_artists": ["Nova Waves"],
+            "songwriter_names": ["John Doe"],
+        },
+        {"title": "Track One", "isrc": "USABC1234567", "track_number": 1},
+        "external/tracks/v1/releases/73518/audio/file.flac",
+        1,
+    )
+
+    assert payload["audioFileKey"] == "external/tracks/v1/releases/73518/audio/file.flac"
+    assert payload["isrc"] == "USABC1234567"
+    assert payload["artists"] == [{"name": "Nova Waves", "role": ["primary"]}]
+    assert payload["writers"] == [{"name": "John Doe", "role": ["composer"]}]
+
+
+def test_toolost_release_type_boundaries_match_api_contract():
+    for track_count, expected_type in (
+        (0, "Single"),
+        (3, "Single"),
+        (4, "EP"),
+        (6, "EP"),
+        (7, "Album"),
+    ):
+        assert server.infer_toolost_release_type({"tracks": [{} for _ in range(track_count)]}) == expected_type
+
+
+def test_toolost_language_normalization_uses_supported_codes():
+    assert server._toolost_language_code("English") == "en"
+    assert server._toolost_language_code("ES") == "es"
+    assert server._toolost_language_code("Instrumental") == "zxx"
+    assert server._toolost_language_code("Other") == "und"
+    assert server._toolost_language_code("not-a-supported-language") == ""
+
+
+def test_toolost_track_payload_preserves_primary_and_featured_artist_roles():
+    payload = server.build_toolost_track_payload(
+        {
+            "primary_artists_full": [{"name": "Primary Artist"}],
+            "featured_artists_full": [{"name": "Featured Artist"}],
+            "songwriter_names": ["Primary Writer"],
+            "language": "English",
+        },
+        {"title": "Role Test"},
+        "tracks/role-test.flac",
+        1,
+    )
+
+    assert payload["artists"] == [
+        {"name": "Primary Artist", "role": ["primary"]},
+        {"name": "Featured Artist", "role": ["featuring"]},
+    ]
+
+
+def test_toolost_track_payload_separates_writer_roles_from_other_credits():
+    payload = server.build_toolost_track_payload(
+        {
+            "primary_artists": ["Credit Artist"],
+            "songwriter_names": ["Writer One"],
+            "credits": [
+                {"name": "Writer One", "role": "songwriter"},
+                {"name": "Lyricist One", "roles": ["lyricist"]},
+                {"name": "Producer One", "role": "producer"},
+            ],
+            "language": "English",
+        },
+        {"title": "Credit Test"},
+        "tracks/credit-test.flac",
+        1,
+    )
+
+    assert payload["writers"] == [
+        {"name": "Writer One", "role": ["composer"]},
+        {"name": "Lyricist One", "role": ["author"]},
+    ]
+    assert payload["credits"] == [{"name": "Producer One", "role": ["producer"]}]
+
+
+def test_toolost_ai_assisted_normalization_keeps_false_values_false():
+    for value in (None, False, 0, "", "none", "false", "no", "human"):
+        assert server.is_toolost_ai_assisted(value) is False
+
+    payload = server.build_toolost_track_payload(
+        {
+            "primary_artists": ["Human Artist"],
+            "songwriter_names": ["Human Writer"],
+            "language": "English",
+            "ai_usage": "false",
+        },
+        {"title": "Human Track"},
+        "tracks/human.flac",
+        1,
+    )
+    assert payload["aiAssisted"] is False
+
+
+def test_toolost_delivery_payload_omits_empty_additional_delivery():
+    payload = server.build_toolost_delivery_payload(
+        {
+            "delivery_store_mode": "all_stores",
+            "additional_delivery_services": [],
+            "additional_delivery_rights_confirmations": {},
+        },
+        {"platforms": ["Spotify", "Apple Music"]},
+    )
+
+    assert payload == {"delivery": {"platforms": ["Spotify", "Apple Music"]}}
+    assert "additional" not in payload["delivery"]
+
+
+def test_toolost_delivery_payload_rejects_unsupported_destinations():
+    with pytest.raises(server.HTTPException) as exc_info:
+        server.build_toolost_delivery_payload(
+            {
+                "delivery_store_mode": "manual",
+                "selected_delivery_stores": ["mystery_dsp"],
+                "delivery_store_labels": {"mystery_dsp": "Mystery DSP"},
+                "additional_delivery_services": [],
+                "additional_delivery_rights_confirmations": {},
+            },
+            {"platforms": ["Spotify", "Apple Music"]},
+        )
+
+    assert exc_info.value.status_code == 400
+    assert "Mystery DSP" in str(exc_info.value.detail)
+
+
+def test_toolost_source_fingerprint_changes_only_for_delivery_relevant_data():
+    release = {
+        "id": "release-fingerprint",
+        "title": "Original Title",
+        "genre": "Pop",
+        "language": "English",
+        "release_date": "2026-08-01",
+        "primary_artists": ["Fingerprint Artist"],
+        "tracks": [
+            {
+                "track_number": 1,
+                "title": "Original Track",
+                "audio_path": "uploads/original.wav",
+                "songwriter_names": ["Fingerprint Writer"],
+            }
+        ],
+    }
+    original = server.build_toolost_source_fingerprint(release)
+
+    assert server.build_toolost_source_fingerprint({**release, "updated_at": "later"}) == original
+    assert server.build_toolost_source_fingerprint({**release, "title": "Changed Title"}) != original
+    assert server.build_toolost_source_fingerprint({
+        **release,
+        "tracks": [{**release["tracks"][0], "audio_path": "uploads/replaced.wav"}],
+    }) != original
+
+
+def test_toolost_safety_constants_preserve_headroom():
+    assert server.TOOLOST_REQUESTS_PER_MINUTE <= 25
+    assert server.TOOLOST_REMOTE_CALL_RESERVE >= 500
+
+
+def test_toolost_quota_header_parser_is_conservative():
+    headers = {"X-Api-Quota-Remaining": "4999"}
+    assert server._toolost_int_header(headers, "X-Api-Quota-Remaining") == 4999
+    assert server._toolost_int_header({"x-api-quota-remaining": "4998"}, "X-Api-Quota-Remaining") == 4998
+    assert server._toolost_int_header({}, "X-Api-Quota-Remaining") is None
+    assert server.TOOLOST_MONTHLY_CALL_BUDGET <= 4500
+    assert server.TOOLOST_REQUESTS_PER_MINUTE <= 50
+
+
+def test_toolost_quota_headers_never_restore_remaining_headroom(monkeypatch):
+    calls = []
+
+    class RecordingSettings:
+        async def update_one(self, query, update, **kwargs):
+            calls.append((query, update, kwargs))
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(site_settings=RecordingSettings()))
+    asyncio.run(server.record_toolost_quota_headers({
+        "X-Api-Plan": "free",
+        "X-Api-Quota-Limit": "5000",
+        "X-Api-Quota-Used": "102",
+        "X-Api-Quota-Remaining": "4898",
+    }))
+
+    assert calls[0][1]["$max"] == {"remote_used": 102}
+    assert "remote_remaining" not in calls[0][1]["$set"]
+    assert calls[1][0]["$or"] == [
+        {"remote_remaining": None},
+        {"remote_remaining": {"$exists": False}},
+    ]
+    assert calls[2][0]["remote_remaining"] == {"$gt": 4898}
+    assert calls[2][1] == {"$set": {"remote_remaining": 4898}}
+
+
+def test_toolost_submit_idempotency_key_is_stable_and_bounded():
+    first = server.build_toolost_submit_idempotency_key("73518", "fingerprint-1")
+    assert first == server.build_toolost_submit_idempotency_key("73518", "fingerprint-1")
+    assert first != server.build_toolost_submit_idempotency_key("73518", "fingerprint-2")
+    assert len(server.build_toolost_submit_idempotency_key("release" * 100, "fingerprint")) <= 128
+
+
+def test_toolost_delivery_only_accepts_releases_waiting_in_export_queue():
+    queued = {
+        "id": "release-1",
+        "status": "approved",
+        "distribution_mode": "music",
+        "is_exported": False,
+    }
+    assert server.is_release_waiting_in_admin_export_queue(queued) is True
+    assert server.is_release_waiting_in_admin_export_queue({**queued, "status": "draft"}) is False
+    assert server.is_release_waiting_in_admin_export_queue({**queued, "status": "pending_distribution"}) is False
+    assert server.is_release_waiting_in_admin_export_queue({**queued, "is_exported": True}) is False
+    assert server.is_release_waiting_in_admin_export_queue({**queued, "distribution_mode": "video"}) is False
+    assert server.is_release_waiting_in_admin_export_queue({**queued, "status": "sandbox_test", "toolost_sandbox_test": True}) is False
+    assert server.is_release_waiting_in_admin_export_queue({**queued, "sandbox_test_release": True}) is False
+
+
+def test_toolost_export_queue_query_excludes_all_test_release_markers():
+    query = server.admin_export_pending_query()
+    assert query["ddex_test_release"] == {"$ne": True}
+    assert query["toolost_sandbox_test"] == {"$ne": True}
+    assert query["sandbox_test_release"] == {"$ne": True}
+    assert query["is_exported"] == {"$ne": True}
+
+
+def test_toolost_environment_has_separate_oauth_and_usage_records():
+    assert f"_{server.TOOLOST_ENVIRONMENT}_" in server.TOOLOST_TOKEN_SETTINGS_KEY
+    assert f"_{server.TOOLOST_ENVIRONMENT}_" in server.TOOLOST_OAUTH_STATE_SETTINGS_KEY
+    assert f"_{server.TOOLOST_ENVIRONMENT}_" in server.TOOLOST_USAGE_SETTINGS_KEY

@@ -184,6 +184,8 @@ export default function AdminReleases() {
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogImportingKey, setCatalogImportingKey] = useState('');
   const [catalogSyncingStatuses, setCatalogSyncingStatuses] = useState(false);
+  const [catalogTakedownFile, setCatalogTakedownFile] = useState(null);
+  const [catalogSyncingTakedowns, setCatalogSyncingTakedowns] = useState(false);
   const [catalogError, setCatalogError] = useState('');
   const [catalogSuccess, setCatalogSuccess] = useState('');
   const [catalogLinkSelections, setCatalogLinkSelections] = useState({});
@@ -485,7 +487,8 @@ export default function AdminReleases() {
       setCatalogSuccess(
         `Status sync complete: ${Number(data?.matched_distributed_count || 0)} release${Number(data?.matched_distributed_count || 0) === 1 ? '' : 's'} confirmed distributed, `
         + `${Number(data?.pending_distribution_count || 0)} set to pending distribution, `
-        + `${Number(data?.presave_links_imported_count || 0)} presave link${Number(data?.presave_links_imported_count || 0) === 1 ? '' : 's'} imported.`
+        + `${Number(data?.presave_links_imported_count || 0)} presave link${Number(data?.presave_links_imported_count || 0) === 1 ? '' : 's'} imported, `
+        + `${Number(data?.protected_takedown_count || 0)} takedown${Number(data?.protected_takedown_count || 0) === 1 ? '' : 's'} preserved.`
       );
       await Promise.all([
         loadLibrary(),
@@ -498,6 +501,36 @@ export default function AdminReleases() {
       setCatalogSyncingStatuses(false);
     }
   }, [catalogFile, loadLibrary, scanCatalogFile]);
+
+  const handleSyncCatalogTakedowns = useCallback(async () => {
+    if (!catalogTakedownFile) {
+      setCatalogError('Choose a takedown CSV file first.');
+      return;
+    }
+    if (!window.confirm('Mark every matched release in this file as taken down? These takedowns will stay protected during future full catalog syncs.')) {
+      return;
+    }
+
+    setCatalogSyncingTakedowns(true);
+    setCatalogError('');
+    setCatalogSuccess('');
+    try {
+      const { data } = await adminAPI.syncLiveCatalogTakedowns(catalogTakedownFile);
+      setCatalogSuccess(
+        `Takedown sync complete: ${Number(data?.taken_down_count || 0)} newly marked taken down, `
+        + `${Number(data?.already_taken_down_count || 0)} already remembered, `
+        + `${Number(data?.upc_mismatch_count || 0)} skipped for different UPCs, `
+        + `${Number(data?.unmatched_count || 0)} unmatched, `
+        + `${Number(data?.ambiguous_count || 0)} needing review.`
+      );
+      await loadLibrary();
+    } catch (err) {
+      console.error('Failed to sync catalog takedowns:', err);
+      setCatalogError(err.response?.data?.detail || 'Failed to sync takedowns from the catalog CSV.');
+    } finally {
+      setCatalogSyncingTakedowns(false);
+    }
+  }, [catalogTakedownFile, loadLibrary]);
 
   const handleLinkCatalogItem = useCallback(async (item) => {
     const itemKey = getCatalogPreviewKey(item);
@@ -706,6 +739,36 @@ export default function AdminReleases() {
                     Import All Ready
                   </Button>
                 )}
+              </div>
+              <div className="rounded-xl border border-rose-500/20 bg-rose-500/[0.06] p-4">
+                <div className="mb-3">
+                  <p className="text-sm font-medium text-rose-200">Sync Takedowns</p>
+                  <p className="mt-1 text-xs text-gray-400">
+                    Upload a Catalog Overview export containing only takedown releases. Every matched row is permanently remembered as taken down and will not be changed by future full catalog status syncs. Matches with a different UPC are skipped.
+                  </p>
+                </div>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                  <Input
+                    type="file"
+                    accept=".csv,text/csv"
+                    onChange={(event) => {
+                      setCatalogTakedownFile(event.target.files?.[0] || null);
+                      setCatalogError('');
+                      setCatalogSuccess('');
+                    }}
+                    className="bg-surface border-white/10 text-white file:mr-4 file:rounded-md file:border-0 file:bg-rose-600 file:px-3 file:py-2 file:text-sm file:font-medium file:text-white"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handleSyncCatalogTakedowns}
+                    disabled={!catalogTakedownFile || catalogSyncingTakedowns}
+                    className="shrink-0 border-rose-500/30 bg-rose-500/10 text-rose-200 hover:bg-rose-500/15"
+                  >
+                    {catalogSyncingTakedowns ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <AlertTriangle className="mr-2 h-4 w-4" />}
+                    Sync Takedowns
+                  </Button>
+                </div>
               </div>
               {catalogError && (
                 <div className="rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-200">

@@ -194,6 +194,19 @@ const deliveryStoreLabels = deliveryStoreGroups
   .flatMap((group) => group.stores)
   .reduce((acc, store) => ({ ...acc, [store.id]: store.label }), {});
 
+const additionalDeliveryOptions = [
+  { id: 'youtube_content_id', label: 'YouTube Content ID', description: 'Monetize and protect your music on YouTube. Requires 100% exclusive rights.', terms: 'I own or control 100% exclusive rights and accept the Content ID terms and 70% net earnings share.' },
+  { id: 'meta_rights_manager', label: 'Meta Rights Manager', description: 'Fingerprint-based content protection on Facebook and Instagram.' },
+  { id: 'soundcloud_monetization', label: 'SoundCloud Monetization', description: 'Monetized streaming and copyright protection on SoundCloud.' },
+  { id: 'soundexchange', label: 'SoundExchange', description: 'Collect digital performance royalties for sound recordings in the U.S.' },
+  { id: 'beatport_additional', label: 'Beatport', description: 'Electronic music delivery for DJs. Eligibility depends on genre and language.' },
+  { id: 'tracklib', label: 'Tracklib', description: 'Let producers sample and clear your original music for official use.' },
+  { id: 'hook', label: 'Hook', description: 'Get paid when your music is used in remixes by other creators.' },
+  { id: 'lyricfind', label: 'LyricFind', description: 'Lyric licensing and synchronization across major music platforms.' },
+  { id: 'roblox', label: 'Roblox', description: 'Make your music available in Roblox for hundreds of millions of gamers.' },
+  { id: 'udio', label: 'Udio', description: 'Request participation in royalty-bearing AI model training programs.' },
+];
+
 function CMGUploadShell({ children }) {
   return (
     <main className="min-h-screen bg-[#050914] text-white">
@@ -776,6 +789,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const [coverSongLicenseRequested, setCoverSongLicenseRequested] = useState(false);
   const [deliveryStoreMode, setDeliveryStoreMode] = useState('all_stores');
   const [selectedDeliveryStores, setSelectedDeliveryStores] = useState(allDeliveryStoreIds);
+  const [additionalDeliveryServices, setAdditionalDeliveryServices] = useState([]);
+  const [additionalDeliveryRights, setAdditionalDeliveryRights] = useState({});
   const [deliveryStoreCatalog, setDeliveryStoreCatalog] = useState(() => deliveryStoreGroups.flatMap((group) => group.stores.map((store) => ({ ...store, group: group.title }))));
   const [storeSelectionOpen, setStoreSelectionOpen] = useState(false);
   const [storeSearch, setStoreSearch] = useState('');
@@ -996,6 +1011,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             : allDeliveryStoreIds;
         setDeliveryStoreMode(hydratedDeliveryMode);
         setSelectedDeliveryStores(hydratedStores);
+        setAdditionalDeliveryServices(Array.isArray(data.additional_delivery_services) ? data.additional_delivery_services : []);
+        setAdditionalDeliveryRights(data.additional_delivery_rights_confirmations || {});
         setVideoFile(null);
         setAgreementFile(null);
         setVideoUploadStatus(
@@ -1813,6 +1830,14 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       setError('Choose at least one delivery store or switch back to all-store delivery.');
       return false;
     }
+    if (currentStep === 6 && !isVideoDistribution) {
+      const missingRights = additionalDeliveryServices.find((serviceId) => additionalDeliveryRights[serviceId] !== true);
+      if (missingRights) {
+        const service = additionalDeliveryOptions.find((item) => item.id === missingRights);
+        setError(`Confirm the separate rights statement for ${service?.label || 'each additional delivery service'}.`);
+        return false;
+      }
+    }
     return true;
   };
 
@@ -1915,6 +1940,65 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             <DialogFooter><Button type="button" onClick={() => setStoreSelectionOpen(false)} className="bg-violet-600 text-white hover:bg-violet-500">Done</Button></DialogFooter>
           </DialogContent>
         </Dialog>
+      </div>
+    );
+  };
+
+  const renderAdditionalDeliveryCard = () => {
+    if (isVideoDistribution) return null;
+
+    const toggleService = (serviceId, checked) => {
+      setAdditionalDeliveryServices((current) => (
+        checked ? [...new Set([...current, serviceId])] : current.filter((item) => item !== serviceId)
+      ));
+      if (!checked) {
+        setAdditionalDeliveryRights((current) => ({ ...current, [serviceId]: false }));
+      }
+    };
+
+    return (
+      <div className="rounded-xl border border-cyan-400/20 bg-cyan-400/[0.04] p-5">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p className="text-xs uppercase tracking-[0.2em] text-cyan-300">Additional Delivery</p>
+            <h3 className="mt-1 font-semibold text-white">Optional rights and monetization services</h3>
+            <p className="mt-2 text-sm text-gray-400">
+              These are separate from standard store delivery. Select each service individually and confirm its rights statement.
+              {' '}<a href="https://help.toolost.com/hc/en-us/articles/47160130828948-What-Are-Additional-Deliveries" target="_blank" rel="noreferrer" className="text-cyan-300 underline underline-offset-4">Learn more</a>
+            </p>
+          </div>
+          <Shield className="h-5 w-5 shrink-0 text-cyan-300" />
+        </div>
+
+        <div className="mt-5 grid gap-3 lg:grid-cols-2">
+          {additionalDeliveryOptions.map((service) => {
+            const selected = additionalDeliveryServices.includes(service.id);
+            const rightsConfirmed = additionalDeliveryRights[service.id] === true;
+            return (
+              <div key={service.id} className={`rounded-xl border p-4 ${selected ? 'border-cyan-400/30 bg-cyan-400/[0.07]' : 'border-white/10 bg-black/20'}`}>
+                <label className="flex cursor-pointer items-start gap-3">
+                  <Checkbox checked={selected} onCheckedChange={(checked) => toggleService(service.id, checked === true)} className="mt-0.5" />
+                  <span>
+                    <span className="block text-sm font-medium text-white">{service.label}</span>
+                    <span className="mt-1 block text-xs leading-5 text-gray-400">{service.description}</span>
+                  </span>
+                </label>
+                {selected && (
+                  <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-lg border border-amber-400/20 bg-amber-400/[0.06] p-3">
+                    <Checkbox
+                      checked={rightsConfirmed}
+                      onCheckedChange={(checked) => setAdditionalDeliveryRights((current) => ({ ...current, [service.id]: checked === true }))}
+                      className="mt-0.5"
+                    />
+                    <span className="text-xs leading-5 text-amber-100">
+                      {service.terms || `I own or control all master, composition, publishing, sample, beat, lyric, and other rights required for ${service.label}.`}
+                    </span>
+                  </label>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </div>
     );
   };
@@ -2082,6 +2166,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           : deliveryStoreMode === 'manual'
             ? selectedDeliveryStores
             : [],
+        additional_delivery_services: isVideoDistribution ? [] : additionalDeliveryServices,
+        additional_delivery_rights_confirmations: isVideoDistribution ? {} : additionalDeliveryRights,
         p_line: canCustomizePlines ? pLine.trim() || null : null,
         c_line: canCustomizePlines ? cLine.trim() || null : null,
       };
@@ -4330,6 +4416,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             </div>
 
             {renderStoreDeliveryCard()}
+            {renderAdditionalDeliveryCard()}
 
             {isVideoDistribution ? (
               <div className="rounded-lg border border-white/10 bg-surface-elevated p-5 space-y-4">

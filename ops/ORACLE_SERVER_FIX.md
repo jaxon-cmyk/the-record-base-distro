@@ -77,6 +77,8 @@ B2B_DEMO_ARTIST_PASSWORD=
 RESEND_API_KEY=<if used>
 SENDER_EMAIL=noreply@therecordbase.com
 STRIPE_API_KEY=<if used>
+# Legacy standalone Sandbox Export lab only. The Admin Export queue integration
+# below uses the environment-scoped TOOLOST_* values instead.
 TOOLOST_SANDBOX_CLIENT_ID=a1f09ea4-70a2-4625-9ee7-6660aad07385
 TOOLOST_SANDBOX_CLIENT_SECRET=<your Too Lost sandbox client secret>
 TOOLOST_SANDBOX_REDIRECT_URI=https://therecordbase.com/api
@@ -84,7 +86,126 @@ TOOLOST_SANDBOX_API_BASE_URL=https://api-sandbox.toolost.com/v1
 TOOLOST_SANDBOX_AUTHORIZE_URL=https://sandbox.toolost.com/oauth/authorize
 TOOLOST_SANDBOX_REGISTER_URL=https://sandbox.toolost.com/oauth/register
 TOOLOST_SANDBOX_TOKEN_URL=https://sandbox.toolost.com/oauth/token
+# Required: set this explicitly. Never rely on an omitted or misspelled value.
+# Missing/invalid values fail closed to sandbox; sandbox submissions use hidden
+# copies and never remove the source release from the real export queue.
+TOOLOST_ENVIRONMENT=sandbox
+TOOLOST_CLIENT_ID=<your Too Lost sandbox client ID>
+TOOLOST_CLIENT_SECRET=<your Too Lost sandbox client secret>
+TOOLOST_REDIRECT_URI=https://therecordbase.com/api
+TOOLOST_SCOPES="read:profile read:releases write:releases"
+# Safety controls: keep at least 500 calls unused and cap each fixed minute at
+# 25 calls. Even two adjacent buckets total at most 50, below Too Lost Free's
+# 60 requests in any rolling minute.
+TOOLOST_MONTHLY_CALL_BUDGET=4500
+# Never lower this below 500, even if the plan changes.
+TOOLOST_REMOTE_CALL_RESERVE=500
+TOOLOST_REQUESTS_PER_MINUTE=25
+# Use a long random value; changing it invalidates the stored OAuth token.
+TOOLOST_TOKEN_ENCRYPTION_SECRET=<long random secret>
 ```
+
+Do not put live credentials in this first configuration. Keep
+`TOOLOST_ENVIRONMENT=sandbox` explicit until every sandbox check below passes. The
+backend selects and enforces the matching Too Lost API, authorize, and token hosts
+for the configured environment.
+
+#### Too Lost sandbox preflight and one-release smoke test
+
+Too Lost converts non-FLAC sources to FLAC before upload. Verify both media tools
+under the same `ubuntu` account used by the backend service:
+
+```bash
+sudo -u ubuntu env PATH=/usr/local/bin:/usr/bin:/bin sh -c 'command -v ffmpeg'
+sudo -u ubuntu env PATH=/usr/local/bin:/usr/bin:/bin sh -c 'command -v ffprobe'
+sudo -u ubuntu ffmpeg -version
+sudo -u ubuntu ffprobe -version
+```
+
+If either command is missing, install the Ubuntu `ffmpeg` package before testing:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y ffmpeg
+```
+
+Before starting the backend, fail the deployment check unless the environment and
+safety values are exactly the sandbox values intended for testing:
+
+```bash
+test "$(sudo awk -F= '$1 == "TOOLOST_ENVIRONMENT" { print $2 }' /etc/therecordbase/backend.env)" = "sandbox"
+test "$(sudo awk -F= '$1 == "TOOLOST_MONTHLY_CALL_BUDGET" { print $2 }' /etc/therecordbase/backend.env)" = "4500"
+test "$(sudo awk -F= '$1 == "TOOLOST_REQUESTS_PER_MINUTE" { print $2 }' /etc/therecordbase/backend.env)" = "25"
+test "$(sudo awk -F= '$1 == "TOOLOST_REMOTE_CALL_RESERVE" { print $2 }' /etc/therecordbase/backend.env)" -ge 500
+```
+
+After completing the backend and nginx steps below, restart the backend and perform
+exactly one end-to-end WAV test:
+
+```bash
+sudo systemctl restart therecordbase-backend
+sudo systemctl status therecordbase-backend --no-pager
+```
+
+1. Open Admin → Export and confirm the status card says **Too Lost Sandbox API**
+   and **25 / minute**. Stop if it says Production.
+2. Click **Connect Too Lost** (or **Reconnect**) and complete OAuth with the
+   sandbox app. Click **Test connection** once and require a successful `/me`
+   response.
+3. Choose one cleared release already waiting in this export queue whose original
+   audio upload is a `.wav` file. Using WAV is required for this smoke test because
+   it exercises the server's FFmpeg-to-FLAC conversion path.
+4. Click **Test in Too Lost Sandbox** once. Do not retry while the first request is
+   running.
+5. Require a sandbox-success message, a recorded Too Lost sandbox release ID, and
+   no conversion or upload error in the backend journal. Confirm the original
+   release is still present in Admin → Export and has not moved to
+   `pending_distribution`.
+6. Confirm the Too Lost usage card increased, remains below the 4,500 local call
+   budget, and still reports a remote reserve of at least 500 calls.
+
+```bash
+sudo journalctl -u therecordbase-backend --since "15 minutes ago" --no-pager
+```
+
+#### Exact sandbox-to-production switch
+
+Only switch after the WAV sandbox smoke test passes. Stop the backend first so no
+request can run while credentials and environment are being changed:
+
+```bash
+sudo systemctl stop therecordbase-backend
+sudo nano /etc/therecordbase/backend.env
+```
+
+Change all three values together, leaving the 4,500 monthly budget, minimum 500
+remote reserve, 25 RPM guard, redirect URI, scopes, and encryption secret intact:
+
+```env
+TOOLOST_ENVIRONMENT=production
+TOOLOST_CLIENT_ID=<your approved Too Lost live client ID>
+TOOLOST_CLIENT_SECRET=<your approved Too Lost live client secret>
+```
+
+Validate the non-secret controls before starting the service:
+
+```bash
+test "$(sudo awk -F= '$1 == "TOOLOST_ENVIRONMENT" { print $2 }' /etc/therecordbase/backend.env)" = "production"
+test "$(sudo awk -F= '$1 == "TOOLOST_MONTHLY_CALL_BUDGET" { print $2 }' /etc/therecordbase/backend.env)" = "4500"
+test "$(sudo awk -F= '$1 == "TOOLOST_REQUESTS_PER_MINUTE" { print $2 }' /etc/therecordbase/backend.env)" = "25"
+test "$(sudo awk -F= '$1 == "TOOLOST_REMOTE_CALL_RESERVE" { print $2 }' /etc/therecordbase/backend.env)" -ge 500
+sudo systemctl start therecordbase-backend
+sudo systemctl status therecordbase-backend --no-pager
+```
+
+Return to Admin → Export and require the status card to say **Too Lost
+Production API**. Sandbox and production OAuth tokens are stored separately, so
+click **Connect Too Lost** or **Reconnect** and authorize the live app even if a
+previous token exists. Run **Test connection** once. Do not submit a live release
+until the production `/me` test passes and the card still shows **25 / minute**.
+After the first live submission, confirm it alone moves from the export queue to
+`pending_distribution`; all other approved releases must remain in the export
+queue until individually sent.
 
 ### 4. Install and enable the persistent backend service
 

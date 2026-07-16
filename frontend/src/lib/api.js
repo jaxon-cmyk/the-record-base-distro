@@ -734,6 +734,13 @@ export const adminAPI = {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
   },
+  syncLiveCatalogTakedowns: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/admin/catalog/live-releases/sync-takedowns', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
   importLiveCatalogReleases: (data) => api.post('/admin/catalog/live-releases/import', data),
   linkLiveCatalogReleaseToExisting: (data) => api.post('/admin/catalog/live-releases/link-existing', data),
   getReleaseLibrary: () => api.get('/admin/releases/library'),
@@ -796,6 +803,11 @@ export const adminAPI = {
   testTooLostSandboxMe: () => api.post('/admin/toolost/sandbox/test-me'),
   getTooLostSandboxExports: () => api.get('/admin/toolost/sandbox/exports'),
   exportTooLostSandboxRelease: (id) => api.post(`/admin/toolost/sandbox/releases/${id}/export`),
+  getTooLostStatus: () => api.get('/admin/toolost/status'),
+  getTooLostAuthorizeUrl: () => api.get('/admin/toolost/authorize-url'),
+  refreshTooLostToken: () => api.post('/admin/toolost/refresh'),
+  testTooLostMe: () => api.post('/admin/toolost/test-me'),
+  exportTooLostRelease: (id, data = {}) => api.post(`/admin/toolost/releases/${id}/export`, data, { timeout: 900000 }),
   markStoreRejected: (id, data) => api.post(`/admin/releases/${id}/mark-store-rejected`, data),
   markStoreAccepted: (id) => api.post(`/admin/releases/${id}/mark-store-accepted`),
   updateVevoChannel: (id, data) => api.patch(`/admin/vevo-channels/${id}`, data),
