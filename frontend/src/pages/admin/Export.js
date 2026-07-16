@@ -188,9 +188,18 @@ function formatArtistMappings(artists = []) {
 function formatCreditsList(credits = []) {
   if (!Array.isArray(credits) || credits.length === 0) return '—';
   return credits
-    .filter((credit) => credit?.name && credit?.role)
-    .map((credit) => `${credit.name} (${credit.role})`)
-    .join(', ');
+    .map((credit) => {
+      const roles = Array.isArray(credit?.role)
+        ? credit.role.filter(Boolean)
+        : Array.isArray(credit?.roles)
+          ? credit.roles.filter(Boolean)
+          : (credit?.role ? [credit.role] : []);
+      return credit?.name && roles.length > 0
+        ? `${credit.name} (${roles.join(', ')})`
+        : '';
+    })
+    .filter(Boolean)
+    .join(', ') || '—';
 }
 
 function formatTrackSummary(track, releaseUpc) {
@@ -674,18 +683,29 @@ export default function AdminExport() {
 
   const trackRows = useMemo(() => {
     if (!selectedRelease) return [];
-    return (selectedRelease.tracks || []).map((track) => ({
-      ...track,
-      upc: selectedRelease.upc,
-      artistsText: [
-        ...(track.primary_artists || []),
-        ...(track.featured_artists || []).map((artist) => `feat. ${artist}`),
-      ].filter(Boolean).join(', ') || '—',
-      creditsText: formatCreditsList(track.credits),
-      songwritersText: (track.songwriter_names || []).join(', ') || '—',
-      summaryText: formatTrackSummary(track, selectedRelease.upc),
-      audioUrl: buildTrackUploadUrl(track),
-    }));
+    const previewTracks = selectedRelease.toolost_payload_preview?.tracks || [];
+    return (selectedRelease.tracks || []).map((track, index) => {
+      const providerPreview = previewTracks[index];
+      return {
+        ...track,
+        upc: selectedRelease.upc,
+        artistsText: providerPreview
+          ? formatCreditsList(providerPreview.artists)
+          : [
+            ...(track.primary_artists || []),
+            ...(track.featured_artists || []).map((artist) => `feat. ${artist}`),
+          ].filter(Boolean).join(', ') || '—',
+        writersText: providerPreview
+          ? formatCreditsList(providerPreview.writers)
+          : (track.songwriter_names || []).join(', ') || '—',
+        creditsText: providerPreview
+          ? formatCreditsList(providerPreview.credits)
+          : formatCreditsList(track.credits),
+        hasTooLostPreview: Boolean(providerPreview),
+        summaryText: formatTrackSummary(track, selectedRelease.upc),
+        audioUrl: buildTrackUploadUrl(track),
+      };
+    });
   }, [selectedRelease]);
 
   const selectableReleaseIds = useMemo(
@@ -1372,6 +1392,9 @@ export default function AdminExport() {
                   <div className="rounded-xl border border-white/10 bg-surface-elevated overflow-hidden">
                     <div className="px-4 py-3 border-b border-white/10">
                       <h3 className="font-unbounded text-sm text-white">Track Details</h3>
+                      {trackRows.some((track) => track.hasTooLostPreview) && (
+                        <p className="mt-1 text-xs text-gray-500">Exact Too Lost artist, writer, and credit mapping generated locally. Viewing this preview uses no API calls.</p>
+                      )}
                     </div>
                     <div className="divide-y divide-white/5">
                       {trackRows.map((track) => (
@@ -1398,15 +1421,15 @@ export default function AdminExport() {
 
                           <div className="grid gap-3 sm:grid-cols-3">
                             <div className="rounded-lg border border-white/10 bg-black/10 p-3">
-                              <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Artists</p>
+                              <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">{track.hasTooLostPreview ? 'Too Lost Artists' : 'Artists'}</p>
                               <p className="text-sm text-white whitespace-pre-wrap break-words">{track.artistsText}</p>
                             </div>
                             <div className="rounded-lg border border-white/10 bg-black/10 p-3">
-                              <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Songwriters</p>
-                              <p className="text-sm text-white whitespace-pre-wrap break-words">{track.songwritersText}</p>
+                              <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">{track.hasTooLostPreview ? 'Too Lost Writers' : 'Writers'}</p>
+                              <p className="text-sm text-white whitespace-pre-wrap break-words">{track.writersText}</p>
                             </div>
                             <div className="rounded-lg border border-white/10 bg-black/10 p-3">
-                              <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Credits</p>
+                              <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">{track.hasTooLostPreview ? 'Too Lost Credits' : 'Credits'}</p>
                               <p className="text-sm text-white whitespace-pre-wrap break-words">{track.creditsText}</p>
                             </div>
                           </div>
@@ -1429,10 +1452,10 @@ export default function AdminExport() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleCopy(`Track ${track.track_number} Songwriters`, track.songwritersText)}
+                              onClick={() => handleCopy(`Track ${track.track_number} Writers`, track.writersText)}
                               className="text-gray-400 hover:text-white"
                             >
-                              Copy Songwriters
+                              Copy Writers
                             </button>
                           </div>
                         </div>

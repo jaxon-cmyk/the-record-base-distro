@@ -53,10 +53,14 @@ const languages = [
   'Japanese', 'Korean', 'Chinese', 'Hindi', 'Arabic', 'Other'
 ];
 
-const creditRoles = [
-  'Composer', 'Lyricist', 'Producer', 'Mixer', 'Mastering Engineer',
-  'Vocalist', 'Instrumentalist', 'Arranger', 'Recording Engineer'
+const writerRoles = ['Composer', 'Lyricist'];
+
+const additionalCreditRoles = [
+  'Producer', 'Mixer', 'Mastering Engineer', 'Vocalist', 'Instrumentalist',
+  'Performer', 'Arranger', 'Recording Engineer', 'Contributor'
 ];
+
+const writerRoleSet = new Set(writerRoles.map((role) => role.toLowerCase()));
 
 const videoDeliverySpecs = [
   'Format: .MOV or .MP4 (Apple ProRes 422 or H.264).',
@@ -280,8 +284,8 @@ const createEmptyTrack = (trackNumber = 1) => ({
   aiGeneratedInstrumental: false,
   lyricsOrigin: 'unknown',
   aiRightsConfirmed: false,
+  writers: [],
   credits: [],
-  songwriterNames: [],
   guestContributors: [],
   inheritedGenre: '',
   inheritedLanguage: '',
@@ -289,12 +293,91 @@ const createEmptyTrack = (trackNumber = 1) => ({
   trackNumber,
 });
 
-const normalizeCreditEntry = (credit = {}) => ({
-  name: credit.name || '',
-  roles: Array.isArray(credit.roles)
-    ? credit.roles.filter(Boolean)
-    : (credit.role ? [credit.role] : []),
-});
+const normalizeCreditRole = (role = '') => {
+  const cleanedRole = String(role || '').trim();
+  const normalizedRole = cleanedRole.toLowerCase().replace(/_/g, ' ');
+  if (['songwriter', 'writer', 'composer'].includes(normalizedRole)) return 'Composer';
+  if (['author', 'lyricist'].includes(normalizedRole)) return 'Lyricist';
+  const additionalRoleAliases = {
+    producer: 'Producer',
+    mixer: 'Mixer',
+    'mixing engineer': 'Mixer',
+    'mastering engineer': 'Mastering Engineer',
+    mastering: 'Mastering Engineer',
+    vocalist: 'Vocalist',
+    singer: 'Vocalist',
+    instrumentalist: 'Instrumentalist',
+    performer: 'Performer',
+    arranger: 'Arranger',
+    'recording engineer': 'Recording Engineer',
+    contributor: 'Contributor',
+  };
+  if (additionalRoleAliases[normalizedRole]) return additionalRoleAliases[normalizedRole];
+  return cleanedRole;
+};
+
+const normalizeCreditEntry = (credit = {}) => {
+  const rawRoles = Array.isArray(credit.roles) && credit.roles.some(Boolean)
+    ? credit.roles
+    : (credit.role ? [credit.role] : []);
+  return {
+    ...credit,
+    name: credit.name || '',
+    roles: Array.from(new Set(rawRoles.map(normalizeCreditRole).filter(Boolean))),
+  };
+};
+
+const addGroupedCreditEntry = (entries, credit, roles) => {
+  const normalizedCredit = normalizeCreditEntry(credit);
+  const name = normalizedCredit.name.trim();
+  if (!name || roles.length === 0) return entries;
+  const existingIndex = entries.findIndex((entry) => entry.name.trim().toLowerCase() === name.toLowerCase());
+  if (existingIndex === -1) {
+    entries.push({ ...normalizedCredit, name, roles: Array.from(new Set(roles)) });
+    return entries;
+  }
+  entries[existingIndex] = {
+    ...normalizedCredit,
+    ...entries[existingIndex],
+    roles: Array.from(new Set([...(entries[existingIndex].roles || []), ...roles])),
+  };
+  return entries;
+};
+
+const splitTrackCreditEntries = (rawCredits = [], legacySongwriterNames = [], legacyProducerNames = []) => {
+  const writers = [];
+  const credits = [];
+  (Array.isArray(rawCredits) ? rawCredits : []).forEach((credit) => {
+    const normalizedCredit = normalizeCreditEntry(credit);
+    const creditWriterRoles = normalizedCredit.roles.filter((role) => writerRoleSet.has(role.toLowerCase()));
+    const otherRoles = normalizedCredit.roles.filter((role) => !writerRoleSet.has(role.toLowerCase()));
+    addGroupedCreditEntry(writers, normalizedCredit, creditWriterRoles);
+    addGroupedCreditEntry(credits, normalizedCredit, otherRoles);
+  });
+  (Array.isArray(legacySongwriterNames) ? legacySongwriterNames : []).forEach((entry) => {
+    const name = typeof entry === 'object' ? entry?.name : entry;
+    addGroupedCreditEntry(writers, { name: name || '' }, ['Composer']);
+  });
+  (Array.isArray(legacyProducerNames) ? legacyProducerNames : []).forEach((entry) => {
+    const name = typeof entry === 'object' ? entry?.name : entry;
+    addGroupedCreditEntry(credits, { name: name || '' }, ['Producer']);
+  });
+  return { writers, credits };
+};
+
+const flattenCreditEntries = (entries = []) => entries
+  .map(normalizeCreditEntry)
+  .filter((credit) => credit.name.trim() && credit.roles.length > 0)
+  .flatMap((credit) => {
+    const creditMetadata = { ...credit };
+    delete creditMetadata.roles;
+    delete creditMetadata.role;
+    return credit.roles.map((role) => ({ ...creditMetadata, name: credit.name.trim(), role }));
+  });
+
+const trackHasCompleteWriter = (track = {}) => (track.writers || [])
+  .map(normalizeCreditEntry)
+  .some((writer) => writer.name.trim() && writer.roles.some((role) => writerRoleSet.has(role.toLowerCase())));
 
 const extractSpotifyArtistId = (value = '') => {
   const trimmed = value.trim();
@@ -599,7 +682,7 @@ const buildReadinessScore = ({
     { label: 'Primary artist mapping is complete', pass: primaryArtists.filter((artist) => artist.name.trim()).length > 0 && primaryArtists.every((artist) => !artist.name.trim() || artist.isNewArtist || artist.spotifyUri || artist.appleId) },
     { label: 'Artwork is attached', pass: artworkReady },
     { label: 'Tracks have titles and audio', pass: tracks.length > 0 && tracks.every((track) => track.title.trim() && (track.audioFile || track.existingAudioUrl)) },
-    { label: 'Credits or songwriters are added', pass: tracks.some((track) => (track.credits || []).length > 0 || (track.songwriterNames || []).length > 0) },
+    { label: 'Every track has a writer credit', pass: tracks.length > 0 && tracks.every(trackHasCompleteWriter) },
     { label: 'Split math is valid', pass: collaboratorTotal <= 100 },
     { label: 'AI disclosure is complete', pass: aiDisclosureReady },
     { label: 'Rights certification is complete', pass: rightsCertified },
@@ -735,7 +818,6 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     libraryKey: ''
   }]);
   const [featuredArtists, setFeaturedArtists] = useState([]);
-  const [producers] = useState([]);
   
   // Step 3: Codes
   const [upc, setUpc] = useState('');
@@ -1062,31 +1144,30 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         })));
 
         if (Array.isArray(data.tracks) && data.tracks.length > 0) {
-          setTracks(data.tracks.map((track, index) => ({
-            existingTrackId: track.id || null,
-            title: track.title || '',
-            isrc: track.isrc && track.isrc !== 'Not Assigned' ? track.isrc : '',
-            audioFile: null,
-            existingAudioUrl: track.audio_url || '',
-            atmosEnabled: Boolean(track.dolby_atmos_enabled),
-            atmosFile: null,
-            atmosSecondaryIsrc: track.atmos_secondary_isrc || '',
-            atmosSourceCertified: Boolean(track.atmos_source_certified),
-            atmosSyncConfirmed: Boolean(track.atmos_sync_confirmed),
-            existingAtmosUrl: track.atmos_audio_url || '',
-            atmosQcStatus: track.atmos_qc_status || '',
-            atmosQcDetails: track.atmos_qc_details || null,
-            ...normalizeAiTrackState(track),
-            credits: Array.isArray(track.credits) ? track.credits.reduce((acc, credit) => {
-              const existingCredit = acc.find((entry) => entry.name === credit.name);
-              if (existingCredit) {
-                existingCredit.roles = Array.from(new Set([...(existingCredit.roles || []), credit.role].filter(Boolean)));
-                return acc;
-              }
-              return [...acc, { name: credit.name || '', roles: credit.role ? [credit.role] : [] }];
-            }, []) : [],
-            songwriterNames: track.songwriter_names || [],
-            guestContributors: [
+          setTracks(data.tracks.map((track, index) => {
+            const hydratedCredits = splitTrackCreditEntries(
+              Object.prototype.hasOwnProperty.call(track, 'credits') ? track.credits : data.credits,
+              Object.prototype.hasOwnProperty.call(track, 'songwriter_names') ? track.songwriter_names : data.songwriter_names,
+              Object.prototype.hasOwnProperty.call(track, 'producers') ? track.producers : data.producers
+            );
+            return {
+              existingTrackId: track.id || null,
+              title: track.title || '',
+              isrc: track.isrc && track.isrc !== 'Not Assigned' ? track.isrc : '',
+              audioFile: null,
+              existingAudioUrl: track.audio_url || '',
+              atmosEnabled: Boolean(track.dolby_atmos_enabled),
+              atmosFile: null,
+              atmosSecondaryIsrc: track.atmos_secondary_isrc || '',
+              atmosSourceCertified: Boolean(track.atmos_source_certified),
+              atmosSyncConfirmed: Boolean(track.atmos_sync_confirmed),
+              existingAtmosUrl: track.atmos_audio_url || '',
+              atmosQcStatus: track.atmos_qc_status || '',
+              atmosQcDetails: track.atmos_qc_details || null,
+              ...normalizeAiTrackState(track),
+              writers: hydratedCredits.writers,
+              credits: hydratedCredits.credits,
+              guestContributors: [
               ...((track.primary_artists_full || [])
                 .filter((artist) => !((data.primary_artists || []).some((name) => (name || '').trim().toLowerCase() === (artist.name || '').trim().toLowerCase())))
                 .map((artist) => createContributorEntry({
@@ -1113,12 +1194,24 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 tiktok: artist.tiktok || '',
                 libraryKey: '',
               })),
-            ],
-            inheritedGenre: track.genre || data.genre || '',
-            inheritedLanguage: track.language || data.language || '',
-            inheritedPrimaryArtists: data.primary_artists || [],
-            trackNumber: track.track_number || index + 1,
-          })));
+              ...((Array.isArray(track.remixers) ? track.remixers : [])
+                .filter((artist) => {
+                  const name = typeof artist === 'object' ? (artist.name || '') : (artist || '');
+                  return !(Array.isArray(data.remixers) ? data.remixers : []).some((releaseRemixer) => (
+                    (typeof releaseRemixer === 'object' ? releaseRemixer.name : releaseRemixer) || ''
+                  ).trim().toLowerCase() === name.trim().toLowerCase());
+                })
+                .map((artist) => createContributorEntry({
+                  name: typeof artist === 'object' ? (artist.name || '') : (artist || ''),
+                  roleType: 'remixer',
+                }))),
+              ],
+              inheritedGenre: track.genre || data.genre || '',
+              inheritedLanguage: track.language || data.language || '',
+              inheritedPrimaryArtists: data.primary_artists || [],
+              trackNumber: track.track_number || index + 1,
+            };
+          }));
         }
       } catch (err) {
         setError(err.response?.data?.detail || 'Failed to load release for editing.');
@@ -1556,23 +1649,35 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     setTracks(updatedTracks);
   };
 
-  const addTrackSongwriter = (trackIndex) => {
+  const addTrackWriter = (trackIndex) => {
     const updatedTracks = [...tracks];
-    updatedTracks[trackIndex].songwriterNames = [...(updatedTracks[trackIndex].songwriterNames || []), ''];
+    updatedTracks[trackIndex].writers = [...(updatedTracks[trackIndex].writers || []).map(normalizeCreditEntry), { name: '', roles: [] }];
     setTracks(updatedTracks);
   };
 
-  const updateTrackSongwriter = (trackIndex, songwriterIndex, value) => {
+  const updateTrackWriter = (trackIndex, writerIndex, field, value) => {
     const updatedTracks = [...tracks];
-    const names = [...(updatedTracks[trackIndex].songwriterNames || [])];
-    names[songwriterIndex] = value;
-    updatedTracks[trackIndex].songwriterNames = names;
+    const updatedWriters = [...(updatedTracks[trackIndex].writers || []).map(normalizeCreditEntry)];
+    updatedWriters[writerIndex] = { ...updatedWriters[writerIndex], [field]: value };
+    updatedTracks[trackIndex].writers = updatedWriters;
     setTracks(updatedTracks);
   };
 
-  const removeTrackSongwriter = (trackIndex, songwriterIndex) => {
+  const toggleTrackWriterRole = (trackIndex, writerIndex, role) => {
     const updatedTracks = [...tracks];
-    updatedTracks[trackIndex].songwriterNames = (updatedTracks[trackIndex].songwriterNames || []).filter((_, idx) => idx !== songwriterIndex);
+    const updatedWriters = [...(updatedTracks[trackIndex].writers || []).map(normalizeCreditEntry)];
+    const currentRoles = updatedWriters[writerIndex]?.roles || [];
+    const nextRoles = currentRoles.includes(role)
+      ? currentRoles.filter((entry) => entry !== role)
+      : [...currentRoles, role];
+    updatedWriters[writerIndex] = { ...updatedWriters[writerIndex], roles: nextRoles };
+    updatedTracks[trackIndex].writers = updatedWriters;
+    setTracks(updatedTracks);
+  };
+
+  const removeTrackWriter = (trackIndex, writerIndex) => {
+    const updatedTracks = [...tracks];
+    updatedTracks[trackIndex].writers = (updatedTracks[trackIndex].writers || []).filter((_, idx) => idx !== writerIndex);
     setTracks(updatedTracks);
   };
 
@@ -1599,11 +1704,11 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
   const copyCreditsFromTrackOne = (trackIndex) => {
     if (trackIndex === 0 || !tracks[0]) return;
-      const updatedTracks = [...tracks];
-      updatedTracks[trackIndex] = {
-        ...updatedTracks[trackIndex],
+    const updatedTracks = [...tracks];
+    updatedTracks[trackIndex] = {
+      ...updatedTracks[trackIndex],
+      writers: (tracks[0].writers || []).map((writer) => ({ ...normalizeCreditEntry(writer) })),
       credits: (tracks[0].credits || []).map((credit) => ({ ...normalizeCreditEntry(credit) })),
-      songwriterNames: [...(tracks[0].songwriterNames || [])],
     };
     setTracks(updatedTracks);
   };
@@ -1684,8 +1789,39 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     window.open(url, '_blank');
   };
 
+  const validateTrackCreditRequirements = () => {
+    for (const [index, track] of tracks.entries()) {
+      const trackWriters = (track.writers || []).map(normalizeCreditEntry);
+      if (!trackWriters.some((writer) => writer.name.trim() && writer.roles.some((role) => writerRoleSet.has(role.toLowerCase())))) {
+        setError(`Track ${index + 1} needs at least one writer with a legal name and a Composer or Lyricist role.`);
+        return false;
+      }
+      for (const writer of trackWriters) {
+        const hasStartedWriter = writer.name.trim() || writer.roles.length > 0;
+        if (!hasStartedWriter) continue;
+        if (!writer.name.trim()) { setError(`Track ${index + 1} has a writer role without a legal name.`); return false; }
+        if (writer.name.trim().length > 120) { setError(`Track ${index + 1} writer names must be 120 characters or fewer.`); return false; }
+        if (!writer.roles.some((role) => writerRoleSet.has(role.toLowerCase()))) {
+          setError(`Track ${index + 1} writer ${writer.name.trim()} needs a Composer or Lyricist role.`);
+          return false;
+        }
+      }
+      for (const credit of (track.credits || []).map(normalizeCreditEntry)) {
+        const hasStartedCredit = credit.name.trim() || credit.roles.length > 0;
+        if (!hasStartedCredit) continue;
+        if (!credit.name.trim()) { setError(`Track ${index + 1} has a credit role without a name.`); return false; }
+        if (credit.name.trim().length > 120) { setError(`Track ${index + 1} credit names must be 120 characters or fewer.`); return false; }
+        if (credit.roles.length === 0) { setError(`Track ${index + 1} credit ${credit.name.trim()} needs at least one role.`); return false; }
+      }
+    }
+    return true;
+  };
+
   const validateStep = () => {
     setError('');
+    if (!isVideoDistribution && (currentStep === 5 || currentStep === 6) && !validateTrackCreditRequirements()) {
+      return false;
+    }
     
     switch (currentStep) {
       case 1:
@@ -2047,6 +2183,11 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             instagram: artist.showSocials ? (artist.instagram || null) : null,
             tiktok: artist.showSocials ? (artist.tiktok || null) : null,
           }));
+        const flattenedCredits = flattenCreditEntries([...(track.writers || []), ...(track.credits || [])]);
+        const trackProducerNames = flattenedCredits
+          .filter((credit) => String(credit.role || '').trim().toLowerCase() === 'producer')
+          .map((credit) => String(credit.name || '').trim())
+          .filter(Boolean);
 
         return {
           id: track.existingTrackId || null,
@@ -2069,12 +2210,19 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               instagram: artist.showSocials ? (artist.instagram || null) : null,
               tiktok: artist.showSocials ? (artist.tiktok || null) : null,
             })),
+          remixers: Array.from(new Set([
+            ...remixerData,
+            ...trackContributors
+              .filter((artist) => artist.roleType === 'remixer')
+              .map((artist) => artist.name.trim()),
+          ].filter(Boolean))),
           primary_artists: [...primaryData, ...additionalPrimaryArtists],
-          credits: (track.credits || [])
+          credits: flattenedCredits,
+          producers: trackProducerNames,
+          songwriter_names: (track.writers || [])
             .map(normalizeCreditEntry)
-            .filter((credit) => credit.name && credit.roles.length > 0)
-            .flatMap((credit) => credit.roles.map((role) => ({ name: credit.name, role }))),
-          songwriter_names: (track.songwriterNames || []).filter((name) => name.trim()),
+            .filter((writer) => writer.name.trim() && writer.roles.includes('Composer'))
+            .map((writer) => writer.name.trim()),
           genre: track.inheritedGenre || effectiveGenre || (isDraftSave ? 'Unknown' : effectiveGenre),
           language: track.inheritedLanguage || language,
           dolby_atmos_enabled: Boolean(track.atmosEnabled),
@@ -2094,6 +2242,13 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           if (!key || acc.some((entry) => (entry.name || '').trim().toLowerCase() === key)) return acc;
           return [...acc, artist];
         }, []);
+      const producerData = Array.from(new Set(
+        trackPayload
+          .flatMap((track) => track.credits || [])
+          .filter((credit) => String(credit.role || '').trim().toLowerCase() === 'producer')
+          .map((credit) => String(credit.name || '').trim())
+          .filter(Boolean)
+      ));
       
       const hasNewArtist = primaryData.some(a => a.isNewArtist);
       const primarySpotifyUri = primaryData.find(a => a.spotifyUri)?.spotifyUri || null;
@@ -2134,7 +2289,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         rights_certified: isDraftSave ? true : rightsCertified,
         primary_artists: primaryData,
         featured_artists: featuredData,
-        producers: producers.filter(a => a.trim()),
+        producers: producerData,
         remixers: remixerData,
         spotify_uri: hasNewArtist ? null : primarySpotifyUri,
         apple_uri: hasNewArtist ? null : primaryAppleId,
@@ -3764,7 +3919,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     <div className="flex items-center gap-2">
                       {trackIndex > 0 && (
                         <Button type="button" variant="ghost" size="sm" onClick={() => copyCreditsFromTrackOne(trackIndex)} className="text-[#66a8ff]">
-                          Copy Credits from Track 1
+                          Copy Writers &amp; Credits from Track 1
                         </Button>
                       )}
                       {tracks.length > 1 && (
@@ -4191,7 +4346,59 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   )}
 
                   <div>
-                    <Label className="text-gray-300">Credits</Label>
+                    <Label className="text-gray-300">Writer Roles</Label>
+                    <p className="text-xs text-gray-500 mt-1">
+                      Too Lost requires at least one writer on every track. Enter each legal name and choose Composer and/or Lyricist.
+                    </p>
+                    <div className="space-y-3 mt-2">
+                      {(track.writers || []).map((writer, writerIndex) => (
+                        <div key={writerIndex} className="rounded-lg border border-white/10 bg-surface p-3 space-y-3">
+                          <div className="flex gap-2">
+                            <Input
+                              value={normalizeCreditEntry(writer).name}
+                              onChange={(e) => updateTrackWriter(trackIndex, writerIndex, 'name', e.target.value)}
+                              placeholder="Writer legal name"
+                              maxLength={120}
+                              className="bg-surface border-white/10 text-white flex-1"
+                            />
+                            <Button type="button" variant="ghost" size="icon" onClick={() => removeTrackWriter(trackIndex, writerIndex)} className="text-gray-400 hover:text-red-400">
+                              <X className="w-4 h-4" />
+                            </Button>
+                          </div>
+                          <div>
+                            <p className="text-xs text-gray-500 mb-2">Writer role</p>
+                            <div className="grid sm:grid-cols-2 gap-2">
+                              {writerRoles.map((role) => {
+                                const checked = normalizeCreditEntry(writer).roles.includes(role);
+                                return (
+                                  <button
+                                    key={role}
+                                    type="button"
+                                    onClick={() => toggleTrackWriterRole(trackIndex, writerIndex, role)}
+                                    className={`flex items-center gap-2 rounded-md border px-3 py-2 text-left text-sm transition-colors ${
+                                      checked
+                                        ? 'border-[#0070f3]/50 bg-[#0070f3]/10 text-white'
+                                        : 'border-white/10 bg-surface-elevated text-gray-300 hover:border-white/20'
+                                    }`}
+                                  >
+                                    <Checkbox checked={checked} className="border-white/20 data-[state=checked]:bg-[#0070f3] data-[state=checked]:border-[#0070f3]" />
+                                    <span>{role}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                      <Button type="button" variant="ghost" size="sm" onClick={() => addTrackWriter(trackIndex)} className="text-[#0070f3]">
+                        <Plus className="w-4 h-4 mr-1" /> Add Writer
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <Label className="text-gray-300">Additional Credits</Label>
+                    <p className="text-xs text-gray-500 mt-1">Add optional production and performance credits separately from the required writer roles.</p>
                     <div className="space-y-3 mt-2">
                       {(track.credits || []).map((credit, creditIndex) => (
                         <div key={creditIndex} className="rounded-lg border border-white/10 bg-surface p-3 space-y-3">
@@ -4199,7 +4406,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                             <Input
                               value={normalizeCreditEntry(credit).name}
                               onChange={(e) => updateTrackCredit(trackIndex, creditIndex, 'name', e.target.value)}
-                              placeholder="Name"
+                              placeholder="Credit name"
+                              maxLength={120}
                               className="bg-surface border-white/10 text-white flex-1"
                             />
                             <Button type="button" variant="ghost" size="icon" onClick={() => removeTrackCredit(trackIndex, creditIndex)} className="text-gray-400 hover:text-red-400">
@@ -4207,9 +4415,9 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                             </Button>
                           </div>
                           <div>
-                            <p className="text-xs text-gray-500 mb-2">Roles</p>
+                            <p className="text-xs text-gray-500 mb-2">Credit role</p>
                             <div className="grid sm:grid-cols-2 gap-2">
-                              {creditRoles.map((role) => {
+                              {Array.from(new Set([...additionalCreditRoles, ...normalizeCreditEntry(credit).roles])).map((role) => {
                                 const checked = normalizeCreditEntry(credit).roles.includes(role);
                                 return (
                                   <button
@@ -4232,29 +4440,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                         </div>
                       ))}
                       <Button type="button" variant="ghost" size="sm" onClick={() => addTrackCredit(trackIndex)} className="text-[#0070f3]">
-                        <Plus className="w-4 h-4 mr-1" /> Add Credit
-                      </Button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <Label className="text-gray-300">Songwriter Legal Names</Label>
-                    <div className="space-y-2 mt-2">
-                      {(track.songwriterNames || []).map((name, songwriterIndex) => (
-                        <div key={songwriterIndex} className="flex gap-2">
-                          <Input
-                            value={name}
-                            onChange={(e) => updateTrackSongwriter(trackIndex, songwriterIndex, e.target.value)}
-                            placeholder="Legal name"
-                            className="bg-surface border-white/10 text-white"
-                          />
-                          <Button type="button" variant="ghost" size="icon" onClick={() => removeTrackSongwriter(trackIndex, songwriterIndex)} className="text-gray-400 hover:text-red-400">
-                            <X className="w-4 h-4" />
-                          </Button>
-                        </div>
-                      ))}
-                      <Button type="button" variant="ghost" size="sm" onClick={() => addTrackSongwriter(trackIndex)} className="text-[#0070f3]">
-                        <Plus className="w-4 h-4 mr-1" /> Add Songwriter
+                        <Plus className="w-4 h-4 mr-1" /> Add Additional Credit
                       </Button>
                     </div>
                   </div>
@@ -4512,10 +4698,18 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   {tracks.map((track, trackIndex) => {
                   const trackArtistNames = [
                     ...(track.inheritedPrimaryArtists || []),
+                    ...featuredArtists
+                      .map((artist) => normalizeContributorEntry(artist))
+                      .filter((artist) => artist.roleType === 'remixer' && artist.name?.trim())
+                      .map((artist) => `${artist.name.trim()} (remixer)`),
                     ...((track.guestContributors || [])
                       .map((artist) => normalizeContributorEntry(artist))
-                      .filter((artist) => artist.roleType !== 'remixer' && artist.name?.trim())
-                      .map((artist) => artist.roleType === 'additional_primary' ? `${artist.name.trim()} (primary)` : artist.name.trim())),
+                      .filter((artist) => artist.name?.trim())
+                      .map((artist) => {
+                        if (artist.roleType === 'additional_primary') return `${artist.name.trim()} (primary)`;
+                        if (artist.roleType === 'remixer') return `${artist.name.trim()} (remixer)`;
+                        return artist.name.trim();
+                      })),
                   ];
                   const uniqueTrackArtistNames = [...new Set(trackArtistNames.filter(Boolean))];
 
@@ -4549,35 +4743,36 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                         </div>
                       )}
 
-                      {(track.credits?.length > 0 || track.songwriterNames?.length > 0) && (
+                      {(track.writers?.length > 0 || track.credits?.length > 0) && (
                         <div className="mt-3 grid sm:grid-cols-2 gap-3 text-sm">
                           <div>
-                            <p className="text-gray-500 uppercase tracking-[0.2em] text-[11px] mb-2">Credits</p>
+                            <p className="text-gray-500 uppercase tracking-[0.2em] text-[11px] mb-2">Writer Roles</p>
+                            {track.writers?.length > 0 ? (
+                              <div className="space-y-1">
+                                {track.writers.map((writer, writerIndex) => (
+                                  <p key={`review-writer-${trackIndex}-${writerIndex}`} className="text-gray-300">
+                                    <span className="text-white">{writer.name || 'Unnamed'}</span>
+                                    {normalizeCreditEntry(writer).roles.length > 0 ? ` • ${normalizeCreditEntry(writer).roles.join(', ')}` : ''}
+                                  </p>
+                                ))}
+                              </div>
+                            ) : (
+                              <p className="text-red-300">Writer required</p>
+                            )}
+                          </div>
+                          <div>
+                            <p className="text-gray-500 uppercase tracking-[0.2em] text-[11px] mb-2">Additional Credits</p>
                             {track.credits?.length > 0 ? (
                               <div className="space-y-1">
                                 {track.credits.map((credit, creditIndex) => (
                                   <p key={`review-credit-${trackIndex}-${creditIndex}`} className="text-gray-300">
                                     <span className="text-white">{credit.name || 'Unnamed'}</span>
-                                    {(normalizeCreditEntry(credit).roles.length > 0 || credit.role) ? ` • ${normalizeCreditEntry(credit).roles.join(', ') || credit.role}` : ''}
+                                    {normalizeCreditEntry(credit).roles.length > 0 ? ` • ${normalizeCreditEntry(credit).roles.join(', ')}` : ''}
                                   </p>
                                 ))}
                               </div>
                             ) : (
-                              <p className="text-gray-500">No credits added</p>
-                            )}
-                          </div>
-                          <div>
-                            <p className="text-gray-500 uppercase tracking-[0.2em] text-[11px] mb-2">Songwriters</p>
-                            {track.songwriterNames?.length > 0 ? (
-                              <div className="space-y-1">
-                                {track.songwriterNames.map((name, songwriterIndex) => (
-                                  <p key={`review-songwriter-${trackIndex}-${songwriterIndex}`} className="text-gray-300">
-                                    <span className="text-white">{name || 'Unnamed'}</span>
-                                  </p>
-                                ))}
-                              </div>
-                            ) : (
-                              <p className="text-gray-500">No songwriters added</p>
+                              <p className="text-gray-500">No additional credits added</p>
                             )}
                           </div>
                         </div>

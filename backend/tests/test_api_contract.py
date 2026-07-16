@@ -6946,6 +6946,271 @@ def test_toolost_track_payload_separates_writer_roles_from_other_credits():
     assert payload["credits"] == [{"name": "Producer One", "role": ["producer"]}]
 
 
+def test_toolost_track_payload_preserves_explicit_empty_track_metadata():
+    payload = server.build_toolost_track_payload(
+        {
+            "primary_artists": ["Release Artist"],
+            "featured_artists": ["Release Feature"],
+            "remixers": ["Release Remixer"],
+            "songwriter_names": ["Release Writer"],
+            "producers": ["Release Producer"],
+            "credits": [{"name": "Release Mixer", "role": "mixer"}],
+            "language": "English",
+        },
+        {
+            "title": "Explicit Empty Track",
+            "primary_artists": [],
+            "featured_artists": [],
+            "remixers": [],
+            "songwriter_names": [],
+            "producers": [],
+            "credits": [],
+        },
+        "tracks/explicit-empty.flac",
+        1,
+    )
+
+    assert "artists" not in payload
+    assert "writers" not in payload
+    assert "credits" not in payload
+
+
+def test_toolost_track_payload_legacy_missing_metadata_inherits_and_consolidates_roles():
+    payload = server.build_toolost_track_payload(
+        {
+            "primary_artists": ["Shared Artist"],
+            "featured_artists": ["Featured Artist"],
+            "remixers": ["Shared Artist"],
+            "songwriter_names": ["Writer One"],
+            "producers": ["Credit Person"],
+            "credits": [
+                {"name": "writer one", "role": "lyricist"},
+                {"name": "Credit Person", "role": "mixer"},
+                {"name": "credit person", "role": "producer"},
+            ],
+            "language": "English",
+        },
+        {"title": "Legacy Track Without Per-track Metadata"},
+        "tracks/legacy.flac",
+        1,
+    )
+
+    assert payload["artists"] == [
+        {"name": "Shared Artist", "role": ["primary", "remixer"]},
+        {"name": "Featured Artist", "role": ["featuring"]},
+    ]
+    assert payload["writers"] == [
+        {"name": "Writer One", "role": ["composer", "author"]},
+    ]
+    assert payload["credits"] == [
+        {"name": "Credit Person", "role": ["producer", "mixer"]},
+    ]
+
+
+def test_toolost_payload_preview_uses_delivery_builders_without_audio_keys():
+    preview = server.build_toolost_payload_preview({
+        "title": "Preview Release",
+        "genre": "Pop",
+        "language": "English",
+        "release_date": "2026-05-01",
+        "primary_artists": ["Preview Artist"],
+        "remixers": ["Preview Remixer"],
+        "tracks": [{
+            "title": "Preview Track",
+            "primary_artists": ["Preview Artist"],
+            "remixers": ["Preview Remixer"],
+            "songwriter_names": ["Preview Writer"],
+            "credits": [{"name": "Preview Producer", "role": "Producer"}],
+        }],
+    })
+
+    assert preview["metadata"]["participants"] == [
+        {"name": "Preview Artist", "role": ["primary"]},
+        {"name": "Preview Remixer", "role": ["remixer"]},
+    ]
+    assert preview["tracks"][0]["artists"] == [
+        {"name": "Preview Artist", "role": ["primary"]},
+        {"name": "Preview Remixer", "role": ["remixer"]},
+    ]
+    assert preview["tracks"][0]["writers"] == [
+        {"name": "Preview Writer", "role": ["composer"]},
+    ]
+    assert preview["tracks"][0]["credits"] == [
+        {"name": "Preview Producer", "role": ["producer"]},
+    ]
+    assert "audioFileKey" not in preview["tracks"][0]
+
+
+def test_admin_export_queue_embeds_local_toolost_payload_preview(monkeypatch):
+    release = {
+        "id": "preview-queue-release",
+        "title": "Queue Preview",
+        "genre": "Pop",
+        "language": "English",
+        "release_date": "2026-05-01",
+        "primary_artists": ["Queue Artist"],
+        "status": "approved",
+        "tracks": [{
+            "track_number": 1,
+            "title": "Queue Track",
+            "primary_artists": ["Queue Artist"],
+            "songwriter_names": ["Queue Writer"],
+            "credits": [{"name": "Queue Producer", "role": "Producer"}],
+        }],
+    }
+
+    class QueueCursor:
+        def sort(self, *_args, **_kwargs):
+            return self
+
+        async def to_list(self, _limit):
+            return [release]
+
+    class QueueReleases:
+        def find(self, *_args, **_kwargs):
+            return QueueCursor()
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=QueueReleases()))
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value={"_id": "admin-1", "role": "owner"}))
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda *_args, **_kwargs: None)
+
+    response = asyncio.run(server.admin_export_pending_releases(SimpleNamespace()))
+
+    preview = response[0]["toolost_payload_preview"]
+    assert preview["tracks"][0]["writers"] == [{"name": "Queue Writer", "role": ["composer"]}]
+    assert preview["tracks"][0]["credits"] == [{"name": "Queue Producer", "role": ["producer"]}]
+
+
+def test_normalize_release_tracks_persists_remixers_and_preserves_explicit_empty_groups():
+    release_data = server.ReleaseCreate(
+        title="Normalization Test",
+        genre="Pop",
+        language="English",
+        release_date="2026-05-01",
+        primary_artists=[{"name": "Release Artist"}],
+        featured_artists=[{"name": "Release Feature"}],
+        producers=["Release Producer"],
+        remixers=["Release Remixer"],
+        credits=[{"name": "Release Writer", "role": "Composer"}],
+        songwriter_names=["Legacy Writer"],
+        tracks=[
+            {"title": "Missing Groups"},
+            {
+                "title": "Explicit Empty Groups",
+                "primary_artists": [],
+                "featured_artists": [],
+                "producers": [],
+                "remixers": [],
+                "credits": [],
+                "songwriter_names": [],
+            },
+        ],
+    )
+
+    tracks = server.normalize_release_tracks(
+        release_data,
+        genre=release_data.genre,
+        language=release_data.language,
+        primary_artists=[{"name": "Release Artist"}],
+    )
+
+    assert tracks[0]["primary_artists"] == ["Release Artist"]
+    assert tracks[0]["featured_artists"] == ["Release Feature"]
+    assert tracks[0]["producers"] == ["Release Producer"]
+    assert tracks[0]["remixers"] == ["Release Remixer"]
+    assert tracks[0]["credits"] == [{"name": "Release Writer", "role": "Composer"}]
+    assert tracks[0]["songwriter_names"] == ["Legacy Writer"]
+    assert tracks[1]["primary_artists"] == []
+    assert tracks[1]["featured_artists"] == []
+    assert tracks[1]["producers"] == []
+    assert tracks[1]["remixers"] == []
+    assert tracks[1]["credits"] == []
+    assert tracks[1]["songwriter_names"] == []
+
+
+def test_normalize_credit_entries_uses_singular_role_when_roles_list_is_empty():
+    assert server.normalize_credit_entries([
+        {"name": "Credit Person", "roles": [], "role": "Producer", "ipi": "123456789"},
+    ]) == [
+        {"name": "Credit Person", "role": "Producer", "ipi": "123456789"},
+    ]
+
+
+def test_release_update_accepts_explicit_release_level_credit_groups():
+    payload = server.ReleaseUpdate(
+        producers=["Release Producer"],
+        remixers=["Release Remixer"],
+        credits=[{"name": "Release Writer", "role": "Composer"}],
+        songwriter_names=["Legacy Writer"],
+        tracks=[{"title": "Track", "producers": [], "remixers": []}],
+    ).model_dump()
+
+    assert payload["producers"] == ["Release Producer"]
+    assert payload["remixers"] == ["Release Remixer"]
+    assert payload["credits"] == [{"name": "Release Writer", "role": "Composer"}]
+    assert payload["songwriter_names"] == ["Legacy Writer"]
+
+
+def test_toolost_preflight_requires_writer_on_each_explicit_track(tmp_path, monkeypatch):
+    first_audio = tmp_path / "first.flac"
+    second_audio = tmp_path / "second.flac"
+    first_audio.write_bytes(b"fLaC")
+    second_audio.write_bytes(b"fLaC")
+    monkeypatch.setattr(server, "build_export_artwork_url", lambda _release: "https://cdn.example.com/artwork.jpg")
+
+    release = {
+        "id": "writer-preflight-release",
+        "title": "Writer Preflight",
+        "genre": "Pop",
+        "language": "English",
+        "release_date": "2026-05-01",
+        "primary_artists": ["Primary Artist"],
+        "songwriter_names": ["Release Writer"],
+        "rights_certified": True,
+        "tracks": [
+            {
+                "track_number": 1,
+                "title": "Complete Track",
+                "primary_artists": ["Primary Artist"],
+                "songwriter_names": ["Track One Writer"],
+                "credits": [],
+                "audio_path": str(first_audio),
+            },
+            {
+                "track_number": 2,
+                "title": "Missing Writer Track",
+                "primary_artists": ["Primary Artist"],
+                "songwriter_names": [],
+                "credits": [],
+                "audio_path": str(second_audio),
+            },
+        ],
+    }
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        server.validate_toolost_release_preflight(release)
+
+    assert "track 2 needs at least one writer credit" in str(exc_info.value.detail)
+
+
+def test_release_readiness_requires_a_writer_on_every_track():
+    release = {
+        "tracks": [
+            {"songwriter_names": ["Writer One"], "credits": []},
+            {"songwriter_names": [], "credits": [{"name": "Producer Two", "role": "producer"}]},
+        ],
+    }
+
+    readiness = server.compute_release_readiness(release)
+    writer_check = next(check for check in readiness["checks"] if check["key"] == "credits")
+
+    assert writer_check == {
+        "key": "credits",
+        "label": "Every track has a writer credit",
+        "pass": False,
+    }
+
+
 def test_toolost_ai_assisted_normalization_keeps_false_values_false():
     for value in (None, False, 0, "", "none", "false", "no", "human"):
         assert server.is_toolost_ai_assisted(value) is False
@@ -7019,6 +7284,20 @@ def test_toolost_source_fingerprint_changes_only_for_delivery_relevant_data():
     assert server.build_toolost_source_fingerprint({
         **release,
         "tracks": [{**release["tracks"][0], "audio_path": "uploads/replaced.wav"}],
+    }) != original
+    assert server.build_toolost_source_fingerprint({**release, "producers": ["Release Producer"]}) != original
+    assert server.build_toolost_source_fingerprint({**release, "remixers": ["Release Remixer"]}) != original
+    assert server.build_toolost_source_fingerprint({
+        **release,
+        "tracks": [{**release["tracks"][0], "producers": ["Track Producer"]}],
+    }) != original
+    assert server.build_toolost_source_fingerprint({
+        **release,
+        "tracks": [{**release["tracks"][0], "remixers": ["Track Remixer"]}],
+    }) != original
+    assert server.build_toolost_source_fingerprint({
+        **release,
+        "tracks": [{**release["tracks"][0], "remixers_full": [{"name": "Track Remixer"}]}],
     }) != original
 
 
