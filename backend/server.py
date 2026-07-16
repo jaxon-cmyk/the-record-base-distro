@@ -56,6 +56,7 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.exceptions import InvalidTag
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 try:
     from emergentintegrations.payments.stripe.checkout import StripeCheckout, CheckoutSessionRequest
@@ -1805,7 +1806,11 @@ async def load_toolost_token(include_secret: bool = False) -> Optional[dict]:
     record = await db.site_settings.find_one({"key": TOOLOST_TOKEN_SETTINGS_KEY}, {"_id": 0})
     if not record:
         return None
-    token_doc = decrypt_toolost_payload(record.get("encrypted_value") or "")
+    try:
+        token_doc = decrypt_toolost_payload(record.get("encrypted_value") or "")
+    except (InvalidTag, ValueError, TypeError, json.JSONDecodeError) as exc:
+        logger.warning("Ignoring unreadable Too Lost %s token record", TOOLOST_ENVIRONMENT, exc_info=exc)
+        return None
     if not token_doc:
         return None
     if include_secret:

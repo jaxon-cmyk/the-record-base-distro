@@ -6,6 +6,7 @@ import os
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from cryptography.exceptions import InvalidTag
 
 from fastapi import BackgroundTasks, Response
 from fastapi.testclient import TestClient
@@ -7093,3 +7094,14 @@ def test_toolost_environment_has_separate_oauth_and_usage_records():
     assert f"_{server.TOOLOST_ENVIRONMENT}_" in server.TOOLOST_TOKEN_SETTINGS_KEY
     assert f"_{server.TOOLOST_ENVIRONMENT}_" in server.TOOLOST_OAUTH_STATE_SETTINGS_KEY
     assert f"_{server.TOOLOST_ENVIRONMENT}_" in server.TOOLOST_USAGE_SETTINGS_KEY
+
+
+def test_load_toolost_token_ignores_unreadable_encrypted_record(monkeypatch):
+    class SiteSettings:
+        async def find_one(self, query, projection):
+            return {"encrypted_value": "trb-toolost-v1:not-decryptable"}
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(site_settings=SiteSettings()))
+    monkeypatch.setattr(server, "decrypt_toolost_payload", lambda value: (_ for _ in ()).throw(InvalidTag()))
+
+    assert asyncio.run(server.load_toolost_token(include_secret=False)) is None
