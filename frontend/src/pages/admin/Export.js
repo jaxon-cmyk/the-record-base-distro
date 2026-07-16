@@ -1128,7 +1128,7 @@ export default function AdminExport() {
                   <Checkbox
                     checked={selectedIds.includes(release.id)}
                     onCheckedChange={(checked) => toggleSelected(release.id, Boolean(checked))}
-                    disabled={Boolean(actionLoading) || selectedRelease.toolost_export_locked}
+                    disabled={Boolean(actionLoading) || release.toolost_export_locked}
                     aria-label={`Select ${release.title}`}
                   />
                 </div>
