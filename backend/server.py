@@ -364,6 +364,16 @@ def normalize_toolost_oauth_url(value: str, fallback: str, oauth_path: str) -> s
     return url
 
 
+def parse_toolost_scopes(value: Optional[str], fallback: str) -> List[str]:
+    raw = str(value or fallback).strip().strip("\"'")
+    scopes: List[str] = []
+    for item in raw.replace(",", " ").split():
+        scope = item.strip().strip("\"'")
+        if scope and scope not in scopes:
+            scopes.append(scope)
+    return scopes
+
+
 TOOLOST_SANDBOX_CLIENT_ID = (os.environ.get("TOOLOST_SANDBOX_CLIENT_ID") or "a1f09ea4-70a2-4625-9ee7-6660aad07385").strip()
 TOOLOST_SANDBOX_CLIENT_SECRET = (os.environ.get("TOOLOST_SANDBOX_CLIENT_SECRET") or "").strip()
 TOOLOST_SANDBOX_REDIRECT_URI = (os.environ.get("TOOLOST_SANDBOX_REDIRECT_URI") or "https://therecordbase.com/api").strip()
@@ -371,14 +381,10 @@ TOOLOST_SANDBOX_API_BASE_URL = (os.environ.get("TOOLOST_SANDBOX_API_BASE_URL") o
 TOOLOST_SANDBOX_AUTHORIZE_URL = normalize_toolost_oauth_url(os.environ.get("TOOLOST_SANDBOX_AUTHORIZE_URL"), "https://sandbox.toolost.com/oauth/authorize", "/oauth/authorize")
 TOOLOST_SANDBOX_REGISTER_URL = normalize_toolost_oauth_url(os.environ.get("TOOLOST_SANDBOX_REGISTER_URL"), "https://sandbox.toolost.com/oauth/register", "/oauth/register")
 TOOLOST_SANDBOX_TOKEN_URL = normalize_toolost_oauth_url(os.environ.get("TOOLOST_SANDBOX_TOKEN_URL"), "https://sandbox.toolost.com/oauth/token", "/oauth/token")
-TOOLOST_SANDBOX_SCOPES = [
-    scope.strip()
-    for scope in (
-        os.environ.get("TOOLOST_SANDBOX_SCOPES")
-        or "read:profile read:catalog read:analytics write:releases"
-    ).replace(",", " ").split()
-    if scope.strip()
-]
+TOOLOST_SANDBOX_SCOPES = parse_toolost_scopes(
+    os.environ.get("TOOLOST_SANDBOX_SCOPES"),
+    "read:profile read:catalog read:analytics write:releases",
+)
 TOOLOST_ENVIRONMENT = (os.environ.get("TOOLOST_ENVIRONMENT") or "sandbox").strip().lower()
 if TOOLOST_ENVIRONMENT not in {"sandbox", "production"}:
     logger.error("Invalid TOOLOST_ENVIRONMENT; failing closed to sandbox")
@@ -398,14 +404,10 @@ TOOLOST_REDIRECT_URI = (os.environ.get("TOOLOST_REDIRECT_URI") or "https://there
 TOOLOST_API_BASE_URL = (os.environ.get("TOOLOST_API_BASE_URL") or _TOOLOST_DEFAULT_API_BASE_URL).strip().rstrip("/")
 TOOLOST_AUTHORIZE_URL = normalize_toolost_oauth_url(os.environ.get("TOOLOST_AUTHORIZE_URL"), _TOOLOST_DEFAULT_AUTHORIZE_URL, "/oauth/authorize")
 TOOLOST_TOKEN_URL = normalize_toolost_oauth_url(os.environ.get("TOOLOST_TOKEN_URL"), _TOOLOST_DEFAULT_TOKEN_URL, "/oauth/token")
-TOOLOST_SCOPES = [
-    scope.strip()
-    for scope in (
-        os.environ.get("TOOLOST_SCOPES")
-        or "read:profile read:releases write:releases"
-    ).replace(",", " ").split()
-    if scope.strip()
-]
+TOOLOST_SCOPES = parse_toolost_scopes(
+    os.environ.get("TOOLOST_SCOPES"),
+    "read:profile read:releases write:releases",
+)
 
 
 def _enforce_toolost_environment_url(value: str, *, expected_host: str, fallback: str, setting: str) -> str:
@@ -1462,7 +1464,11 @@ async def load_toolost_sandbox_token(include_secret: bool = False) -> Optional[d
     record = await db.site_settings.find_one({"key": TOOLOST_SANDBOX_TOKEN_SETTINGS_KEY}, {"_id": 0})
     if not record:
         return None
-    token_doc = decrypt_toolost_sandbox_payload(record.get("encrypted_value") or "")
+    try:
+        token_doc = decrypt_toolost_sandbox_payload(record.get("encrypted_value") or "")
+    except Exception as exc:
+        logger.warning("Too Lost sandbox OAuth token could not be decrypted; reconnect OAuth: %s", type(exc).__name__)
+        return None
     if not token_doc:
         return None
     if include_secret:
@@ -1809,7 +1815,7 @@ async def load_toolost_token(include_secret: bool = False) -> Optional[dict]:
     try:
         token_doc = decrypt_toolost_payload(record.get("encrypted_value") or "")
     except (InvalidTag, ValueError, TypeError, json.JSONDecodeError) as exc:
-        logger.warning("Ignoring unreadable Too Lost %s token record", TOOLOST_ENVIRONMENT, exc_info=exc)
+        logger.warning("Ignoring unreadable Too Lost %s token record; reconnect OAuth: %s", TOOLOST_ENVIRONMENT, type(exc).__name__)
         return None
     if not token_doc:
         return None
@@ -2112,6 +2118,7 @@ def _request_toolost_api(method: str, path: str, access_token: str, payload: Opt
             headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"},
             json=payload,
             timeout=60,
+            allow_redirects=False,
         )
     except requests.RequestException as exc:
         raise HTTPException(status_code=502, detail=f"Too Lost {TOOLOST_ENVIRONMENT} API request failed: {exc}") from exc
@@ -2120,6 +2127,16 @@ def _request_toolost_api(method: str, path: str, access_token: str, payload: Opt
     except ValueError:
         body = {"message": response.text[:1000]}
     return response.status_code, body, dict(response.headers)
+
+
+def toolost_response_looks_html(body: Any) -> bool:
+    candidates = [body]
+    if isinstance(body, dict):
+        candidates.extend(body.get(key) for key in ("message", "detail", "error"))
+    return any(
+        isinstance(value, str) and re.search(r"<!doctype\s+html|<html(?:\s|>)", value, re.IGNORECASE)
+        for value in candidates
+    )
 
 
 async def request_toolost_api(method: str, path: str, payload: Optional[dict] = None) -> dict:
@@ -2137,7 +2154,14 @@ async def request_toolost_api(method: str, path: str, payload: Optional[dict] = 
             except Exception as quota_exc:
                 logger.error("Could not record ambiguous Too Lost call: %s", quota_exc)
             raise
-        quota = await record_toolost_quota_headers(headers)
+        try:
+            quota = await record_toolost_quota_headers(headers)
+        except Exception as exc:
+            # The remote request already completed and the local call was
+            # counted when reserved. Do not lose a successful provider result
+            # (and potentially duplicate a draft) because telemetry failed.
+            logger.error("Could not record Too Lost quota response headers: %s", exc)
+            quota = {"tracking_error": True}
     finally:
         try:
             await release_toolost_api_call_reservation()
@@ -2152,8 +2176,30 @@ async def request_toolost_api(method: str, path: str, payload: Optional[dict] = 
         "body": body,
         "quota": quota,
     }
-    if status_code >= 400:
-        message = body.get("error_description") or body.get("message") or body.get("error") or f"Too Lost {TOOLOST_ENVIRONMENT} API request failed"
+    content_type = str(next((value for key, value in headers.items() if str(key).casefold() == "content-type"), "")).casefold()
+    if 200 <= status_code < 300 and status_code != 204 and (
+        (content_type and "json" not in content_type) or toolost_response_looks_html(body)
+    ):
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "message": f"Too Lost {TOOLOST_ENVIRONMENT} API returned {content_type} instead of JSON",
+                "response": envelope,
+            },
+        )
+    if not 200 <= status_code < 300:
+        if isinstance(body, dict):
+            message = body.get("error_description") or body.get("message") or body.get("error")
+        elif isinstance(body, list):
+            parts = [
+                str(item.get("message") or item.get("msg") or item.get("error") or item)
+                if isinstance(item, dict) else str(item)
+                for item in body[:10]
+            ]
+            message = "; ".join(part for part in parts if part)
+        else:
+            message = str(body or "").strip()
+        message = message or f"Too Lost {TOOLOST_ENVIRONMENT} API request failed"
         raise HTTPException(status_code=status_code, detail={"message": message, "response": envelope})
     return envelope
 
@@ -2395,6 +2441,23 @@ def build_toolost_submit_idempotency_key(toolost_release_id: Any, source_fingerp
     release_fragment = re.sub(r"[^A-Za-z0-9_-]+", "-", str(toolost_release_id or "release")).strip("-_")[:64] or "release"
     digest = hashlib.sha256(f"{toolost_release_id}:{source_fingerprint}".encode("utf-8")).hexdigest()[:32]
     return f"trb-submit-{release_fragment}-{digest}"
+
+
+def build_toolost_submit_checkpoint_recovery_fields() -> dict:
+    return {
+        "toolost_production_export_status": "retry_pending",
+        "toolost_production_export_stage": "submit_checkpoint",
+        "toolost_production_export_error": "Too Lost accepted submit, but TRB must safely reconcile its local checkpoint",
+        "toolost_production_export_locked_at": None,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def toolost_review_allows_export(release: dict, environment: Optional[str] = None) -> bool:
+    active_environment = str(environment or TOOLOST_ENVIRONMENT).strip().lower()
+    if active_environment == "sandbox":
+        return True
+    return release.get("moderation_status") == "CLEARED" and not release.get("edit_pending_review")
 
 
 def build_toolost_metadata_payload(release: dict) -> dict:
@@ -2705,7 +2768,14 @@ def put_toolost_presigned_file(
     except (OSError, requests.RequestException) as exc:
         raise HTTPException(status_code=502, detail=f"Too Lost audio upload failed: {exc}") from exc
     if response.status_code >= 400:
-        raise HTTPException(status_code=502, detail=f"Too Lost audio storage returned HTTP {response.status_code}")
+        response_excerpt = (response.text or "").strip().replace("\n", " ")[:300]
+        request_id = response.headers.get("x-request-id") or response.headers.get("x-amz-request-id")
+        detail = f"Too Lost audio storage returned HTTP {response.status_code}"
+        if request_id:
+            detail += f" (request {request_id})"
+        if response_excerpt:
+            detail += f": {response_excerpt}"
+        raise HTTPException(status_code=502, detail=detail)
 
 
 async def get_toolost_usage_status() -> dict:
@@ -2723,6 +2793,14 @@ async def get_toolost_usage_status() -> dict:
         "requests_per_minute": TOOLOST_REQUESTS_PER_MINUTE,
         "quota_checked_at": usage.get("quota_checked_at"),
     }
+
+
+async def get_toolost_usage_status_best_effort() -> Optional[dict]:
+    try:
+        return await get_toolost_usage_status()
+    except Exception as exc:
+        logger.warning("Could not read Too Lost usage status: %s", exc)
+        return None
 
 
 async def create_toolost_export_log(*, release: dict, actor: dict, status: str, stage: str, response: Optional[dict] = None, error: Any = None) -> dict:
@@ -12572,7 +12650,8 @@ def run_free_ai_metadata_check(release: dict, track_target: dict) -> dict:
 
 def resolve_media_binary(binary_name: str, env_path: str = "") -> Optional[str]:
     if env_path:
-        return env_path
+        configured = Path(env_path).expanduser()
+        return str(configured) if configured.is_file() and os.access(configured, os.X_OK) else None
     discovered = shutil.which(binary_name)
     if discovered:
         return discovered
@@ -12583,17 +12662,20 @@ def resolve_media_binary(binary_name: str, env_path: str = "") -> Optional[str]:
         str(Path(__file__).resolve().parent.parent / "tools" / "bin" / binary_name),
     ]
     for candidate in common_paths:
-        if Path(candidate).exists():
+        if Path(candidate).is_file() and os.access(candidate, os.X_OK):
             return candidate
     return None
 
 
 async def run_media_command(*args: str) -> dict:
-    process = await asyncio.create_subprocess_exec(
-        *args,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *args,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    except OSError as exc:
+        return {"returncode": 127, "stdout": "", "stderr": f"Could not start media tool: {exc}"}
     stdout, stderr = await process.communicate()
     return {
         "returncode": process.returncode,
@@ -30323,7 +30405,7 @@ async def get_admin_toolost_status(request: Request):
         "api_base_url": TOOLOST_API_BASE_URL,
         "scopes": TOOLOST_SCOPES,
         "token": token_doc,
-        "usage": await get_toolost_usage_status(),
+        "usage": await get_toolost_usage_status_best_effort(),
     }
 
 
@@ -30660,10 +30742,10 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             lock_lost.set()
 
     async def complete_stage(stage: str, extra: Optional[dict] = None) -> None:
-        stages.add(stage)
+        next_stages = {*stages, stage}
         update_fields = {
             "toolost_production_export_stage": stage,
-            "toolost_production_completed_stages": sorted(stages),
+            "toolost_production_completed_stages": sorted(next_stages),
             "toolost_production_export_locked_at": datetime.now(timezone.utc).isoformat(),
             "updated_at": datetime.now(timezone.utc).isoformat(),
             **(extra or {}),
@@ -30683,6 +30765,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         if result.matched_count != 1:
             lock_lost.set()
             raise HTTPException(status_code=409, detail="Too Lost export checkpoint could not be saved because the lock changed")
+        stages.add(stage)
         release.update(update_fields)
 
     try:
@@ -30690,7 +30773,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         # overrides and preflight from that snapshot so an edit immediately
         # before the claim is never overwritten by stale form data.
         source_release = _apply_toolost_code_overrides(source_release, payload)
-        if source_release.get("moderation_status") != "CLEARED" or source_release.get("edit_pending_review"):
+        if not toolost_review_allows_export(source_release):
             raise HTTPException(status_code=400, detail="Only cleared releases with no pending edit review can be sent to Too Lost")
         validate_toolost_release_preflight(source_release)
         source_payload_updates = {
@@ -30799,26 +30882,37 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                     or "submitted" in (release.get("toolost_production_completed_stages") or [])
                 )
             ):
-                await db.releases.update_one(
-                    {"id": source_release_id, "toolost_queue_export_lock_id": lock_id},
-                    {"$set": {
-                        "toolost_sandbox_test_passed": True,
-                        "toolost_sandbox_tested_at": release.get("toolost_production_submitted_at") or sandbox_now,
-                        "toolost_sandbox_test_fingerprint": source_fingerprint,
-                        "toolost_sandbox_release_id": release.get("toolost_production_release_id"),
-                    }},
-                )
+                existing_sandbox_fields = {
+                    "toolost_sandbox_test_passed": True,
+                    "toolost_sandbox_tested_at": release.get("toolost_production_submitted_at") or sandbox_now,
+                    "toolost_sandbox_test_fingerprint": source_fingerprint,
+                    "toolost_sandbox_release_id": release.get("toolost_production_release_id"),
+                }
+                try:
+                    await db.releases.update_one(
+                        {"id": source_release_id, "toolost_queue_export_lock_id": lock_id},
+                        {"$set": existing_sandbox_fields},
+                    )
+                except Exception as exc:
+                    logger.warning("Could not restore the Too Lost sandbox marker for %s: %s", source_release_id, exc)
                 return {
                     "message": "This queued release already passed the Too Lost sandbox test and remains in the export queue",
-                    "release": serialize_release(source_release),
+                    "release": serialize_release({**source_release, **existing_sandbox_fields}),
                     "sandbox_release": serialize_release(release),
-                    "usage": await get_toolost_usage_status(),
+                    "toolost_release_id": str(release.get("toolost_production_release_id") or ""),
+                    "usage": await get_toolost_usage_status_best_effort(),
                     "environment": TOOLOST_ENVIRONMENT,
                 }
             job_id = str(release["id"])
 
         if release.get("toolost_production_export_status") == "submitted" or "submitted" in (release.get("toolost_production_completed_stages") or []):
-            return {"message": "Release was already submitted to Too Lost", "release": serialize_release(release), "usage": await get_toolost_usage_status()}
+            return {
+                "message": "Release was already submitted to Too Lost",
+                "release": serialize_release(release),
+                "toolost_release_id": str(release.get("toolost_production_release_id") or ""),
+                "usage": await get_toolost_usage_status_best_effort(),
+                "environment": TOOLOST_ENVIRONMENT,
+            }
 
         claim_query = {
             "id": job_id,
@@ -31015,6 +31109,15 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 pass
         try:
             if job_id:
+                if submission_accepted and not workflow_succeeded:
+                    await job_collection.update_one(
+                        {
+                            "id": job_id,
+                            "toolost_production_export_lock_id": lock_id,
+                            "toolost_production_export_status": "processing",
+                        },
+                        {"$set": build_toolost_submit_checkpoint_recovery_fields()},
+                    )
                 await job_collection.update_one(
                     {
                         "id": job_id,
@@ -31042,16 +31145,18 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
     updated_job = await job_collection.find_one({"id": job_id}, {"_id": 0}) or release
     if TOOLOST_ENVIRONMENT == "sandbox":
         tested_at = updated_job.get("toolost_production_submitted_at") or datetime.now(timezone.utc).isoformat()
-        await db.releases.update_one(
-            {"id": source_release_id},
-            {"$set": {
-                "toolost_sandbox_test_passed": True,
-                "toolost_sandbox_tested_at": tested_at,
-                "toolost_sandbox_test_fingerprint": source_fingerprint,
-                "toolost_sandbox_release_id": updated_job.get("toolost_production_release_id"),
-            }},
-        )
-        response_release = await db.releases.find_one({"id": source_release_id}, {"_id": 0}) or source_release
+        sandbox_result_fields = {
+            "toolost_sandbox_test_passed": True,
+            "toolost_sandbox_tested_at": tested_at,
+            "toolost_sandbox_test_fingerprint": source_fingerprint,
+            "toolost_sandbox_release_id": updated_job.get("toolost_production_release_id"),
+        }
+        try:
+            await db.releases.update_one({"id": source_release_id}, {"$set": sandbox_result_fields})
+            response_release = await db.releases.find_one({"id": source_release_id}, {"_id": 0}) or {**source_release, **sandbox_result_fields}
+        except Exception as exc:
+            logger.warning("Too Lost accepted sandbox release %s but TRB could not save its sandbox marker: %s", source_release_id, exc)
+            response_release = {**source_release, **sandbox_result_fields}
     else:
         response_release = await db.releases.find_one({"id": source_release_id}, {"_id": 0}) or updated_job
         try:
@@ -31114,7 +31219,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         "sandbox_release": serialize_release(updated_job) if TOOLOST_ENVIRONMENT == "sandbox" else None,
         "toolost_release_id": str(updated_job.get("toolost_production_release_id") or ""),
         "response": latest_response,
-        "usage": await get_toolost_usage_status(),
+        "usage": await get_toolost_usage_status_best_effort(),
         "environment": TOOLOST_ENVIRONMENT,
     }
 

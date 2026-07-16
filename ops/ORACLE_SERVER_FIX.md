@@ -93,7 +93,7 @@ TOOLOST_ENVIRONMENT=sandbox
 TOOLOST_CLIENT_ID=<your Too Lost sandbox client ID>
 TOOLOST_CLIENT_SECRET=<your Too Lost sandbox client secret>
 TOOLOST_REDIRECT_URI=https://therecordbase.com/api
-TOOLOST_SCOPES="read:profile read:releases write:releases"
+TOOLOST_SCOPES="read:catalog read:analytics read:releases read:profile read:preferences write:releases write:preferences read:earnings read:audience read:sales"
 # Safety controls: keep at least 500 calls unused and cap each fixed minute at
 # 25 calls. Even two adjacent buckets total at most 50, below Too Lost Free's
 # 60 requests in any rolling minute.

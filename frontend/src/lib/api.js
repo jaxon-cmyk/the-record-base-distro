@@ -47,17 +47,16 @@ const AGREEMENT_ALLOWLIST = [
   '/social/dmca-notices',
 ];
 
-function isMaintenanceHtml(value) {
+function isHtmlDocument(value) {
   return typeof value === 'string'
-    && /<!doctype html|<html/i.test(value)
-    && /maintenance mode|updating our servers/i.test(value);
+    && /<!doctype html|<html(?:\s|>)/i.test(value);
 }
 
 function normalizeHtmlErrorResponse(error) {
   const data = error?.response?.data;
   const detail = data?.detail ?? data;
   const raw = data?.body?.raw || data?.error?.body?.raw || data?.detail?.body?.raw;
-  if (!isMaintenanceHtml(detail) && !isMaintenanceHtml(raw)) {
+  if (!isHtmlDocument(detail) && !isHtmlDocument(raw)) {
     return;
   }
   const structuredDetail = data?.detail && typeof data.detail === 'object' ? data.detail : null;
@@ -117,7 +116,26 @@ api.interceptors.request.use((config) => {
 });
 
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const contentType = String(response?.headers?.['content-type'] || '').toLowerCase();
+    if (!contentType.includes('text/html') && !isHtmlDocument(response?.data)) {
+      return response;
+    }
+    const error = new Error('The API returned HTML instead of JSON.');
+    error.config = response.config;
+    error.response = {
+      ...response,
+      data: {
+        detail: {
+          message: 'The API returned HTML instead of JSON; the action was not marked successful.',
+          code: 'unexpected_api_html',
+          status_code: response.status,
+          next_step: 'Check the active nginx API configuration and backend logs before retrying.',
+        },
+      },
+    };
+    return Promise.reject(error);
+  },
   async (error) => {
     const originalConfig = error.config || {};
     normalizeHtmlErrorResponse(error);

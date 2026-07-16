@@ -7096,6 +7096,13 @@ def test_toolost_environment_has_separate_oauth_and_usage_records():
     assert f"_{server.TOOLOST_ENVIRONMENT}_" in server.TOOLOST_USAGE_SETTINGS_KEY
 
 
+def test_toolost_scope_parser_removes_literal_environment_quotes_and_duplicates():
+    assert server.parse_toolost_scopes(
+        '"read:catalog read:analytics,write:releases read:catalog"',
+        "read:profile",
+    ) == ["read:catalog", "read:analytics", "write:releases"]
+
+
 def test_load_toolost_token_ignores_unreadable_encrypted_record(monkeypatch):
     class SiteSettings:
         async def find_one(self, query, projection):
@@ -7105,3 +7112,106 @@ def test_load_toolost_token_ignores_unreadable_encrypted_record(monkeypatch):
     monkeypatch.setattr(server, "decrypt_toolost_payload", lambda value: (_ for _ in ()).throw(InvalidTag()))
 
     assert asyncio.run(server.load_toolost_token(include_secret=False)) is None
+
+
+def test_toolost_invalid_encrypted_token_requires_reconnect_instead_of_500(monkeypatch):
+    settings = SimpleNamespace(find_one=AsyncMock(return_value={"encrypted_value": "trb-toolost-v1:not-valid"}))
+    monkeypatch.setattr(server, "db", SimpleNamespace(site_settings=settings))
+
+    assert asyncio.run(server.load_toolost_token()) is None
+
+
+def test_toolost_provider_error_array_keeps_provider_status(monkeypatch):
+    monkeypatch.setattr(server, "get_toolost_access_token", AsyncMock(return_value="token"))
+    monkeypatch.setattr(server, "reserve_toolost_api_call", AsyncMock())
+    monkeypatch.setattr(server, "release_toolost_api_call_reservation", AsyncMock())
+    monkeypatch.setattr(server, "record_toolost_quota_headers", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        server,
+        "_request_toolost_api",
+        lambda *_args: (422, [{"message": "Primary artist is required"}], {}),
+    )
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.request_toolost_api("POST", "/releases", {}))
+
+    assert exc_info.value.status_code == 422
+    assert exc_info.value.detail["message"] == "Primary artist is required"
+
+
+def test_toolost_redirect_is_not_treated_as_success(monkeypatch):
+    monkeypatch.setattr(server, "get_toolost_access_token", AsyncMock(return_value="token"))
+    monkeypatch.setattr(server, "reserve_toolost_api_call", AsyncMock())
+    monkeypatch.setattr(server, "release_toolost_api_call_reservation", AsyncMock())
+    monkeypatch.setattr(server, "record_toolost_quota_headers", AsyncMock(return_value={}))
+    monkeypatch.setattr(server, "_request_toolost_api", lambda *_args: (302, {"message": "Redirected"}, {"content-type": "text/html"}))
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.request_toolost_api("POST", "/releases", {}))
+
+    assert exc_info.value.status_code == 302
+
+
+def test_toolost_success_html_is_not_checkpointed(monkeypatch):
+    monkeypatch.setattr(server, "get_toolost_access_token", AsyncMock(return_value="token"))
+    monkeypatch.setattr(server, "reserve_toolost_api_call", AsyncMock())
+    monkeypatch.setattr(server, "release_toolost_api_call_reservation", AsyncMock())
+    monkeypatch.setattr(server, "record_toolost_quota_headers", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        server,
+        "_request_toolost_api",
+        lambda *_args: (200, {"message": "<html>maintenance</html>"}, {}),
+    )
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.request_toolost_api("POST", "/releases", {}))
+
+    assert exc_info.value.status_code == 502
+    assert "instead of JSON" in exc_info.value.detail["message"]
+
+
+def test_toolost_quota_telemetry_failure_keeps_successful_provider_response(monkeypatch):
+    monkeypatch.setattr(server, "get_toolost_access_token", AsyncMock(return_value="token"))
+    monkeypatch.setattr(server, "reserve_toolost_api_call", AsyncMock())
+    monkeypatch.setattr(server, "release_toolost_api_call_reservation", AsyncMock())
+    monkeypatch.setattr(server, "record_toolost_quota_headers", AsyncMock(side_effect=RuntimeError("mongo unavailable")))
+    monkeypatch.setattr(
+        server,
+        "_request_toolost_api",
+        lambda *_args: (201, {"data": {"id": "draft-1"}}, {"content-type": "application/json"}),
+    )
+
+    response = asyncio.run(server.request_toolost_api("POST", "/releases", {}))
+
+    assert response["status_code"] == 201
+    assert response["body"]["data"]["id"] == "draft-1"
+    assert response["quota"] == {"tracking_error": True}
+
+
+def test_toolost_submit_checkpoint_recovery_is_retryable_and_unlocked():
+    fields = server.build_toolost_submit_checkpoint_recovery_fields()
+
+    assert fields["toolost_production_export_status"] == "retry_pending"
+    assert fields["toolost_production_export_stage"] == "submit_checkpoint"
+    assert fields["toolost_production_export_locked_at"] is None
+    assert "safely reconcile" in fields["toolost_production_export_error"]
+
+
+def test_toolost_sandbox_can_test_pending_release_without_production_override():
+    pending_release = {"moderation_status": "PENDING", "edit_pending_review": True}
+    cleared_release = {"moderation_status": "CLEARED", "edit_pending_review": False}
+
+    assert server.toolost_review_allows_export(pending_release, "sandbox") is True
+    assert server.toolost_review_allows_export(pending_release, "production") is False
+    assert server.toolost_review_allows_export(cleared_release, "production") is True
+
+
+def test_resolve_media_binary_rejects_missing_configured_path(tmp_path):
+    assert server.resolve_media_binary("ffmpeg", str(tmp_path / "missing-ffmpeg")) is None
+
+
+def test_run_media_command_reports_spawn_failure():
+    result = asyncio.run(server.run_media_command("/definitely/missing/trb-media-tool"))
+
+    assert result["returncode"] == 127
+    assert "Could not start media tool" in result["stderr"]

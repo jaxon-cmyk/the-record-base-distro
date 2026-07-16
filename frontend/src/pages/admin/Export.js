@@ -137,12 +137,37 @@ function formatApiErrorMessage(detail, fallback) {
     return messages.join('; ') || fallback;
   }
   if (typeof detail?.message === 'string' && detail.message.trim()) {
-    return detail.message;
+    const diagnostics = [
+      detail.status_code ? `HTTP ${detail.status_code}` : '',
+      detail.upstream_context || '',
+      detail.next_step || '',
+    ].filter(Boolean);
+    return diagnostics.length ? `${detail.message} (${diagnostics.join(' · ')})` : detail.message;
   }
   if (typeof detail?.detail === 'string' && detail.detail.trim()) {
     return detail.detail;
   }
   return fallback;
+}
+
+function normalizeQueueRelease(release) {
+  if (!release || typeof release !== 'object' || !release.id) return null;
+  const arrayFields = [
+    'primary_artists',
+    'primary_artists_full',
+    'featured_artists',
+    'featured_artists_full',
+    'collaborator_splits',
+    'credits',
+  ];
+  const normalized = { ...release };
+  arrayFields.forEach((field) => {
+    normalized[field] = Array.isArray(release[field]) ? release[field] : [];
+  });
+  normalized.tracks = Array.isArray(release.tracks)
+    ? release.tracks.filter((track) => track && typeof track === 'object')
+    : [];
+  return normalized;
 }
 
 function formatArtistMappings(artists = []) {
@@ -265,8 +290,14 @@ export default function AdminExport() {
       }
       const { data: countData } = countResult.value;
       const { data: releasesData } = releasesResult.value;
+      const normalizedReleases = Array.isArray(releasesData)
+        ? releasesData.map(normalizeQueueRelease).filter(Boolean)
+        : [];
+      if (!Array.isArray(releasesData)) {
+        throw new Error('The export queue returned an invalid response.');
+      }
       setPendingCount(countData.pending_count);
-      setReleases(releasesData);
+      setReleases(normalizedReleases);
       if (toolostResult.status === 'fulfilled') {
         setToolostStatus(toolostResult.value.data);
         setToolostStatusError('');
@@ -275,10 +306,15 @@ export default function AdminExport() {
         setToolostStatus(null);
         setToolostStatusError(formatApiErrorMessage(err?.response?.data?.detail, err?.message || 'Too Lost status is temporarily unavailable.'));
       }
-      setSelectedIds((current) => current.filter((id) => releasesData.some((release) => release.id === id)));
+      setSelectedRelease((current) => {
+        if (!current?.id) return null;
+        const refreshed = normalizedReleases.find((release) => release.id === current.id);
+        return refreshed ? { ...current, ...refreshed } : null;
+      });
+      setSelectedIds((current) => current.filter((id) => normalizedReleases.some((release) => release.id === id)));
       setFormState(
         Object.fromEntries(
-          releasesData.map((release) => [
+          normalizedReleases.map((release) => [
             release.id,
             {
               upc: release.upc && release.upc !== 'Not Assigned' ? release.upc : '',
@@ -741,6 +777,7 @@ export default function AdminExport() {
     });
     setActionLoading(`toolost-${release.id}`);
     setErrorMessage('');
+    setSuccessMessage('');
     try {
       const { data } = await adminAPI.exportTooLostRelease(release.id, {
         upc: form.upc || release.upc || '',
@@ -748,6 +785,9 @@ export default function AdminExport() {
         external_pre_save_url: form.external_pre_save_url || release.external_pre_save_url || '',
         tracks,
       });
+      if (!data || typeof data !== 'object' || !data.environment || !data.release || !data.toolost_release_id || !data.message) {
+        throw new Error('Too Lost returned an incomplete success response; the queue will be refreshed before retry is allowed.');
+      }
       setSuccessMessage(data.message || `${release.title} was submitted to Too Lost.`);
       if (data.usage) {
         setToolostStatus((current) => ({ ...(current || {}), usage: data.usage }));
@@ -757,13 +797,18 @@ export default function AdminExport() {
       await loadPageData();
     } catch (err) {
       const detail = err.response?.data?.detail;
+      try {
+        await loadPageData();
+      } catch {
+        // Preserve the original export error; loadPageData reports its own queue failure.
+      }
       setErrorMessage(formatApiErrorMessage(detail, err.message || 'Too Lost export failed. The saved checkpoint can be retried safely.'));
     } finally {
       setActionLoading('');
     }
   };
 
-  const handleMarkDistributed = async (release, force = false) => {
+  const handleMarkDistributed = async (release) => {
     if (!release?.id || actionLoading) return;
     if (toolostStatus?.is_sandbox && !window.confirm('This is a live queue action, not a sandbox test. It will move the original release out of the export queue. Continue?')) return;
     const form = formState[release.id] || { upc: '', isrc: '', trackIsrcs: {} };
@@ -781,7 +826,7 @@ export default function AdminExport() {
         upc: form.upc || release.upc || '',
         isrc: form.isrc || release.isrc || (tracks.length === 1 ? tracks[0].isrc : '') || '',
         external_pre_save_url: form.external_pre_save_url || '',
-        force,
+        force: false,
         tracks,
       });
       setSuccessMessage(data.message || `${release.title} moved to pending distribution.`);
@@ -983,7 +1028,7 @@ export default function AdminExport() {
               {toolostStatusError && <p className="mt-2 text-xs text-amber-200">{toolostStatusError}</p>}
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button type="button" onClick={connectTooLost} disabled={toolostAuthLoading || !toolostStatus?.configured} className="bg-white text-black hover:bg-white/90">
+              <Button type="button" onClick={connectTooLost} disabled={toolostAuthLoading} className="bg-white text-black hover:bg-white/90">
                 {toolostAuthLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
                 {toolostStatus?.connected ? 'Reconnect Too Lost' : 'Connect Too Lost'}
               </Button>
@@ -1446,7 +1491,7 @@ export default function AdminExport() {
                   <Button
                     type="button"
                     onClick={() => handleTooLostExport(selectedRelease)}
-                    disabled={Boolean(actionLoading) || selectedRelease.toolost_export_locked || !toolostStatus?.connected || selectedRelease.moderation_status !== 'CLEARED' || selectedRelease.edit_pending_review || selectedRelease.is_exported || selectedRelease.exported_at}
+                    disabled={Boolean(actionLoading) || selectedRelease.toolost_export_locked || !toolostStatus?.connected || (!toolostStatus?.is_sandbox && (selectedRelease.moderation_status !== 'CLEARED' || selectedRelease.edit_pending_review)) || selectedRelease.is_exported || selectedRelease.exported_at}
                     className="bg-emerald-500 hover:bg-emerald-600 text-white"
                   >
                     {actionLoading === `toolost-${selectedRelease.id}` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Send className="w-4 h-4 mr-2" />}
@@ -1464,22 +1509,12 @@ export default function AdminExport() {
                       {toolostStatus?.is_sandbox ? 'Queue without API (live)' : 'Queue without API'}
                     </Button>
                   )}
-                  {selectedRelease.moderation_status !== 'CLEARED' && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => handleMarkDistributed(selectedRelease, true)}
-                      disabled={Boolean(actionLoading) || selectedRelease.toolost_export_locked || selectedRelease.is_exported || selectedRelease.exported_at}
-                      className="border-amber-400/30 text-amber-200 hover:bg-amber-500/10"
-                    >
-                      {actionLoading === selectedRelease.id ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
-                      Override & Send
-                    </Button>
-                  )}
                 </div>
                 {selectedRelease.moderation_status !== 'CLEARED' && (
                   <p className="text-xs text-amber-200">
-                    This release is not fully cleared. Use the override button only when you intentionally want to bypass moderation.
+                    {toolostStatus?.is_sandbox
+                      ? 'You can test this pending release in the sandbox. The hidden test copy will not move the original release out of this queue.'
+                      : 'This release must clear moderation before it can be sent to Too Lost production.'}
                   </p>
                 )}
               </div>
