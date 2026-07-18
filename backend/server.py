@@ -7484,7 +7484,7 @@ LABEL_BANK_ROLES = {"label_owner", "label_manager"}
 
 
 def should_scope_bank_to_label_team(user: dict) -> bool:
-    return bool(get_effective_team_id(user)) and user.get("role") not in INTERNAL_ROLES and user.get("role") != "viewer"
+    return bool(get_effective_team_id(user)) and str(user.get("role") or "").strip().lower() in LABEL_BANK_ROLES
 
 
 def collect_scope_user_identifiers(scope_users: List[dict]) -> list:
@@ -7555,8 +7555,12 @@ def filter_bank_scope_earning_users(scope_users: List[dict]) -> list[dict]:
     if not scope_users:
         return []
 
-    artist_users = [member for member in scope_users if str(member.get("role") or "").strip().lower() == "artist"]
-    return artist_users or scope_users
+    earning_users = [
+        member
+        for member in scope_users
+        if str(member.get("role") or "").strip().lower() in {"artist", "label_owner"}
+    ]
+    return earning_users or scope_users
 
 
 def summarize_bank_transactions(transactions: List[dict]) -> dict:
@@ -11219,9 +11223,15 @@ def _build_metadata_match_result(
     evidence_type: str = "direct_reupload",
     evidence_label: Optional[str] = None,
 ) -> dict:
+    provider_label = {
+        "apple music": "Apple Music",
+        "musicbrainz": "MusicBrainz",
+        "spotify": "Spotify",
+        "wikipedia": "Wikipedia",
+    }.get(provider.strip().lower(), provider[:1].upper() + provider[1:])
     return {
         "passed": False,
-        "reason": f'{provider[:1].upper()}{provider[1:]} metadata match found: "{title}"{f" by {artist_text}" if artist_text else ""}.',
+        "reason": f'{provider_label} metadata match found: "{title}"{f" by {artist_text}" if artist_text else ""}.',
         "score": score,
         "provider": provider,
         "match_type": match_type,
@@ -11259,13 +11269,19 @@ def _build_title_similarity_scan_result(
     raw_match: Optional[dict] = None,
 ) -> dict:
     confidence = round(max(0.1, min(1.0, float(score or 0.8))), 2)
+    provider_label = {
+        "apple music": "Apple Music",
+        "musicbrainz": "MusicBrainz",
+        "spotify": "Spotify",
+        "wikipedia": "Wikipedia",
+    }.get(provider.strip().lower(), provider[:1].upper() + provider[1:])
     return {
         "provider": provider,
         "passed": True,
         "status": "possible_match",
         "available": True,
         "reason": (
-            f'{provider[:1].upper()}{provider[1:]} title/artist similarity found: "{title}"'
+            f'{provider_label} title/artist similarity found: "{title}"'
             f'{f" by {artist_text}" if artist_text else ""}. This is informational only because song titles and artist names can repeat.'
         ),
         "confidence": confidence,
@@ -11398,14 +11414,25 @@ def _score_audio_source_scan(source_results: List[dict], query: dict) -> float:
     if matched_results:
         return max(float(result.get("confidence") or 0.0) for result in matched_results)
 
-    available_results = [result for result in source_results if result.get("available", True) and result.get("status") != "unavailable"]
+    unavailable_providers = {
+        result.get("provider")
+        for result in source_results
+        if result.get("provider") and (result.get("available") is False or result.get("status") == "unavailable")
+    }
+    available_results = [
+        result for result in source_results
+        if result.get("available", True)
+        and result.get("status") != "unavailable"
+        and result.get("provider") not in unavailable_providers
+    ]
+    available_providers = {result.get("provider") for result in available_results if result.get("provider")}
     confidence = 0.55
-    confidence += min(0.3, 0.12 * len(available_results))
-    if query.get("track_isrc"):
+    confidence += min(0.3, 0.12 * len(available_providers))
+    if query.get("isrc"):
         confidence += 0.06
-    if query.get("release_upc"):
+    if query.get("upc"):
         confidence += 0.06
-    if query.get("track_title"):
+    if query.get("title"):
         confidence += 0.03
     if not any(result.get("warnings") for result in available_results):
         confidence += 0.03
@@ -11423,8 +11450,25 @@ def _finalize_audio_source_scan_result(
 ) -> dict:
     match_result = next((result for result in source_results if result.get("status") == "matched"), None)
     confidence = _score_audio_source_scan(source_results, query)
-    sources_checked = [result.get("provider") for result in source_results if result.get("available", True) and result.get("provider")]
-    available_results = [result for result in source_results if result.get("available", True) and result.get("status") != "unavailable"]
+    unavailable_providers = {
+        result.get("provider")
+        for result in source_results
+        if result.get("provider") and (result.get("available") is False or result.get("status") == "unavailable")
+    }
+    sources_checked = list(dict.fromkeys(
+        result.get("provider")
+        for result in source_results
+        if result.get("available", True)
+        and result.get("status") != "unavailable"
+        and result.get("provider")
+        and result.get("provider") not in unavailable_providers
+    ))
+    available_results = [
+        result for result in source_results
+        if result.get("available", True)
+        and result.get("status") != "unavailable"
+        and result.get("provider") not in unavailable_providers
+    ]
     providers_checked = list(dict.fromkeys(provider_names))
 
     if match_result:
@@ -11443,7 +11487,7 @@ def _finalize_audio_source_scan_result(
             },
         }
 
-    if not available_results:
+    if not available_results or provider_errors:
         return {
             "passed": True,
             "available": False,
@@ -11521,9 +11565,10 @@ async def run_audio_source_scan(release: dict, track_target: dict, *, include_ac
         "upc": context["release_upc"],
     }
 
-    if include_acrcloud:
+    audio_path = str(track_target.get("audio_path") or "").strip()
+    if include_acrcloud and audio_path:
         provider_names.append("acrcloud")
-        acrcloud_result = await _attempt("acrcloud", acrcloud_identify_audio(track_target["audio_path"]))
+        acrcloud_result = await _attempt("acrcloud", acrcloud_identify_audio(audio_path))
         if acrcloud_result:
             source_results.append(acrcloud_result)
             if acrcloud_result.get("status") == "matched":
@@ -11851,7 +11896,11 @@ async def run_audio_source_scan(release: dict, track_target: dict, *, include_ac
         })
 
     if context["release_upc"] and (track_target.get("track_number") in {1, None}):
-        spotify_album = await _attempt("spotify", spotify_find_album_by_upc(context["release_upc"]))
+        spotify_album = (
+            await _attempt("spotify", spotify_find_album_by_upc(context["release_upc"]))
+            if spotify_is_configured()
+            else None
+        )
         if spotify_album:
             candidate_title = spotify_album.get("name") or context["release_title"] or context["track_title"]
             candidate_artist_text = spotify_album.get("artist_text") or context["release_artist_text"]
@@ -11884,15 +11933,20 @@ async def run_audio_source_scan(release: dict, track_target: dict, *, include_ac
                 provider_errors=provider_errors,
                 query=query,
             )
-        source_results.append({
-            "provider": "spotify",
-            "status": "passed",
-            "available": True,
-            "reason": "No Spotify UPC match detected.",
-            "confidence": 0.7,
-        })
+        if spotify_is_configured():
+            source_results.append({
+                "provider": "spotify",
+                "status": "passed",
+                "available": True,
+                "reason": "No Spotify UPC match detected.",
+                "confidence": 0.7,
+            })
 
-        apple_album = await _attempt("apple music", apple_music_find_album_by_upc(context["release_upc"]))
+        apple_album = (
+            await _attempt("apple music", apple_music_find_album_by_upc(context["release_upc"]))
+            if apple_music_is_configured()
+            else None
+        )
         if apple_album:
             candidate_title = apple_album.get("name") or context["release_title"] or context["track_title"]
             candidate_artist_text = apple_album.get("artist_text") or context["release_artist_text"]
@@ -11925,13 +11979,14 @@ async def run_audio_source_scan(release: dict, track_target: dict, *, include_ac
                 provider_errors=provider_errors,
                 query=query,
             )
-        source_results.append({
-            "provider": "apple music",
-            "status": "passed",
-            "available": True,
-            "reason": "No Apple Music UPC match detected.",
-            "confidence": 0.7,
-        })
+        if apple_music_is_configured():
+            source_results.append({
+                "provider": "apple music",
+                "status": "passed",
+                "available": True,
+                "reason": "No Apple Music UPC match detected.",
+                "confidence": 0.7,
+            })
 
     if context["track_title"]:
         if spotify_is_configured():
@@ -12322,6 +12377,19 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
 
         return None
 
+    scan_decision = details.get("scan_decision") or {}
+    if (scan_decision.get("scan_status") or "").strip().lower() == "source_mismatch":
+        return {
+            "source": "pipeline",
+            "status": scan_decision.get("scan_status") or "needs_review",
+            "reason": scan_decision.get("reason"),
+            "confidence": scan_decision.get("confidence"),
+            "sources_checked": scan_decision.get("sources_checked") or [],
+            "risk_signals": scan_decision.get("risk_signals") or [],
+            "evidence": scan_decision.get("evidence") or [],
+            "evidence_label": "Theft / reuse evidence trail",
+        }
+
     highlighted_track = _get_primary_moderation_track(details)
     metadata_result = (
         (highlighted_track or {}).get("metadata_match")
@@ -12412,7 +12480,6 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
             "findings": cross_track_findings,
         }
 
-    scan_decision = details.get("scan_decision") or {}
     if scan_decision:
         return {
             "source": "pipeline",
@@ -13740,7 +13807,7 @@ def _normalize_chromaprint_import_row(row: dict) -> dict:
         "release_title": release_title,
         "audio_filename": audio_filename,
         "track_number": track_number,
-        "isrc": sanitize_export_code(get_csv_value(row, "isrc", "track_isrc")),
+        "isrc": sanitize_export_code(get_csv_value(row, "isrc", "track_isrc", "track isrc")),
         "upc": sanitize_export_code(get_csv_value(row, "upc", "release_upc")),
         "source_id": (get_csv_value(row, "source_id", "external_id", "id") or "").strip() or None,
         "notes": (get_csv_value(row, "notes", "description", "memo") or "").strip() or None,
@@ -14039,7 +14106,10 @@ async def _backfill_chromaprint_catalog_entries(skip_existing: bool = False, *, 
     skipped = 0
     failures = []
     catalog = _get_chromaprint_catalog_collection()
-    query = {"status": {"$in": ["approved", "distributed"]}}
+    # Reconciliation must also visit rejected catalog sources so stale
+    # fingerprints are removed instead of leaving the cleanup branch below
+    # unreachable.
+    query = {"status": {"$in": ["approved", "distributed", "rejected", "store_rejected"]}}
     if _chromaprint_reconciliation_cursor:
         query["updated_at"] = {"$lt": _chromaprint_reconciliation_cursor}
     releases = await db.releases.find(query).sort("updated_at", -1).limit(batch_size).to_list(batch_size)
@@ -15189,12 +15259,14 @@ def build_release_audio_scan_decision(track_results: List[dict]) -> dict:
     evidence = _summarize_audio_scan_evidence(track_results)
     if not audio_scans:
         return {
+            "passed": True,
             "scan_status": "needs_review",
             "reason": "Audio verification needs review.",
             "confidence": 0.0,
             "sources_checked": [],
             "risk_signals": [],
             "evidence": [],
+            "evidence_type": "inconclusive",
         }
 
     reasons = [scan.get("reason") for scan in audio_scans if scan.get("reason")]
@@ -15213,42 +15285,54 @@ def build_release_audio_scan_decision(track_results: List[dict]) -> dict:
             if item.get("scan_status") == "source_mismatch"
             or item.get("evidence_type") in {"direct_reupload", "sample_or_reuse"}
         ]
+        evidence_types = {item.get("evidence_type") for item in risk_signals if item.get("evidence_type")}
+        evidence_type = "sample_or_reuse" if "sample_or_reuse" in evidence_types else (
+            "direct_reupload" if "direct_reupload" in evidence_types else "inconclusive"
+        )
         return {
+            "passed": False,
             "scan_status": "source_mismatch",
             "reason": reasons[0] if reasons else "A source match was detected.",
             "confidence": confidence,
             "sources_checked": sources_checked,
             "risk_signals": risk_signals,
             "evidence": evidence,
+            "evidence_type": evidence_type,
         }
 
     if confidence >= MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD and len(sources_checked) >= MODERATION_AUTO_CLEAR_MIN_SOURCES and not provider_unavailable:
         return {
+            "passed": True,
             "scan_status": "auto_cleared",
             "reason": f"Auto-cleared after verifying against {len(sources_checked)} catalog source{'s' if len(sources_checked) != 1 else ''} with confidence {confidence:.2f}.",
             "confidence": confidence,
             "sources_checked": sources_checked,
             "risk_signals": [item for item in evidence if item.get("scan_status") != "auto_cleared" and item.get("evidence_type") != "verified_original"],
             "evidence": evidence,
+            "evidence_type": "verified_original",
         }
 
     if provider_unavailable:
         return {
+            "passed": True,
             "scan_status": "provider_unavailable",
             "reason": "Audio verification needs manual review because one or more sources were unavailable.",
             "confidence": confidence,
             "sources_checked": sources_checked,
             "risk_signals": [item for item in evidence if item.get("scan_status") == "provider_unavailable"],
             "evidence": evidence,
+            "evidence_type": "provider_unavailable",
         }
 
     return {
+        "passed": True,
         "scan_status": "needs_review",
         "reason": reasons[0] if reasons else f"Audio verification needs review. Confidence is {confidence:.2f}.",
         "confidence": confidence,
         "sources_checked": sources_checked,
         "risk_signals": [item for item in evidence if item.get("evidence_type") not in {"verified_original"}],
         "evidence": evidence,
+        "evidence_type": "inconclusive",
     }
 
 
@@ -22238,6 +22322,21 @@ async def get_billing_target_user(user: dict) -> tuple[dict, object]:
     return user, current_user_id
 
 
+def can_manage_billing_target(user: dict, billing_owner_id) -> bool:
+    current_user_id = resolve_user_record_id(user.get("_id"))
+    resolved_billing_owner_id = resolve_user_record_id(billing_owner_id)
+    if current_user_id == resolved_billing_owner_id:
+        return True
+
+    role = str(user.get("role") or "").strip().lower()
+    team_id = resolve_user_record_id(user.get("team_id"))
+    return bool(
+        role == "label_manager"
+        and team_id
+        and team_id == resolved_billing_owner_id
+    )
+
+
 async def resolve_billing_subscription_reference(user: dict, current_subscription: Optional[dict]) -> tuple[Optional[str], Optional[str], Optional[dict]]:
     normalized_plan = ((current_subscription or {}).get("plan") or user.get("active_paid_plan") or user.get("plan") or "").strip().lower()
 
@@ -22258,6 +22357,35 @@ async def resolve_billing_subscription_reference(user: dict, current_subscriptio
     add_subscription_candidate(user.get("subscription_id"))
     add_session_candidate((current_subscription or {}).get("session_id"))
     add_session_candidate(user.get("subscription_session_id"))
+
+    # A subscription ID already stored on the active subscription/user is the
+    # authoritative Stripe reference. Resolve its exact transaction with direct
+    # lookups instead of scanning all paid transactions, so billing controls do
+    # not depend on unrelated transaction history.
+    if subscription_candidates:
+        subscription_id = subscription_candidates[0]
+        supporting_txn = await db.payment_transactions.find_one(
+            {
+                **build_user_id_match_query("user_id", user.get("_id")),
+                "subscription_id": subscription_id,
+            },
+            {"_id": 0},
+        )
+        resolved_session_id = session_candidates[0] if session_candidates else None
+        if not supporting_txn and resolved_session_id:
+            supporting_txn = await db.payment_transactions.find_one(
+                {
+                    **build_user_id_match_query("user_id", user.get("_id")),
+                    "session_id": resolved_session_id,
+                },
+                {"_id": 0},
+            )
+        if supporting_txn and not resolved_session_id:
+            resolved_session_id = (
+                str(supporting_txn.get("session_id") or supporting_txn.get("checkout_session_id") or "").strip()
+                or None
+            )
+        return subscription_id, resolved_session_id, supporting_txn
 
     candidate_txns: list[dict] = []
     supporting_txn = await get_recent_paid_subscription_transaction_for_user(user, plan_hint=normalized_plan)
@@ -29609,6 +29737,10 @@ async def cancel_my_subscription(payload: CancelMySubscriptionRequest, request: 
     if user.get("role") == "viewer":
         raise HTTPException(status_code=403, detail="Viewer accounts cannot manage subscriptions")
 
+    billing_owner_id = resolve_label_finance_owner_id(user)
+    if not can_manage_billing_target(user, billing_owner_id):
+        raise HTTPException(status_code=403, detail="Only the billing owner or a label manager can manage the team subscription")
+
     billing_user, _billing_owner_id = await get_billing_target_user(user)
     current_subscription = await get_active_paid_subscription(billing_user)
     if not current_subscription:
@@ -29633,8 +29765,14 @@ async def change_my_subscription(payload: ChangeMySubscriptionPlanRequest, reque
         raise HTTPException(status_code=403, detail="Viewer accounts cannot manage subscriptions")
 
     target_plan = (payload.plan or "").strip().lower()
+    if target_plan == "enterprise":
+        raise HTTPException(status_code=403, detail="Enterprise subscription changes must be handled by The Record Base billing team")
     if target_plan not in PUBLIC_SELF_SERVE_PAID_PLANS:
         raise HTTPException(status_code=400, detail="Unsupported subscription plan")
+
+    billing_owner_id = resolve_label_finance_owner_id(user)
+    if not can_manage_billing_target(user, billing_owner_id):
+        raise HTTPException(status_code=403, detail="Only the billing owner or a label manager can manage the team subscription")
 
     billing_user, _billing_owner_id = await get_billing_target_user(user)
     current_subscription = await get_active_paid_subscription(billing_user)
@@ -29642,6 +29780,8 @@ async def change_my_subscription(payload: ChangeMySubscriptionPlanRequest, reque
         raise HTTPException(status_code=400, detail="You do not have an active paid subscription")
 
     current_plan = (current_subscription.get("plan") or "").strip().lower()
+    if current_plan == "enterprise":
+        raise HTTPException(status_code=403, detail="Enterprise subscription changes must be handled by The Record Base billing team")
     if current_plan == target_plan:
         return {
             "message": "You are already on this plan",
@@ -29682,11 +29822,29 @@ async def change_my_subscription(payload: ChangeMySubscriptionPlanRequest, reque
     canceled_at = parse_stripe_timestamp(get_stripe_object_field(subscription, "canceled_at"))
 
     if not current_txn and subscription_id:
-        current_txn = await db.payment_transactions.find_one({"subscription_id": subscription_id}, {"_id": 0})
+        current_txn = await db.payment_transactions.find_one(
+            {
+                **build_user_id_match_query("user_id", billing_user.get("_id")),
+                "subscription_id": subscription_id,
+            },
+            {"_id": 0},
+        )
     if not current_txn and resolved_session_id:
-        current_txn = await db.payment_transactions.find_one({"session_id": resolved_session_id}, {"_id": 0})
+        current_txn = await db.payment_transactions.find_one(
+            {
+                **build_user_id_match_query("user_id", billing_user.get("_id")),
+                "session_id": resolved_session_id,
+            },
+            {"_id": 0},
+        )
     if not current_txn and resolved_session_id:
-        current_txn = await db.payment_transactions.find_one({"checkout_session_id": resolved_session_id}, {"_id": 0})
+        current_txn = await db.payment_transactions.find_one(
+            {
+                **build_user_id_match_query("user_id", billing_user.get("_id")),
+                "checkout_session_id": resolved_session_id,
+            },
+            {"_id": 0},
+        )
 
     await update_billing_state_from_stripe_status(
         user_id=str(billing_user.get("_id") or ""),
@@ -50596,7 +50754,7 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         if stream_count <= 0:
             stream_count = 1
 
-        isrc = sanitize_export_code(get_csv_value(row, "isrc", "track_isrc"))
+        isrc = sanitize_export_code(get_csv_value(row, "isrc", "track_isrc", "track isrc"))
         upc = sanitize_export_code(get_csv_value(row, "upc", "release_upc"))
         period = get_csv_value(row, "period", "statement_period", "month") or "Royalty Import"
         if not description:
@@ -50733,7 +50891,7 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
 
         if owner_amount:
             await db.users.update_one(
-                {"_id": ObjectId(release_user_id)},
+                {"_id": resolve_user_record_id(release_user_id)},
                 {"$inc": {"wallet_balance": owner_amount, "bank_balance": owner_amount}}
             )
             updated_user_ids.add(str(release_user_id))
@@ -51577,7 +51735,7 @@ async def _process_catalog_isrc_import(
             "track_title": get_csv_value(row, "track title"),
             "track_version": get_csv_value(row, "track version"),
             "upc": sanitize_export_code(get_csv_value(row, "upc")),
-            "isrc": sanitize_export_code(get_csv_value(row, "isrc", "track_isrc")),
+            "isrc": sanitize_export_code(get_csv_value(row, "isrc", "track_isrc", "track isrc")),
         }
 
         if not any([
@@ -51992,7 +52150,7 @@ def parse_live_catalog_release_groups(decoded_csv: str) -> List[dict]:
             "track_number": track_number,
             "title": track_title,
             "version": get_csv_value(row, "track version") or None,
-            "isrc": sanitize_export_code(get_csv_value(row, "isrc", "track_isrc")) or None,
+            "isrc": sanitize_export_code(get_csv_value(row, "isrc", "track_isrc", "track isrc")) or None,
             "preview_url": get_csv_value(row, "track preview link") or None,
         })
 
@@ -53072,6 +53230,8 @@ def _parse_import_boolean(value: Optional[str]) -> Optional[bool]:
 def _first_import_value(rows: List[dict], *names: str) -> str:
     for row in rows:
         value = get_csv_value(row, *names)
+        if not value and isinstance(row.get("raw_row"), dict):
+            value = get_csv_value(row["raw_row"], *names)
         if value:
             return value
     return ""
@@ -53237,7 +53397,7 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
             "track_listing": get_csv_value(row, "track listing", "track number", "track"),
             "track_id": get_csv_value(row, "track id", "track_id", "source id"),
             "upc": sanitize_export_code(get_csv_value(row, "upc", "release upc")),
-            "isrc": sanitize_export_code(get_csv_value(row, "isrc", "track_isrc")),
+            "isrc": sanitize_export_code(get_csv_value(row, "isrc", "track_isrc", "track isrc")),
             "release_link": get_csv_value(row, "release link", "release_url", "link"),
         }
 
@@ -53479,7 +53639,7 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
             ("original_upc", ("original upc",)),
             ("original_isrc", ("original isrc",)),
             ("upc", ("upc", "release upc")),
-            ("isrc", ("isrc", "track_isrc")),
+            ("isrc", ("isrc", "track_isrc", "track isrc")),
             ("sublabel_name", ("sublabel name", "label", "sub label")),
             ("p_line", ("p line", "p_line")),
             ("c_line", ("c line", "c_line")),
@@ -53529,62 +53689,64 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
                 for track in tracks:
                     track["primary_artists"] = list(new_primary_artist_names)
 
-        release_track_title = _first_import_value(rows, "track title", "song title", "track_title")
-        release_track_version = _first_import_value(rows, "track version")
-        release_track_listing = _first_import_value(rows, "track listing", "track number", "track")
-        release_track_id = _first_import_value(rows, "track id", "track_id", "source id")
-        release_track_genre = _first_import_value(rows, "track genre")
-        release_track_language = _first_import_value(rows, "track language")
-        release_track_songwriters = _first_import_value(rows, "track songwriter names", "songwriter names")
-        release_track_credits = _first_import_value(rows, "track credit entries")
-        release_track_number_raw = _first_import_value(rows, "track number", "track")
-        try:
-            release_track_number = int(release_track_number_raw) if release_track_number_raw else None
-        except (TypeError, ValueError):
-            release_track_number = None
-
         if tracks:
-            matched_track_index = None
-            if release_track_id:
-                for index, track in enumerate(tracks):
-                    candidate_track_id = str(track.get("id") or track.get("track_id") or track.get("source_id") or "").strip()
-                    if candidate_track_id and candidate_track_id == str(release_track_id).strip():
-                        matched_track_index = index
-                        break
-            if matched_track_index is None and release_track_listing and str(release_track_listing).strip().isdigit():
-                release_track_number = int(str(release_track_listing).strip())
-            if matched_track_index is None and release_track_number and 1 <= release_track_number <= len(tracks):
-                matched_track_index = release_track_number - 1
-            elif matched_track_index is None and release_track_title:
-                if len(tracks) == 1:
+            for import_row in rows:
+                release_track_title = _first_import_value([import_row], "track title", "song title", "track_title")
+                release_track_version = _first_import_value([import_row], "track version")
+                release_track_listing = _first_import_value([import_row], "track listing", "track number", "track")
+                release_track_id = _first_import_value([import_row], "track id", "track_id", "source id")
+                release_track_genre = _first_import_value([import_row], "track genre")
+                release_track_language = _first_import_value([import_row], "track language")
+                release_track_songwriters = _first_import_value([import_row], "track songwriter names", "songwriter names")
+                release_track_credits = _first_import_value([import_row], "track credit entries")
+                release_track_number_raw = _first_import_value([import_row], "track number", "track")
+                try:
+                    release_track_number = int(release_track_number_raw) if release_track_number_raw else None
+                except (TypeError, ValueError):
+                    release_track_number = None
+
+                matched_track_index = None
+                if release_track_id:
+                    for index, track in enumerate(tracks):
+                        candidate_track_id = str(track.get("id") or track.get("track_id") or track.get("source_id") or "").strip()
+                        if candidate_track_id and candidate_track_id == str(release_track_id).strip():
+                            matched_track_index = index
+                            break
+                if matched_track_index is None and release_track_listing and str(release_track_listing).strip().isdigit():
+                    release_track_number = int(str(release_track_listing).strip())
+                if matched_track_index is None and release_track_number and 1 <= release_track_number <= len(tracks):
+                    matched_track_index = release_track_number - 1
+                elif matched_track_index is None and release_track_title:
+                    if len(tracks) == 1:
+                        matched_track_index = 0
+                    else:
+                        row_track_signature = (
+                            normalize_import_text(release_track_title),
+                            normalize_import_text(release_track_version),
+                        )
+                        if row_track_signature[0]:
+                            for index, track in enumerate(tracks):
+                                track_signature = build_track_signature(track)
+                                if row_track_signature[0] == track_signature[0] and (
+                                    not row_track_signature[1] or row_track_signature[1] == track_signature[1]
+                                ):
+                                    matched_track_index = index
+                                    break
+                        if matched_track_index is None:
+                            release_title_signature = normalize_import_text(release.get("title"))
+                            if row_track_signature[0] and row_track_signature[0] == release_title_signature:
+                                matched_track_index = 0
+
+                if matched_track_index is None and len(tracks) == 1:
                     matched_track_index = 0
-                else:
-                    row_track_signature = (
-                        normalize_import_text(release_track_title),
-                        normalize_import_text(release_track_version),
-                    )
-                    if row_track_signature[0]:
-                        for index, track in enumerate(tracks):
-                            track_signature = build_track_signature(track)
-                            if row_track_signature[0] == track_signature[0] and (
-                                not row_track_signature[1] or row_track_signature[1] == track_signature[1]
-                            ):
-                                matched_track_index = index
-                                break
-                    if matched_track_index is None:
-                        release_title_signature = normalize_import_text(release.get("title"))
-                        if row_track_signature[0] and row_track_signature[0] == release_title_signature:
-                            matched_track_index = 0
+                if matched_track_index is None or matched_track_index >= len(tracks):
+                    continue
 
-            if matched_track_index is None and len(tracks) == 1:
-                matched_track_index = 0
-
-            if matched_track_index is not None and matched_track_index < len(tracks):
                 track_entry = tracks[matched_track_index]
                 track_updates = {}
                 track_updated_fields = []
                 effective_track_title = release_track_title or (new_title if len(tracks) == 1 else "")
-                row_track_isrc = sanitize_export_code(row.get("isrc"))
+                row_track_isrc = sanitize_export_code(import_row.get("isrc"))
 
                 if effective_track_title and effective_track_title != (track_entry.get("title") or ""):
                     track_updates["title"] = normalize_tier_title(effective_track_title)

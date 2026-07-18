@@ -23,9 +23,21 @@ class FakeCursor:
         self.items = items
         self._index = 0
 
-    def sort(self, field, direction):
+    def sort(self, field, direction=None):
+        if isinstance(field, list):
+            for sort_field, sort_direction in reversed(field):
+                self.items = sorted(
+                    self.items,
+                    key=lambda item: item.get(sort_field) or "",
+                    reverse=sort_direction == -1,
+                )
+            return self
         reverse = direction == -1
         self.items = sorted(self.items, key=lambda item: item.get(field) or "", reverse=reverse)
+        return self
+
+    def limit(self, value):
+        self.items = self.items[:value]
         return self
 
     def __aiter__(self):
@@ -47,24 +59,125 @@ class FakeReleasesCollection:
     def __init__(self, docs):
         self.docs = {doc["id"]: dict(doc) for doc in docs}
 
+    @staticmethod
+    def _get_path(doc, key):
+        target = doc
+        for part in key.split("."):
+            if isinstance(target, list):
+                try:
+                    target = target[int(part)]
+                except (IndexError, TypeError, ValueError):
+                    return None, False
+            elif isinstance(target, dict) and part in target:
+                target = target[part]
+            else:
+                return None, False
+        return target, True
+
     def _matches(self, doc, query):
         for key, value in query.items():
+            if key == "$and":
+                if not all(self._matches(doc, clause) for clause in value):
+                    return False
+                continue
             if key == "$or":
                 if not any(self._matches(doc, clause) for clause in value):
                     return False
                 continue
 
-            doc_value = doc.get(key)
+            doc_value, exists = self._get_path(doc, key)
             if isinstance(value, dict):
-                if "$in" in value and doc_value not in value["$in"]:
-                    return False
-                if "$ne" in value and doc_value == value["$ne"]:
-                    return False
+                for operator, operand in value.items():
+                    if operator == "$exists" and exists != bool(operand):
+                        return False
+                    if operator == "$in":
+                        if isinstance(doc_value, list):
+                            if not any(item in operand for item in doc_value):
+                                return False
+                        elif doc_value not in operand:
+                            return False
+                    if operator == "$nin":
+                        if isinstance(doc_value, list):
+                            if any(item in operand for item in doc_value):
+                                return False
+                        elif doc_value in operand:
+                            return False
+                    if operator == "$ne" and doc_value == operand:
+                        return False
+                    if operator == "$lt" and (doc_value is None or doc_value >= operand):
+                        return False
+                    if operator == "$lte" and (doc_value is None or doc_value > operand):
+                        return False
+                    if operator == "$gt" and (doc_value is None or doc_value <= operand):
+                        return False
+                    if operator == "$gte" and (doc_value is None or doc_value < operand):
+                        return False
+                    if operator == "$eq" and doc_value != operand:
+                        return False
                 continue
 
             if doc_value != value:
                 return False
         return True
+
+    @staticmethod
+    def _set_path(doc, key, value):
+        target = doc
+        parts = key.split(".")
+        for part in parts[:-1]:
+            if isinstance(target, list):
+                target = target[int(part)]
+                continue
+            next_target = target.get(part)
+            if next_target is None:
+                next_target = {}
+                target[part] = next_target
+            target = next_target
+        last = parts[-1]
+        if isinstance(target, list):
+            target[int(last)] = value
+        else:
+            target[last] = value
+
+    @staticmethod
+    def _unset_path(doc, key):
+        target = doc
+        parts = key.split(".")
+        for part in parts[:-1]:
+            if isinstance(target, list):
+                try:
+                    target = target[int(part)]
+                except (IndexError, TypeError, ValueError):
+                    return
+            elif isinstance(target, dict):
+                target = target.get(part)
+                if target is None:
+                    return
+            else:
+                return
+        last = parts[-1]
+        if isinstance(target, list):
+            try:
+                target[int(last)] = None
+            except (IndexError, TypeError, ValueError):
+                return
+        elif isinstance(target, dict):
+            target.pop(last, None)
+
+    def _apply_update(self, doc, update):
+        for key, value in update.get("$set", {}).items():
+            self._set_path(doc, key, value)
+        for key in update.get("$unset", {}):
+            self._unset_path(doc, key)
+        for key, value in update.get("$inc", {}).items():
+            current, _ = self._get_path(doc, key)
+            self._set_path(doc, key, (current or 0) + value)
+        for key, value in update.get("$push", {}).items():
+            current, _ = self._get_path(doc, key)
+            items = list(current or [])
+            items.append(value)
+            self._set_path(doc, key, items)
+        return doc
 
     async def find_one(self, query, projection=None):
         for doc in self.docs.values():
@@ -77,35 +190,17 @@ class FakeReleasesCollection:
         return SimpleNamespace(inserted_id=doc["id"])
 
     async def update_one(self, query, update):
-        doc = self.docs.get(query.get("id"))
-        if not doc:
-            return SimpleNamespace(matched_count=0, modified_count=0)
-        for key, value in update.get("$set", {}).items():
-            target = doc
-            parts = key.split(".")
-            for part in parts[:-1]:
-                if isinstance(target, list):
-                    target = target[int(part)]
-                    continue
-                next_target = target.get(part)
-                if next_target is None:
-                    next_target = {}
-                    target[part] = next_target
-                target = next_target
-            last = parts[-1]
-            if isinstance(target, list):
-                target[int(last)] = value
-            else:
-                target[last] = value
-        self.docs[doc["id"]] = doc
-        return SimpleNamespace(matched_count=1, modified_count=1)
+        for release_id, doc in self.docs.items():
+            if self._matches(doc, query):
+                self.docs[release_id] = self._apply_update(doc, update)
+                return SimpleNamespace(matched_count=1, modified_count=1)
+        return SimpleNamespace(matched_count=0, modified_count=0)
 
     async def update_many(self, query, update):
-        ids = set(query.get("id", {}).get("$in", []))
         modified = 0
-        for release_id in ids:
-            if release_id in self.docs:
-                self.docs[release_id].update(update.get("$set", {}))
+        for release_id, doc in self.docs.items():
+            if self._matches(doc, query):
+                self.docs[release_id] = self._apply_update(doc, update)
                 modified += 1
         return SimpleNamespace(modified_count=modified)
 
@@ -117,23 +212,19 @@ class FakeReleasesCollection:
             for field, direction in reversed(sort):
                 candidates.sort(key=lambda item: item.get(field) or "", reverse=direction == -1)
         doc = candidates[0]
-        doc.update(update.get("$set", {}))
+        self._apply_update(doc, update)
         self.docs[doc["id"]] = doc
         return dict(doc)
 
     async def delete_one(self, query):
-        existed = self.docs.pop(query.get("id"), None)
-        return SimpleNamespace(deleted_count=1 if existed else 0)
+        for release_id, doc in list(self.docs.items()):
+            if self._matches(doc, query):
+                self.docs.pop(release_id, None)
+                return SimpleNamespace(deleted_count=1)
+        return SimpleNamespace(deleted_count=0)
 
     def find(self, query, projection=None):
-        items = []
-        for doc in self.docs.values():
-            matches_status = query.get("status") is None or doc.get("status") == query.get("status")
-            export_filter = query.get("is_exported", {}).get("$ne")
-            matches_export = export_filter is None or doc.get("is_exported") != export_filter
-            if matches_status and matches_export:
-                items.append(dict(doc))
-        return FakeCursor(items)
+        return FakeCursor([dict(doc) for doc in self.docs.values() if self._matches(doc, query or {})])
 
 
 class FakeReleaseUploadsCollection(FakeReleasesCollection):
@@ -334,7 +425,7 @@ def test_create_release_normalizes_pasted_store_profile_links(monkeypatch):
     assert stored["primary_artists_full"][0]["appleId"] == "1452946818"
 
 
-def test_create_release_persists_video_distribution_fields(monkeypatch):
+def test_create_release_blocks_video_distribution_while_feature_is_coming_soon(monkeypatch):
     fake_db = FakeDB([])
     monkeypatch.setattr(server, "db", fake_db)
     monkeypatch.setattr(server, "sync_release_split_records", lambda *_args, **_kwargs: asyncio.sleep(0))
@@ -362,17 +453,15 @@ def test_create_release_persists_video_distribution_fields(monkeypatch):
         video_beta_acknowledged=True,
     )
 
-    result = run(server.create_release(payload, make_request()))
-    stored = fake_db.releases.docs[result["id"]]
+    with pytest.raises(server.HTTPException) as exc_info:
+        run(server.create_release(payload, make_request()))
 
-    assert stored["distribution_mode"] == "video"
-    assert stored["vevo_channel_action"] == "create"
-    assert stored["video_beta_acknowledged"] is True
-    assert stored["vevo_channel_reference"] is None
-    assert stored["video_distribution_payment_status"] == "included"
+    assert exc_info.value.status_code == 403
+    assert exc_info.value.detail == "TRB Video is coming soon"
+    assert fake_db.releases.docs == {}
 
 
-def test_create_release_blocks_non_enterprise_video_distribution(monkeypatch):
+def test_create_release_coming_soon_gate_precedes_video_plan_check(monkeypatch):
     fake_db = FakeDB([])
     monkeypatch.setattr(server, "db", fake_db)
 
@@ -402,7 +491,7 @@ def test_create_release_blocks_non_enterprise_video_distribution(monkeypatch):
         run(server.create_release(payload, make_request()))
 
     assert exc_info.value.status_code == 403
-    assert "Enterprise plan" in exc_info.value.detail
+    assert exc_info.value.detail == "TRB Video is coming soon"
 
 
 def test_update_release_normalizes_pasted_store_profile_links(monkeypatch):
@@ -683,6 +772,11 @@ def test_upload_routes_replace_existing_files(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "VIDEO_UPLOAD_DIR", video_dir)
     monkeypatch.setattr(server, "PUBLIC_API_BASE_URL", "https://api.therecordbase.com")
 
+    async def fake_create_audio_processing_task(*_args, **_kwargs):
+        return "task-upload-replacement"
+
+    monkeypatch.setattr(server, "create_audio_processing_task", fake_create_audio_processing_task)
+
     async def fake_user(_request):
         return {"_id": "user-1", "role": "label_owner"}
 
@@ -693,17 +787,21 @@ def test_upload_routes_replace_existing_files(monkeypatch, tmp_path):
     old_artwork = artwork_dir / "release-1_artwork.png"
     old_artwork.write_bytes(b"old-artwork")
 
-    audio_response = run(server.upload_audio("release-1", make_request(), make_upload("song.mp3", b"new-audio")))
-    artwork_response = run(server.upload_artwork("release-1", make_request(), make_upload("cover.jpg", b"new-artwork")))
+    audio_bytes = b"ID3\x04\x00\x00new-audio"
+    artwork_bytes = b"\xff\xd8\xffnew-artwork"
+    audio_response = run(server.upload_audio("release-1", make_request(), make_upload("song.mp3", audio_bytes)))
+    artwork_response = run(server.upload_artwork("release-1", make_request(), make_upload("cover.jpg", artwork_bytes)))
 
-    new_audio = audio_dir / "release-1_audio.wav"
-    new_artwork = artwork_dir / "release-1_artwork.jpg"
+    stored = fake_db.releases.docs["release-1"]
+    new_audio = Path(stored["tracks"][0]["audio_path"])
+    new_artwork = Path(stored["artwork_path"])
 
-    assert new_audio.read_bytes() == b"new-audio"
+    assert new_audio.read_bytes() == audio_bytes
+    assert not old_audio.exists()
     assert not old_artwork.exists()
-    assert new_artwork.read_bytes() == b"new-artwork"
-    assert audio_response["url"] == "https://api.therecordbase.com/uploads/audio/release-1_audio.wav"
-    assert artwork_response["url"] == "https://api.therecordbase.com/uploads/artwork/release-1_artwork.jpg"
+    assert new_artwork.read_bytes() == artwork_bytes
+    assert audio_response["url"] == server.build_track_audio_url("release-1", 1)
+    assert artwork_response["url"] == server.build_public_upload_url(str(new_artwork))
 
 
 def test_upload_video_replaces_existing_file(monkeypatch, tmp_path):
@@ -730,12 +828,13 @@ def test_upload_video_replaces_existing_file(monkeypatch, tmp_path):
     old_video = video_dir / "release-video_video.mov"
     old_video.write_bytes(b"old-video")
 
-    response = run(server.upload_video("release-video", make_request(), make_upload("master.mp4", b"new-video")))
+    video_bytes = b"\x00\x00\x00\x18ftypisomnew-video"
+    response = run(server.upload_video("release-video", make_request(), make_upload("master.mp4", video_bytes)))
 
     new_video = video_dir / "release-video_video.mp4"
     assert not old_video.exists()
-    assert new_video.read_bytes() == b"new-video"
-    assert response["url"] == "https://api.therecordbase.com/uploads/video/release-video_video.mp4"
+    assert new_video.read_bytes() == video_bytes
+    assert response["url"] == server.build_release_video_url("release-video")
     assert fake_db.releases.docs["release-video"]["video_path"] == str(new_video)
     assert fake_db.releases.docs["release-video"]["video_original_filename"] == "master.mp4"
 
@@ -781,6 +880,7 @@ def test_delete_release_requests_takedown(monkeypatch, tmp_path):
     release = {
         "id": "release-2",
         "user_id": "user-2",
+        "status": "distributed",
         "audio_path": str(audio_path),
         "artwork_path": str(artwork_path),
         "video_path": str(video_path),
@@ -794,7 +894,7 @@ def test_delete_release_requests_takedown(monkeypatch, tmp_path):
 
     monkeypatch.setattr(server, "get_current_user", fake_user)
 
-    response = run(server.delete_release("release-2", make_request()))
+    response = run(server.request_takedown("release-2", make_request()))
 
     assert response["message"] == "Takedown requested"
     assert audio_path.exists()
@@ -803,7 +903,7 @@ def test_delete_release_requests_takedown(monkeypatch, tmp_path):
     assert fake_db.releases.docs["release-2"]["takedown_date"] is not None
 
 
-def test_delete_release_preserves_catalog_entries_for_approved_release(monkeypatch, tmp_path):
+def test_delete_undelivered_approved_release_does_not_purge_catalog_entries(monkeypatch, tmp_path):
     audio_path = tmp_path / "audio" / "release-2a_audio.wav"
     artwork_path = tmp_path / "artwork" / "release-2a_artwork.png"
     audio_path.parent.mkdir()
@@ -841,15 +941,15 @@ def test_delete_release_preserves_catalog_entries_for_approved_release(monkeypat
 
     response = run(server.delete_release("release-2a", make_request()))
 
-    assert response["message"] == "Draft release deleted"
+    assert response["message"] == "Release deleted"
     assert "release-2a" not in fake_db.releases.docs
     assert catalog_deletes["internal"] == 0
     assert catalog_deletes["chromaprint"] == 0
-    assert audio_path.exists()
-    assert artwork_path.exists()
+    assert not audio_path.exists()
+    assert not artwork_path.exists()
 
 
-def test_admin_purge_release_deletes_catalog_entries(monkeypatch, tmp_path):
+def test_admin_purge_release_marks_takedown_and_deletes_catalog_entries(monkeypatch, tmp_path):
     audio_path = tmp_path / "audio" / "release-2b_audio.wav"
     artwork_path = tmp_path / "artwork" / "release-2b_artwork.png"
     audio_path.parent.mkdir()
@@ -872,7 +972,6 @@ def test_admin_purge_release_deletes_catalog_entries(monkeypatch, tmp_path):
         return {"_id": "admin-2", "role": "owner"}
 
     catalog_deletes = {"internal": 0, "chromaprint": 0}
-    cleaned_up = {"called": False}
 
     async def fake_delete_internal_catalog(_release_id):
         catalog_deletes["internal"] += 1
@@ -882,21 +981,20 @@ def test_admin_purge_release_deletes_catalog_entries(monkeypatch, tmp_path):
         catalog_deletes["chromaprint"] += 1
         return {"deleted": 1}
 
-    def fake_cleanup_release_files(_release):
-        cleaned_up["called"] = True
-
     monkeypatch.setattr(server, "get_current_user", fake_user)
     monkeypatch.setattr(server, "_delete_internal_approved_catalog_entries", fake_delete_internal_catalog)
     monkeypatch.setattr(server, "_delete_chromaprint_catalog_entries", fake_delete_chromaprint_catalog)
-    monkeypatch.setattr(server, "cleanup_release_files", fake_cleanup_release_files)
 
     response = run(server.purge_release("release-2b", make_request()))
 
-    assert response["message"] == "Release purged"
-    assert "release-2b" not in fake_db.releases.docs
+    assert response["message"] == "Release marked as taken down"
+    assert response["status"] == "takedown_completed"
+    assert fake_db.releases.docs["release-2b"]["status"] == "takedown_completed"
+    assert fake_db.releases.docs["release-2b"]["catalog_takedown_locked"] is True
     assert catalog_deletes["internal"] == 1
     assert catalog_deletes["chromaprint"] == 1
-    assert cleaned_up["called"] is True
+    assert audio_path.exists()
+    assert artwork_path.exists()
 
 
 def test_backfill_chromaprint_catalog_skips_existing_entries(monkeypatch):
@@ -911,9 +1009,8 @@ def test_backfill_chromaprint_catalog_skips_existing_entries(monkeypatch):
     class FakeReleasesCollection:
         def find(self, query, projection=None):
             status = query.get("status")
-            if status is None:
-                return FakeCursor(releases)
-            return FakeCursor([release for release in releases if release.get("status") == status])
+            allowed = set(status.get("$in", [])) if isinstance(status, dict) else {status}
+            return FakeCursor([release for release in releases if release.get("status") in allowed])
 
     class FakeCatalog:
         async def find_one(self, query, projection=None):
@@ -939,7 +1036,7 @@ def test_backfill_chromaprint_catalog_skips_existing_entries(monkeypatch):
 
     result = run(server._backfill_chromaprint_catalog_entries(skip_existing=True))
 
-    assert result["processed"] == 5
+    assert result["processed"] == 4
     assert result["stored"] == 1
     assert result["skipped"] == 3
     assert stored_release_ids == ["release-2"]
@@ -1120,7 +1217,7 @@ def test_preview_and_import_chromaprint_library(monkeypatch, tmp_path):
     assert stored["raw_fingerprint"] == []
 
 
-def test_enterprise_song_metadata_import_matches_title_and_artist(monkeypatch):
+def test_enterprise_song_metadata_import_matches_release_id_and_updates_title(monkeypatch):
     release = {
         "_id": "mongo-release-10",
         "id": "release-10",
@@ -1155,14 +1252,14 @@ def test_enterprise_song_metadata_import_matches_title_and_artist(monkeypatch):
     upload = make_upload(
         "catalog.csv",
         (
-            "release title,primary artist,genre,track title,track isrc\n"
-            "New Title,Artist One,Pop,New Title,NEWISRC\n"
+            "release id,release title,primary artist,genre,track title,track isrc\n"
+            "release-10,New Title,Artist One,Pop,New Title,NEWISRC\n"
         ).encode("utf-8"),
         "text/csv",
     )
 
     result = run(
-        server._process_enterprise_song_metadata_import(
+        server._process_song_metadata_import(
             upload,
             {"_id": "user-10", "role": "label_owner", "team_id": "team-10", "plan": "enterprise"},
             apply_updates=True,
@@ -1232,8 +1329,18 @@ def test_invite_member_sends_email(monkeypatch):
         sent.update({"email": email, "label_name": label_name, "invite_link": invite_link})
         return {"sent": True}
 
+    async def fake_team_enterprise_access(_team_id):
+        return False
+
+    async def fake_cao_email(**_kwargs):
+        return {"sent": False}
+
     monkeypatch.setattr(server, "get_current_user", fake_user)
     monkeypatch.setattr(server, "send_invite_email", fake_send_invite_email)
+    monkeypatch.setattr(server, "team_grants_enterprise_portal_access", fake_team_enterprise_access)
+    monkeypatch.setattr(server, "send_team_invite_cao_email", fake_cao_email)
+    monkeypatch.setattr(server, "log_activity_event", lambda *_args, **_kwargs: asyncio.sleep(0))
+    monkeypatch.setattr(server, "create_user_notification", lambda *_args, **_kwargs: asyncio.sleep(0))
 
     payload = server.TeamMemberInvite(email="invitee@example.com", role="artist", name="Invitee")
     response = run(server.invite_member(payload, make_request()))
@@ -1274,6 +1381,9 @@ def test_accept_team_invite_assigns_team_access(monkeypatch):
     monkeypatch.setattr(server, "db", fake_db)
     monkeypatch.setattr(server, "ObjectId", lambda value: value)
 
+    async def fake_team_enterprise_access(_team_id):
+        return False
+
     async def fake_user(_request):
         return {
             "_id": "user-123",
@@ -1284,6 +1394,8 @@ def test_accept_team_invite_assigns_team_access(monkeypatch):
         }
 
     monkeypatch.setattr(server, "get_current_user", fake_user)
+    monkeypatch.setattr(server, "team_grants_enterprise_portal_access", fake_team_enterprise_access)
+    monkeypatch.setattr(server, "log_activity_event", lambda *_args, **_kwargs: asyncio.sleep(0))
 
     response = run(server.accept_team_invite("invite-123", make_request()))
 
@@ -1327,7 +1439,7 @@ def test_admin_takedowns_returns_requested_releases(monkeypatch):
     assert response[0]["_id"] == "mongo-release-4"
 
 
-def test_mark_release_distributed_updates_codes_and_export_flags(monkeypatch):
+def test_mark_release_sent_to_distribution_updates_codes_and_export_flags(monkeypatch):
     fake_db = FakeDB([
         {
             "_id": "mongo-release-6",
@@ -1345,12 +1457,16 @@ def test_mark_release_distributed_updates_codes_and_export_flags(monkeypatch):
         return {"_id": "admin-1", "role": "owner"}
 
     monkeypatch.setattr(server, "get_current_user", fake_user)
+    monkeypatch.setattr(server, "ensure_release_in_store", lambda *_args, **_kwargs: asyncio.sleep(0, result={"stored": True}))
+    monkeypatch.setattr(server, "log_activity_event", lambda *_args, **_kwargs: asyncio.sleep(0))
+    monkeypatch.setattr(server, "log_audit_event", lambda *_args, **_kwargs: asyncio.sleep(0))
 
     payload = server.MarkDistributedRequest(upc="CUSTOMUPC", isrc="CUSTOMISRC")
     response = run(server.mark_release_distributed("release-6", payload, make_request()))
 
-    assert response["message"] == "Release marked as distributed"
+    assert response["message"] == "Release sent to distribution"
     stored = fake_db.releases.docs["release-6"]
+    assert stored["status"] == "pending_distribution"
     assert stored["is_exported"] is True
     assert stored["upc"] == "CUSTOMUPC"
     assert stored["isrc"] == "CUSTOMISRC"
@@ -1397,6 +1513,8 @@ def test_approve_release_indexes_chromaprint_catalog(monkeypatch):
     monkeypatch.setattr(server, "get_current_user", fake_user)
     monkeypatch.setattr(server, "_store_internal_approved_catalog_entries", fake_store_internal_catalog)
     monkeypatch.setattr(server, "_store_chromaprint_catalog_entries_background", fake_store_catalog)
+    monkeypatch.setattr(server, "ensure_release_in_store", lambda *_args, **_kwargs: asyncio.sleep(0, result={"stored": True}))
+    monkeypatch.setattr(server, "get_release_owner", lambda *_args, **_kwargs: asyncio.sleep(0, result=None))
     monkeypatch.setattr(server.asyncio, "create_task", fake_create_task)
 
     response = run(server.approve_release("release-6a", make_request()))
@@ -1552,8 +1670,8 @@ def test_export_csv_includes_public_urls_branding_and_artist_rules(monkeypatch):
     assert free_row[explicit_idx] == "YES"
     assert free_row[upc_idx] == ""
     assert free_row[isrc_idx] == ""
-    assert free_row[audio_idx] == "https://api.therecordbase.com/uploads/audio/mongo-free-release_audio.wav"
-    assert free_row[artwork_idx] == "https://api.therecordbase.com/uploads/artwork/mongo-free-release_artwork.jpg"
+    assert free_row[audio_idx] == "https://api.therecordbase.com/api/releases/free-release/audio"
+    assert free_row[artwork_idx] == ""
     assert free_row[instagram_idx] == "@freeartist, @featureartist"
     assert free_row[label_idx] == "The Record Base"
 
@@ -1562,6 +1680,8 @@ def test_export_csv_includes_public_urls_branding_and_artist_rules(monkeypatch):
     assert label_row[explicit_idx] == "NO"
     assert label_row[upc_idx] == "UPC2"
     assert label_row[isrc_idx] == "ISRC2"
+    assert label_row[audio_idx] == "https://api.therecordbase.com/api/releases/label-release/audio"
+    assert label_row[artwork_idx] == ""
     assert label_row[label_idx] == "Custom Label"
 
 
@@ -1632,6 +1752,8 @@ def test_owner_vault_document_download_requires_unlocked_owner_access(monkeypatc
 
     fake_db = SimpleNamespace(users=FakeUsersCollection(target))
     monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "COMPLIANCE_UPLOAD_DIR", tmp_path)
+    monkeypatch.setattr(server, "SECURE_DOCS_ROOT", tmp_path)
 
     async def fake_user(_request):
         return {"_id": "owner-1", "role": "owner"}
@@ -1833,7 +1955,11 @@ def test_upload_track_audio_streams_to_disk_and_queues_scan(monkeypatch, tmp_pat
     assert stream_call["max_bytes"] == 200 * 1024 * 1024
     assert stream_call["size_error_detail"] == "Audio file exceeds the 200MB upload limit"
     assert saved_release["tracks"][0]["audio_size_bytes"] == len(b"chunked-audio")
-    assert saved_release["tracks"][0]["audio_path"] == str(target_path)
+    saved_path = Path(saved_release["tracks"][0]["audio_path"])
+    assert saved_path.parent == target_path.parent
+    assert saved_path.name.startswith(f"{target_path.stem}.")
+    assert saved_path.suffix == target_path.suffix
+    assert saved_path.read_bytes() == b"chunked-audio"
     assert saved_release["admin_queue_rescan_status"] == "queued"
     assert saved_release["admin_queue_rescan_reason"] == "audio_reupload"
     assert saved_release["admin_queue_rescan_requested_by"] == "user-1"
@@ -1842,7 +1968,7 @@ def test_upload_track_audio_streams_to_disk_and_queues_scan(monkeypatch, tmp_pat
     assert len(queued_tasks) == 1
     queued_func, queued_args, queued_kwargs = queued_tasks[0]
     assert queued_func is server.process_track_audio_task
-    assert queued_args[1:] == ("release-streamed-audio", str(target_path))
+    assert queued_args[1:] == ("release-streamed-audio", str(saved_path))
     assert queued_kwargs == {"track_number": 1}
 
 
@@ -2089,6 +2215,11 @@ class FakeArtistProfileSignupsCollection:
         return 0
 
 
+class FakeEmptyPublicCollection:
+    def find(self, *_args, **_kwargs):
+        return FakeCursor([])
+
+
 def test_public_artist_profile_includes_featured_artist_releases(monkeypatch):
     artist = {
         "id": "artist-1",
@@ -2103,7 +2234,7 @@ def test_public_artist_profile_includes_featured_artist_releases(monkeypatch):
             "id": "release-1",
             "title": "Featured Release",
             "release_date": "2026-04-01",
-            "status": "approved",
+            "status": "distributed",
             "featured_artists_full": [{"name": "Artist One"}],
             "primary_artists_full": [{"name": "Some Other Artist"}],
         },
@@ -2111,7 +2242,7 @@ def test_public_artist_profile_includes_featured_artist_releases(monkeypatch):
             "id": "release-2",
             "title": "Unrelated Release",
             "release_date": "2026-04-02",
-            "status": "approved",
+            "status": "distributed",
             "primary_artists_full": [{"name": "Different Artist"}],
         },
     ]
@@ -2120,11 +2251,15 @@ def test_public_artist_profile_includes_featured_artist_releases(monkeypatch):
         artist_profiles=FakeArtistProfilesCollection([artist]),
         releases=FakePublicReleasesCollection(releases),
         artist_profile_signups=FakeArtistProfileSignupsCollection(),
+        store_releases=FakeEmptyPublicCollection(),
+        store_tracks=FakeEmptyPublicCollection(),
+        social_posts=FakeEmptyPublicCollection(),
     )
     monkeypatch.setattr(server, "db", fake_db)
 
     result = run(server.get_public_artist_profile("artist-one"))
 
     assert result["id"] == "artist-1"
-    assert [release["id"] for release in result["releases"]] == ["release-1"]
-    assert result["featured_release"]["id"] == "release-1"
+    assert result["releases"] == []
+    assert [release["id"] for release in result["featured_on"]] == ["release-1"]
+    assert result["featured_release"] is None

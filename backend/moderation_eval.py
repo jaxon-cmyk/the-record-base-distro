@@ -76,8 +76,11 @@ def patched_provider_environment(case: dict) -> Iterator[None]:
     spotify = providers.get("spotify") or {}
     apple = providers.get("apple_music") or {}
 
-    def fake_internal_match(release: dict, track_target: dict):
+    async def fake_internal_match(release: dict, track_target: dict):
         return providers.get("internal_match")
+
+    async def fake_internal_title_similarity(release: dict, track_target: dict):
+        return None
 
     async def fake_spotify_find_track_by_isrc(isrc: Optional[str]):
         return _provider_lookup_result(spotify, "track_isrc")
@@ -98,7 +101,11 @@ def patched_provider_environment(case: dict) -> Iterator[None]:
         return _provider_lookup_result(apple, "search")
 
     with contextlib.ExitStack() as stack:
+        # Evaluation fixtures fully define their provider responses. Keep live
+        # public-web evidence out of deterministic/offline harness runs.
+        stack.enter_context(_patched_attr(backend_server, "WEB_EVIDENCE_ENABLED", False))
         stack.enter_context(_patched_attr(backend_server, "_find_internal_approved_catalog_match", fake_internal_match))
+        stack.enter_context(_patched_attr(backend_server, "_find_internal_approved_catalog_title_similarity", fake_internal_title_similarity))
         stack.enter_context(_patched_attr(backend_server, "spotify_is_configured", lambda: bool(spotify.get("configured", True))))
         stack.enter_context(_patched_attr(backend_server, "apple_music_is_configured", lambda: bool(apple.get("configured", True))))
         stack.enter_context(_patched_attr(backend_server, "spotify_find_track_by_isrc", fake_spotify_find_track_by_isrc))

@@ -3,7 +3,8 @@ import csv
 import importlib
 import pytest
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from cryptography.exceptions import InvalidTag
@@ -172,7 +173,9 @@ def test_registered_routes_are_exposed_in_openapi():
         route_methods = getattr(route, "methods", None)
         if not route_methods:
             continue
-        path = getattr(route, "path", None)
+        if getattr(route, "include_in_schema", True) is False:
+            continue
+        path = getattr(route, "path_format", None) or getattr(route, "path", None)
         if not path or path.startswith("/openapi.json") or path.startswith("/docs") or path.startswith("/redoc"):
             continue
 
@@ -1331,7 +1334,7 @@ def test_public_upload_route_serves_sourceaudio_audio_files(tmp_path, monkeypatc
 
     response = asyncio.run(server.serve_public_upload("audio", audio_file.name))
 
-    assert response.path == str(audio_file)
+    assert Path(response.path) == audio_file
     assert response.media_type == "audio/mpeg"
 
 
@@ -3017,7 +3020,14 @@ def test_free_artist_plan_is_locked_to_social_first_distribution():
 
 
 def test_delivery_store_catalog_matches_provider_list():
-    assert len(server.DELIVERY_STORE_CATALOG) == 468
+    expected_labels = [
+        line.strip()
+        for line in server.DELIVERY_STORE_CATALOG_PATH.read_text(encoding="utf-8").splitlines()
+        if line.strip() and line.strip().casefold() not in server.DELIVERY_STORE_ADDITIONAL_SERVICE_NAMES
+    ]
+
+    assert [item["label"] for item in server.DELIVERY_STORE_CATALOG] == expected_labels
+    assert len(server.DELIVERY_STORE_CATALOG) == 463
     assert sum(1 for item in server.DELIVERY_STORE_CATALOG if item["popular"]) == 25
     assert server.DELIVERY_STORE_CATALOG[0]["id"] == "spotify"
     assert server.DELIVERY_STORE_CATALOG[2]["id"] == "youtube"
@@ -3087,7 +3097,7 @@ def test_startup_does_not_wait_on_chromaprint_backfill(monkeypatch):
             return None
 
         async def update_many(self, *args, **kwargs):
-            return None
+            return SimpleNamespace(modified_count=0)
 
     fake_db = SimpleNamespace(
         users=FakeCollection(),
@@ -3098,7 +3108,7 @@ def test_startup_does_not_wait_on_chromaprint_backfill(monkeypatch):
         site_settings=FakeCollection(),
         career_applications=FakeCollection(),
     )
-    calls = {"reconcile": 0, "task": 0}
+    calls = {"reconcile": 0, "tasks": []}
 
     async def fake_seed_admin():
         return None
@@ -3111,21 +3121,33 @@ def test_startup_does_not_wait_on_chromaprint_backfill(monkeypatch):
         raise AssertionError("startup should not await Chromaprint reconciliation")
 
     def fake_create_task(coro):
-        calls["task"] += 1
+        calls["tasks"].append(coro.cr_code.co_name)
         coro.close()
         return SimpleNamespace(done=lambda: True, cancel=lambda: None)
+
+    async def fake_noop():
+        return None
 
     monkeypatch.setattr(server, "db", fake_db)
     monkeypatch.setattr(server, "ensure_upload_dirs", lambda: None)
     monkeypatch.setattr(server, "seed_admin", fake_seed_admin)
     monkeypatch.setattr(server, "seed_help_articles", fake_seed_help_articles)
     monkeypatch.setattr(server, "_reconcile_approved_catalogs", fake_reconcile_approved_catalogs)
+    monkeypatch.setattr(server.b2b_api, "startup_b2b", fake_noop)
+    monkeypatch.setattr(server, "schedule_pending_admin_queue_acrcloud_backfill", fake_noop)
+    monkeypatch.setattr(server, "acquire_background_worker_lock", lambda: True)
+    monkeypatch.setattr(server, "CHROMAPRINT_ENABLE_AUTO_RECONCILIATION", True)
+    monkeypatch.setattr(server, "_catalog_reconciliation_task", None)
+    monkeypatch.setattr(server, "_acrcloud_queue_task", None)
+    monkeypatch.setattr(server, "_admin_queue_rescan_task", None)
+    monkeypatch.setattr(server, "_billing_trial_reminder_task", None)
+    monkeypatch.setattr(server, "_first_release_award_scan_task", None)
     monkeypatch.setattr(server.asyncio, "create_task", fake_create_task)
 
     asyncio.run(server.startup())
 
     assert calls["reconcile"] == 0
-    assert calls["task"] == 1
+    assert "_catalog_reconciliation_loop" in calls["tasks"]
 
 
 def test_public_status_overview_sanitizes_and_summarizes_services():
@@ -3470,6 +3492,61 @@ def test_bank_monthly_statement_csv_includes_all_team_earnings_and_transaction_s
     assert artist_row["transaction_count"] == "1"
 
 
+def test_artist_team_seat_only_receives_personal_bank_data(monkeypatch):
+    artist = {
+        "_id": "artist-seat-1",
+        "role": "artist",
+        "team_id": "team-1",
+        "name": "Artist Seat",
+        "email": "artist@example.com",
+        "wallet_balance": 25,
+        "bank_balance": 25,
+    }
+    owner = {
+        "_id": "team-1",
+        "role": "label_owner",
+        "name": "Label Owner",
+        "email": "owner@example.com",
+        "wallet_balance": 125,
+        "bank_balance": 125,
+    }
+    transactions = [
+        {"id": "tx-artist", "user_id": "artist-seat-1", "release_id": "release-artist", "amount": 25.0, "type": "Credit", "status": "completed", "created_at": "2026-04-21T10:00:00+00:00"},
+        {"id": "tx-owner", "user_id": "team-1", "release_id": "release-owner", "amount": 125.0, "type": "Credit", "status": "completed", "created_at": "2026-04-20T10:00:00+00:00"},
+    ]
+    fake_db = SimpleNamespace(
+        users=FakeCollection([artist, owner]),
+        transactions=FakeCollection([]),
+        transaction_history=FakeCollection(transactions),
+        withdrawals=FakeCollection([
+            {"id": "wd-artist", "user_id": "artist-seat-1", "amount": 5.0, "status": "pending", "payment_details": "artist-handle", "created_at": "2026-04-22T10:00:00+00:00"},
+            {"id": "wd-owner", "user_id": "team-1", "amount": 50.0, "status": "pending", "payment_details": "owner-private-account", "created_at": "2026-04-22T11:00:00+00:00"},
+        ]),
+        royalty_splits=FakeCollection([]),
+        releases=FakeCollection([
+            {"id": "release-artist", "title": "Artist Release", "primary_artists": ["Artist Seat"]},
+            {"id": "release-owner", "title": "Owner Release", "primary_artists": ["Label Owner"]},
+        ]),
+    )
+
+    async def fake_current_user(_request):
+        return dict(artist)
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+
+    summary = asyncio.run(server.get_bank_summary(SimpleNamespace()))
+    statement = asyncio.run(server.download_bank_monthly_statement_csv(SimpleNamespace(), period="2026-04"))
+    statement_rows = list(csv.DictReader(statement.body.decode("utf-8").splitlines()))
+
+    assert summary["scope_type"] == "personal"
+    assert {item["id"] for item in summary["transaction_history"]} == {"tx-artist"}
+    assert {item["id"] for item in summary["withdrawals"]} == {"wd-artist"}
+    assert "owner-private-account" not in str(summary)
+    assert [row["user_name"] for row in statement_rows] == ["Artist Seat"]
+    assert statement_rows[0]["credits"] == "25.00"
+
+
 def test_merge_collaborator_splits_preserves_accepted_status_until_share_changes():
     existing = [{
         "email": "collab@example.com",
@@ -3535,7 +3612,7 @@ def test_royalty_import_only_pays_accepted_collaborator_splits(monkeypatch):
             {"email": "pending@example.com", "share_percent": 25, "status": "pending"},
         ],
     }
-    owner = {"_id": "owner-1", "email": "owner@example.com", "wallet_balance": 0.0, "bank_balance": 0.0}
+    owner = {"_id": "owner-1", "email": "owner@example.com", "plan": "musician", "wallet_balance": 0.0, "bank_balance": 0.0}
     accepted_user = {"_id": "accepted-1", "email": "accepted@example.com", "wallet_balance": 0.0, "bank_balance": 0.0}
     pending_user = {"_id": "pending-1", "email": "pending@example.com", "wallet_balance": 0.0, "bank_balance": 0.0}
 
@@ -3675,7 +3752,7 @@ def test_trial_activation_email_sends_once_for_transaction(monkeypatch):
     assert first == {"sent": True}
     assert second is None
     assert len(captured) == 1
-    assert "free trial is active" in captured[0]["subject"].lower()
+    assert "free label trial is active" in captured[0]["subject"].lower()
     assert "open billing center" in captured[0]["html"].lower()
     assert fake_db.payment_transactions.docs[0]["trial_activation_email_status"] == "sent"
 
@@ -3770,7 +3847,7 @@ def test_create_checkout_applies_trial_offer_to_subscription_session(monkeypatch
             "plan": "artist",
             "trial_offer_status": "preselected",
             "trial_offer_plan": "label",
-            "trial_offer_expires_at": "2026-05-02T00:00:00+00:00",
+            "trial_offer_expires_at": (datetime.now(timezone.utc) + timedelta(days=7)).isoformat(),
         }
 
     async def fake_get_active_paid_subscription(_user):
@@ -3986,7 +4063,7 @@ def test_create_checkout_supports_enterprise_plan(monkeypatch):
     assert server.db.payment_transactions.docs[0]["plan"] == "enterprise"
 
 
-def test_create_checkout_supports_growth_plan(monkeypatch):
+def test_create_checkout_rejects_legacy_growth_plan(monkeypatch):
     class InsertCollection:
         def __init__(self):
             self.docs = []
@@ -4034,13 +4111,13 @@ def test_create_checkout_supports_growth_plan(monkeypatch):
         async def json(self):
             return {"origin_url": "https://therecordbase.com", "plan": "growth"}
 
-    result = asyncio.run(server.create_checkout(FakeRequest()))
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.create_checkout(FakeRequest()))
 
-    assert result["session_id"] == "cs_growth"
-    assert captured["metadata"]["plan"] == "growth"
-    assert captured["metadata"]["price_id"] == "price_growth"
-    assert captured["line_items"][0]["price"] == "price_growth"
-    assert server.db.payment_transactions.docs[0]["plan"] == "growth"
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail == "This plan is no longer available for new checkout"
+    assert captured == {}
+    assert server.db.payment_transactions.docs == []
 
 
 def test_create_artist_site_checkout_uses_one_time_payment(monkeypatch):
@@ -4350,7 +4427,7 @@ def test_enterprise_approval_sends_checkout_email(monkeypatch):
     class AppCollection:
         def __init__(self):
             self.updated = []
-            self.docs = [{"id": "app-enterprise-1", "plan_type": "enterprise", "status": "pending", "user_id": "user-1", "user_email": "enterprise@example.com"}]
+            self.docs = [{"id": "app-enterprise-1", "plan_type": "enterprise", "intake_type": "application", "status": "pending", "user_id": "user-1", "user_email": "enterprise@example.com"}]
 
         async def find_one(self, query):
             for doc in self.docs:
@@ -4460,7 +4537,9 @@ def test_active_trialing_subscription_grants_access(monkeypatch):
         "plan": "artist",
         "active_paid_plan": "manager",
         "subscription_status": "trialing",
-        "subscription_current_period_end": "2026-05-02T00:00:00+00:00",
+        "subscription_current_period_end": (datetime.now(timezone.utc) + timedelta(days=7)).isoformat(),
+        "subscription_id": "sub_trialing",
+        "subscription_session_id": "cs_trialing",
     }
 
     result = asyncio.run(server.get_active_paid_subscription(user))
@@ -4494,20 +4573,21 @@ def test_support_ticket_timeline_tracks_create_and_reply(monkeypatch):
 
     monkeypatch.setattr(server, "db", fake_db)
     monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "get_next_ticket_number", AsyncMock(return_value=100))
 
     create_payload = server.TicketCreate(subject="Need help", message="I need a hand", category="general")
     created = asyncio.run(server.create_ticket(create_payload, SimpleNamespace()))
 
     assert created["id"]
     stored_ticket = fake_db.tickets.docs[0]
-    assert stored_ticket["status"] == "waiting_on_admin"
+    assert stored_ticket["status"] == "waiting_on_staff"
     assert stored_ticket["status_history"][0]["type"] == "created"
 
     reply_payload = server.TicketReplyCreate(message="Any update?")
     replied = asyncio.run(server.reply_to_ticket(created["id"], reply_payload, SimpleNamespace()))
 
     assert replied["status_history"][-1]["type"] == "reply"
-    assert replied["status_history"][-1]["status"] == "waiting_on_admin"
+    assert replied["status_history"][-1]["status"] == "waiting_on_staff"
     assert replied["message_count"] == 2
 
 
@@ -4911,7 +4991,7 @@ def test_gpt_support_escalation_requires_key_and_customer_consent(monkeypatch):
 def test_enterprise_catalog_includes_uncapped_results_and_real_artist_groups(monkeypatch):
     class IterableCollection(FakeCollection):
         def find(self, query=None, projection=None):
-            docs = self._filter_docs(query)
+            docs = [doc for doc in self.docs if self._matches(query or {}, doc)]
             if projection:
                 docs = [self._project(doc, projection) for doc in docs]
 
@@ -4937,7 +5017,7 @@ def test_enterprise_catalog_includes_uncapped_results_and_real_artist_groups(mon
 
             return Cursor(docs)
 
-    user = {"_id": "enterprise-1", "role": "artist", "enterprise_access": True}
+    user = {"_id": "enterprise-1", "role": "artist", "enterprise_access_enabled": True}
     releases = []
     for index in range(5002):
         releases.append({
@@ -5161,7 +5241,7 @@ def test_dismiss_trial_offer_records_dismissal_without_hiding_it(monkeypatch):
         "_id": "user-1",
         "trial_offer_status": "preselected",
         "trial_offer_plan": "label",
-        "trial_offer_expires_at": "2026-05-02T00:00:00+00:00",
+        "trial_offer_expires_at": (datetime.now(timezone.utc) + timedelta(days=7)).isoformat(),
     }
     fake_db = SimpleNamespace(users=UpdateableCollection([user]))
 
@@ -5191,7 +5271,8 @@ def test_cancel_my_subscription_schedules_period_end_cancellation(monkeypatch):
                 return SimpleNamespace(matched_count=1, modified_count=1)
             return SimpleNamespace(matched_count=0, modified_count=0)
 
-    user = {"_id": "user-1", "role": "artist", "plan": "manager", "active_paid_plan": "manager", "has_paid_subscription": True, "subscription_status": "active", "subscription_current_period_end": "2026-05-01T00:00:00+00:00"}
+    future_period_end = datetime.now(timezone.utc) + timedelta(days=30)
+    user = {"_id": "user-1", "role": "artist", "plan": "manager", "active_paid_plan": "manager", "has_paid_subscription": True, "subscription_status": "active", "subscription_current_period_end": future_period_end.isoformat()}
     transaction = {"id": "txn-1", "user_id": "user-1", "plan": "manager", "payment_status": "paid", "subscription_id": "sub_123", "created_at": "2026-04-20T10:00:00+00:00"}
 
     fake_db = SimpleNamespace(
@@ -5201,7 +5282,7 @@ def test_cancel_my_subscription_schedules_period_end_cancellation(monkeypatch):
 
     class FakeSubscription:
         status = "active"
-        current_period_end = int(datetime(2026, 5, 1, tzinfo=timezone.utc).timestamp())
+        current_period_end = int(future_period_end.timestamp())
         canceled_at = None
 
     async def fake_current_user(_request):
@@ -5238,6 +5319,7 @@ def test_cancel_my_subscription_uses_billing_owner_for_team_accounts(monkeypatch
                 return SimpleNamespace(matched_count=1, modified_count=1)
             return SimpleNamespace(matched_count=0, modified_count=0)
 
+    future_period_end = datetime.now(timezone.utc) + timedelta(days=30)
     seat_user = {
         "_id": "seat-1",
         "role": "label_manager",
@@ -5252,7 +5334,7 @@ def test_cancel_my_subscription_uses_billing_owner_for_team_accounts(monkeypatch
         "active_paid_plan": "label",
         "has_paid_subscription": True,
         "subscription_status": "active",
-        "subscription_current_period_end": "2026-05-01T00:00:00+00:00",
+        "subscription_current_period_end": future_period_end.isoformat(),
     }
     transaction = {
         "id": "txn-owner-1",
@@ -5270,7 +5352,7 @@ def test_cancel_my_subscription_uses_billing_owner_for_team_accounts(monkeypatch
 
     class FakeSubscription:
         status = "active"
-        current_period_end = int(datetime(2026, 5, 1, tzinfo=timezone.utc).timestamp())
+        current_period_end = int(future_period_end.timestamp())
         canceled_at = None
 
     async def fake_current_user(_request):
@@ -5289,6 +5371,44 @@ def test_cancel_my_subscription_uses_billing_owner_for_team_accounts(monkeypatch
     assert fake_db.payment_transactions.docs[0]["subscription_status"] == "canceling"
 
 
+@pytest.mark.parametrize("operation", ["cancel", "change"])
+def test_artist_team_seat_cannot_manage_billing_owner_subscription(monkeypatch, operation):
+    artist_seat = {
+        "_id": "artist-seat-1",
+        "role": "artist",
+        "plan": "artist",
+        "team_id": "owner-1",
+        "team_access_enabled": True,
+    }
+
+    async def fake_current_user(_request):
+        return dict(artist_seat)
+
+    billing_lookup = AsyncMock(side_effect=AssertionError("unauthorized seats must not load the billing owner"))
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "get_billing_target_user", billing_lookup)
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        if operation == "cancel":
+            asyncio.run(
+                server.cancel_my_subscription(
+                    server.CancelMySubscriptionRequest(reason="Unauthorized cancellation"),
+                    SimpleNamespace(),
+                )
+            )
+        else:
+            asyncio.run(
+                server.change_my_subscription(
+                    server.ChangeMySubscriptionPlanRequest(plan="label"),
+                    SimpleNamespace(),
+                )
+            )
+
+    assert exc_info.value.status_code == 403
+    assert "billing owner or a label manager" in exc_info.value.detail
+    billing_lookup.assert_not_awaited()
+
+
 def test_cancel_my_subscription_falls_back_to_paid_transaction_subscription_id(monkeypatch):
     class UpdateableCollection(FakeCollection):
         async def update_one(self, query, update):
@@ -5300,6 +5420,7 @@ def test_cancel_my_subscription_falls_back_to_paid_transaction_subscription_id(m
                 return SimpleNamespace(matched_count=1, modified_count=1)
             return SimpleNamespace(matched_count=0, modified_count=0)
 
+    future_period_end = datetime.now(timezone.utc) + timedelta(days=30)
     user = {
         "_id": "user-1",
         "role": "artist",
@@ -5307,7 +5428,7 @@ def test_cancel_my_subscription_falls_back_to_paid_transaction_subscription_id(m
         "active_paid_plan": "growth",
         "has_paid_subscription": True,
         "subscription_status": "active",
-        "subscription_current_period_end": "2026-05-01T00:00:00+00:00",
+        "subscription_current_period_end": future_period_end.isoformat(),
         "subscription_id": None,
         "subscription_session_id": None,
     }
@@ -5328,7 +5449,7 @@ def test_cancel_my_subscription_falls_back_to_paid_transaction_subscription_id(m
 
     class FakeSubscription:
         status = "active"
-        current_period_end = int(datetime(2026, 5, 1, tzinfo=timezone.utc).timestamp())
+        current_period_end = int(future_period_end.timestamp())
         canceled_at = None
 
     captured = {}
@@ -5366,6 +5487,7 @@ def test_cancel_my_subscription_resolves_subscription_from_session_only_dict_pay
                 return SimpleNamespace(matched_count=1, modified_count=1)
             return SimpleNamespace(matched_count=0, modified_count=0)
 
+    future_period_end = datetime.now(timezone.utc) + timedelta(days=30)
     user = {
         "_id": "user-1",
         "role": "artist",
@@ -5373,7 +5495,7 @@ def test_cancel_my_subscription_resolves_subscription_from_session_only_dict_pay
         "active_paid_plan": "growth",
         "has_paid_subscription": True,
         "subscription_status": "active",
-        "subscription_current_period_end": "2026-05-01T00:00:00+00:00",
+        "subscription_current_period_end": future_period_end.isoformat(),
         "subscription_id": None,
         "subscription_session_id": "cs_only_123",
     }
@@ -5407,7 +5529,7 @@ def test_cancel_my_subscription_resolves_subscription_from_session_only_dict_pay
         return {
             "id": subscription_id,
             "status": "active",
-            "current_period_end": int(datetime(2026, 5, 1, tzinfo=timezone.utc).timestamp()),
+            "current_period_end": int(future_period_end.timestamp()),
             "canceled_at": None,
         }
 
@@ -5427,6 +5549,7 @@ def test_cancel_my_subscription_resolves_subscription_from_session_only_dict_pay
 
 def test_get_active_paid_subscription_matches_object_id_transaction_user_ids(monkeypatch):
     owner_id = server.ObjectId("0123456789abcdef01234567")
+    future_period_end = datetime.now(timezone.utc) + timedelta(days=30)
     user = {
         "_id": owner_id,
         "role": "artist",
@@ -5434,7 +5557,7 @@ def test_get_active_paid_subscription_matches_object_id_transaction_user_ids(mon
         "active_paid_plan": "growth",
         "has_paid_subscription": True,
         "subscription_status": "active",
-        "subscription_current_period_end": "2026-05-01T00:00:00+00:00",
+        "subscription_current_period_end": future_period_end.isoformat(),
         "subscription_id": None,
         "subscription_session_id": None,
     }
@@ -5500,6 +5623,53 @@ def test_resolve_billing_subscription_reference_uses_checkout_session_id_fallbac
     assert subscription_id == "sub_checkout_only"
     assert resolved_session_id == "cs_checkout_only"
     assert resolved_txn["id"] == "txn-1"
+
+
+def test_resolve_billing_subscription_reference_scopes_exact_transaction_to_user(monkeypatch):
+    user = {
+        "_id": "user-1",
+        "role": "artist",
+        "plan": "label",
+        "active_paid_plan": "label",
+        "subscription_id": "sub_shared_fixture",
+        "subscription_session_id": "cs_user_1",
+    }
+    other_transaction = {
+        "id": "txn-other",
+        "user_id": "user-2",
+        "plan": "label",
+        "payment_status": "paid",
+        "subscription_id": "sub_shared_fixture",
+        "session_id": "cs_other",
+    }
+    user_transaction = {
+        "id": "txn-user-1",
+        "user_id": "user-1",
+        "plan": "label",
+        "payment_status": "paid",
+        "subscription_id": "sub_shared_fixture",
+        "session_id": "cs_user_1",
+    }
+    monkeypatch.setattr(
+        server,
+        "db",
+        SimpleNamespace(payment_transactions=FakeCollection([other_transaction, user_transaction])),
+    )
+
+    subscription_id, resolved_session_id, resolved_txn = asyncio.run(
+        server.resolve_billing_subscription_reference(
+            user,
+            {
+                "plan": "label",
+                "subscription_id": "sub_shared_fixture",
+                "session_id": "cs_user_1",
+            },
+        )
+    )
+
+    assert subscription_id == "sub_shared_fixture"
+    assert resolved_session_id == "cs_user_1"
+    assert resolved_txn["id"] == "txn-user-1"
 
 
 def test_change_my_subscription_updates_existing_stripe_subscription(monkeypatch):
@@ -5700,6 +5870,51 @@ def test_change_my_subscription_handles_dict_style_stripe_subscription_items(mon
     assert captured["kwargs"]["items"][0]["price"] == server.get_paid_plan_config("label")["price_id"]
 
 
+@pytest.mark.parametrize(
+    ("current_plan", "target_plan"),
+    [
+        ("enterprise", "label"),
+        ("label", "enterprise"),
+    ],
+)
+def test_change_my_subscription_rejects_enterprise_transitions(monkeypatch, current_plan, target_plan):
+    user = {
+        "_id": "owner-1",
+        "role": "label_owner",
+        "plan": current_plan,
+        "active_paid_plan": current_plan,
+        "has_paid_subscription": True,
+        "subscription_status": "active",
+    }
+
+    async def fake_current_user(_request):
+        return dict(user)
+
+    active_subscription = AsyncMock(return_value={
+        "plan": current_plan,
+        "subscription_id": "sub_enterprise_guard",
+        "session_id": "cs_enterprise_guard",
+        "payment_status": "paid",
+        "subscription_status": "active",
+    })
+    subscription_resolver = AsyncMock(side_effect=AssertionError("Enterprise transitions must not reach Stripe"))
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "get_active_paid_subscription", active_subscription)
+    monkeypatch.setattr(server, "resolve_billing_subscription_reference", subscription_resolver)
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(
+            server.change_my_subscription(
+                server.ChangeMySubscriptionPlanRequest(plan=target_plan),
+                SimpleNamespace(),
+            )
+        )
+
+    assert exc_info.value.status_code == 403
+    assert exc_info.value.detail == "Enterprise subscription changes must be handled by The Record Base billing team"
+    subscription_resolver.assert_not_awaited()
+
+
 def test_dashboard_stats_treat_distributed_releases_as_live_and_count_stream_history(monkeypatch):
     class FakeStatsCollection:
         def __init__(self, docs):
@@ -5757,6 +5972,8 @@ def test_dashboard_stats_treat_distributed_releases_as_live_and_count_stream_his
     monkeypatch.setattr(server, "db", fake_db)
     monkeypatch.setattr(server, "get_current_user", fake_current_user)
     monkeypatch.setattr(server, "get_release_scope_query", lambda _user: {})
+    monkeypatch.setattr(server, "add_release_catalog_visibility_filter", lambda query: query)
+    monkeypatch.setattr(server, "get_label_bank_scope_users", AsyncMock(return_value=[{"_id": "user-1"}]))
 
     response = asyncio.run(server.get_dashboard_stats(SimpleNamespace(), owned_only=True))
 
@@ -5799,12 +6016,15 @@ def test_store_chromaprint_catalog_entries_adds_album_summary_for_multitrack_rel
     fake_db = SimpleNamespace(chromaprint_catalog=FakeCatalog())
     monkeypatch.setattr(server, "db", fake_db)
     monkeypatch.setattr(server, "resolve_media_binary", lambda *args, **kwargs: "/usr/bin/fpcalc")
-    monkeypatch.setattr(server, "_run_fpcalc_json", lambda audio_path, *_args, **_kwargs: {
-        "fingerprint": f"fp-{Path(audio_path).stem}",
-        "duration": 12.0,
-        "raw_fingerprint": [1, 2, 3],
-        "raw": {"fingerprint": f"fp-{Path(audio_path).stem}", "duration": 12.0},
-    })
+    async def fake_run_fpcalc_json_async(audio_path, *_args, **_kwargs):
+        return {
+            "fingerprint": f"fp-{Path(audio_path).stem}",
+            "duration": 12.0,
+            "raw_fingerprint": [1, 2, 3],
+            "raw": {"fingerprint": f"fp-{Path(audio_path).stem}", "duration": 12.0},
+        }
+
+    monkeypatch.setattr(server, "_run_fpcalc_json_async", fake_run_fpcalc_json_async)
 
     result = asyncio.run(server._store_chromaprint_catalog_entries(release))
 
@@ -6035,6 +6255,7 @@ def test_run_chromaprint_check_fails_audio_preflight(monkeypatch):
 
 
 def test_run_metadata_match_check_flags_spotify_isrc_match(monkeypatch):
+    monkeypatch.setattr(server, "WEB_EVIDENCE_ENABLED", False)
     monkeypatch.setattr(server, "spotify_is_configured", lambda: True)
     monkeypatch.setattr(server, "apple_music_is_configured", lambda: False)
 
@@ -6076,6 +6297,7 @@ def test_run_metadata_match_check_flags_spotify_isrc_match(monkeypatch):
 
 
 def test_run_metadata_match_check_matches_internal_approved_catalog(monkeypatch):
+    monkeypatch.setattr(server, "WEB_EVIDENCE_ENABLED", False)
     monkeypatch.setattr(server, "spotify_is_configured", lambda: False)
     monkeypatch.setattr(server, "apple_music_is_configured", lambda: False)
 
@@ -6133,6 +6355,7 @@ def test_run_metadata_match_check_matches_internal_approved_catalog(monkeypatch)
 
 
 def test_run_metadata_match_check_passes_when_no_match(monkeypatch):
+    monkeypatch.setattr(server, "WEB_EVIDENCE_ENABLED", False)
     monkeypatch.setattr(server, "spotify_is_configured", lambda: True)
     monkeypatch.setattr(server, "apple_music_is_configured", lambda: True)
 
@@ -6192,11 +6415,13 @@ def test_run_metadata_match_check_passes_when_no_match(monkeypatch):
     )
 
     assert result["passed"] is True
-    assert result["reason"] == "No platform metadata match detected."
+    assert result["scan_status"] == "auto_cleared"
+    assert result["reason"].startswith("Verified against")
     assert result["warnings"] == []
 
 
 def test_run_metadata_match_check_treats_title_search_as_informational(monkeypatch):
+    monkeypatch.setattr(server, "WEB_EVIDENCE_ENABLED", False)
     monkeypatch.setattr(server, "spotify_is_configured", lambda: True)
     monkeypatch.setattr(server, "apple_music_is_configured", lambda: False)
 
@@ -6254,6 +6479,7 @@ def test_run_metadata_match_check_treats_title_search_as_informational(monkeypat
 
 
 def test_run_metadata_match_check_auto_clears_with_multiple_sources(monkeypatch):
+    monkeypatch.setattr(server, "WEB_EVIDENCE_ENABLED", False)
     monkeypatch.setattr(server, "spotify_is_configured", lambda: True)
     monkeypatch.setattr(server, "apple_music_is_configured", lambda: True)
 
@@ -6367,7 +6593,7 @@ def test_wikipedia_search_page_by_title_artist_returns_exact_page(monkeypatch):
             return None
 
         def json(self):
-            return ["Blank Space", ["Blank Space"], ["https://en.wikipedia.org/wiki/Blank_Space"], [""]]
+            return ["Blank Space", ["Blank Space"], [""], ["https://en.wikipedia.org/wiki/Blank_Space"]]
 
     def fake_get(url, headers=None, timeout=None):
         assert "wikipedia.org/w/api.php" in url
@@ -6665,6 +6891,29 @@ def test_build_release_moderation_insight_exposes_pipeline_evidence():
     assert insight["evidence_label"] == "Theft / reuse evidence trail"
 
 
+def test_build_release_moderation_insight_does_not_hide_cross_track_flag_behind_auto_clear():
+    release = {
+        "distribution_mode": "music",
+        "moderation_status": "FLAGGED",
+        "moderation_details": {
+            "scan_decision": {
+                "scan_status": "auto_cleared",
+                "reason": "Catalog source checks passed.",
+                "confidence": 0.97,
+                "sources_checked": ["internal approved catalog", "spotify"],
+            },
+            "cross_track_findings": ["Tracks 1 and 2 appear to contain duplicate audio."],
+            "tracks": [],
+        },
+    }
+
+    insight = server.build_release_moderation_insight(release)
+
+    assert insight["source"] == "similarity"
+    assert insight["status"] == "flagged"
+    assert insight["findings"] == ["Tracks 1 and 2 appear to contain duplicate audio."]
+
+
 def test_approve_release_allows_force_override(monkeypatch):
     class FakeReleases:
         def __init__(self):
@@ -6708,6 +6957,13 @@ def test_approve_release_allows_force_override(monkeypatch):
         return None
 
     monkeypatch.setattr(server, "get_release_owner", fake_get_release_owner)
+
+    async def fake_ensure_release_in_store(release, source="release_status", actor=None):
+        assert release["status"] == "approved"
+        assert source == "release_approved"
+        return None
+
+    monkeypatch.setattr(server, "ensure_release_in_store", fake_ensure_release_in_store)
 
     result = asyncio.run(server.approve_release("release-1", SimpleNamespace(), force=True))
 
@@ -6988,7 +7244,7 @@ def test_cover_song_license_alert_sends_once_and_requests_filing(monkeypatch):
     assert releases.doc["cover_song_license_admin_notified_at"]
 
 
-async def test_send_trial_offer_email_uses_artist_plus_plan_name(monkeypatch):
+def test_send_trial_offer_email_uses_artist_plus_plan_name(monkeypatch):
     captured = {}
 
     async def fake_send_notification_email(to_email, subject, html):
@@ -6999,12 +7255,14 @@ async def test_send_trial_offer_email_uses_artist_plus_plan_name(monkeypatch):
 
     monkeypatch.setattr(server, "send_notification_email", fake_send_notification_email)
 
-    result = await server.send_trial_offer_email(
-        to_email="artistplus@example.com",
-        user_name="Artist Plus User",
-        plan="manager",
-        billing_url="https://therecordbase.com/billing",
-        expires_at="2026-05-12T00:00:00+00:00",
+    result = asyncio.run(
+        server.send_trial_offer_email(
+            to_email="artistplus@example.com",
+            user_name="Artist Plus User",
+            plan="manager",
+            billing_url="https://therecordbase.com/billing",
+            expires_at="2026-05-12T00:00:00+00:00",
+        )
     )
 
     assert result == {"sent": True}
