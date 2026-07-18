@@ -38,6 +38,7 @@ import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, hasBulkUpl
 import { format } from 'date-fns';
 import { EnterpriseShell } from '../components/EnterpriseShell';
 import ManualReviewNotice from '../components/ManualReviewNotice';
+import UploadHowToGuide from '../components/UploadHowToGuide';
 import { isManualReviewActive } from '../lib/manualReview';
 
 const genres = [
@@ -217,8 +218,8 @@ const uploadWorkspaceSections = [
     step: 4,
     parent: 'release',
     parentLabel: 'Release Information',
-    label: 'Splits & Delivery',
-    description: 'Collaborator shares and delivery ownership',
+    label: 'Splits',
+    description: 'Collaborator revenue shares and invitations',
   },
   {
     key: 'tracks',
@@ -235,7 +236,7 @@ const uploadWorkspaceSections = [
     parent: 'review',
     parentLabel: 'Review',
     label: 'Review',
-    description: 'Preview the complete release before publishing',
+    description: 'Delivery choices, final rights, and complete release preview',
   },
 ];
 
@@ -957,6 +958,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const isEditMode = Boolean(editingReleaseId);
   const [currentStep, setCurrentStep] = useState(1);
   const [stepFiveView, setStepFiveView] = useState('artwork');
+  const [uploadGuideOpen, setUploadGuideOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitMode, setSubmitMode] = useState('');
   const [error, setError] = useState('');
@@ -6779,8 +6781,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         ) : (
           <>
         {/* Header */}
-        <div className="mb-8 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-          <div>
+        <div className="mb-8 flex flex-col gap-4 xl:flex-row xl:flex-wrap xl:items-start xl:justify-between">
+          <div className="min-w-0 flex-1">
             <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white" data-testid="upload-page-title">
               {pageTitle}
             </h1>
@@ -6788,6 +6790,16 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               {pageSubtitle}
             </p>
           </div>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setUploadGuideOpen(true)}
+            className="w-full border-[#0070f3]/25 bg-[#0070f3]/5 text-[#b8d8ff] hover:bg-[#0070f3]/10 hover:text-white sm:w-auto"
+            data-testid="open-upload-guide"
+          >
+            <BookOpen className="mr-2 h-4 w-4" />
+            How to upload
+          </Button>
           {adminEditMode && (
             <Button
               type="button"
@@ -7276,6 +7288,15 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           </>
         )}
       </div>
+      <UploadHowToGuide
+        user={user}
+        refreshUser={refreshUser}
+        autoPrompt={!isEditMode}
+        guideOpen={uploadGuideOpen}
+        onGuideOpenChange={setUploadGuideOpen}
+        guideType={isVideoDistribution ? 'video' : 'release'}
+        onNavigateSection={handleStepNavigation}
+      />
       <Dialog open={publishConfirmOpen} onOpenChange={(open) => !isSubmitting && setPublishConfirmOpen(open)}>
         <DialogContent className="max-h-[90vh] overflow-y-auto border-white/10 bg-[#050505] text-white shadow-[0_0_100px_rgba(255,255,255,0.08)] sm:max-w-2xl">
           <DialogHeader className="space-y-3">

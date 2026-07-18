@@ -8,9 +8,10 @@ import { getEffectivePlan, hasEnterprisePortalAccess } from '../lib/entitlements
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import {
-  UploadCloud, FileSpreadsheet, Loader2, CheckCircle2, AlertTriangle, Link2,
+  UploadCloud, FileSpreadsheet, Loader2, CheckCircle2, AlertTriangle, Link2, BookOpen,
 } from 'lucide-react';
 import ManualReviewNotice from '../components/ManualReviewNotice';
+import UploadHowToGuide from '../components/UploadHowToGuide';
 import { isManualReviewActive } from '../lib/manualReview';
 
 const csvPattern = /[",\n]/;
@@ -626,7 +627,7 @@ function buildReleasePayload(item, libraryMatch, userPlan) {
 }
 
 export default function BulkUpload({ enterpriseMode = false }) {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const navigate = useNavigate();
   const manualReviewLocked = isManualReviewActive(user);
   const isEnterprisePortal = enterpriseMode || hasEnterprisePortalAccess(user);
@@ -657,6 +658,7 @@ export default function BulkUpload({ enterpriseMode = false }) {
   const [results, setResults] = useState({ created: 0, failed: [] });
   const [artistLibrary, setArtistLibrary] = useState([]);
   const [existingReleases, setExistingReleases] = useState([]);
+  const [uploadGuideOpen, setUploadGuideOpen] = useState(false);
 
   useEffect(() => {
     const loadContext = async () => {
@@ -746,10 +748,22 @@ export default function BulkUpload({ enterpriseMode = false }) {
                 : 'Import one row per track, grouped by release, so your CSV behaves like a real release operations sheet.'}
             </p>
           </div>
-          <Button onClick={downloadTemplate} variant="outline" className="border-white/10 text-white hover:bg-white/5">
-            <FileSpreadsheet className="w-4 h-4 mr-2" />
-            {isEnterprisePortal ? 'Download Enterprise Template' : 'Download Template'}
-          </Button>
+          <div className="grid gap-3 sm:flex">
+            <Button
+              type="button"
+              onClick={() => setUploadGuideOpen(true)}
+              variant="outline"
+              className="border-[#0070f3]/25 bg-[#0070f3]/5 text-[#b8d8ff] hover:bg-[#0070f3]/10 hover:text-white"
+              data-testid="open-bulk-upload-guide"
+            >
+              <BookOpen className="mr-2 h-4 w-4" />
+              How to bulk upload
+            </Button>
+            <Button onClick={downloadTemplate} variant="outline" className="border-white/10 text-white hover:bg-white/5">
+              <FileSpreadsheet className="w-4 h-4 mr-2" />
+              {isEnterprisePortal ? 'Download Enterprise Template' : 'Download Template'}
+            </Button>
+          </div>
         </div>
 
         {manualReviewLocked && <ManualReviewNotice user={user} className="mb-6" />}
@@ -878,6 +892,14 @@ export default function BulkUpload({ enterpriseMode = false }) {
           </section>
         </div>
       </div>
+      <UploadHowToGuide
+        user={user}
+        refreshUser={refreshUser}
+        autoPrompt={!manualReviewLocked && user?.role !== 'viewer'}
+        guideOpen={uploadGuideOpen}
+        onGuideOpenChange={setUploadGuideOpen}
+        guideType="bulk"
+      />
     </Shell>
   );
 }

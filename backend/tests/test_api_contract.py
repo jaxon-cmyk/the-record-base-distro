@@ -45,6 +45,122 @@ def test_set_auth_cookies_uses_lax_for_insecure_local_deployments(monkeypatch):
     assert all("Secure" not in header for header in set_cookie_headers)
 
 
+def test_serialize_auth_user_exposes_upload_guide_preference(monkeypatch):
+    monkeypatch.setattr(server, "get_active_paid_subscription_best_effort", AsyncMock(return_value=None))
+
+    opted_out = asyncio.run(server.serialize_auth_user({"_id": "user-1", "upload_guide_do_not_ask_again": True}))
+    defaulted = asyncio.run(server.serialize_auth_user({"_id": "user-2"}))
+
+    assert opted_out["upload_guide_do_not_ask_again"] is True
+    assert defaulted["upload_guide_do_not_ask_again"] is False
+
+
+def test_auth_me_exposes_upload_guide_preference(monkeypatch):
+    user = {
+        "_id": "507f1f77bcf86cd799439011",
+        "email": "artist@example.com",
+        "name": "Artist",
+        "role": "artist",
+        "upload_guide_do_not_ask_again": True,
+    }
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value=user))
+    monkeypatch.setattr(
+        server,
+        "get_account_manager_assignment_for_user",
+        AsyncMock(return_value={"eligible": False, "source": None, "manager": None}),
+    )
+
+    result = asyncio.run(server.get_me(SimpleNamespace()))
+
+    assert result["upload_guide_do_not_ask_again"] is True
+
+
+@pytest.mark.parametrize("preference", [True, False])
+def test_update_profile_persists_upload_guide_preference(monkeypatch, preference):
+    user = {
+        "_id": "507f1f77bcf86cd799439011",
+        "email": "artist@example.com",
+        "name": "Artist",
+        "role": "artist",
+        "plan": "artist",
+        "legal_name": "Existing Name",
+        "upload_guide_do_not_ask_again": not preference,
+    }
+
+    class FakeUsersCollection:
+        def __init__(self, doc):
+            self.doc = dict(doc)
+            self.last_update = None
+
+        async def update_one(self, query, update):
+            self.last_update = update
+            self.doc.update(update.get("$set", {}))
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+        async def find_one(self, query):
+            return dict(self.doc)
+
+    fake_users = FakeUsersCollection(user)
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value=user))
+    monkeypatch.setattr(server.db, "users", fake_users, raising=False)
+
+    result = asyncio.run(
+        server.update_profile(
+            server.UserProfileUpdate(upload_guide_do_not_ask_again=preference),
+            SimpleNamespace(),
+        )
+    )
+
+    assert fake_users.last_update["$set"] == {"upload_guide_do_not_ask_again": preference}
+    assert result["upload_guide_do_not_ask_again"] is preference
+    assert result["legal_name"] == "Existing Name"
+
+
+def test_update_profile_keeps_existing_profile_fields_with_upload_guide_preference(monkeypatch):
+    user = {
+        "_id": "507f1f77bcf86cd799439011",
+        "email": "artist@example.com",
+        "name": "Artist",
+        "role": "artist",
+        "plan": "artist",
+        "legal_name": "Existing Name",
+    }
+
+    class FakeUsersCollection:
+        def __init__(self, doc):
+            self.doc = dict(doc)
+            self.last_update = None
+
+        async def update_one(self, query, update):
+            self.last_update = update
+            self.doc.update(update.get("$set", {}))
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+        async def find_one(self, query):
+            return dict(self.doc)
+
+    fake_users = FakeUsersCollection(user)
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value=user))
+    monkeypatch.setattr(server.db, "users", fake_users, raising=False)
+
+    result = asyncio.run(
+        server.update_profile(
+            server.UserProfileUpdate(
+                legal_name="  Updated Legal Name  ",
+                upload_guide_do_not_ask_again=False,
+            ),
+            SimpleNamespace(),
+        )
+    )
+
+    assert fake_users.last_update["$set"] == {
+        "legal_name": "Updated Legal Name",
+        "upload_guide_do_not_ask_again": False,
+    }
+    assert result["legal_name"] == "Updated Legal Name"
+    assert result["upload_guide_do_not_ask_again"] is False
+
+
 def test_registered_routes_are_exposed_in_openapi():
     spec = server.app.openapi()
     paths = spec.get("paths", {})

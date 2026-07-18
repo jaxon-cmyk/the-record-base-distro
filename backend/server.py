@@ -18739,6 +18739,7 @@ async def serialize_auth_user(user: dict) -> dict:
         "social_instagram": user.get("social_instagram"),
         "social_tiktok": user.get("social_tiktok"),
         "social_youtube": user.get("social_youtube"),
+        "upload_guide_do_not_ask_again": bool(user.get("upload_guide_do_not_ask_again", False)),
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
         "team_access_enabled": user.get("team_access_enabled", False),
@@ -21880,6 +21881,7 @@ class UserResponse(BaseModel):
     artist_name: Optional[str] = None
     legal_name: Optional[str] = None
     plan: Optional[str] = None
+    upload_guide_do_not_ask_again: bool = False
     onboarding_complete: bool = False
     team_id: Optional[str] = None
     team_access_enabled: bool = False
@@ -21905,6 +21907,7 @@ class UserProfileUpdate(BaseModel):
     legal_name: Optional[str] = None
     artist_name: Optional[str] = None
     label_name: Optional[str] = None
+    upload_guide_do_not_ask_again: Optional[bool] = None
 
 
 class ComplianceVerificationUpdate(BaseModel):
@@ -27361,6 +27364,7 @@ async def login(credentials: UserLogin, response: Response, request: Request):
         "verification_status": user.get("verification_status") or "unverified",
         "verification_eligible_override": bool(user.get("verification_eligible_override")),
         "verified": user_is_verified(user),
+        "upload_guide_do_not_ask_again": bool(user.get("upload_guide_do_not_ask_again", False)),
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
         "team_access_enabled": user.get("team_access_enabled", False),
@@ -27784,6 +27788,7 @@ async def get_me(request: Request):
         "verification_status": user.get("verification_status") or "unverified",
         "verification_eligible_override": bool(user.get("verification_eligible_override")),
         "verified": user_is_verified(user),
+        "upload_guide_do_not_ask_again": bool(user.get("upload_guide_do_not_ask_again", False)),
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
         "team_access_enabled": user.get("team_access_enabled", False),
@@ -30038,6 +30043,8 @@ async def update_profile(profile_data: UserProfileUpdate, request: Request):
         update_data["label_name"] = profile_data.label_name.strip()
 
     update_data = {key: value for key, value in update_data.items() if value}
+    if profile_data.upload_guide_do_not_ask_again is not None:
+        update_data["upload_guide_do_not_ask_again"] = bool(profile_data.upload_guide_do_not_ask_again)
     can_manage_label_branding = has_branding_access(user)
     restricted_label_change_requested = False
     restricted_label_change_detail = "Only Musician Pro, Label, API Portal, and Enterprise users can set a custom label name"
@@ -30070,6 +30077,7 @@ async def update_profile(profile_data: UserProfileUpdate, request: Request):
         "artist_name": updated_user.get("artist_name"),
         "legal_name": updated_user.get("legal_name"),
         "plan": updated_user.get("plan"),
+        "upload_guide_do_not_ask_again": bool(updated_user.get("upload_guide_do_not_ask_again", False)),
         "onboarding_complete": updated_user.get("onboarding_complete", False),
         "team_id": updated_user.get("team_id"),
         "team_access_enabled": updated_user.get("team_access_enabled", False),
