@@ -648,6 +648,12 @@ export default function AdminExport() {
           ['Rights Certification IP', selectedRelease.rights_certified_ip],
           ['Cover Song', selectedRelease.is_cover_song ? 'YES' : 'NO'],
           ['Cover Song License Requested', selectedRelease.cover_song_license_requested ? 'YES' : 'NO'],
+          ['Cover Song License Payment', (selectedRelease.cover_song_license_payment_status || 'NOT PAID').replace(/_/g, ' ').toUpperCase()],
+          ['Cover Song License Paid At', formatDateTime(selectedRelease.cover_song_license_paid_at)],
+          ['Cover Song License Amount', selectedRelease.cover_song_license_amount_total ? `$${(Number(selectedRelease.cover_song_license_amount_total) / 100).toFixed(2)} ${(selectedRelease.cover_song_license_currency || 'usd').toUpperCase()}` : null],
+          ['Cover Song Filing Status', (selectedRelease.cover_song_license_filing_status || '').replace(/_/g, ' ').toUpperCase()],
+          ['Licensing Filing Requested At', formatDateTime(selectedRelease.cover_song_license_filing_requested_at)],
+          ['Licensing Admin Alerted At', formatDateTime(selectedRelease.cover_song_license_admin_notified_at)],
           ['License Document', selectedRelease.agreement_document_original_filename],
           ['License AI Review', selectedRelease.agreement_document_review?.summary],
           ['License AI Status', selectedRelease.agreement_document_review?.status ? selectedRelease.agreement_document_review.status.replace(/_/g, ' ') : 'Not reviewed'],
@@ -1514,7 +1520,7 @@ export default function AdminExport() {
                   <Button
                     type="button"
                     onClick={() => handleTooLostExport(selectedRelease)}
-                    disabled={Boolean(actionLoading) || selectedRelease.toolost_export_locked || !toolostStatus?.connected || (!toolostStatus?.is_sandbox && (selectedRelease.moderation_status !== 'CLEARED' || selectedRelease.edit_pending_review)) || selectedRelease.is_exported || selectedRelease.exported_at}
+                    disabled={Boolean(actionLoading) || selectedRelease.toolost_export_locked || !toolostStatus?.connected || (!toolostStatus?.is_sandbox && (selectedRelease.moderation_status !== 'CLEARED' || selectedRelease.edit_pending_review)) || (selectedRelease.is_cover_song && selectedRelease.cover_song_license_payment_status !== 'paid') || selectedRelease.is_exported || selectedRelease.exported_at}
                     className="bg-emerald-500 hover:bg-emerald-600 text-white"
                   >
                     {actionLoading === `toolost-${selectedRelease.id}` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Send className="w-4 h-4 mr-2" />}

@@ -16,6 +16,8 @@ export default function PaymentSuccess() {
   const [releaseId, setReleaseId] = useState('');
   const [distributionMode, setDistributionMode] = useState('music');
   const [flow, setFlow] = useState('');
+  const [selectedAddons, setSelectedAddons] = useState([]);
+  const [releaseSubmissionStatus, setReleaseSubmissionStatus] = useState('');
   const navigate = useNavigate();
   const { refreshUser } = useAuth();
   const rawSignupNextPath = searchParams.get('next') || '/onboarding/plan';
@@ -30,12 +32,17 @@ export default function PaymentSuccess() {
     const poll = async () => {
       try {
         const { data } = await paymentsAPI.checkStatus(sessionId);
-        const isSignupCardCheck = (searchParams.get('flow') || '') === 'signup_card_check' || data.purpose === 'signup_card_check';
+        const currentFlow = searchParams.get('flow') || '';
+        const isSignupCardCheck = currentFlow === 'signup_card_check' || data.purpose === 'signup_card_check';
+        const isReleaseAddons = currentFlow === 'release_addons' || data.purpose === 'release_addons';
+        const releaseAddonsFulfilled = !isReleaseAddons || data.fulfillment_status === 'processed';
         const signupCardCheckVerified = isSignupCardCheck && (data.card_check_status === 'verified' || data.payment_status === 'verified' || data.status === 'complete');
-        if (data.payment_status === 'paid' || signupCardCheckVerified) {
+        if ((data.payment_status === 'paid' && releaseAddonsFulfilled) || signupCardCheckVerified) {
           setPlan(data.plan || 'label');
           setReleaseId(data.release_id || '');
           setDistributionMode(data.distribution_mode || 'music');
+          setSelectedAddons(Array.isArray(data.selected_addons) ? data.selected_addons : []);
+          setReleaseSubmissionStatus(data.release_submission_status || '');
           await refreshUser();
           setStatus('success');
           if (isSignupCardCheck) {
@@ -90,11 +97,14 @@ export default function PaymentSuccess() {
               });
             }, 1200);
           } else if ((searchParams.get('flow') || '') === 'release_addons' || data.purpose === 'release_addons') {
+            const coverLicensePaid = Array.isArray(data.selected_addons) && data.selected_addons.includes('cover_song_license');
             setTimeout(() => {
               navigate(data.distribution_mode === 'video' ? '/videos' : '/music', {
                 replace: true,
                 state: {
-                  successMessage: 'Release add-on payment complete.',
+                  successMessage: coverLicensePaid
+                    ? 'Cover song licensing paid. The release moved back into review and the licensing team was alerted to start filing.'
+                    : 'Release add-on payment complete.',
                 },
               });
             }, 1200);
@@ -232,18 +242,24 @@ export default function PaymentSuccess() {
               </>
             ) : flow === 'release_addons' ? (
               <>
-                <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Release Add-ons Activated</h1>
+                <h1 className="font-unbounded text-2xl font-bold text-white mb-2">
+                  {selectedAddons.includes('cover_song_license') ? 'Cover Song Licensing Paid' : 'Release Add-ons Activated'}
+                </h1>
                 <p className="text-gray-400 mb-8">
-                  Your release add-on checkout is confirmed. We saved the selected extras to this submission and sent any required priority alerts.
+                  {selectedAddons.includes('cover_song_license')
+                    ? `Payment is confirmed. ${releaseSubmissionStatus === 'owner_review' ? 'The release is waiting for owner review.' : 'The release is now in the admin review queue.'} The licensing team was alerted to start filing the mechanical license.`
+                    : 'Your release add-on checkout is confirmed. We saved the selected extras to this submission and sent any required priority alerts.'}
                 </p>
                 <Link
                   to={distributionMode === 'video' ? '/videos' : '/music'}
                   state={{
-                    successMessage: 'Release add-on payment complete.',
+                    successMessage: selectedAddons.includes('cover_song_license')
+                      ? 'Cover song licensing paid. The release moved back into review and the licensing team was alerted.'
+                      : 'Release add-on payment complete.',
                   }}
                 >
                   <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-release-addons">
-                    Return to Releases
+                    {selectedAddons.includes('cover_song_license') ? 'Open Release Queue' : 'Return to Releases'}
                   </Button>
                 </Link>
               </>

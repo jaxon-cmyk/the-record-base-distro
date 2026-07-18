@@ -88,6 +88,9 @@ const canDeleteReleaseFromWebsite = (release) => {
   return ['takedown_requested', 'takedown_completed'].includes(status);
 };
 
+const coverSongNeedsCheckout = (release) => Boolean(release?.is_cover_song)
+  && String(release?.cover_song_license_payment_status || '').trim().toLowerCase() !== 'paid';
+
 export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
   const { user, refreshUser } = useAuth();
   const isWhiteLabelPortalUser = isWhiteLabelArtistPortalUser(user);
@@ -198,6 +201,28 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
     }
   }, []);
 
+  const startCoverSongCheckout = useCallback(async (release) => {
+    if (!release?.id) return;
+    setCheckoutLoadingKey(`cover:${release.id}`);
+    setErrorMessage('');
+    try {
+      const priorityNeedsPayment = Boolean(release.priority_release_requested)
+        && String(release.priority_release_payment_status || '').trim().toLowerCase() !== 'paid'
+        && String(release.admin_priority || '').trim().toLowerCase() !== 'urgent';
+      const { data } = await paymentsAPI.createReleaseAddonsCheckout(window.location.origin, release.id, {
+        cover_song_license: true,
+        priority_release: priorityNeedsPayment,
+      });
+      if (!data?.url) throw new Error('Stripe checkout did not return a redirect URL.');
+      window.location.href = data.url;
+    } catch (err) {
+      console.error('Failed to start cover song licensing checkout:', err);
+      setErrorMessage(err.response?.data?.detail || err.message || 'Unable to start the cover song licensing checkout right now.');
+    } finally {
+      setCheckoutLoadingKey('');
+    }
+  }, []);
+
   const loadReleases = useCallback(async () => {
     setLoading(true);
     setErrorMessage('');
@@ -267,6 +292,14 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
       await loadReleases();
     } catch (err) {
       console.error('Failed to submit release:', err);
+      if (err.response?.status === 402) {
+        const blockedRelease = releases.find((release) => release.id === releaseId);
+        if (coverSongNeedsCheckout(blockedRelease)) {
+          await startCoverSongCheckout(blockedRelease);
+          await loadReleases();
+          return;
+        }
+      }
       setErrorMessage(err.response?.data?.detail || err.response?.data?.message || 'Unable to submit this draft right now.');
     } finally {
       setSubmittingReleaseId('');
@@ -889,6 +922,25 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                         </Button>
                       )}
 
+                      {coverSongNeedsCheckout(release) && (release.cover_song_license_checkout_required || release.status === 'rejected') && !isViewer && !manualReviewLocked && (
+                        <Button
+                          size="sm"
+                          onClick={() => startCoverSongCheckout(release)}
+                          disabled={checkoutLoadingKey === `cover:${release.id}`}
+                          className="bg-amber-500 text-black hover:bg-amber-400"
+                          data-testid={`cover-license-checkout-${release.id}`}
+                        >
+                          {checkoutLoadingKey === `cover:${release.id}` ? (
+                            <>
+                              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                              Starting Checkout...
+                            </>
+                          ) : (
+                            'Complete $15 Checkout'
+                          )}
+                        </Button>
+                      )}
+
                       {canOwnerApprove && !manualReviewLocked && (
                         <Button
                           size="sm"
@@ -1022,6 +1074,26 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                   <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-4">
                     <ReleaseTimelineTracker release={release} compact />
                   </div>
+
+                  {coverSongNeedsCheckout(release) && (release.cover_song_license_checkout_required || release.status === 'rejected') && (
+                    <div className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4">
+                      <p className="text-sm font-semibold text-amber-200">Cover song licensing checkout required</p>
+                      <p className="mt-1 text-sm text-amber-100/80">
+                        This release is marked Needs Fixes and cannot enter review until the $15 mechanical licensing payment is complete.
+                      </p>
+                      {!isViewer && !manualReviewLocked && (
+                        <Button
+                          size="sm"
+                          onClick={() => startCoverSongCheckout(release)}
+                          disabled={checkoutLoadingKey === `cover:${release.id}`}
+                          className="mt-3 bg-amber-500 text-black hover:bg-amber-400"
+                        >
+                          {checkoutLoadingKey === `cover:${release.id}` ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                          {checkoutLoadingKey === `cover:${release.id}` ? 'Starting Checkout...' : 'Pay $15 and Continue'}
+                        </Button>
+                      )}
+                    </div>
+                  )}
 
                   {release.tracks?.length > 0 && (
                     <div className="mt-4 border-t border-white/10 pt-4">

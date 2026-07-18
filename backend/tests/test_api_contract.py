@@ -713,6 +713,116 @@ def test_user_submit_requires_explicit_rights_certification(monkeypatch):
     assert "certify" in exc_info.value.detail.lower()
 
 
+def test_user_submit_cover_song_requires_paid_license_and_marks_needs_fixes(monkeypatch):
+    release = {
+        "id": "cover-release",
+        "user_id": "user-1",
+        "title": "Covered Song",
+        "status": "draft",
+        "rights_certified": True,
+        "is_cover_song": True,
+        "cover_song_license_requested": True,
+        "cover_song_license_payment_status": "pending",
+        "artwork_path": "uploads/artwork/cover-release.jpg",
+        "tracks": [{"track_number": 1, "title": "Covered Song", "audio_path": "uploads/audio/cover-release.wav"}],
+    }
+
+    class FakeReleaseCollection:
+        def __init__(self):
+            self.doc = dict(release)
+
+        async def find_one(self, query, *_args, **_kwargs):
+            return dict(self.doc) if query.get("id") == release["id"] else None
+
+        async def update_one(self, _query, update):
+            self.doc.update(update.get("$set", {}))
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+    releases = FakeReleaseCollection()
+
+    async def fake_current_user(_request):
+        return {"_id": "user-1", "email": "artist@example.com", "role": "artist"}
+
+    async def async_noop(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases))
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "require_non_viewer", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "require_not_manual_review", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "can_access_release", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(server, "log_activity_event", async_noop)
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.submit_release(release["id"], SimpleNamespace(), BackgroundTasks()))
+
+    assert exc_info.value.status_code == 402
+    assert "checkout" in exc_info.value.detail.lower()
+    assert releases.doc["status"] == "rejected"
+    assert releases.doc["cover_song_license_checkout_required"] is True
+    assert releases.doc["cover_song_license_resume_after_payment"] is True
+    assert releases.doc["rejection_reason"] == server.COVER_SONG_LICENSE_PAYMENT_REQUIRED_MESSAGE
+
+
+def test_paid_cover_song_checkout_resumes_validated_release_into_admin_queue(monkeypatch):
+    release = {
+        "id": "cover-release",
+        "user_id": "user-1",
+        "title": "Covered Song",
+        "status": "rejected",
+        "rights_certified": True,
+        "is_cover_song": True,
+        "cover_song_license_payment_status": "pending",
+        "cover_song_license_resume_after_payment": True,
+        "owner_approval_required": False,
+        "rejection_reason": server.COVER_SONG_LICENSE_PAYMENT_REQUIRED_MESSAGE,
+    }
+
+    class FakeReleaseCollection:
+        def __init__(self):
+            self.doc = dict(release)
+
+        async def find_one(self, query, *_args, **_kwargs):
+            return dict(self.doc) if query.get("id") == release["id"] else None
+
+        async def update_one(self, _query, update):
+            self.doc.update(update.get("$set", {}))
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+    releases = FakeReleaseCollection()
+
+    async def async_noop(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases))
+    monkeypatch.setattr(server, "log_activity_event", async_noop)
+    background_tasks = BackgroundTasks()
+
+    result = asyncio.run(server.apply_cover_song_license_checkout(
+        {
+            "release_id": release["id"],
+            "user_id": "user-1",
+            "user_email": "artist@example.com",
+        },
+        amount_total=6500,
+        currency="usd",
+        session_id="cs_cover_paid",
+        background_tasks=background_tasks,
+    ))
+
+    assert result == {
+        "cover_song_license_paid": True,
+        "release_resumed": True,
+        "release_submission_status": "pending",
+    }
+    assert releases.doc["status"] == "pending"
+    assert releases.doc["cover_song_license_payment_status"] == "paid"
+    assert releases.doc["cover_song_license_amount_total"] == server.COVER_SONG_LICENSE_CONFIG["amount_cents"]
+    assert releases.doc["cover_song_license_filing_status"] == "filing_required"
+    assert releases.doc["rejection_reason"] is None
+    assert len(background_tasks.tasks) == 1
+
+
 def test_submitted_release_cannot_be_saved_back_as_a_draft(monkeypatch):
     release = {
         "id": "submitted-release",
@@ -794,6 +904,60 @@ def test_draft_update_records_explicit_rights_certification(monkeypatch):
     assert releases.doc["rights_certified"] is True
     assert releases.doc["rights_certified_at"]
     assert releases.doc["rights_certified_ip"] == "127.0.0.1"
+
+
+def test_cover_song_edit_stays_needs_fixes_until_license_payment(monkeypatch):
+    release = {
+        "id": "approved-cover-release",
+        "user_id": "user-1",
+        "title": "Covered Song",
+        "status": "approved",
+        "rights_certified": True,
+        "is_cover_song": True,
+        "cover_song_license_payment_status": "pending",
+    }
+
+    class FakeReleaseCollection:
+        def __init__(self):
+            self.doc = dict(release)
+
+        async def find_one(self, query, *_args, **_kwargs):
+            return dict(self.doc) if query.get("id") == release["id"] else None
+
+        async def update_one(self, _query, update):
+            self.doc.update(update.get("$set", {}))
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+    releases = FakeReleaseCollection()
+
+    async def fake_current_user(_request):
+        return {"_id": "user-1", "email": "artist@example.com", "role": "artist", "plan": "artist"}
+
+    async def async_noop(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases))
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "require_non_viewer", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "require_not_manual_review", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "can_access_release", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(server, "sync_release_split_records", async_noop)
+    monkeypatch.setattr(server, "log_activity_event", async_noop)
+    background_tasks = BackgroundTasks()
+
+    result = asyncio.run(server.update_release(
+        release["id"],
+        server.ReleaseUpdate(submitter_review_notes="Updated cover metadata", rights_certified=True),
+        SimpleNamespace(client=SimpleNamespace(host="127.0.0.1")),
+        background_tasks,
+    ))
+
+    assert result["payment_required"] is True
+    assert result["payment_type"] == "cover_song_license"
+    assert releases.doc["status"] == "rejected"
+    assert releases.doc["submitter_review_notes"] == "Updated cover metadata"
+    assert releases.doc["cover_song_license_resume_after_payment"] is True
+    assert len(background_tasks.tasks) == 0
 
 
 def test_imported_catalog_update_does_not_require_submission_certification(monkeypatch):
@@ -6533,6 +6697,66 @@ def test_build_fallback_receipt_line_items_uses_config_display_names():
 
     assert f'{priority_display_name} for "Neon Nights"' in descriptions
     assert f'{cover_display_name} for "Neon Nights"' in descriptions
+
+
+def test_cover_song_license_alert_sends_once_and_requests_filing(monkeypatch):
+    captured = []
+
+    class FakePaymentTransactionsCollection:
+        def __init__(self, doc):
+            self.doc = dict(doc)
+
+        async def find_one_and_update(self, _query, update, return_document=None):
+            if self.doc.get("cover_song_license_email_status") not in {None, "failed"}:
+                return None
+            original = dict(self.doc)
+            self.doc.update(update.get("$set", {}))
+            return original
+
+        async def update_one(self, _query, update):
+            self.doc.update(update.get("$set", {}))
+
+    class FakeReleaseCollection:
+        def __init__(self, doc):
+            self.doc = dict(doc)
+
+        async def find_one(self, query, *_args, **_kwargs):
+            return dict(self.doc) if query.get("id") == self.doc["id"] else None
+
+        async def update_one(self, _query, update):
+            self.doc.update(update.get("$set", {}))
+
+    async def fake_send_notification_email(to_email, subject, html):
+        captured.append((to_email, subject, html))
+        return {"sent": True}
+
+    transaction = {
+        "id": "txn-cover-alert",
+        "release_id": "release-cover-alert",
+        "release_title": "Cover Alert Song",
+        "user_email": "artist@example.com",
+        "amount_total": 1500,
+    }
+    payments = FakePaymentTransactionsCollection(transaction)
+    releases = FakeReleaseCollection({
+        "id": "release-cover-alert",
+        "title": "Cover Alert Song",
+        "primary_artists": ["Cover Artist"],
+        "cover_song_license_paid_at": "2026-07-18T12:00:00+00:00",
+    })
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(payment_transactions=payments, releases=releases))
+    monkeypatch.setattr(server, "send_notification_email", fake_send_notification_email)
+
+    asyncio.run(server.send_cover_song_license_alert_email_for_transaction(transaction))
+    asyncio.run(server.send_cover_song_license_alert_email_for_transaction(transaction))
+
+    assert len(captured) == 1
+    assert captured[0][0] == server.COVER_SONG_LICENSE_CONFIG["alert_email"]
+    assert "Start cover song licensing" in captured[0][1]
+    assert "Start filing the mechanical license" in captured[0][2]
+    assert payments.doc["cover_song_license_email_status"] == "sent"
+    assert releases.doc["cover_song_license_admin_notified_at"]
 
 
 async def test_send_trial_offer_email_uses_artist_plus_plan_name(monkeypatch):

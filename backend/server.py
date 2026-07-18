@@ -325,7 +325,13 @@ PRIORITY_RELEASE_CONFIG = {
 COVER_SONG_LICENSE_CONFIG = {
     "amount_cents": max(1500, int(os.environ.get("STRIPE_COVER_SONG_LICENSE_AMOUNT_CENTS", "1500") or 1500)),
     "display_name": (os.environ.get("STRIPE_COVER_SONG_LICENSE_DISPLAY_NAME") or "Cover Song Licensing").strip() or "Cover Song Licensing",
+    "alert_email": (os.environ.get("COVER_SONG_LICENSE_ALERT_EMAIL") or "jaxon@therecordbase.com").strip() or "jaxon@therecordbase.com",
 }
+
+COVER_SONG_LICENSE_PAYMENT_REQUIRED_MESSAGE = (
+    "Cover song licensing checkout is required before this release can enter review. "
+    "Complete the $15 checkout to continue."
+)
 
 PODCASTING_ADDON_CONFIG = {
     "monthly_price_id": os.environ.get("STRIPE_PODCASTING_MONTHLY_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_PODCASTING_MONTHLY"),
@@ -905,6 +911,31 @@ def get_priority_release_config() -> dict:
 
 def get_cover_song_license_config() -> dict:
     return COVER_SONG_LICENSE_CONFIG
+
+
+def cover_song_license_is_paid(release: Optional[dict]) -> bool:
+    return (str((release or {}).get("cover_song_license_payment_status") or "").strip().lower() == "paid")
+
+
+def cover_song_license_requires_payment(release: Optional[dict]) -> bool:
+    return bool((release or {}).get("is_cover_song")) and not cover_song_license_is_paid(release)
+
+
+def build_cover_song_license_payment_block_fields(now: str) -> dict:
+    return {
+        "status": "rejected",
+        "cover_song_license_requested": True,
+        "cover_song_license_checkout_required": True,
+        "cover_song_license_resume_after_payment": True,
+        "cover_song_license_submission_blocked_at": now,
+        "rejection_reason": COVER_SONG_LICENSE_PAYMENT_REQUIRED_MESSAGE,
+        "rejected_at": now,
+        "rejected_by": "cover_song_license_payment_gate",
+        "moderation_status": "FLAGGED",
+        "moderation_reason": COVER_SONG_LICENSE_PAYMENT_REQUIRED_MESSAGE,
+        "moderation_checked_at": now,
+        "updated_at": now,
+    }
 
 
 def get_podcasting_addon_config(interval: str) -> dict:
@@ -16316,6 +16347,127 @@ async def send_priority_release_alert_email_for_transaction(transaction: dict) -
     return email_result
 
 
+def render_cover_song_license_alert_html(*, release_title: str, artist_names: str, release_id: str, user_email: str, amount_total: Optional[int], paid_at: str) -> str:
+    amount_label = "$15.00" if amount_total is None else f"${(amount_total / 100):,.2f}"
+    queue_link = f"{ADMIN_FRONTEND_URL}/admin/queue"
+    return f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 640px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 22px;">Cover licensing payment received</h2>
+        <p style="color: #fbbf24; text-align: center; margin: 0 0 24px 0; font-size: 14px; font-weight: 600;">
+            Start filing the mechanical license for this cover song.
+        </p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 10px; padding: 20px; margin-bottom: 20px;">
+            <table style="width: 100%; border-collapse: collapse;">
+                <tr><td style="color: #6b7280; font-size: 13px; padding: 8px 0;">Release</td><td style="color: #ffffff; font-size: 13px; padding: 8px 0; text-align: right; font-weight: 600;">{escape(release_title or "Untitled release")}</td></tr>
+                <tr><td style="color: #6b7280; font-size: 13px; padding: 8px 0;">Artist</td><td style="color: #ffffff; font-size: 13px; padding: 8px 0; text-align: right;">{escape(artist_names or "Unknown artist")}</td></tr>
+                <tr><td style="color: #6b7280; font-size: 13px; padding: 8px 0;">Customer</td><td style="color: #ffffff; font-size: 13px; padding: 8px 0; text-align: right;">{escape(user_email or "Unknown")}</td></tr>
+                <tr><td style="color: #6b7280; font-size: 13px; padding: 8px 0;">Paid</td><td style="color: #ffffff; font-size: 13px; padding: 8px 0; text-align: right; font-weight: 600;">{escape(amount_label)} USD</td></tr>
+                <tr><td style="color: #6b7280; font-size: 13px; padding: 8px 0;">Paid at</td><td style="color: #ffffff; font-size: 13px; padding: 8px 0; text-align: right;">{escape(paid_at or "Now")}</td></tr>
+                <tr><td style="color: #6b7280; font-size: 13px; padding: 8px 0;">Release ID</td><td style="color: #ffffff; font-size: 13px; padding: 8px 0; text-align: right; font-family: monospace;">{escape(release_id or "N/A")}</td></tr>
+            </table>
+        </div>
+        <div style="text-align: center;">
+            <a href="{queue_link}" style="display: inline-block; background: #0070f3; color: white; text-decoration: none; padding: 12px 28px; border-radius: 8px; font-weight: 600; font-size: 14px;">Open Admin Queue</a>
+        </div>
+    </div>
+    """
+
+
+async def send_cover_song_license_alert_email_for_transaction(transaction: dict) -> Optional[dict]:
+    txn_id = str(transaction.get("id") or "").strip()
+    if not txn_id:
+        return None
+
+    now = datetime.now(timezone.utc).isoformat()
+    locked_transaction = await db.payment_transactions.find_one_and_update(
+        {
+            "id": txn_id,
+            "$or": [
+                {"cover_song_license_email_status": {"$exists": False}},
+                {"cover_song_license_email_status": None},
+                {"cover_song_license_email_status": "failed"},
+            ],
+        },
+        {"$set": {
+            "cover_song_license_email_status": "processing",
+            "cover_song_license_email_attempted_at": now,
+            "updated_at": now,
+        }},
+        return_document=ReturnDocument.BEFORE,
+    )
+    if not locked_transaction:
+        return None
+
+    release_id = str(locked_transaction.get("release_id") or transaction.get("release_id") or "").strip()
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0}) if release_id else None
+    release = release or {}
+    artists = release.get("primary_artists") or locked_transaction.get("primary_artists") or []
+    artist_names = ", ".join(
+        str(item.get("name") if isinstance(item, dict) else item).strip()
+        for item in artists
+        if str(item.get("name") if isinstance(item, dict) else item).strip()
+    ) if isinstance(artists, list) else str(artists or "").strip()
+    html = render_cover_song_license_alert_html(
+        release_title=str(release.get("title") or locked_transaction.get("release_title") or "Untitled release"),
+        artist_names=artist_names,
+        release_id=release_id,
+        user_email=str(locked_transaction.get("user_email") or transaction.get("user_email") or ""),
+        amount_total=(
+            release.get("cover_song_license_amount_total")
+            if isinstance(release.get("cover_song_license_amount_total"), int)
+            else COVER_SONG_LICENSE_CONFIG["amount_cents"]
+        ),
+        paid_at=str(release.get("cover_song_license_paid_at") or now),
+    )
+
+    try:
+        email_result = await send_notification_email(
+            COVER_SONG_LICENSE_CONFIG["alert_email"],
+            f"Start cover song licensing - {release.get('title') or locked_transaction.get('release_title') or 'Untitled release'}",
+            html,
+        )
+    except Exception as exc:
+        email_result = None
+        logger.exception("Failed to send cover song licensing alert for %s", txn_id)
+        await db.payment_transactions.update_one(
+            {"id": txn_id},
+            {"$set": {
+                "cover_song_license_email_status": "failed",
+                "cover_song_license_email_error": str(exc),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }},
+        )
+        return None
+
+    if not email_result:
+        await db.payment_transactions.update_one(
+            {"id": txn_id},
+            {"$set": {
+                "cover_song_license_email_status": "failed",
+                "cover_song_license_email_error": "Email delivery not configured or failed",
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }},
+        )
+        return None
+
+    sent_at = datetime.now(timezone.utc).isoformat()
+    await db.payment_transactions.update_one(
+        {"id": txn_id},
+        {"$set": {
+            "cover_song_license_email_status": "sent",
+            "cover_song_license_email_sent_at": sent_at,
+            "cover_song_license_email_error": None,
+            "updated_at": sent_at,
+        }},
+    )
+    if release_id:
+        await db.releases.update_one(
+            {"id": release_id},
+            {"$set": {"cover_song_license_admin_notified_at": sent_at, "updated_at": sent_at}},
+        )
+    return email_result
+
+
 async def apply_priority_release_checkout(transaction: dict, *, amount_total: Optional[int], currency: Optional[str], session_id: str) -> None:
     release_id = (transaction.get("release_id") or "").strip()
     if not release_id:
@@ -16340,32 +16492,109 @@ async def apply_priority_release_checkout(transaction: dict, *, amount_total: Op
     await db.releases.update_one({"id": release_id}, {"$set": update_doc})
 
 
-async def apply_cover_song_license_checkout(transaction: dict, *, amount_total: Optional[int], currency: Optional[str], session_id: str) -> None:
+async def apply_cover_song_license_checkout(
+    transaction: dict,
+    *,
+    amount_total: Optional[int],
+    currency: Optional[str],
+    session_id: str,
+    background_tasks: Optional[BackgroundTasks] = None,
+) -> dict:
     release_id = (transaction.get("release_id") or "").strip()
     if not release_id:
-        return
+        return {"cover_song_license_paid": False, "release_resumed": False, "release_submission_status": None}
 
     now = datetime.now(timezone.utc).isoformat()
     release = await db.releases.find_one({"id": release_id}, {"_id": 0})
     if not release:
-        return
+        return {"cover_song_license_paid": False, "release_resumed": False, "release_submission_status": None}
+
+    should_resume_release = bool(release.get("cover_song_license_resume_after_payment"))
+    next_status = None
+    edit_change_summary = []
+    if should_resume_release:
+        next_status = "owner_review" if release.get("owner_approval_required") else "pending"
+        edit_change_summary = build_release_edit_change_summary(release.get("edit_baseline_snapshot"), release)
+
+    update_fields = {
+        "is_cover_song": True,
+        "cover_song_license_requested": True,
+        "cover_song_license_payment_status": "paid",
+        "cover_song_license_paid_at": now,
+        "cover_song_license_checkout_session_id": session_id,
+        # This checkout can also contain priority release. Persist the cover
+        # license line-item amount, not the combined Stripe session total.
+        "cover_song_license_amount_total": COVER_SONG_LICENSE_CONFIG["amount_cents"],
+        "cover_song_license_currency": currency,
+        "cover_song_license_checkout_required": False,
+        "cover_song_license_resume_after_payment": False,
+        "cover_song_license_filing_status": "filing_required",
+        "cover_song_license_filing_requested_at": now,
+        "updated_at": now,
+    }
+    if should_resume_release:
+        update_fields.update({
+            "status": next_status,
+            "submitted_at": now,
+            "edit_pending_review": bool(edit_change_summary),
+            "edit_change_summary": edit_change_summary,
+            "edit_change_summary_updated_at": now if edit_change_summary else release.get("edit_change_summary_updated_at"),
+            "rejection_reason": None,
+            "rejected_at": None,
+            "rejected_by": None,
+            "moderation_status": "PENDING" if next_status == "owner_review" else "PROCESSING",
+            "moderation_reason": None,
+            "moderation_checked_at": None,
+            "moderation_details": None,
+            "verification_status": None,
+            "verification_requested_at": None,
+            "verification_notes": None,
+            "verification_response_at": None,
+            "verification_response_message": None,
+        })
 
     await db.releases.update_one(
         {"id": release_id},
-        {"$set": {
-            "is_cover_song": True,
-            "cover_song_license_requested": True,
-            "cover_song_license_payment_status": "paid",
-            "cover_song_license_paid_at": now,
-            "cover_song_license_checkout_session_id": session_id,
-            "cover_song_license_amount_total": amount_total,
-            "cover_song_license_currency": currency,
-            "updated_at": now,
-        }},
+        {"$set": update_fields},
     )
 
+    updated_release = {**release, **update_fields}
+    await log_activity_event(
+        action="cover_song_license_paid",
+        message=(
+            f'Cover song licensing was paid for "{release.get("title", "Untitled Release")}"; '
+            + ("the release resumed into review." if should_resume_release else "licensing filing is required.")
+        ),
+        actor={
+            "_id": transaction.get("user_id") or "stripe",
+            "name": "Stripe Checkout",
+            "email": transaction.get("user_email"),
+        },
+        release=updated_release,
+        metadata={
+            "payment_status": "paid",
+            "filing_status": "filing_required",
+            "resumed": should_resume_release,
+            "status": next_status,
+        },
+    )
+    if should_resume_release and next_status == "pending" and background_tasks is not None:
+        background_tasks.add_task(run_release_moderation_pipeline, release_id)
+    return {
+        "cover_song_license_paid": True,
+        "release_resumed": should_resume_release,
+        "release_submission_status": next_status,
+    }
 
-async def apply_release_addons_checkout(transaction: dict, *, amount_total: Optional[int], currency: Optional[str], session_id: str) -> None:
+
+async def apply_release_addons_checkout(
+    transaction: dict,
+    *,
+    amount_total: Optional[int],
+    currency: Optional[str],
+    session_id: str,
+    background_tasks: Optional[BackgroundTasks] = None,
+) -> dict:
     selected_addons = transaction.get("selected_addons") or []
     normalized_addons = {str(item or "").strip().lower() for item in selected_addons}
     if transaction.get("priority_release_selected"):
@@ -16373,10 +16602,22 @@ async def apply_release_addons_checkout(transaction: dict, *, amount_total: Opti
     if transaction.get("cover_song_license_selected"):
         normalized_addons.add("cover_song_license")
 
+    result = {
+        "cover_song_license_paid": False,
+        "release_resumed": False,
+        "release_submission_status": None,
+    }
     if "priority_release" in normalized_addons:
         await apply_priority_release_checkout(transaction, amount_total=amount_total, currency=currency, session_id=session_id)
     if "cover_song_license" in normalized_addons:
-        await apply_cover_song_license_checkout(transaction, amount_total=amount_total, currency=currency, session_id=session_id)
+        result.update(await apply_cover_song_license_checkout(
+            transaction,
+            amount_total=amount_total,
+            currency=currency,
+            session_id=session_id,
+            background_tasks=background_tasks,
+        ))
+    return result
 
 
 def render_payment_receipt_html(
@@ -28772,6 +29013,7 @@ async def create_release_addons_checkout(request: Request):
         "priority_release_selected": priority_release_selected,
         "cover_song_license_selected": cover_song_license_selected,
         "payment_status": "pending",
+        "fulfillment_status": "pending",
         "status": "open",
         "created_at": now,
     })
@@ -28787,6 +29029,7 @@ async def create_release_addons_checkout(request: Request):
         release_update["cover_song_license_requested"] = True
         release_update["cover_song_license_payment_status"] = "pending"
         release_update["cover_song_license_checkout_session_id"] = session.id
+        release_update["cover_song_license_checkout_required"] = True
     await db.releases.update_one({"id": release_id}, {"$set": release_update})
 
     return {
@@ -28840,8 +29083,11 @@ async def check_payment_status(session_id: str, request: Request):
         "card_check_status": txn.get("signup_card_check_status") if txn else None,
         "transaction_status": txn.get("status") if txn else None,
         "transaction_payment_status": txn.get("payment_status") if txn else None,
-        "fulfillment_status": "processed" if txn and txn.get("payment_status") in {"paid", "verified"} else "pending",
+        "fulfillment_status": txn.get("fulfillment_status") if txn and txn.get("fulfillment_status") else ("processed" if txn and txn.get("payment_status") in {"paid", "verified"} else "pending"),
         "release_id": txn.get("release_id") if txn else None,
+        "selected_addons": txn.get("selected_addons") if txn else [],
+        "release_resumed": bool(txn.get("release_resumed")) if txn else False,
+        "release_submission_status": txn.get("release_submission_status") if txn else None,
         "signup_id": txn.get("signup_id") if txn else None,
         "distribution_mode": txn.get("distribution_mode") if txn else None,
         "artist_site_slug": txn.get("artist_site_slug") if txn else None,
@@ -29463,7 +29709,7 @@ async def dismiss_trial_offer(request: Request):
     }
 
 @app.post("/api/webhook/stripe")
-async def stripe_webhook(request: Request):
+async def stripe_webhook(request: Request, background_tasks: BackgroundTasks):
     body = await request.body()
     signature = request.headers.get("Stripe-Signature", "")
     
@@ -29508,6 +29754,7 @@ async def stripe_webhook(request: Request):
                     "campaign": metadata.get("campaign"),
                     "giveaway_code": metadata.get("giveaway_code"),
                     "giveaway_plan": metadata.get("giveaway_plan"),
+                    **({"fulfillment_status": "processing"} if purpose == "release_addons" else {}),
                     "updated_at": now
                 }}
             )
@@ -29623,11 +29870,12 @@ async def stripe_webhook(request: Request):
             elif purpose == "release_addons":
                 txn = await db.payment_transactions.find_one({"session_id": webhook_response.session_id}, {"_id": 0})
                 if txn:
-                    await apply_release_addons_checkout(
+                    fulfillment_result = await apply_release_addons_checkout(
                         txn,
                         amount_total=getattr(webhook_response, "amount_total", None),
                         currency=getattr(webhook_response, "currency", None),
                         session_id=webhook_response.session_id,
+                        background_tasks=background_tasks,
                     )
                     if txn.get("priority_release_selected") or "priority_release" in set(txn.get("selected_addons") or []):
                         await send_priority_release_alert_email_for_transaction(
@@ -29641,6 +29889,23 @@ async def stripe_webhook(request: Request):
                                 "subscription_id": subscription_id,
                             }
                         )
+                    if txn.get("cover_song_license_selected") or "cover_song_license" in set(txn.get("selected_addons") or []):
+                        await send_cover_song_license_alert_email_for_transaction(
+                            {
+                                **txn,
+                                "amount_total": getattr(webhook_response, "amount_total", None),
+                                "currency": getattr(webhook_response, "currency", None),
+                                "payment_status": "paid",
+                            }
+                        )
+                    await db.payment_transactions.update_one(
+                        {"session_id": webhook_response.session_id},
+                        {"$set": {
+                            "fulfillment_status": "processed",
+                            **fulfillment_result,
+                            "updated_at": datetime.now(timezone.utc).isoformat(),
+                        }},
+                    )
             elif purpose == "signup_card_check":
                 txn = await db.payment_transactions.find_one({"session_id": webhook_response.session_id}, {"_id": 0})
                 if txn:
@@ -30687,12 +30952,16 @@ async def create_release_for_user(
         "explicit": explicit_value,
         "is_explicit": explicit_value,
         "is_cover_song": bool(release_data.is_cover_song),
-        "cover_song_license_requested": bool(release_data.cover_song_license_requested),
+        "cover_song_license_requested": bool(release_data.is_cover_song or release_data.cover_song_license_requested),
         "cover_song_license_payment_status": None,
         "cover_song_license_paid_at": None,
         "cover_song_license_checkout_session_id": None,
         "cover_song_license_amount_total": None,
         "cover_song_license_currency": None,
+        "cover_song_license_checkout_required": False,
+        "cover_song_license_resume_after_payment": False,
+        "cover_song_license_filing_status": None,
+        "cover_song_license_filing_requested_at": None,
         "priority_release_requested": priority_release_requested,
         "priority_release_payment_status": "included" if priority_release_requested and included_asap_release else None,
         "priority_release_requested_at": datetime.now(timezone.utc).isoformat() if priority_release_requested else None,
@@ -31254,6 +31523,8 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         raise HTTPException(status_code=404, detail="Release not found")
     if not is_release_waiting_in_admin_export_queue(source_release):
         raise HTTPException(status_code=400, detail="The release must be waiting in the admin export queue before it can be sent to Too Lost")
+    if cover_song_license_requires_payment(source_release):
+        raise HTTPException(status_code=402, detail=COVER_SONG_LICENSE_PAYMENT_REQUIRED_MESSAGE)
     validate_toolost_supplemental_assets(source_release)
 
     now = datetime.now(timezone.utc)
@@ -35333,6 +35604,8 @@ async def update_release(
         update_dict["is_cover_song"] = bool(update_dict["is_cover_song"])
     if "cover_song_license_requested" in update_dict:
         update_dict["cover_song_license_requested"] = bool(update_dict["cover_song_license_requested"])
+    if update_dict.get("is_cover_song") is True:
+        update_dict["cover_song_license_requested"] = True
 
     if "social_media_sound_pack" in update_dict:
         update_dict["social_media_sound_pack"] = bool(update_dict["social_media_sound_pack"])
@@ -35410,6 +35683,11 @@ async def update_release(
     effective_rights_certified = update_dict.get("rights_certified") if "rights_certified" in update_dict else release.get("rights_certified")
     if should_resubmit_for_review and effective_rights_certified is not True:
         raise HTTPException(status_code=400, detail="You must certify that you own the rights to this audio and artwork")
+    effective_release_for_cover_payment = {**release, **update_dict}
+    cover_song_payment_blocked = should_resubmit_for_review and cover_song_license_requires_payment(effective_release_for_cover_payment)
+    if cover_song_payment_blocked:
+        should_resubmit_for_review = False
+        update_dict.update(build_cover_song_license_payment_block_fields(now))
     if should_resubmit_for_review:
         next_status = "owner_review" if release.get("owner_approval_required") else "pending"
         edit_baseline_snapshot = release.get("edit_baseline_snapshot") if release.get("edit_pending_review") else None
@@ -35461,6 +35739,14 @@ async def update_release(
         release=updated_release,
         metadata={"resubmitted": should_resubmit_for_review, "status": updated_release.get("status")},
     )
+
+    if cover_song_payment_blocked:
+        return {
+            "message": COVER_SONG_LICENSE_PAYMENT_REQUIRED_MESSAGE,
+            "status": "rejected",
+            "payment_required": True,
+            "payment_type": "cover_song_license",
+        }
 
     if should_resubmit_for_review and update_dict.get("moderation_status") == "PROCESSING" and updated_release.get("audio_path"):
         background_tasks.add_task(run_release_moderation_pipeline, release_id)
@@ -35647,6 +35933,23 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
                 raise HTTPException(status_code=400, detail=f"{track_label} needs an uploaded Dolby Atmos ADM BWF file")
             if (track.get("atmos_qc_status") or "").strip().lower() != "passed":
                 raise HTTPException(status_code=400, detail=f"{track_label} Dolby Atmos QC must pass before submission")
+
+    if cover_song_license_requires_payment(release):
+        blocked_at = datetime.now(timezone.utc).isoformat()
+        payment_block_fields = build_cover_song_license_payment_block_fields(blocked_at)
+        payment_block_result = await db.releases.update_one(
+            toolost_release_unlocked_query(release_id),
+            {"$set": payment_block_fields},
+        )
+        ensure_toolost_safe_release_mutation(payment_block_result)
+        await log_activity_event(
+            action="cover_song_license_payment_required",
+            message=f'Cover song licensing checkout is required for "{release.get("title", "Untitled Release")}".',
+            actor=user,
+            release={**release, **payment_block_fields},
+            metadata={"status": "rejected", "payment_type": "cover_song_license"},
+        )
+        raise HTTPException(status_code=402, detail=COVER_SONG_LICENSE_PAYMENT_REQUIRED_MESSAGE)
     
     now = datetime.now(timezone.utc).isoformat()
     next_status = "owner_review" if release.get("owner_approval_required") else "pending"
@@ -35730,6 +36033,8 @@ async def owner_approve_release(release_id: str, request: Request, background_ta
 
     if release.get("status") != "owner_review":
         raise HTTPException(status_code=400, detail="This release is not awaiting owner review")
+    if cover_song_license_requires_payment(release):
+        raise HTTPException(status_code=402, detail=COVER_SONG_LICENSE_PAYMENT_REQUIRED_MESSAGE)
 
     if user["role"] not in INTERNAL_ROLES:
         effective_team_id = get_effective_team_id(user)
@@ -44711,6 +45016,8 @@ async def approve_release(release_id: str, request: Request, force: bool = Query
     release = await db.releases.find_one({"id": release_id})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
+    if cover_song_license_requires_payment(release):
+        raise HTTPException(status_code=402, detail=COVER_SONG_LICENSE_PAYMENT_REQUIRED_MESSAGE)
     verification_status = (release.get("verification_status") or "").strip().lower()
     verification_override_allowed = verification_status in {"requested", "responded"}
     if release.get("moderation_status") == "FLAGGED" and not force:
@@ -44806,6 +45113,8 @@ async def admin_resubmit_release(release_id: str, request: Request, background_t
         raise HTTPException(status_code=404, detail="Release not found")
     if release.get("imported_from_catalog"):
         raise HTTPException(status_code=400, detail="Imported catalog releases cannot be resubmitted for review")
+    if cover_song_license_requires_payment(release):
+        raise HTTPException(status_code=402, detail=COVER_SONG_LICENSE_PAYMENT_REQUIRED_MESSAGE)
 
     distribution_mode = (release.get("distribution_mode") or "music").strip().lower()
     tracks = release.get("tracks") if isinstance(release.get("tracks"), list) else []

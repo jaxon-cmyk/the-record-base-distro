@@ -1052,6 +1052,23 @@ export default function AdminQueue({ sandboxMode = false }) {
                     </p>
                   </div>
                 )}
+                {release.is_cover_song && release.cover_song_license_payment_status === 'paid' && (
+                  <div className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-amber-300">Cover Licensing Paid</p>
+                        <p className="mt-1 text-sm font-semibold text-white">Start filing the mechanical license for this release.</p>
+                        <p className="mt-1 text-xs text-amber-100/70">
+                          Filing status: {(release.cover_song_license_filing_status || 'filing_required').replace(/_/g, ' ')}
+                        </p>
+                      </div>
+                      <div className="text-left text-xs text-amber-100/80 sm:text-right">
+                        <p>{release.cover_song_license_amount_total ? `$${(Number(release.cover_song_license_amount_total) / 100).toFixed(2)} paid` : 'Payment confirmed'}</p>
+                        {release.cover_song_license_paid_at && <p className="mt-1">{new Date(release.cover_song_license_paid_at).toLocaleString()}</p>}
+                      </div>
+                    </div>
+                  </div>
+                )}
                 {hasEditChangeSummary && (
                   <div className="mb-4 rounded-lg border border-[#0070f3]/20 bg-[#0070f3]/5 p-3">
                     <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Resubmitted Edit Changes</p>
@@ -1099,6 +1116,15 @@ export default function AdminQueue({ sandboxMode = false }) {
                       <span className="px-2 py-0.5 rounded-full text-[11px] uppercase tracking-[0.18em] bg-[#0070f3]/10 text-[#66a8ff] border border-[#0070f3]/20">
                         {formatPlanLabel(release.owner?.plan)}
                       </span>
+                      {release.is_cover_song && (
+                        <span className={`px-2 py-0.5 rounded-full text-[11px] uppercase tracking-[0.18em] border ${
+                          release.cover_song_license_payment_status === 'paid'
+                            ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-300'
+                            : 'border-red-400/30 bg-red-500/10 text-red-300'
+                        }`}>
+                          {release.cover_song_license_payment_status === 'paid' ? 'Cover License Paid' : 'Cover Payment Missing'}
+                        </span>
+                      )}
                       {isPartnerOwner(release.owner) && (
                         <span className="px-2 py-0.5 rounded-full text-[11px] uppercase tracking-[0.18em] bg-purple-500/15 text-purple-200 border border-purple-400/20">
                           Partner
@@ -1142,6 +1168,11 @@ export default function AdminQueue({ sandboxMode = false }) {
                         <p className="text-gray-500 uppercase tracking-[0.2em] mb-1">Compliance</p>
                         <p className="text-white">Explicit: {(release.is_explicit || release.explicit) ? 'YES' : 'NO'}</p>
                         <p className="text-white">Rights Certified: {release.rights_certified ? 'YES' : 'NO'}</p>
+                        {release.is_cover_song && (
+                          <p className={release.cover_song_license_payment_status === 'paid' ? 'text-emerald-300' : 'text-red-300'}>
+                            Cover License Payment: {(release.cover_song_license_payment_status || 'unpaid').toUpperCase()}
+                          </p>
+                        )}
                         {release.rights_certified_at && (
                           <p className="text-gray-400 mt-1">Signed: {new Date(release.rights_certified_at).toLocaleString()}</p>
                         )}
@@ -1376,7 +1407,7 @@ export default function AdminQueue({ sandboxMode = false }) {
                   <div className="flex lg:flex-col gap-3">
                     <Button
                       onClick={() => handleApprove(release.id, canOverrideApproval)}
-                      disabled={actionLoading}
+                      disabled={actionLoading || (release.is_cover_song && release.cover_song_license_payment_status !== 'paid')}
                       className="flex-1 lg:flex-none bg-emerald-500 hover:bg-emerald-600 text-white"
                       data-testid={`approve-${release.id}`}
                     >

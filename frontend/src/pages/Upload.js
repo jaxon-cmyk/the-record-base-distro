@@ -1147,7 +1147,6 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const [videoBetaAcknowledged, setVideoBetaAcknowledged] = useState(false);
   const [priorityReleaseRequested, setPriorityReleaseRequested] = useState(false);
   const [isCoverSong, setIsCoverSong] = useState(false);
-  const [coverSongLicenseRequested, setCoverSongLicenseRequested] = useState(false);
   const [deliveryStoreMode, setDeliveryStoreMode] = useState('all_stores');
   const [selectedDeliveryStores, setSelectedDeliveryStores] = useState(allDeliveryStoreIds);
   const [additionalDeliveryServices, setAdditionalDeliveryServices] = useState([]);
@@ -1208,7 +1207,6 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const priorityReleaseSelected = priorityReleaseActive || priorityReleaseRequested;
   const reviewQueueDetails = getReviewQueueDetails(user?.account_priority_level, priorityReleaseSelected);
   const coverSongLicenseActive = (existingRelease?.cover_song_license_payment_status || '').trim().toLowerCase() === 'paid';
-  const coverSongLicenseSelected = coverSongLicenseActive || coverSongLicenseRequested;
   const videoUploadLockedMessage = !vevoChannelReady
     ? currentVevoChannelAction === 'create'
       ? currentVevoChannelReviewStatus === 'rejected'
@@ -1621,7 +1619,6 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         );
         setRightsCertified(Boolean(data.rights_certified));
         setIsCoverSong(Boolean(data.is_cover_song));
-        setCoverSongLicenseRequested(Boolean(data.cover_song_license_requested));
         setPriorityReleaseRequested(Boolean(data.priority_release_requested));
 
         if (data.release_date) {
@@ -3005,6 +3002,19 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     );
   };
 
+  const startReleaseAddonsCheckout = async (releaseId, { includeCoverLicense = false, includePriority = false } = {}) => {
+    setUploadPhase(includeCoverLicense ? 'Starting required cover song checkout...' : 'Starting release add-on checkout...');
+    setUploadProgress(95);
+    const { data: addonsCheckout } = await paymentsAPI.createReleaseAddonsCheckout(window.location.origin, releaseId, {
+      priority_release: includePriority,
+      cover_song_license: includeCoverLicense,
+    });
+    if (!addonsCheckout?.url) {
+      throw new Error('Stripe checkout did not return a redirect URL.');
+    }
+    window.location.href = addonsCheckout.url;
+  };
+
   const handleSubmit = async (mode = 'publish') => {
     const isDraftSave = mode === 'draft';
     setIsSubmitting(true);
@@ -3179,7 +3189,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         generate_codes: false,
         tracks: trackPayload,
         is_cover_song: isCoverSong,
-        cover_song_license_requested: coverSongLicenseSelected,
+        cover_song_license_requested: isCoverSong,
         priority_release_requested: priorityReleaseSelected,
         ...releaseAiDisclosure,
         collaborator_splits: collaboratorSplits
@@ -3542,7 +3552,19 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           await adminAPI.resubmitRelease(editingReleaseId);
         } else {
           setUploadPhase('Submitting release...');
-          await releasesAPI.submit(editingReleaseId);
+          try {
+            await releasesAPI.submit(editingReleaseId);
+          } catch (submitErr) {
+            if (submitErr.response?.status === 402 && isCoverSong && !coverSongLicenseActive) {
+              const includePriority = !asapReleaseIncluded && !priorityReleaseActive && priorityReleaseRequested;
+              await startReleaseAddonsCheckout(editingReleaseId, {
+                includeCoverLicense: true,
+                includePriority,
+              });
+              return;
+            }
+            throw submitErr;
+          }
         }
         setUploadProgress(100);
         setSuccessMessage(adminEditMode ? 'Release changes saved and resubmitted from admin.' : 'Release changes saved and sent back into review.');
@@ -3558,7 +3580,20 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
       setUploadPhase('Submitting release...');
       setUploadProgress(90);
-      const submitResponse = await releasesAPI.submit(releaseId);
+      let submitResponse;
+      try {
+        submitResponse = await releasesAPI.submit(releaseId);
+      } catch (submitErr) {
+        if (submitErr.response?.status === 402 && isCoverSong && !coverSongLicenseActive) {
+          const includePriority = !asapReleaseIncluded && !priorityReleaseActive && priorityReleaseRequested;
+          await startReleaseAddonsCheckout(releaseId, {
+            includeCoverLicense: true,
+            includePriority,
+          });
+          return;
+        }
+        throw submitErr;
+      }
       const submissionMessage = submitResponse?.data?.message || (
         cmgMode
           ? 'CMG release uploaded privately, attached to CMG, and sent into review.'
@@ -3568,19 +3603,12 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       );
 
       const billablePriorityReleaseRequested = !asapReleaseIncluded && !priorityReleaseActive && priorityReleaseRequested;
-      const needsReleaseAddonCheckout = billablePriorityReleaseRequested || (!coverSongLicenseActive && coverSongLicenseRequested);
+      const needsReleaseAddonCheckout = billablePriorityReleaseRequested;
       if (needsReleaseAddonCheckout) {
-        setUploadPhase('Starting release add-on checkout...');
-        setUploadProgress(95);
         try {
-          const { data: addonsCheckout } = await paymentsAPI.createReleaseAddonsCheckout(window.location.origin, releaseId, {
-            priority_release: billablePriorityReleaseRequested,
-            cover_song_license: !coverSongLicenseActive && coverSongLicenseRequested,
+          await startReleaseAddonsCheckout(releaseId, {
+            includePriority: billablePriorityReleaseRequested,
           });
-          if (!addonsCheckout?.url) {
-            throw new Error('Stripe checkout did not return a redirect URL.');
-          }
-          window.location.href = addonsCheckout.url;
           return;
         } catch (addonsErr) {
           console.error('Failed to start release add-ons checkout:', addonsErr);
@@ -6513,7 +6541,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   <p className="text-xs uppercase tracking-[0.2em] text-emerald-300">Publishing</p>
                   <h3 className="mt-2 font-semibold text-white">Cover song licensing</h3>
                   <p className="mt-2 text-sm text-gray-400 leading-6">
-                    Mark this release as a cover song and add our $15 mechanical licensing add-on so the team can process the required licensing workflow.
+                    Marking this as a cover song requires the $15 mechanical licensing checkout. The release cannot enter review until payment clears.
                   </p>
                 </div>
                 <div className="flex items-center gap-3 rounded-lg border border-white/10 bg-black/20 px-3 py-2">
@@ -6524,15 +6552,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   <Switch
                     aria-label="Cover song"
                     checked={isCoverSong}
-                    onCheckedChange={(checked) => {
-                      const nextChecked = Boolean(checked);
-                      setIsCoverSong(nextChecked);
-                      if (!nextChecked) {
-                        setCoverSongLicenseRequested(false);
-                      } else if (!coverSongLicenseActive) {
-                        setCoverSongLicenseRequested(true);
-                      }
-                    }}
+                    onCheckedChange={(checked) => setIsCoverSong(Boolean(checked))}
                     data-testid="cover-song-toggle"
                   />
                 </div>
@@ -6545,9 +6565,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   </div>
                   <Switch
                     aria-label="Cover song licensing add-on"
-                    checked={coverSongLicenseSelected}
-                    onCheckedChange={(checked) => setCoverSongLicenseRequested(Boolean(checked))}
-                    disabled={coverSongLicenseActive}
+                    checked
+                    disabled
                     data-testid="cover-song-license-toggle"
                   />
                 </div>
@@ -6557,8 +6576,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   Cover song licensing is already paid on this release.
                 </p>
               ) : isCoverSong ? (
-                <p className="mt-3 text-xs text-gray-400">
-                  If selected, this add-on is billed together with any priority add-on in one Stripe checkout.
+                <p className="mt-3 text-xs text-amber-300">
+                  Required checkout. Until it is paid, this release will show Needs Fixes and stay out of the review and export queues.
                 </p>
               ) : null}
             </div>
