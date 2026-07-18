@@ -39,6 +39,7 @@ import { format } from 'date-fns';
 import { EnterpriseShell } from '../components/EnterpriseShell';
 import ManualReviewNotice from '../components/ManualReviewNotice';
 import UploadHowToGuide from '../components/UploadHowToGuide';
+import { COVER_SONG_LICENSE_PRICE_LABEL } from '../lib/coverSongLicensing';
 import { isManualReviewActive } from '../lib/manualReview';
 
 const genres = [
@@ -6543,7 +6544,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   <p className="text-xs uppercase tracking-[0.2em] text-emerald-300">Publishing</p>
                   <h3 className="mt-2 font-semibold text-white">Cover song licensing</h3>
                   <p className="mt-2 text-sm text-gray-400 leading-6">
-                    Marking this as a cover song requires the $15 mechanical licensing checkout. The release cannot enter review until payment clears.
+                    Marking this as a cover song requires the {COVER_SONG_LICENSE_PRICE_LABEL} mechanical licensing checkout. The release cannot enter review until payment clears.
                   </p>
                 </div>
                 <div className="flex items-center gap-3 rounded-lg border border-white/10 bg-black/20 px-3 py-2">
@@ -6562,7 +6563,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               {isCoverSong && (
                 <div className="mt-4 flex items-center justify-between gap-4 rounded-lg border border-white/10 bg-black/20 px-4 py-3">
                   <div>
-                    <p className="text-sm font-medium text-white">$15 cover song licensing add-on</p>
+                    <p className="text-sm font-medium text-white">{COVER_SONG_LICENSE_PRICE_LABEL} cover song licensing add-on</p>
                     <p className="text-xs text-gray-400">We’ll send you to Stripe after submission to complete the licensing payment.</p>
                   </div>
                   <Switch

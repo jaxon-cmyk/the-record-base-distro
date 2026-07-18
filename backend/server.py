@@ -323,14 +323,16 @@ PRIORITY_RELEASE_CONFIG = {
 }
 
 COVER_SONG_LICENSE_CONFIG = {
-    "amount_cents": max(1500, int(os.environ.get("STRIPE_COVER_SONG_LICENSE_AMOUNT_CENTS", "1500") or 1500)),
-    "display_name": (os.environ.get("STRIPE_COVER_SONG_LICENSE_DISPLAY_NAME") or "Cover Song Licensing").strip() or "Cover Song Licensing",
+    "product_id": "prod_UuQjoMigG5oBuv",
+    "price_id": "price_1Tubs1FsKFZProJ1PVEoDQZF",
+    "amount_cents": 1899,
+    "display_name": "Cover Song Licensing",
     "alert_email": (os.environ.get("COVER_SONG_LICENSE_ALERT_EMAIL") or "jaxon@therecordbase.com").strip() or "jaxon@therecordbase.com",
 }
 
 COVER_SONG_LICENSE_PAYMENT_REQUIRED_MESSAGE = (
     "Cover song licensing checkout is required before this release can enter review. "
-    "Complete the $15 checkout to continue."
+    "Complete the $18.99 checkout to continue."
 )
 
 PODCASTING_ADDON_CONFIG = {
@@ -911,6 +913,38 @@ def get_priority_release_config() -> dict:
 
 def get_cover_song_license_config() -> dict:
     return COVER_SONG_LICENSE_CONFIG
+
+
+def get_priority_release_transaction_amount_cents(transaction: Optional[dict], checkout_amount_total: Optional[int] = None) -> int:
+    transaction = transaction or {}
+    snapshot_amount = transaction.get("priority_release_amount_cents")
+    if isinstance(snapshot_amount, int) and not isinstance(snapshot_amount, bool) and snapshot_amount > 0:
+        return snapshot_amount
+    if (transaction.get("purpose") or "").strip().lower() == "priority_release" and isinstance(checkout_amount_total, int) and checkout_amount_total > 0:
+        return checkout_amount_total
+    return PRIORITY_RELEASE_CONFIG["amount_cents"]
+
+
+def get_cover_song_license_transaction_amount_cents(transaction: Optional[dict], checkout_amount_total: Optional[int] = None) -> int:
+    transaction = transaction or {}
+    snapshot_amount = transaction.get("cover_song_license_amount_cents")
+    if isinstance(snapshot_amount, int) and not isinstance(snapshot_amount, bool) and snapshot_amount > 0:
+        return snapshot_amount
+
+    effective_checkout_total = checkout_amount_total
+    if not isinstance(effective_checkout_total, int) or isinstance(effective_checkout_total, bool) or effective_checkout_total <= 0:
+        stored_checkout_total = transaction.get("amount_total")
+        effective_checkout_total = stored_checkout_total if isinstance(stored_checkout_total, int) and not isinstance(stored_checkout_total, bool) else None
+
+    normalized_addons = {str(item or "").strip().lower() for item in (transaction.get("selected_addons") or [])}
+    has_priority_release = bool(transaction.get("priority_release_selected")) or "priority_release" in normalized_addons
+    if isinstance(effective_checkout_total, int) and effective_checkout_total > 0:
+        if has_priority_release:
+            cover_amount = effective_checkout_total - get_priority_release_transaction_amount_cents(transaction)
+            if cover_amount > 0:
+                return cover_amount
+        return effective_checkout_total
+    return COVER_SONG_LICENSE_CONFIG["amount_cents"]
 
 
 def cover_song_license_is_paid(release: Optional[dict]) -> bool:
@@ -16037,21 +16071,23 @@ def build_fallback_receipt_line_items(transaction: dict) -> List[dict]:
 
     if purpose == "release_addons":
         if transaction.get("priority_release_selected") or "priority_release" in (transaction.get("selected_addons") or []):
+            priority_amount = get_priority_release_transaction_amount_cents(transaction)
             line_items.append({
                 "description": PRIORITY_RELEASE_CONFIG["display_name"],
                 "quantity": 1,
-                "unit_amount": PRIORITY_RELEASE_CONFIG["amount_cents"],
-                "amount_subtotal": PRIORITY_RELEASE_CONFIG["amount_cents"],
-                "amount_total": PRIORITY_RELEASE_CONFIG["amount_cents"],
+                "unit_amount": priority_amount,
+                "amount_subtotal": priority_amount,
+                "amount_total": priority_amount,
                 "currency": currency,
             })
         if transaction.get("cover_song_license_selected") or "cover_song_license" in (transaction.get("selected_addons") or []):
+            cover_amount = get_cover_song_license_transaction_amount_cents(transaction)
             line_items.append({
                 "description": COVER_SONG_LICENSE_CONFIG["display_name"],
                 "quantity": 1,
-                "unit_amount": COVER_SONG_LICENSE_CONFIG["amount_cents"],
-                "amount_subtotal": COVER_SONG_LICENSE_CONFIG["amount_cents"],
-                "amount_total": COVER_SONG_LICENSE_CONFIG["amount_cents"],
+                "unit_amount": cover_amount,
+                "amount_subtotal": cover_amount,
+                "amount_total": cover_amount,
                 "currency": currency,
             })
     else:
@@ -16255,7 +16291,7 @@ async def send_priority_release_alert_email_for_transaction(transaction: dict) -
     locked_transaction = await db.payment_transactions.find_one_and_update(
         {
             "id": txn_id,
-            "purpose": "priority_release",
+            "purpose": {"$in": ["priority_release", "release_addons"]},
             "$or": [
                 {"priority_release_email_status": {"$exists": False}},
                 {"priority_release_email_status": None},
@@ -16296,7 +16332,10 @@ async def send_priority_release_alert_email_for_transaction(transaction: dict) -
 
     distribution_mode = (release.get("distribution_mode") or locked_transaction.get("distribution_mode") or transaction.get("distribution_mode") or "music").strip().lower()
     user_email = (locked_transaction.get("user_email") or transaction.get("user_email") or "").strip()
-    amount_total = locked_transaction.get("amount_total")
+    amount_total = get_priority_release_transaction_amount_cents(
+        locked_transaction,
+        locked_transaction.get("amount_total"),
+    )
     payment_session_id = (locked_transaction.get("session_id") or txn_id).strip()
 
     subject = f"Priority release paid - {release_title}"
@@ -16306,7 +16345,7 @@ async def send_priority_release_alert_email_for_transaction(transaction: dict) -
         release_id=release_id,
         distribution_mode=distribution_mode,
         user_email=user_email,
-        amount_total=amount_total if isinstance(amount_total, int) else None,
+        amount_total=amount_total,
         payment_session_id=payment_session_id,
     )
 
@@ -16348,7 +16387,8 @@ async def send_priority_release_alert_email_for_transaction(transaction: dict) -
 
 
 def render_cover_song_license_alert_html(*, release_title: str, artist_names: str, release_id: str, user_email: str, amount_total: Optional[int], paid_at: str) -> str:
-    amount_label = "$15.00" if amount_total is None else f"${(amount_total / 100):,.2f}"
+    effective_amount = COVER_SONG_LICENSE_CONFIG["amount_cents"] if amount_total is None else amount_total
+    amount_label = f"${(effective_amount / 100):,.2f}"
     queue_link = f"{ADMIN_FRONTEND_URL}/admin/queue"
     return f"""
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 640px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
@@ -16415,7 +16455,10 @@ async def send_cover_song_license_alert_email_for_transaction(transaction: dict)
         amount_total=(
             release.get("cover_song_license_amount_total")
             if isinstance(release.get("cover_song_license_amount_total"), int)
-            else COVER_SONG_LICENSE_CONFIG["amount_cents"]
+            else get_cover_song_license_transaction_amount_cents(
+                locked_transaction,
+                locked_transaction.get("amount_total"),
+            )
         ),
         paid_at=str(release.get("cover_song_license_paid_at") or now),
     )
@@ -16478,12 +16521,13 @@ async def apply_priority_release_checkout(transaction: dict, *, amount_total: Op
     if not release:
         return
 
+    priority_amount = get_priority_release_transaction_amount_cents(transaction, amount_total)
     update_doc = {
         "admin_priority": "urgent",
         "priority_release_payment_status": "paid",
         "priority_release_paid_at": now,
         "priority_release_checkout_session_id": session_id,
-        "priority_release_amount_total": amount_total,
+        "priority_release_amount_total": priority_amount,
         "priority_release_currency": currency,
         "updated_at": now,
     }
@@ -16516,6 +16560,7 @@ async def apply_cover_song_license_checkout(
         next_status = "owner_review" if release.get("owner_approval_required") else "pending"
         edit_change_summary = build_release_edit_change_summary(release.get("edit_baseline_snapshot"), release)
 
+    cover_amount = get_cover_song_license_transaction_amount_cents(transaction, amount_total)
     update_fields = {
         "is_cover_song": True,
         "cover_song_license_requested": True,
@@ -16523,8 +16568,8 @@ async def apply_cover_song_license_checkout(
         "cover_song_license_paid_at": now,
         "cover_song_license_checkout_session_id": session_id,
         # This checkout can also contain priority release. Persist the cover
-        # license line-item amount, not the combined Stripe session total.
-        "cover_song_license_amount_total": COVER_SONG_LICENSE_CONFIG["amount_cents"],
+        # license line-item snapshot, not the combined Stripe session total.
+        "cover_song_license_amount_total": cover_amount,
         "cover_song_license_currency": currency,
         "cover_song_license_checkout_required": False,
         "cover_song_license_resume_after_payment": False,
@@ -16532,6 +16577,12 @@ async def apply_cover_song_license_checkout(
         "cover_song_license_filing_requested_at": now,
         "updated_at": now,
     }
+    cover_product_id = str(transaction.get("cover_song_license_product_id") or "").strip()
+    cover_price_id = str(transaction.get("cover_song_license_price_id") or "").strip()
+    if cover_product_id:
+        update_fields["cover_song_license_product_id"] = cover_product_id
+    if cover_price_id:
+        update_fields["cover_song_license_price_id"] = cover_price_id
     if should_resume_release:
         update_fields.update({
             "status": next_status,
@@ -28960,14 +29011,7 @@ async def create_release_addons_checkout(request: Request):
     if cover_song_license_selected:
         selected_addons.append("cover_song_license")
         line_items.append({
-            "price_data": {
-                "currency": "usd",
-                "unit_amount": cover_config["amount_cents"],
-                "product_data": {
-                    "name": cover_config["display_name"],
-                    "description": "Mechanical licensing add-on for a cover song release.",
-                },
-            },
+            "price": cover_config["price_id"],
             "quantity": 1,
         })
 
@@ -28980,6 +29024,9 @@ async def create_release_addons_checkout(request: Request):
         "distribution_mode": distribution_mode,
         "selected_addons": ",".join(selected_addons),
     }
+    if cover_song_license_selected:
+        metadata["cover_song_license_product_id"] = cover_config["product_id"]
+        metadata["cover_song_license_price_id"] = cover_config["price_id"]
 
     session_kwargs = {
         "mode": "payment",
@@ -29016,7 +29063,11 @@ async def create_release_addons_checkout(request: Request):
         "distribution_mode": distribution_mode,
         "selected_addons": selected_addons,
         "priority_release_selected": priority_release_selected,
+        "priority_release_amount_cents": priority_config["amount_cents"] if priority_release_selected else None,
         "cover_song_license_selected": cover_song_license_selected,
+        "cover_song_license_amount_cents": cover_config["amount_cents"] if cover_song_license_selected else None,
+        "cover_song_license_product_id": cover_config["product_id"] if cover_song_license_selected else None,
+        "cover_song_license_price_id": cover_config["price_id"] if cover_song_license_selected else None,
         "payment_status": "pending",
         "fulfillment_status": "pending",
         "status": "open",
@@ -29035,6 +29086,8 @@ async def create_release_addons_checkout(request: Request):
         release_update["cover_song_license_payment_status"] = "pending"
         release_update["cover_song_license_checkout_session_id"] = session.id
         release_update["cover_song_license_checkout_required"] = True
+        release_update["cover_song_license_product_id"] = cover_config["product_id"]
+        release_update["cover_song_license_price_id"] = cover_config["price_id"]
     await db.releases.update_one({"id": release_id}, {"$set": release_update})
 
     return {

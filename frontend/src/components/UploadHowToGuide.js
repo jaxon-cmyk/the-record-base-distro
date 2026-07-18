@@ -15,6 +15,7 @@ import {
   Users,
 } from 'lucide-react';
 import { authAPI } from '../lib/api';
+import { COVER_SONG_LICENSE_PRICE_LABEL } from '../lib/coverSongLicensing';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
 import {
@@ -139,7 +140,7 @@ const releaseGuideSteps = [
     items: [
       'Resolve each Release Readiness item and recheck spelling, artwork, audio, artist mapping, codes, credits, splits, and store choices.',
       'Choose all stores or a manual store list, complete any additional-delivery confirmations, and certify that you control the audio and artwork rights.',
-      'If this is a cover song, mark it as a cover. The required $15 licensing checkout must clear before review; unpaid covers stay in Needs Fixes.',
+      `If this is a cover song, mark it as a cover. The required ${COVER_SONG_LICENSE_PRICE_LABEL} licensing checkout must clear before review; unpaid covers stay in Needs Fixes.`,
       'Save Draft if anything is still missing. Publish only when the release is complete.',
       'Publishing enters The Record Base review and export queue first; it does not send directly to a delivery partner.',
     ],

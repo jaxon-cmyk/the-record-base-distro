@@ -414,7 +414,7 @@ story += bullets(
         "Artwork must be an image and 15 MB or smaller. Audio must be WAV, MP3, FLAC, or M4A and 200 MB or smaller.",
         "Dolby Atmos requires an ADM BWF WAV file, a secondary ISRC different from the stereo ISRC, source-from-stems certification, stereo sync confirmation, and a passed QC check. The Atmos file limit is 2 GB.",
         "Rights or license evidence may be uploaded as PDF, DOC, DOCX, JPG, PNG, or WEBP up to 20 MB.",
-        "Cover songs must be marked as covers and use the displayed $15 mechanical-licensing workflow. A payment or submission does not guarantee that rights are cleared until review confirms it.",
+        "Cover songs must be marked as covers and use the displayed $18.99 mechanical-licensing workflow. A payment or submission does not guarantee that rights are cleared until review confirms it.",
         "Users must choose at least one delivery destination when using manual selection. Free Artist releases remain limited to the starter destination set.",
     ]
 )

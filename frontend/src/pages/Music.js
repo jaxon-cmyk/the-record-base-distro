@@ -8,6 +8,7 @@ import { hasArtistRosterAccess, hasBulkUploadAccess, hasVideoDistributionAccess,
 import { getReleaseTimelineSummary } from '../lib/releaseTimeline';
 import ManualReviewNotice from '../components/ManualReviewNotice';
 import { isManualReviewActive } from '../lib/manualReview';
+import { COVER_SONG_LICENSE_PRICE_LABEL } from '../lib/coverSongLicensing';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import TrackList from '../components/TrackList';
@@ -936,7 +937,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                               Starting Checkout...
                             </>
                           ) : (
-                            'Complete $15 Checkout'
+                            `Complete ${COVER_SONG_LICENSE_PRICE_LABEL} Checkout`
                           )}
                         </Button>
                       )}
@@ -1079,7 +1080,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                     <div className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4">
                       <p className="text-sm font-semibold text-amber-200">Cover song licensing checkout required</p>
                       <p className="mt-1 text-sm text-amber-100/80">
-                        This release is marked Needs Fixes and cannot enter review until the $15 mechanical licensing payment is complete.
+                        This release is marked Needs Fixes and cannot enter review until the {COVER_SONG_LICENSE_PRICE_LABEL} mechanical licensing payment is complete.
                       </p>
                       {!isViewer && !manualReviewLocked && (
                         <Button
@@ -1089,7 +1090,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                           className="mt-3 bg-amber-500 text-black hover:bg-amber-400"
                         >
                           {checkoutLoadingKey === `cover:${release.id}` ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                          {checkoutLoadingKey === `cover:${release.id}` ? 'Starting Checkout...' : 'Pay $15 and Continue'}
+                          {checkoutLoadingKey === `cover:${release.id}` ? 'Starting Checkout...' : `Pay ${COVER_SONG_LICENSE_PRICE_LABEL} and Continue`}
                         </Button>
                       )}
                     </div>

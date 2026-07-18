@@ -914,13 +914,20 @@ def test_paid_cover_song_checkout_resumes_validated_release_into_admin_queue(mon
     monkeypatch.setattr(server, "log_activity_event", async_noop)
     background_tasks = BackgroundTasks()
 
-    result = asyncio.run(server.apply_cover_song_license_checkout(
+    result = asyncio.run(server.apply_release_addons_checkout(
         {
             "release_id": release["id"],
             "user_id": "user-1",
             "user_email": "artist@example.com",
+            "selected_addons": ["priority_release", "cover_song_license"],
+            "priority_release_selected": True,
+            "priority_release_amount_cents": server.PRIORITY_RELEASE_CONFIG["amount_cents"],
+            "cover_song_license_selected": True,
+            "cover_song_license_amount_cents": server.COVER_SONG_LICENSE_CONFIG["amount_cents"],
+            "cover_song_license_product_id": server.COVER_SONG_LICENSE_CONFIG["product_id"],
+            "cover_song_license_price_id": server.COVER_SONG_LICENSE_CONFIG["price_id"],
         },
-        amount_total=6500,
+        amount_total=server.PRIORITY_RELEASE_CONFIG["amount_cents"] + server.COVER_SONG_LICENSE_CONFIG["amount_cents"],
         currency="usd",
         session_id="cs_cover_paid",
         background_tasks=background_tasks,
@@ -932,8 +939,13 @@ def test_paid_cover_song_checkout_resumes_validated_release_into_admin_queue(mon
         "release_submission_status": "pending",
     }
     assert releases.doc["status"] == "pending"
+    assert releases.doc["admin_priority"] == "urgent"
+    assert releases.doc["priority_release_payment_status"] == "paid"
+    assert releases.doc["priority_release_amount_total"] == server.PRIORITY_RELEASE_CONFIG["amount_cents"]
     assert releases.doc["cover_song_license_payment_status"] == "paid"
     assert releases.doc["cover_song_license_amount_total"] == server.COVER_SONG_LICENSE_CONFIG["amount_cents"]
+    assert releases.doc["cover_song_license_product_id"] == "prod_UuQjoMigG5oBuv"
+    assert releases.doc["cover_song_license_price_id"] == "price_1Tubs1FsKFZProJ1PVEoDQZF"
     assert releases.doc["cover_song_license_filing_status"] == "filing_required"
     assert releases.doc["rejection_reason"] is None
     assert len(background_tasks.tasks) == 1
@@ -4200,19 +4212,100 @@ def test_create_priority_release_checkout_uses_one_time_payment(monkeypatch):
     assert server.db.releases.docs[0][1]["$set"]["priority_release_payment_status"] == "pending"
 
 
+def test_create_release_addons_checkout_uses_hardwired_cover_price(monkeypatch):
+    class InsertCollection:
+        def __init__(self):
+            self.docs = []
+
+        async def insert_one(self, doc):
+            self.docs.append(dict(doc))
+            return SimpleNamespace(inserted_id=doc.get("id"))
+
+    class ReleasesCollection:
+        def __init__(self):
+            self.updates = []
+
+        async def find_one(self, query, projection=None):
+            return {
+                "id": "cover-checkout-release",
+                "user_id": "user-1",
+                "title": "Hardwired Cover",
+                "distribution_mode": "music",
+                "primary_artists": ["Cover Artist"],
+                "is_cover_song": True,
+                "cover_song_license_payment_status": "unpaid",
+            }
+
+        async def update_one(self, query, update, upsert=False):
+            self.updates.append((query, update, upsert))
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+    class FakeSession:
+        id = "cs_cover_hardwired"
+        url = "https://stripe.test/cover-hardwired"
+
+    captured = {}
+
+    async def fake_current_user(_request):
+        return {"_id": "user-1", "email": "artist@example.com", "role": "artist", "plan": "artist"}
+
+    def fake_create_checkout_session(**kwargs):
+        captured.update(kwargs)
+        return FakeSession()
+
+    payments = InsertCollection()
+    releases = ReleasesCollection()
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "can_access_release", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(server, "STRIPE_API_KEY", "test-key")
+    monkeypatch.setattr(server.stripe.checkout.Session, "create", fake_create_checkout_session)
+    monkeypatch.setattr(server, "db", SimpleNamespace(payment_transactions=payments, releases=releases))
+
+    class FakeRequest:
+        async def json(self):
+            return {
+                "origin_url": "https://therecordbase.com",
+                "release_id": "cover-checkout-release",
+                "cover_song_license": True,
+            }
+
+    result = asyncio.run(server.create_release_addons_checkout(FakeRequest()))
+
+    assert result["session_id"] == "cs_cover_hardwired"
+    assert captured["line_items"] == [{
+        "price": "price_1Tubs1FsKFZProJ1PVEoDQZF",
+        "quantity": 1,
+    }]
+    assert captured["metadata"]["cover_song_license_product_id"] == "prod_UuQjoMigG5oBuv"
+    assert captured["metadata"]["cover_song_license_price_id"] == "price_1Tubs1FsKFZProJ1PVEoDQZF"
+    assert payments.docs[0]["amount"] == 18.99
+    assert payments.docs[0]["cover_song_license_amount_cents"] == 1899
+    assert payments.docs[0]["cover_song_license_product_id"] == "prod_UuQjoMigG5oBuv"
+    assert payments.docs[0]["cover_song_license_price_id"] == "price_1Tubs1FsKFZProJ1PVEoDQZF"
+    release_update = releases.updates[0][1]["$set"]
+    assert release_update["cover_song_license_product_id"] == "prod_UuQjoMigG5oBuv"
+    assert release_update["cover_song_license_price_id"] == "price_1Tubs1FsKFZProJ1PVEoDQZF"
+
+
 def test_priority_release_alert_email_uses_admin_inbox(monkeypatch):
     class PaymentTransactionsCollection:
         def __init__(self):
             self.updated = []
 
         async def find_one_and_update(self, query, update, return_document=None):
+            assert query["purpose"] == {"$in": ["priority_release", "release_addons"]}
             return {
                 "id": "tx-priority-1",
                 "release_id": "release-priority-1",
                 "user_email": "artist@example.com",
-                "amount_total": 100,
+                "amount_total": 1999,
                 "currency": "usd",
-                "purpose": "priority_release",
+                "purpose": "release_addons",
+                "selected_addons": ["priority_release", "cover_song_license"],
+                "priority_release_selected": True,
+                "priority_release_amount_cents": 100,
+                "cover_song_license_selected": True,
+                "cover_song_license_amount_cents": 1899,
                 "session_id": "cs_priority",
             }
 
@@ -4229,7 +4322,7 @@ def test_priority_release_alert_email_uses_admin_inbox(monkeypatch):
                 "primary_artists": ["Artist One"],
             }
 
-    sent = []
+    sent = {}
 
     async def fake_send_notification_email(to_email, subject, html):
         sent["to_email"] = to_email
@@ -4250,6 +4343,7 @@ def test_priority_release_alert_email_uses_admin_inbox(monkeypatch):
     assert sent["to_email"] == "jaxon@therecordbase.com"
     assert "Priority release paid" in sent["subject"]
     assert "Priority Release" in sent["html"]
+    assert "$1.00 USD" in sent["html"]
 
 
 def test_enterprise_approval_sends_checkout_email(monkeypatch):
@@ -6810,9 +6904,27 @@ def test_build_fallback_receipt_line_items_uses_config_display_names():
     )
 
     descriptions = [item["description"] for item in items]
+    amounts = {item["description"]: item["amount_total"] for item in items}
 
     assert f'{priority_display_name} for "Neon Nights"' in descriptions
     assert f'{cover_display_name} for "Neon Nights"' in descriptions
+    assert amounts[f'{cover_display_name} for "Neon Nights"'] == 1899
+
+
+def test_historical_cover_checkout_keeps_actual_legacy_amount():
+    historical_transaction = {
+        "purpose": "release_addons",
+        "selected_addons": ["priority_release", "cover_song_license"],
+        "priority_release_selected": True,
+        "cover_song_license_selected": True,
+        "amount_total": 1600,
+    }
+
+    assert server.get_priority_release_transaction_amount_cents(historical_transaction) == 100
+    assert server.get_cover_song_license_transaction_amount_cents(historical_transaction) == 1500
+
+    receipt_items = server.build_fallback_receipt_line_items(historical_transaction)
+    assert [item["amount_total"] for item in receipt_items] == [100, 1500]
 
 
 def test_cover_song_license_alert_sends_once_and_requests_filing(monkeypatch):
@@ -6851,7 +6963,7 @@ def test_cover_song_license_alert_sends_once_and_requests_filing(monkeypatch):
         "release_id": "release-cover-alert",
         "release_title": "Cover Alert Song",
         "user_email": "artist@example.com",
-        "amount_total": 1500,
+        "amount_total": 1899,
     }
     payments = FakePaymentTransactionsCollection(transaction)
     releases = FakeReleaseCollection({
@@ -6871,6 +6983,7 @@ def test_cover_song_license_alert_sends_once_and_requests_filing(monkeypatch):
     assert captured[0][0] == server.COVER_SONG_LICENSE_CONFIG["alert_email"]
     assert "Start cover song licensing" in captured[0][1]
     assert "Start filing the mechanical license" in captured[0][2]
+    assert "$18.99 USD" in captured[0][2]
     assert payments.doc["cover_song_license_email_status"] == "sent"
     assert releases.doc["cover_song_license_admin_notified_at"]
 
