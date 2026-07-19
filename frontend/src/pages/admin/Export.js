@@ -8,10 +8,12 @@ import {
   Eye,
   FileSpreadsheet,
   Loader2,
+  Pencil,
   RefreshCw,
   Save,
   Send,
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { formatAcoustIdScore, getAcoustIdInsight, getVideoScanHeadline, getVideoScanSupportNote } from '../../lib/moderation';
@@ -108,6 +110,28 @@ function formatAdditionalDeliveries(release) {
 function sanitizeDisplayCode(value) {
   if (!value || String(value).startsWith('TRB')) return 'Not Assigned';
   return value;
+}
+
+function normalizeUpcInput(value) {
+  return String(value || '').replace(/\D/g, '').slice(0, 14);
+}
+
+function normalizeStoredUpc(value) {
+  const rawValue = String(value || '').trim();
+  return /^(?:\d{8}|\d{12,14})$/.test(rawValue) ? rawValue : '';
+}
+
+function sanitizeDisplayUpc(value) {
+  return normalizeStoredUpc(value) || 'Not Assigned';
+}
+
+function buildAdminReleaseEditUrl(releaseId) {
+  const params = new URLSearchParams({
+    releaseId,
+    adminEdit: '1',
+    returnTo: '/admin/export',
+  });
+  return `/upload?${params.toString()}`;
 }
 
 function buildSplitSummary(release) {
@@ -326,7 +350,7 @@ export default function AdminExport() {
           normalizedReleases.map((release) => [
             release.id,
             {
-              upc: release.upc && release.upc !== 'Not Assigned' ? release.upc : '',
+              upc: normalizeStoredUpc(release.upc),
               isrc: release.isrc && release.isrc !== 'Not Assigned' ? release.isrc : '',
               external_pre_save_url: release.external_pre_save_url || '',
             },
@@ -736,11 +760,12 @@ export default function AdminExport() {
   }
 
   const updateCode = (releaseId, field, value) => {
+    const nextValue = field === 'upc' ? normalizeUpcInput(value) : value;
     setFormState((current) => ({
       ...current,
       [releaseId]: {
         ...(current[releaseId] || { upc: '', isrc: '', trackIsrcs: {} }),
-        [field]: value,
+        [field]: nextValue,
       },
     }));
   };
@@ -806,7 +831,7 @@ export default function AdminExport() {
     setSuccessMessage('');
     try {
       const { data } = await adminAPI.exportTooLostRelease(release.id, {
-        upc: form.upc || release.upc || '',
+        upc: form.upc || normalizeStoredUpc(release.upc),
         isrc: form.isrc || release.isrc || (tracks.length === 1 ? tracks[0].isrc : '') || '',
         external_pre_save_url: form.external_pre_save_url || release.external_pre_save_url || '',
         tracks,
@@ -849,7 +874,7 @@ export default function AdminExport() {
     setErrorMessage('');
     try {
       const { data } = await adminAPI.markDistributed(release.id, {
-        upc: form.upc || release.upc || '',
+        upc: form.upc || normalizeStoredUpc(release.upc),
         isrc: form.isrc || release.isrc || (tracks.length === 1 ? tracks[0].isrc : '') || '',
         external_pre_save_url: form.external_pre_save_url || '',
         force: false,
@@ -896,7 +921,7 @@ export default function AdminExport() {
             };
           });
           return adminAPI.markDistributed(releaseId, {
-            upc: form.upc || release?.upc || '',
+            upc: form.upc || normalizeStoredUpc(release?.upc),
             isrc: form.isrc || release?.isrc || (tracks.length === 1 ? tracks[0].isrc : '') || '',
             external_pre_save_url: form.external_pre_save_url || '',
             tracks,
@@ -1237,7 +1262,10 @@ export default function AdminExport() {
                 <Input
                   value={formState[release.id]?.upc || ''}
                   onChange={(e) => updateCode(release.id, 'upc', e.target.value)}
-                  placeholder={sanitizeDisplayCode(release.upc)}
+                  placeholder={sanitizeDisplayUpc(release.upc)}
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={14}
                   className="bg-surface-elevated border-white/10 text-white"
                   data-testid={`submission-upc-${release.id}`}
                 />
@@ -1258,6 +1286,12 @@ export default function AdminExport() {
                   >
                     <Eye className="w-4 h-4 mr-2" />
                     View Data
+                  </Button>
+                  <Button asChild type="button" variant="outline" className="border-[#0070f3]/30 text-[#9fc8ff] hover:bg-[#0070f3]/10">
+                    <Link to={buildAdminReleaseEditUrl(release.id)}>
+                      <Pencil className="w-4 h-4" />
+                      <span className="sr-only">Edit full release</span>
+                    </Link>
                   </Button>
                   {release.moderation_status === 'FLAGGED' && (
                     <span className="text-xs text-red-300" title="Send to distribution is blocked until this release is fixed or an admin override is used from View Data.">Blocked</span>
@@ -1293,6 +1327,16 @@ export default function AdminExport() {
                     </p>
                   )}
                 </div>
+
+                <Button asChild type="button" variant="outline" className="w-full border-[#0070f3]/30 text-[#b8d8ff] hover:bg-[#0070f3]/10 hover:text-white">
+                  <Link to={buildAdminReleaseEditUrl(selectedRelease.id)}>
+                    <Pencil className="w-4 h-4 mr-2" />
+                    Edit Full Release Information
+                  </Link>
+                </Button>
+                <p className="-mt-4 text-xs text-gray-500">
+                  Edit metadata, dates, artists, credits, licensing, territories, and delivery choices. Saved changes return through review; submitted artwork and audio stay locked.
+                </p>
 
                 {renderAcoustIdInsight(selectedRelease)}
 
@@ -1476,7 +1520,10 @@ export default function AdminExport() {
                     <Input
                       value={selectedForm.upc}
                       onChange={(e) => updateCode(selectedRelease.id, 'upc', e.target.value)}
-                      placeholder={sanitizeDisplayCode(selectedRelease.upc)}
+                      placeholder={sanitizeDisplayUpc(selectedRelease.upc)}
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      maxLength={14}
                       className="bg-surface-elevated border-white/10 text-white"
                     />
                   </div>

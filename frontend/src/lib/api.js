@@ -938,7 +938,8 @@ export const adminAPI = {
   rejectReleaseFromExport: (id, data) => api.post(`/admin/releases/${id}/reject-release`, data),
   // Special Access
   getSpecialAccessRequests: () => api.get('/admin/special-access'),
-  updateSpecialAccessRequest: (id, status) => api.patch(`/admin/special-access/${id}?status=${status}`),
+  getSpecialAccessResponseTemplates: () => api.get('/admin/special-access/templates'),
+  updateSpecialAccessRequest: (id, data) => api.patch(`/admin/special-access/${id}`, data),
   // Staff Management
   getStaff: () => api.get('/admin/staff'),
   createStaff: (data) => api.post('/admin/staff', data),

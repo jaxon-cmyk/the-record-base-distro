@@ -2133,7 +2133,11 @@ def _request_toolost_api(method: str, path: str, access_token: str, payload: Opt
         response = requests.request(
             method.upper(),
             f"{TOOLOST_API_BASE_URL}{normalized_path}",
-            headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"},
+            headers={
+                "Accept": "application/json",
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json",
+            },
             json=payload,
             timeout=60,
             allow_redirects=False,
@@ -2158,7 +2162,11 @@ def _request_toolost_sandbox_api(
         response = requests.request(
             method.upper(),
             f"{TOOLOST_SANDBOX_API_BASE_URL}{normalized_path}",
-            headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"},
+            headers={
+                "Accept": "application/json",
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json",
+            },
             json=payload,
             timeout=60,
             allow_redirects=False,
@@ -2655,7 +2663,10 @@ def build_toolost_metadata_payload(release: dict) -> dict:
         "cLine": str(release.get("c_line") or release.get("label_name") or "The Record Base").replace("©", "").strip(),
         "pYear": int(release_year),
         "pLine": str(release.get("p_line") or release.get("label_name") or "The Record Base").replace("℗", "").strip(),
-        "upc": sanitize_export_code(release.get("upc")) or None,
+        # Too Lost assigns a UPC when this is omitted. TRB sometimes stores an
+        # internal catalog placeholder in the same field, so never send that
+        # text as a provider UPC and fail the entire metadata checkpoint.
+        "upc": normalize_toolost_upc(release.get("upc")) or None,
         "coverUrl": artwork_url or None,
         "releaseTime": (release.get("release_time") or "00:00") if release_timezone else None,
         "timeZone": release_timezone or None,
@@ -6838,6 +6849,26 @@ def sanitize_export_code(value: Optional[str]) -> str:
     return code
 
 
+def normalize_toolost_upc(value: Optional[str]) -> str:
+    """Return only a provider-safe UPC/EAN/GTIN; empty lets Too Lost assign one."""
+    code = sanitize_export_code(value)
+    if not code.isdigit() or len(code) not in {8, 12, 13, 14}:
+        return ""
+    return code
+
+
+def validate_upc_input(value: Optional[str], *, field_name: str = "UPC") -> str:
+    """Reject letters, separators, and invalid barcode lengths at write boundaries."""
+    raw_value = str(value or "").strip()
+    if not raw_value:
+        return ""
+    if not raw_value.isdigit():
+        raise HTTPException(status_code=422, detail=f"{field_name} can contain numbers only")
+    if len(raw_value) not in {8, 12, 13, 14}:
+        raise HTTPException(status_code=422, detail=f"{field_name} must be 8, 12, 13, or 14 digits")
+    return raw_value
+
+
 def sanitize_display_code(value: Optional[str]) -> Optional[str]:
     code = sanitize_export_code(value)
     return code or "Not Assigned"
@@ -8715,6 +8746,26 @@ DELIVERED_RELEASE_ASSET_MUTATION_STATUSES = {
     "taken_down",
     "removed",
 }
+
+PRIMARY_ASSET_MUTABLE_RELEASE_STATUSES = {
+    "draft",
+    "rejected",
+    "store_rejected",
+}
+
+
+def require_release_primary_assets_mutable(release: dict) -> None:
+    """Keep submitted artwork and stereo masters immutable until review returns them for fixes."""
+    status = str(release.get("status") or "draft").strip().lower()
+    if status in PRIMARY_ASSET_MUTABLE_RELEASE_STATUSES:
+        return
+    raise HTTPException(
+        status_code=409,
+        detail=(
+            "Artwork and track audio are locked after submission. "
+            "They can only be replaced after the release is returned as Needs Fixes."
+        ),
+    )
 
 
 def build_release_asset_mutation_review_fields(release: dict, updated_at: str) -> dict:
@@ -24256,6 +24307,12 @@ class AdminReviewUpdate(BaseModel):
     notes: Optional[str] = None
 
 
+class AdminSpecialAccessUpdate(BaseModel):
+    status: str
+    template_key: Optional[str] = Field(default=None, max_length=80)
+    message: Optional[str] = Field(default=None, max_length=500)
+
+
 class AdminBanUserRequest(BaseModel):
     duration_days: Optional[int] = None
     reason: Optional[str] = None
@@ -31054,10 +31111,10 @@ async def create_release_for_user(
     plan_rules = get_plan_compliance_rules(get_user_entitlement_plan(user))
     
     title = normalize_tier_title(release_data.title)
-    upc = sanitize_export_code(release_data.upc) or None
+    upc = validate_upc_input(release_data.upc) or None
     isrc = sanitize_export_code(release_data.isrc) or None
     original_release_date = (release_data.original_release_date or "").strip() or None
-    original_upc = sanitize_export_code(release_data.original_upc) or None
+    original_upc = validate_upc_input(release_data.original_upc, field_name="Original UPC") or None
     original_isrc = sanitize_export_code(release_data.original_isrc) or None
     is_transfer = bool(release_data.is_transfer)
     release_format = normalize_release_format_label(release_data.release_format)
@@ -31497,8 +31554,9 @@ async def test_admin_toolost_me(request: Request):
 
 def _apply_toolost_code_overrides(release: dict, payload: ToolostProductionExportRequest) -> dict:
     updated = copy.deepcopy(release)
-    if sanitize_export_code(payload.upc):
-        updated["upc"] = sanitize_export_code(payload.upc)
+    submitted_upc = validate_upc_input(payload.upc)
+    if submitted_upc:
+        updated["upc"] = submitted_upc
     if sanitize_export_code(payload.isrc):
         updated["isrc"] = sanitize_export_code(payload.isrc)
     track_codes = {
@@ -35886,7 +35944,12 @@ async def update_release(
     if "apple_uri" in update_dict:
         update_dict["apple_uri"] = normalize_apple_artist_id(update_dict.get("apple_uri"))
     if "upc" in update_dict:
-        update_dict["upc"] = (update_dict.get("upc") or "").strip() or None
+        update_dict["upc"] = validate_upc_input(update_dict.get("upc")) or None
+    if "original_upc" in update_dict:
+        update_dict["original_upc"] = validate_upc_input(
+            update_dict.get("original_upc"),
+            field_name="Original UPC",
+        ) or None
     if "isrc" in update_dict:
         update_dict["isrc"] = (update_dict.get("isrc") or "").strip() or None
 
@@ -36383,6 +36446,7 @@ async def upload_artwork(release_id: str, request: Request, file: UploadFile = F
             raise HTTPException(status_code=404, detail="Release not found")
         if not can_access_release(user, release):
             raise HTTPException(status_code=403, detail="Access denied")
+        require_release_primary_assets_mutable(release)
         mutation_lock_id, release = await claim_toolost_source_file_mutation(release_id)
         review_fields = build_release_asset_mutation_review_fields(
             release,
@@ -36864,6 +36928,7 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
             raise HTTPException(status_code=404, detail="Release not found")
         if not can_access_release(user, release):
             raise HTTPException(status_code=403, detail="Access denied")
+        require_release_primary_assets_mutable(release)
         mutation_lock_id, release = await claim_toolost_source_file_mutation(release_id)
         review_fields = build_release_asset_mutation_review_fields(
             release,
@@ -49018,7 +49083,7 @@ async def admin_create_ddex_test_release(payload: AdminDdexTestReleaseCreate, re
     user = await get_current_user(request)
     require_admin_panel_access(user, "export")
 
-    normalized_upc = sanitize_export_code(payload.upc)
+    normalized_upc = validate_upc_input(payload.upc)
     if not normalized_upc:
         raise HTTPException(status_code=400, detail="Enter a real UPC value for the DDEX test release.")
 
@@ -49180,7 +49245,7 @@ async def admin_create_full_ddex_test_release(request: Request):
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"DDEX test metadata is invalid: {exc}")
 
-    normalized_upc = sanitize_export_code(payload.upc)
+    normalized_upc = validate_upc_input(payload.upc)
     if not normalized_upc:
         raise HTTPException(status_code=400, detail="Enter a real UPC value for the DDEX test release.")
 
@@ -50302,12 +50367,12 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
         except Exception:
             owner = None
     exported_at = datetime.now(timezone.utc).isoformat()
-    submitted_upc = sanitize_export_code(payload.upc)
+    submitted_upc = validate_upc_input(payload.upc)
     submitted_isrc = sanitize_export_code(payload.isrc)
     submitted_pre_save_url = str(payload.external_pre_save_url or "").strip()
     if submitted_pre_save_url and not is_supported_external_url(submitted_pre_save_url):
         raise HTTPException(status_code=422, detail="Pre-save link must be a supported http(s) URL")
-    existing_upc = sanitize_export_code(release.get("upc")) or None
+    existing_upc = normalize_toolost_upc(release.get("upc")) or None
     existing_isrc = sanitize_export_code(release.get("isrc")) or None
     tracks = copy.deepcopy(release.get("tracks") or [])
     provided_track_isrcs = {
@@ -54142,7 +54207,7 @@ async def update_admin_release_codes(release_id: str, payload: AdminReleaseCodes
         raise HTTPException(status_code=404, detail="Release not found")
 
     update_fields = {}
-    normalized_upc = sanitize_export_code(payload.upc)
+    normalized_upc = validate_upc_input(payload.upc)
     normalized_isrc = sanitize_export_code(payload.isrc)
     if normalized_upc != sanitize_export_code(release.get("upc")):
         update_fields["upc"] = normalized_upc or None
@@ -54193,6 +54258,99 @@ async def update_admin_release_codes(release_id: str, payload: AdminReleaseCodes
 
 
 # Admin Special Access Requests
+SPECIAL_ACCESS_RESPONSE_TEMPLATES = (
+    {
+        "key": "youtube_oac_topic_channel_ineligible",
+        "label": "OAC - Release / Topic channel is not eligible",
+        "request_types": ["youtube_oac"],
+        "statuses": ["rejected"],
+        "message": (
+            "Thanks for submitting your YouTube Official Artist Channel request. We cannot approve it yet because "
+            "the URL is a Release - Topic channel, which YouTube generates automatically. An OAC request needs a "
+            "artist-owned channel focused on the artist. Create or provide that channel, upload "
+            "at least one public video, and submit a new request with its URL. YouTube can merge the Topic channel "
+            "into the Official Artist Channel after approval. Learn more: "
+            "https://support.google.com/youtube/answer/7336634"
+        ),
+    },
+    {
+        "key": "youtube_oac_public_video_needed",
+        "label": "OAC - Public video is needed",
+        "request_types": ["youtube_oac"],
+        "statuses": ["rejected"],
+        "message": (
+            "Thanks for submitting your YouTube Official Artist Channel request. We cannot submit this channel yet "
+            "because the artist-owned channel does not have a public video. YouTube recommends at least one public "
+            "video on the artist channel in addition to an official distributed release. Please upload a public "
+            "video and submit a new request when the channel is ready. Learn more: "
+            "https://support.google.com/youtube/answer/7336634"
+        ),
+    },
+    {
+        "key": "youtube_oac_artist_channel_needed",
+        "label": "OAC - Artist-owned channel is needed",
+        "request_types": ["youtube_oac"],
+        "statuses": ["rejected"],
+        "message": (
+            "We cannot approve this YouTube OAC request because the submitted channel is not an artist-owned channel "
+            "focused on one artist or band. Please send the standard YouTube channel that the artist owns and "
+            "operates, make sure its branding and music represent that artist, and then submit a new request."
+        ),
+    },
+    {
+        "key": "youtube_oac_more_information",
+        "label": "OAC - More information needed",
+        "request_types": ["youtube_oac"],
+        "statuses": ["pending"],
+        "message": (
+            "We are still reviewing your YouTube Official Artist Channel request and need more information before we "
+            "can continue. Please reply with the artist-owned YouTube channel URL and confirm that the channel is "
+            "focused on one artist or band. Do not send the auto-generated Release - Topic channel as the requested "
+            "OAC channel."
+        ),
+    },
+    {
+        "key": "youtube_oac_approved",
+        "label": "OAC - Approved for next steps",
+        "request_types": ["youtube_oac"],
+        "statuses": ["approved"],
+        "message": (
+            "Your YouTube Official Artist Channel request passed our review. Our team will continue the submission "
+            "process with YouTube. Final approval and processing time are controlled by YouTube, and we will contact "
+            "you if any additional information is needed."
+        ),
+    },
+    {
+        "key": "general_approved",
+        "label": "General - Request approved",
+        "request_types": ["*"],
+        "statuses": ["approved"],
+        "message": (
+            "Your special access request was approved. Our team will continue the next steps and will contact you if "
+            "anything else is needed."
+        ),
+    },
+    {
+        "key": "general_rejected",
+        "label": "General - Request is not eligible yet",
+        "request_types": ["*"],
+        "statuses": ["rejected"],
+        "message": (
+            "We could not approve this special access request yet. Please correct the eligibility issue described by "
+            "our team and submit a new request when it is ready for another review."
+        ),
+    },
+)
+SPECIAL_ACCESS_RESPONSE_TEMPLATE_BY_KEY = {
+    template["key"]: template for template in SPECIAL_ACCESS_RESPONSE_TEMPLATES
+}
+
+
+def get_special_access_response_template(template_key: Optional[str]) -> Optional[dict]:
+    normalized_key = (template_key or "").strip()
+    return SPECIAL_ACCESS_RESPONSE_TEMPLATE_BY_KEY.get(normalized_key)
+
+
 @api_router.get("/admin/special-access")
 async def get_special_access_requests(request: Request):
     user = await get_current_user(request)
@@ -54200,6 +54358,13 @@ async def get_special_access_requests(request: Request):
     
     requests_list = await db.special_access_requests.find({}, {"_id": 0}).sort("created_at", -1).to_list(100)
     return requests_list
+
+
+@api_router.get("/admin/special-access/templates")
+async def get_special_access_response_templates(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "special_access")
+    return [copy.deepcopy(template) for template in SPECIAL_ACCESS_RESPONSE_TEMPLATES]
 
 
 @api_router.get("/admin/lyrics")
@@ -54259,23 +54424,71 @@ async def update_admin_lyrics(submission_id: str, payload: AdminReviewUpdate, re
     return {"message": "Lyrics submission updated"}
 
 @api_router.patch("/admin/special-access/{request_id}")
-async def update_special_access_request(request_id: str, request: Request, status: str = Query(...)):
+async def update_special_access_request(
+    request_id: str,
+    request: Request,
+    payload: Optional[AdminSpecialAccessUpdate] = None,
+    status: Optional[str] = Query(default=None),
+):
     user = await get_current_user(request)
     require_admin_panel_access(user, "special_access")
-    
-    # Fetch the request first to get user email
+
+    status_value = ((payload.status if payload else status) or "").strip().lower()
+    if status_value not in {"approved", "rejected", "pending"}:
+        raise HTTPException(status_code=400, detail="Invalid status")
+
     sa_request = await db.special_access_requests.find_one({"id": request_id})
     if not sa_request:
         raise HTTPException(status_code=404, detail="Request not found")
-    
+
+    template_key = (payload.template_key or "").strip() if payload else ""
+    response_template = get_special_access_response_template(template_key)
+    if template_key and not response_template:
+        raise HTTPException(status_code=400, detail="Unknown response template")
+    if response_template:
+        allowed_types = set(response_template.get("request_types") or [])
+        allowed_statuses = set(response_template.get("statuses") or [])
+        if "*" not in allowed_types and sa_request.get("type") not in allowed_types:
+            raise HTTPException(status_code=400, detail="Response template does not match this request type")
+        if status_value not in allowed_statuses:
+            raise HTTPException(status_code=400, detail="Response template does not match this status")
+
+    response_message = (payload.message or "").strip() if payload else ""
+    if not response_message and response_template:
+        response_message = response_template["message"]
+    if not response_message and status_value == "approved":
+        response_message = "Your special access request was approved. Our team will continue the next steps."
+    if not response_message and status_value == "rejected":
+        response_message = "We could not approve this special access request yet. You may submit a new request after the eligibility issue is corrected."
+
+    processed_at = datetime.now(timezone.utc).isoformat()
+    response_entry = {
+        "id": str(uuid.uuid4()),
+        "status": status_value,
+        "template_key": template_key or None,
+        "message": response_message or None,
+        "sent_by": user["_id"],
+        "sent_at": processed_at,
+    }
     result = await db.special_access_requests.update_one(
         {"id": request_id},
-        {"$set": {"status": status, "processed_by": user["_id"], "processed_at": datetime.now(timezone.utc).isoformat()}}
+        {
+            "$set": {
+                "status": status_value,
+                "processed_by": user["_id"],
+                "processed_at": processed_at,
+                "response_template_key": template_key or None,
+                "response_message": response_message or None,
+                "response_email_sent": False,
+                "response_email_sent_at": None,
+                "updated_at": processed_at,
+            },
+            "$push": {"response_history": response_entry},
+        },
     )
-    if result.modified_count == 0:
+    if getattr(result, "matched_count", 1) == 0:
         raise HTTPException(status_code=404, detail="Request not found")
-    
-    # Send email notification
+
     user_email = sa_request.get("user_email")
     request_type_lookup = {
         "youtube_oac": "YouTube OAC",
@@ -54285,11 +54498,19 @@ async def update_special_access_request(request_id: str, request: Request, statu
         "playlist_pitch": "Spotify Playlist Prioritization",
     }
     request_type = request_type_lookup.get(sa_request.get("type"), "Special Access")
-    
-    if user_email and status in ["approved", "rejected"]:
-        status_label = "Approved" if status == "approved" else "Rejected"
-        status_color = "#10b981" if status == "approved" else "#ef4444"
-        
+
+    should_send_response = bool(response_message and (payload is not None or status_value in {"approved", "rejected"}))
+    email_sent = False
+    notification_sent = False
+    status_label = status_value.replace("_", " ").title()
+    status_color = {
+        "approved": "#10b981",
+        "rejected": "#ef4444",
+        "pending": "#f59e0b",
+    }.get(status_value, "#9ca3af")
+
+    if user_email and should_send_response:
+        response_message_html = escape(response_message).replace(chr(10), "<br/>")
         html = f"""
         <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
             <div style="text-align: center; margin-bottom: 24px;">
@@ -54301,6 +54522,10 @@ async def update_special_access_request(request_id: str, request: Request, statu
             <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
                 Your request has been reviewed by our team.
             </p>
+            <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 20px;">
+                <p style="color: #6b7280; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; margin: 0 0 10px 0;">Message from The Record Base</p>
+                <p style="color: #ffffff; font-size: 14px; line-height: 1.7; margin: 0; white-space: pre-wrap;">{response_message_html}</p>
+            </div>
             <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 24px;">
                 <table style="width: 100%; border-collapse: collapse;">
                     <tr>
@@ -54322,14 +54547,53 @@ async def update_special_access_request(request_id: str, request: Request, statu
             </p>
         </div>
         """
-        
-        await send_notification_email(
-            to_email=user_email,
-            subject=f"Your {request_type} Request has been {status_label}",
-            html=html
-        )
-    
-    return {"message": f"Request {status}", "email_sent": bool(user_email and status in ["approved", "rejected"])}
+
+        try:
+            email_result = await send_notification_email(
+                to_email=user_email,
+                subject=f"Your {request_type} Request is {status_label}",
+                html=html,
+            )
+            email_sent = bool(email_result)
+        except Exception as exc:
+            logger.exception("Failed to send special access response for %s: %s", request_id, exc)
+
+    if should_send_response:
+        try:
+            notification = await create_user_notification(
+                user_id=str(sa_request.get("user_id") or "") or None,
+                user_email=user_email,
+                title=f"{request_type} request: {status_label}",
+                body=response_message,
+                notification_type="special_access_request_updated",
+                link="/tools",
+                metadata={
+                    "request_id": request_id,
+                    "request_type": sa_request.get("type"),
+                    "status": status_value,
+                    "template_key": template_key or None,
+                },
+            )
+            notification_sent = bool(notification)
+        except Exception as exc:
+            logger.exception("Failed to create special access notification for %s: %s", request_id, exc)
+
+    await db.special_access_requests.update_one(
+        {"id": request_id},
+        {"$set": {
+            "response_email_sent": email_sent,
+            "response_email_sent_at": datetime.now(timezone.utc).isoformat() if email_sent else None,
+            "response_notification_sent": notification_sent,
+        }},
+    )
+
+    return {
+        "message": f"Request {status_value}",
+        "email_sent": email_sent,
+        "notification_sent": notification_sent,
+        "response_message": response_message or None,
+        "template_key": template_key or None,
+    }
 
 # Admin Staff Management
 class StaffCreate(BaseModel):

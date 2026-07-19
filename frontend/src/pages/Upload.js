@@ -58,6 +58,12 @@ const languages = [
 ];
 
 const releaseFormats = ['Single', 'EP', 'Album', 'Compilation'];
+
+const normalizeUpcInput = (value) => String(value || '').replace(/\D/g, '').slice(0, 14);
+const normalizeStoredUpc = (value) => {
+  const rawValue = String(value || '').trim();
+  return /^(?:\d{8}|\d{12,14})$/.test(rawValue) ? rawValue : '';
+};
 const licenseTypes = ['Copyright', 'Creative Commons'];
 const forbiddenTitlePhrases = ['exclusive', 'produced by'];
 const containsEmoji = (value) => /\p{Extended_Pictographic}/u.test(value);
@@ -1164,10 +1170,16 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     : limitedDeliveryStoreIds;
   const availableDeliveryStoreIds = useMemo(() => deliveryStoreCatalog.map((store) => store.id), [deliveryStoreCatalog]);
   const availableDeliveryStoreLabels = useMemo(() => deliveryStoreCatalog.reduce((labels, store) => ({ ...labels, [store.id]: store.label }), { ...deliveryStoreLabels }), [deliveryStoreCatalog]);
-  const editingStoredDraft = (existingRelease?.status || '').trim().toLowerCase() === 'draft';
+  const existingReleaseStatus = (existingRelease?.status || '').trim().toLowerCase();
+  const editingStoredDraft = existingReleaseStatus === 'draft';
   const importedEditMode = Boolean(isEditMode && existingRelease?.imported_from_catalog);
   const canSaveAsDraft = !isEditMode || editingStoredDraft;
   const submittedEditMode = Boolean(isEditMode && existingRelease && !editingStoredDraft && !importedEditMode);
+  const primaryAssetFilesLocked = Boolean(
+    isEditMode
+    && existingRelease
+    && !['draft', 'rejected', 'store_rejected'].includes(existingReleaseStatus)
+  );
 
   useEffect(() => {
     const mediaQuery = window.matchMedia('(min-width: 1024px)');
@@ -1582,9 +1594,9 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         setSublabelName(data.sublabel_name || '');
         setIsTransfer(Boolean(data.is_transfer));
         setOriginalReleaseDate(data.original_release_date || '');
-        setOriginalUpc(data.original_upc || '');
+        setOriginalUpc(normalizeStoredUpc(data.original_upc));
         setOriginalIsrc(data.original_isrc || '');
-        setUpc(data.upc && data.upc !== 'Not Assigned' ? data.upc : '');
+        setUpc(normalizeStoredUpc(data.upc));
         setAssignedArtistKey(data.assigned_artist_key || '');
         setInternalNotes(data.internal_notes || '');
         setPLine(data.p_line || '');
@@ -4300,8 +4312,11 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                       <Input
                         id="originalUpc"
                         value={originalUpc}
-                        onChange={(e) => setOriginalUpc(e.target.value)}
+                        onChange={(e) => setOriginalUpc(normalizeUpcInput(e.target.value))}
                         placeholder="Use the exact UPC from your old distributor"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        maxLength={14}
                         className="mt-1 bg-surface border-white/10 text-white"
                         data-testid="original-upc"
                       />
@@ -4696,8 +4711,11 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 <Input
                   id="upc"
                   value={upc}
-                  onChange={(e) => setUpc(e.target.value)}
+                  onChange={(e) => setUpc(normalizeUpcInput(e.target.value))}
                   placeholder="Optional custom UPC"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={14}
                   className="mt-1 bg-surface border-white/10 text-white"
                   data-testid="upload-upc"
                 />
@@ -4997,16 +5015,21 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 Upload the release cover here. We will auto crop, resize, and upscale it to 3000x3000 for you if needed.
               </p>
               <div 
-                onClick={() => artworkRef.current?.click()}
+                onClick={() => {
+                  if (!primaryAssetFilesLocked) artworkRef.current?.click();
+                }}
                 onDragOver={(event) => event.preventDefault()}
                 onDrop={(event) => {
                   event.preventDefault();
+                  if (primaryAssetFilesLocked) return;
                   handleArtworkChange({ target: { files: event.dataTransfer.files } });
                 }}
-                className={`relative border-2 border-dashed rounded-lg p-8 cursor-pointer transition-colors ${
-                  artworkPreview 
+                className={`relative border-2 border-dashed rounded-lg p-8 transition-colors ${
+                  primaryAssetFilesLocked
+                    ? 'cursor-not-allowed border-amber-500/25 bg-amber-500/5'
+                    : artworkPreview
                     ? 'border-[#0070f3]/50' 
-                    : 'border-white/20 hover:border-white/40'
+                    : 'cursor-pointer border-white/20 hover:border-white/40'
                 }`}
                 data-testid="artwork-upload"
               >
@@ -5015,6 +5038,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   type="file"
                   accept="image/*"
                   onChange={handleArtworkChange}
+                  disabled={primaryAssetFilesLocked}
                   className="hidden"
                 />
                 {artworkPreview ? (
@@ -5034,14 +5058,20 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 ) : (
                     <div className="text-center">
                       <Image className="w-12 h-12 text-gray-400 mx-auto mb-3" />
-                      <p className="text-gray-300">Click or drop artwork here</p>
-                      <p className="text-xs text-gray-400 mt-1">JPG, PNG, or WEBP up to 15MB. We auto crop and normalize to 3000x3000.</p>
+                      <p className="text-gray-300">{primaryAssetFilesLocked ? 'Artwork locked after submission' : 'Click or drop artwork here'}</p>
+                      <p className="text-xs text-gray-400 mt-1">
+                        {primaryAssetFilesLocked
+                          ? 'TRB must return the release as Needs Fixes before this file can be replaced.'
+                          : 'JPG, PNG, or WEBP up to 15MB. We auto crop and normalize to 3000x3000.'}
+                      </p>
                     </div>
                 )}
               </div>
               {!artworkPreview && existingRelease?.artwork_path && (
-                <p className="text-xs text-emerald-300 mt-2">
-                  Existing artwork is already on this release. Upload a new file only if you want to replace it.
+                <p className={`text-xs mt-2 ${primaryAssetFilesLocked ? 'text-amber-200' : 'text-emerald-300'}`}>
+                  {primaryAssetFilesLocked
+                    ? 'The submitted artwork is locked. It cannot be switched while this release is in review or approved.'
+                    : 'Existing artwork is already on this release. Upload a new file only if you want to replace it.'}
                 </p>
               )}
               {artworkUploadStatus.message && (
@@ -5403,18 +5433,24 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                       Stereo, Dolby Atmos, instrumental alternates, and Apple Digital Master files stay attached to this TRB review/export submission. The export team finalizes supported provider delivery after review.
                     </div>
                     <Label className="text-gray-300">Audio Upload *</Label>
-                    <label className={`mt-2 block relative border-2 border-dashed rounded-lg p-6 cursor-pointer transition-colors ${
-                      track.audioFile ? 'border-[#0070f3]/50' : 'border-white/20 hover:border-white/40'
+                    <label className={`mt-2 block relative border-2 border-dashed rounded-lg p-6 transition-colors ${
+                      primaryAssetFilesLocked
+                        ? 'cursor-not-allowed border-amber-500/25 bg-amber-500/5'
+                        : track.audioFile
+                          ? 'cursor-pointer border-[#0070f3]/50'
+                          : 'cursor-pointer border-white/20 hover:border-white/40'
                     }`}
                     onDragOver={(event) => event.preventDefault()}
                     onDrop={(event) => {
                       event.preventDefault();
+                      if (primaryAssetFilesLocked) return;
                       handleTrackAudioChange(trackIndex, event.dataTransfer.files?.[0]);
                     }}>
                       <input
                         type="file"
                         accept="audio/wav,audio/x-wav,audio/mpeg,audio/flac,audio/mp4,audio/x-m4a,.wav,.mp3,.flac,.m4a"
                         onChange={(e) => handleTrackAudioChange(trackIndex, e.target.files?.[0])}
+                        disabled={primaryAssetFilesLocked}
                         className="hidden"
                       />
                       {track.audioFile ? (
@@ -5430,14 +5466,20 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                       ) : (
                         <div className="text-center">
                           <FileAudio className="w-10 h-10 text-gray-400 mx-auto mb-3" />
-                          <p className="text-gray-300">Click or drop track audio</p>
-                          <p className="text-xs text-gray-400 mt-1">WAV, MP3, FLAC, or M4A</p>
+                          <p className="text-gray-300">{primaryAssetFilesLocked ? 'Track audio locked after submission' : 'Click or drop track audio'}</p>
+                          <p className="text-xs text-gray-400 mt-1">
+                            {primaryAssetFilesLocked
+                              ? 'TRB must return the release as Needs Fixes before this master can be replaced.'
+                              : 'WAV, MP3, FLAC, or M4A'}
+                          </p>
                         </div>
                       )}
                     </label>
                     {!track.audioFile && track.existingAudioUrl && (
-                      <p className="text-xs text-emerald-300 mt-2">
-                        Existing track audio is already attached. Upload a new file only if you want to replace it.
+                      <p className={`text-xs mt-2 ${primaryAssetFilesLocked ? 'text-amber-200' : 'text-emerald-300'}`}>
+                        {primaryAssetFilesLocked
+                          ? 'The submitted track audio is locked. It cannot be switched while this release is in review or approved.'
+                          : 'Existing track audio is already attached. Upload a new file only if you want to replace it.'}
                       </p>
                     )}
                     {trackUploadStatus[trackIndex]?.message && (

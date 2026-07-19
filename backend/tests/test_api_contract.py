@@ -204,6 +204,112 @@ def test_pre_save_route_exposes_get_and_post():
     assert {"GET", "POST"}.issubset({method.upper() for method in pre_save.keys()})
 
 
+def test_special_access_templates_include_topic_channel_oac_rejection():
+    template = server.get_special_access_response_template("youtube_oac_topic_channel_ineligible")
+
+    assert template is not None
+    assert template["request_types"] == ["youtube_oac"]
+    assert template["statuses"] == ["rejected"]
+    assert "Release - Topic" in template["message"]
+    assert "artist-owned channel" in template["message"]
+    assert "support.google.com/youtube/answer/7336634" in template["message"]
+    assert len(template["message"]) <= 500
+
+
+def test_special_access_response_is_saved_notified_and_html_escaped(monkeypatch):
+    request_doc = {
+        "id": "request-1",
+        "type": "youtube_oac",
+        "status": "pending",
+        "user_id": "artist-1",
+        "user_email": "artist@example.com",
+        "release_title": "Test Release",
+    }
+
+    class FakeSpecialAccessCollection:
+        def __init__(self, doc):
+            self.doc = dict(doc)
+            self.updates = []
+
+        async def find_one(self, query, projection=None):
+            return dict(self.doc) if query.get("id") == self.doc.get("id") else None
+
+        async def update_one(self, query, update):
+            self.updates.append(update)
+            if query.get("id") != self.doc.get("id"):
+                return SimpleNamespace(matched_count=0, modified_count=0)
+            self.doc.update(update.get("$set", {}))
+            for key, value in update.get("$push", {}).items():
+                self.doc.setdefault(key, []).append(value)
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+    collection = FakeSpecialAccessCollection(request_doc)
+    send_email = AsyncMock(return_value={"sent": True, "provider": "test"})
+    create_notification = AsyncMock(return_value={"id": "notification-1"})
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value={"_id": "admin-1", "role": "admin"}))
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda *_args: None)
+    monkeypatch.setattr(server.db, "special_access_requests", collection, raising=False)
+    monkeypatch.setattr(server, "send_notification_email", send_email)
+    monkeypatch.setattr(server, "create_user_notification", create_notification)
+
+    result = asyncio.run(
+        server.update_special_access_request(
+            "request-1",
+            SimpleNamespace(),
+            payload=server.AdminSpecialAccessUpdate(
+                status="rejected",
+                template_key="youtube_oac_topic_channel_ineligible",
+                message="Use the artist channel <b>instead</b>.",
+            ),
+            status=None,
+        )
+    )
+
+    assert result["email_sent"] is True
+    assert result["notification_sent"] is True
+    assert collection.doc["status"] == "rejected"
+    assert collection.doc["response_template_key"] == "youtube_oac_topic_channel_ineligible"
+    assert collection.doc["response_message"] == "Use the artist channel <b>instead</b>."
+    assert collection.doc["response_history"][-1]["sent_by"] == "admin-1"
+    email_html = send_email.await_args.kwargs["html"]
+    assert "Use the artist channel &lt;b&gt;instead&lt;/b&gt;." in email_html
+    assert "Use the artist channel <b>instead</b>." not in email_html
+    assert create_notification.await_args.kwargs["link"] == "/tools"
+    assert create_notification.await_args.kwargs["body"] == "Use the artist channel <b>instead</b>."
+
+
+def test_special_access_rejects_template_for_wrong_request_type(monkeypatch):
+    class FakeSpecialAccessCollection:
+        async def find_one(self, query, projection=None):
+            return {
+                "id": "request-2",
+                "type": "spotify_verification",
+                "status": "pending",
+                "user_email": "artist@example.com",
+            }
+
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value={"_id": "admin-1", "role": "admin"}))
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda *_args: None)
+    monkeypatch.setattr(server.db, "special_access_requests", FakeSpecialAccessCollection(), raising=False)
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(
+            server.update_special_access_request(
+                "request-2",
+                SimpleNamespace(),
+                payload=server.AdminSpecialAccessUpdate(
+                    status="rejected",
+                    template_key="youtube_oac_topic_channel_ineligible",
+                    message="Wrong template",
+                ),
+                status=None,
+            )
+        )
+
+    assert exc_info.value.status_code == 400
+    assert "request type" in exc_info.value.detail
+
+
 def test_developer_v1_routes_are_exposed_in_openapi():
     spec = server.app.openapi()
     paths = spec.get("paths", {})
@@ -7734,11 +7840,63 @@ def test_toolost_metadata_payload_matches_production_contract(monkeypatch):
     assert payload["primaryGenre"] == "Alternative/Gothic"
     assert payload["language"] == "en"
     assert payload["releaseDate"] == "2026-04-04"
+    assert payload["cYear"] == 2026
+    assert payload["cLine"] == "2026 Too Lost Records"
+    assert payload["pYear"] == 2026
+    assert payload["pLine"] == "2026 Too Lost Records"
+    assert payload["upc"] == "123456789012"
     assert payload["coverUrl"] == "https://cdn.example.com/artwork.jpg"
     assert payload["participants"] == [
         {"name": "Nova Waves", "role": ["primary"]},
         {"name": "Guest Artist", "role": ["featuring"]},
     ]
+
+
+@pytest.mark.parametrize("placeholder", ["HOLYHOUSERECORDS", "TRB-123", "12345", ""])
+def test_toolost_metadata_omits_non_provider_upc_and_keeps_all_other_fields(monkeypatch, placeholder):
+    monkeypatch.setattr(server, "build_export_artwork_url", lambda _release: "https://therecordbase.com/uploads/artwork.jpg")
+
+    payload = server.build_toolost_metadata_payload({
+        "title": "Slow Down",
+        "genre": "Hip-Hop/Rap",
+        "secondary_genre": "Spiritual/Christian",
+        "language": "English",
+        "release_date": "2026-07-20",
+        "label_name": "CMG",
+        "c_line": "2026 Holy House Records",
+        "p_line": "2026 Holy House Records",
+        "upc": placeholder,
+        "primary_artists": ["JorWaykin"],
+        "tracks": [{"title": "Slow Down"}],
+    })
+
+    assert "upc" not in payload
+    assert payload["releaseDate"] == "2026-07-20"
+    assert payload["primaryGenre"] == "Hip-Hop/Rap"
+    assert payload["secondaryGenre"] == "Spiritual/Christian"
+    assert payload["language"] == "en"
+    assert payload["cLine"] == "2026 Holy House Records"
+    assert payload["pLine"] == "2026 Holy House Records"
+    assert payload["coverUrl"] == "https://therecordbase.com/uploads/artwork.jpg"
+
+
+@pytest.mark.parametrize("value", ["HOLYHOUSERECORDS", "123ABC789012", "123-456-789-012"])
+def test_upc_write_validation_rejects_letters_and_separators(value):
+    with pytest.raises(server.HTTPException) as exc_info:
+        server.validate_upc_input(value)
+
+    assert exc_info.value.status_code == 422
+    assert exc_info.value.detail == "UPC can contain numbers only"
+
+
+@pytest.mark.parametrize("value", ["12345678", "123456789012", "1234567890123", "12345678901234"])
+def test_upc_write_validation_accepts_supported_numeric_lengths(value):
+    assert server.validate_upc_input(value) == value
+
+
+def test_upc_write_validation_allows_blank_for_provider_assignment():
+    assert server.validate_upc_input("") == ""
+    assert server.validate_upc_input(None) == ""
 
 
 def test_toolost_metadata_payload_preserves_release_format_timezone_license_and_instrumental(monkeypatch):
@@ -8484,12 +8642,66 @@ def test_approved_asset_mutation_atomically_returns_release_to_review(monkeypatc
     finalize_review.assert_awaited_once()
 
 
-def test_core_upload_routes_apply_approved_release_review_reset(monkeypatch, tmp_path):
-    approved_release = {
-        "id": "approved-core-assets",
-        "title": "Approved Core Assets",
-        "status": "approved",
-        "moderation_status": "CLEARED",
+@pytest.mark.parametrize("status", ["owner_review", "pending", "processing", "approved", "dummy_store_accepted"])
+def test_submitted_primary_assets_are_immutable(status):
+    with pytest.raises(server.HTTPException) as exc_info:
+        server.require_release_primary_assets_mutable({"id": "submitted-assets", "status": status})
+
+    assert exc_info.value.status_code == 409
+    assert "locked after submission" in str(exc_info.value.detail)
+    assert "Needs Fixes" in str(exc_info.value.detail)
+
+
+def test_submitted_primary_asset_routes_reject_before_claim_or_file_read(monkeypatch):
+    submitted_release = {
+        "id": "submitted-primary-assets",
+        "status": "pending",
+        "tracks": [{"track_number": 1, "title": "Track One", "audio_path": "/existing/track.wav"}],
+        "artwork_path": "/existing/cover.jpg",
+    }
+    claim_mutation = AsyncMock()
+    artwork_file = SimpleNamespace(filename="replacement.jpg", read=AsyncMock())
+    audio_file = SimpleNamespace(filename="replacement.wav", read=AsyncMock())
+    monkeypatch.setattr(
+        server,
+        "db",
+        SimpleNamespace(releases=SimpleNamespace(find_one=AsyncMock(return_value=submitted_release))),
+    )
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value={"_id": "user-1"}))
+    monkeypatch.setattr(server, "require_non_viewer", lambda *_args: None)
+    monkeypatch.setattr(server, "require_not_manual_review", lambda *_args: None)
+    monkeypatch.setattr(server, "can_access_release", lambda *_args: True)
+    monkeypatch.setattr(server, "claim_toolost_source_file_mutation", claim_mutation)
+
+    with pytest.raises(server.HTTPException) as artwork_error:
+        asyncio.run(server.upload_artwork(submitted_release["id"], SimpleNamespace(), artwork_file))
+    with pytest.raises(server.HTTPException) as audio_error:
+        asyncio.run(server.upload_track_audio(
+            submitted_release["id"],
+            1,
+            SimpleNamespace(),
+            SimpleNamespace(add_task=lambda *_args, **_kwargs: None),
+            audio_file,
+        ))
+
+    assert artwork_error.value.status_code == 409
+    assert audio_error.value.status_code == 409
+    claim_mutation.assert_not_awaited()
+    artwork_file.read.assert_not_awaited()
+    audio_file.read.assert_not_awaited()
+
+
+@pytest.mark.parametrize("status", ["draft", "rejected", "store_rejected"])
+def test_draft_or_needs_fixes_primary_assets_remain_mutable(status):
+    assert server.require_release_primary_assets_mutable({"id": "editable-assets", "status": status}) is None
+
+
+def test_needs_fixes_primary_asset_routes_allow_replacement(monkeypatch, tmp_path):
+    rejected_release = {
+        "id": "needs-fixes-core-assets",
+        "title": "Needs Fixes Core Assets",
+        "status": "rejected",
+        "moderation_status": "FLAGGED",
         "edit_pending_review": False,
         "is_exported": False,
         "owner_approval_required": False,
@@ -8501,7 +8713,7 @@ def test_core_upload_routes_apply_approved_release_review_reset(monkeypatch, tmp
         "db",
         SimpleNamespace(
             releases=SimpleNamespace(
-                find_one=AsyncMock(return_value=approved_release),
+                find_one=AsyncMock(return_value=rejected_release),
                 update_one=update_one,
             ),
         ),
@@ -8513,38 +8725,28 @@ def test_core_upload_routes_apply_approved_release_review_reset(monkeypatch, tmp
     monkeypatch.setattr(
         server,
         "claim_toolost_source_file_mutation",
-        AsyncMock(return_value=("core-asset-lock", approved_release)),
+        AsyncMock(return_value=("core-asset-lock", rejected_release)),
     )
     monkeypatch.setattr(server, "release_toolost_source_file_mutation", AsyncMock())
     finalize_review = AsyncMock()
     monkeypatch.setattr(server, "finalize_release_asset_mutation_review", finalize_review)
     monkeypatch.setattr(server, "ARTWORK_UPLOAD_DIR", tmp_path)
-    monkeypatch.setattr(server, "RELEASE_DOC_UPLOAD_DIR", tmp_path)
     monkeypatch.setattr(server, "AUDIO_UPLOAD_DIR", tmp_path)
     monkeypatch.setattr(server, "get_artwork_file_candidates", lambda *_args: [])
-    monkeypatch.setattr(server, "get_release_document_file_candidates", lambda *_args: [])
     monkeypatch.setattr(server, "get_track_audio_file_candidates", lambda *_args: [])
     monkeypatch.setattr(server, "validate_upload_content_signature", lambda *_args, **_kwargs: None)
 
     def validate_file(_file, **kwargs):
         return {
             "Artwork": "jpg",
-            "Agreement document": "pdf",
             "Audio file": "wav",
         }[kwargs["label"]]
 
     monkeypatch.setattr(server, "validate_upload_file", validate_file)
     artwork_file = SimpleNamespace(filename="cover.jpg", read=AsyncMock(return_value=b"artwork"))
-    agreement_file = SimpleNamespace(filename="agreement.pdf", read=AsyncMock(return_value=b"agreement"))
     background_tasks = SimpleNamespace(add_task=lambda *_args, **_kwargs: None)
 
-    asyncio.run(server.upload_artwork(approved_release["id"], SimpleNamespace(), artwork_file))
-    asyncio.run(server.upload_release_agreement_document(
-        approved_release["id"],
-        SimpleNamespace(),
-        background_tasks,
-        agreement_file,
-    ))
+    asyncio.run(server.upload_artwork(rejected_release["id"], SimpleNamespace(), artwork_file))
 
     async def write_fake_audio(_file, path, **_kwargs):
         path.write_bytes(b"audio")
@@ -8555,22 +8757,21 @@ def test_core_upload_routes_apply_approved_release_review_reset(monkeypatch, tmp
     monkeypatch.setattr(server, "create_audio_processing_task", AsyncMock(return_value="audio-task"))
     audio_file = SimpleNamespace(filename="track.wav")
     asyncio.run(server.upload_track_audio(
-        approved_release["id"],
+        rejected_release["id"],
         1,
         SimpleNamespace(),
         background_tasks,
         audio_file,
     ))
 
-    assert update_one.await_count == 3
+    assert update_one.await_count == 2
     for update_call in update_one.await_args_list:
         set_fields = update_call.args[1]["$set"]
-        assert set_fields["status"] == "pending"
-        assert set_fields["edit_pending_review"] is True
-        assert set_fields["moderation_status"] == "PROCESSING"
-        assert set_fields["is_exported"] is False
-        assert set_fields["exported_at"] is None
-    assert finalize_review.await_count == 3
+        assert "status" not in set_fields
+        assert "edit_pending_review" not in set_fields
+        assert "is_exported" not in set_fields
+        assert "exported_at" not in set_fields
+    assert finalize_review.await_count == 2
 
 
 def test_delivered_asset_mutations_are_rejected_without_rewinding_status():
@@ -8719,6 +8920,41 @@ def test_toolost_redirect_is_not_treated_as_success(monkeypatch):
         asyncio.run(server.request_toolost_api("POST", "/releases", {}))
 
     assert exc_info.value.status_code == 302
+
+
+@pytest.mark.parametrize(
+    ("request_function", "base_url"),
+    [
+        (server._request_toolost_api, server.TOOLOST_API_BASE_URL),
+        (server._request_toolost_sandbox_api, server.TOOLOST_SANDBOX_API_BASE_URL),
+    ],
+)
+def test_toolost_http_client_requires_json_and_never_follows_redirects(monkeypatch, request_function, base_url):
+    captured = {}
+
+    class JsonResponse:
+        status_code = 422
+        headers = {"Content-Type": "application/json"}
+        text = '{"message":"validation failed"}'
+
+        @staticmethod
+        def json():
+            return {"message": "validation failed"}
+
+    def fake_request(method, url, **kwargs):
+        captured.update({"method": method, "url": url, **kwargs})
+        return JsonResponse()
+
+    monkeypatch.setattr(server.requests, "request", fake_request)
+
+    status_code, body, _headers = request_function("PATCH", "/releases/1255999/metadata", "token", {"title": "Slow Down"})
+
+    assert status_code == 422
+    assert body == {"message": "validation failed"}
+    assert captured["url"] == f"{base_url}/releases/1255999/metadata"
+    assert captured["headers"]["Accept"] == "application/json"
+    assert captured["headers"]["Content-Type"] == "application/json"
+    assert captured["allow_redirects"] is False
 
 
 def test_toolost_success_html_is_not_checkpointed(monkeypatch):
