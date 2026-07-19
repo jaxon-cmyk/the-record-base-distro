@@ -2635,6 +2635,24 @@ def build_toolost_submit_checkpoint_recovery_fields() -> dict:
     }
 
 
+def build_toolost_missing_remote_draft_reset_fields(completed_stages: Any) -> dict:
+    """Keep reusable lookups while discarding a provider draft confirmed missing by Too Lost."""
+    reusable_stages = sorted(
+        stage
+        for stage in set(completed_stages or [])
+        if stage in {"platform_lookup", "genre_lookup"}
+    )
+    return {
+        "toolost_production_release_id": None,
+        "toolost_production_completed_stages": reusable_stages,
+        "toolost_production_audio_file_keys": {},
+        "toolost_production_export_stage": "remote_draft_missing",
+        "toolost_production_export_error": None,
+        "toolost_production_remote_draft_recreated_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 def toolost_review_allows_export(release: dict, environment: Optional[str] = None) -> bool:
     active_environment = str(environment or TOOLOST_ENVIRONMENT).strip().lower()
     if active_environment == "sandbox":
@@ -31588,7 +31606,11 @@ async def _ensure_toolost_export_capacity(release: dict) -> None:
         required_calls += 1
     if not release.get("toolost_production_genre_lookup"):
         required_calls += 1
-    if not release.get("toolost_production_release_id"):
+    if release.get("toolost_production_release_id"):
+        # A resumed export verifies the remote draft and reserves one extra
+        # call in case Too Lost confirms it was deleted and must be recreated.
+        required_calls += 2
+    else:
         required_calls += 1
     if "metadata" not in stages:
         required_calls += 1
@@ -32128,6 +32150,30 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         delivery_payload = build_toolost_delivery_payload(release, platform_lookup)
 
         toolost_release_id = release.get("toolost_production_release_id")
+        if toolost_release_id:
+            current_stage = "remote_draft_check"
+            await assert_job_lock()
+            try:
+                latest_response = await request_toolost_api("GET", f"/releases/{toolost_release_id}")
+            except HTTPException as exc:
+                if exc.status_code != 404:
+                    raise
+                reset_fields = build_toolost_missing_remote_draft_reset_fields(stages)
+                reset_result = await job_collection.update_one(
+                    {"id": job_id, "toolost_production_export_lock_id": lock_id},
+                    {"$set": reset_fields},
+                )
+                if reset_result.matched_count != 1:
+                    lock_lost.set()
+                    raise HTTPException(
+                        status_code=409,
+                        detail="The missing Too Lost draft could not be reconciled because the export lock changed",
+                    )
+                release.update(reset_fields)
+                stages = set(reset_fields["toolost_production_completed_stages"])
+                file_keys = {}
+                toolost_release_id = None
+
         if not toolost_release_id:
             current_stage = "create_draft"
             create_payload = {

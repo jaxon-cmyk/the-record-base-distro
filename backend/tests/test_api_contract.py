@@ -9092,6 +9092,25 @@ def test_toolost_submit_checkpoint_recovery_is_retryable_and_unlocked():
     assert "safely reconcile" in fields["toolost_production_export_error"]
 
 
+def test_missing_toolost_remote_draft_reset_preserves_only_lookup_checkpoints():
+    fields = server.build_toolost_missing_remote_draft_reset_fields([
+        "platform_lookup",
+        "genre_lookup",
+        "draft_created",
+        "metadata",
+        "delivery",
+        "audio_uploaded_1",
+        "tracks",
+    ])
+
+    assert fields["toolost_production_release_id"] is None
+    assert fields["toolost_production_completed_stages"] == ["genre_lookup", "platform_lookup"]
+    assert fields["toolost_production_audio_file_keys"] == {}
+    assert fields["toolost_production_export_stage"] == "remote_draft_missing"
+    assert fields["toolost_production_export_error"] is None
+    assert fields["toolost_production_remote_draft_recreated_at"]
+
+
 def test_toolost_sandbox_can_test_pending_release_without_production_override():
     pending_release = {"moderation_status": "PENDING", "edit_pending_review": True}
     cleared_release = {"moderation_status": "CLEARED", "edit_pending_review": False}
