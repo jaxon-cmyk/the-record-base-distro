@@ -24202,6 +24202,11 @@ class AdminReleaseCodesUpdateRequest(BaseModel):
     tracks: List[AdminReleaseCodesTrackUpdate] = []
 
 
+class AdminExportMetadataUpdateRequest(BaseModel):
+    field: str
+    value: Any = None
+
+
 class AdminReleaseStatusUpdateRequest(BaseModel):
     status: str
 
@@ -54292,6 +54297,129 @@ async def update_admin_release_codes(release_id: str, payload: AdminReleaseCodes
         metadata={"updated_fields": sorted(update_fields.keys())},
     )
     return {"message": "Release codes updated", "release": serialize_release(updated_release)}
+
+
+ADMIN_EXPORT_INLINE_METADATA_FIELDS = {
+    "title",
+    "primary_artists",
+    "featured_artists",
+    "genre",
+    "secondary_genre",
+    "language",
+    "release_date",
+    "release_time",
+    "is_explicit",
+    "upc",
+    "isrc",
+    "label_name",
+    "parent_label_name",
+    "sublabel_name",
+    "assigned_artist_name",
+    "spotify_uri",
+    "apple_uri",
+    "producers",
+    "remixers",
+    "is_transfer",
+    "original_release_date",
+    "original_upc",
+    "original_isrc",
+    "p_line",
+    "c_line",
+    "rights_certified",
+    "songwriter_names",
+    "internal_notes",
+}
+
+
+def build_admin_export_inline_metadata_update(release: dict, field: str, value: Any) -> dict:
+    """Normalize one admin export edit without changing review or queue state."""
+    if field not in ADMIN_EXPORT_INLINE_METADATA_FIELDS:
+        raise HTTPException(status_code=400, detail="That export field cannot be edited inline")
+
+    if field in {"is_explicit", "is_transfer", "rights_certified"}:
+        if not isinstance(value, bool):
+            raise HTTPException(status_code=422, detail=f"{field.replace('_', ' ').title()} must be Yes or No")
+        update_fields = {field: value}
+        if field == "is_explicit":
+            update_fields["explicit"] = value
+        return update_fields
+
+    if field in {"primary_artists", "featured_artists", "producers", "remixers", "songwriter_names"}:
+        names = _toolost_name_list(value.split(",") if isinstance(value, str) else value)
+        if field == "primary_artists" and not names:
+            raise HTTPException(status_code=422, detail="At least one primary artist is required")
+        if field in {"primary_artists", "featured_artists"}:
+            full_field = f"{field}_full"
+            existing_profiles = {
+                str(profile.get("name") or "").strip().casefold(): profile
+                for profile in (release.get(full_field) or [])
+                if isinstance(profile, dict) and str(profile.get("name") or "").strip()
+            }
+            profiles = []
+            for name in names:
+                existing = existing_profiles.get(name.casefold())
+                profiles.append({**existing, "name": name} if existing else {"name": name, "isNewArtist": False})
+            return {field: names, full_field: profiles}
+        return {field: names}
+
+    normalized = str(value or "").strip()
+    if field in {"title", "genre", "language", "release_date"} and not normalized:
+        raise HTTPException(status_code=422, detail=f"{field.replace('_', ' ').title()} cannot be blank")
+    if field in {"release_date", "original_release_date"} and normalized and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", normalized):
+        raise HTTPException(status_code=422, detail=f"{field.replace('_', ' ').title()} must use YYYY-MM-DD")
+    if field == "release_time" and normalized:
+        if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", normalized):
+            raise HTTPException(status_code=422, detail="Release Time must use HH:MM")
+    if field in {"upc", "original_upc"}:
+        normalized = validate_upc_input(normalized, field_name="Original UPC" if field == "original_upc" else "UPC") or None
+    elif field in {"isrc", "original_isrc"}:
+        normalized = sanitize_export_code(normalized) or None
+    elif field == "title":
+        normalized = normalize_tier_title(normalized)
+    elif field == "secondary_genre":
+        normalized = normalized or None
+    elif field == "spotify_uri":
+        normalized = normalize_spotify_artist_uri(normalized)
+    elif field == "apple_uri":
+        normalized = normalize_apple_artist_id(normalized)
+    else:
+        normalized = normalized or None
+    return {field: normalized}
+
+
+@api_router.patch("/admin/releases/{release_id}/export-metadata")
+async def update_admin_export_metadata(release_id: str, payload: AdminExportMetadataUpdateRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not is_release_waiting_in_admin_export_queue(release):
+        raise HTTPException(status_code=409, detail="This release is no longer waiting in the export queue")
+
+    update_fields = build_admin_export_inline_metadata_update(release, payload.field, payload.value)
+    if payload.field == "title":
+        update_fields["promo_slug"] = await build_release_slug(
+            update_fields["title"],
+            release.get("primary_artists") or [],
+            release_id=release_id,
+        )
+    update_fields["updated_at"] = datetime.now(timezone.utc).isoformat()
+    update_result = await db.releases.update_one(
+        toolost_release_unlocked_query(release_id, admin_export_pending_query()),
+        {"$set": update_fields},
+    )
+    ensure_toolost_safe_release_mutation(update_result)
+    updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    await log_activity_event(
+        action="admin_export_metadata_updated",
+        message=f'Updated {payload.field.replace("_", " ")} for "{updated_release.get("title", "Untitled Release")}" from the export queue.',
+        actor=user,
+        release=updated_release,
+        metadata={"field": payload.field},
+    )
+    return {"message": "Export metadata updated", "release": serialize_release(updated_release)}
 
 
 # Admin Special Access Requests

@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Save,
   Send,
+  X,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Layout } from '../../components/Layout';
@@ -240,28 +241,145 @@ function getTrackNumber(track, fallbackIndex = 0) {
   return Number(track?.track_number || track?.position || fallbackIndex + 1);
 }
 
-function MetadataRow({ label, value, onCopy }) {
+const inlineMetadataEditConfig = {
+  Title: { field: 'title' },
+  'Primary Artists': { field: 'primary_artists', type: 'list' },
+  'Featured Artists': { field: 'featured_artists', type: 'list' },
+  Genre: { field: 'genre' },
+  'Secondary Genre': { field: 'secondary_genre' },
+  Language: { field: 'language' },
+  'Release Date': { field: 'release_date', type: 'date' },
+  'Release Time': { field: 'release_time', type: 'time' },
+  Explicit: { field: 'is_explicit', type: 'boolean' },
+  UPC: { field: 'upc' },
+  'Release-level ISRC': { field: 'isrc' },
+  'Label Name': { field: 'label_name' },
+  'Parent Label': { field: 'parent_label_name' },
+  'Sublabel / Imprint': { field: 'sublabel_name' },
+  'Assigned Artist': { field: 'assigned_artist_name' },
+  'Release Spotify URI': { field: 'spotify_uri' },
+  'Release Apple URI': { field: 'apple_uri' },
+  Producers: { field: 'producers', type: 'list' },
+  Remixers: { field: 'remixers', type: 'list' },
+  'Transfer Release': { field: 'is_transfer', type: 'boolean' },
+  'Original Release Date': { field: 'original_release_date', type: 'date' },
+  'Original UPC': { field: 'original_upc' },
+  'Original ISRC': { field: 'original_isrc' },
+  'P-Line': { field: 'p_line' },
+  'C-Line': { field: 'c_line' },
+  'Rights Certified': { field: 'rights_certified', type: 'boolean' },
+  'Release Songwriters': { field: 'songwriter_names', type: 'list' },
+  'Internal Notes': { field: 'internal_notes', type: 'textarea' },
+};
+
+function getInlineEditInitialValue(value, config) {
+  if (config?.type === 'boolean') return String(value || '').toUpperCase().startsWith('YES') ? 'true' : 'false';
+  return value === '—' || value === 'Not Assigned' ? '' : String(value || '');
+}
+
+function MetadataRow({ label, value, onCopy, onEdit }) {
+  const editConfig = inlineMetadataEditConfig[label];
+  const [isEditing, setIsEditing] = useState(false);
+  const [draftValue, setDraftValue] = useState(() => getInlineEditInitialValue(value, editConfig));
+  const [isSaving, setIsSaving] = useState(false);
+
+  const startEditing = () => {
+    setDraftValue(getInlineEditInitialValue(value, editConfig));
+    setIsEditing(true);
+  };
+
+  const saveEdit = async () => {
+    setIsSaving(true);
+    try {
+      const nextValue = editConfig.type === 'boolean' ? draftValue === 'true' : draftValue;
+      await onEdit(label, editConfig, nextValue);
+      setIsEditing(false);
+    } catch {
+      // The parent surfaces the API error while keeping this editor open for correction.
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   return (
     <div className="flex items-start justify-between gap-4 py-3 border-b border-white/5 last:border-b-0">
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1">
         <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-1">{label}</p>
-        <p className="text-white break-words whitespace-pre-wrap">{value || '—'}</p>
+        {isEditing ? (
+          <div className="space-y-2">
+            {editConfig.type === 'boolean' ? (
+              <select
+                value={draftValue}
+                onChange={(event) => setDraftValue(event.target.value)}
+                className="h-10 w-full rounded-md border border-white/10 bg-surface px-3 text-sm text-white"
+              >
+                <option value="true">Yes</option>
+                <option value="false">No</option>
+              </select>
+            ) : editConfig.type === 'textarea' ? (
+              <Textarea
+                value={draftValue}
+                onChange={(event) => setDraftValue(event.target.value)}
+                className="min-h-24 bg-surface border-white/10 text-white"
+                autoFocus
+              />
+            ) : (
+              <Input
+                type={editConfig.type === 'date' || editConfig.type === 'time' ? editConfig.type : 'text'}
+                value={draftValue}
+                onChange={(event) => setDraftValue(event.target.value)}
+                className="bg-surface border-white/10 text-white"
+                placeholder={editConfig.type === 'list' ? 'Separate names with commas' : undefined}
+                autoFocus
+              />
+            )}
+            <div className="flex items-center gap-2">
+              <Button type="button" size="sm" onClick={saveEdit} disabled={isSaving} className="bg-emerald-500 hover:bg-emerald-600 text-white">
+                {isSaving ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <Save className="w-4 h-4 mr-1" />}
+                Save
+              </Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setIsEditing(false)} disabled={isSaving} className="text-gray-400 hover:text-white">
+                <X className="w-4 h-4 mr-1" />
+                Cancel
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <p className="text-white break-words whitespace-pre-wrap">{value || '—'}</p>
+        )}
       </div>
-      <Button
-        type="button"
-        size="sm"
-        variant="ghost"
-        onClick={onCopy}
-        className="text-gray-400 hover:text-white hover:bg-white/5 shrink-0"
-      >
-        <Clipboard className="w-4 h-4" />
-      </Button>
+      {!isEditing && (
+        <div className="flex items-center shrink-0">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={onCopy}
+            className="text-gray-400 hover:text-white hover:bg-white/5"
+            title={`Copy ${label}`}
+          >
+            <Clipboard className="w-4 h-4" />
+          </Button>
+          {editConfig && onEdit && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={startEditing}
+              className="text-[#66a8ff] hover:text-white hover:bg-white/5"
+              title={`Edit ${label}`}
+            >
+              <Pencil className="w-4 h-4" />
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
 
-function MetadataSection({ title, rows, onCopy }) {
-  const visibleRows = rows.filter(([, value]) => value !== undefined && value !== null && value !== '');
+function MetadataSection({ title, rows, onCopy, onEdit }) {
+  const visibleRows = rows.filter(([label, value]) => inlineMetadataEditConfig[label] || (value !== undefined && value !== null && value !== ''));
   if (visibleRows.length === 0) return null;
 
   return (
@@ -271,7 +389,7 @@ function MetadataSection({ title, rows, onCopy }) {
       </div>
       <div className="px-4">
         {visibleRows.map(([label, value]) => (
-          <MetadataRow key={`${title}-${label}`} label={label} value={value} onCopy={() => onCopy(label, value)} />
+          <MetadataRow key={`${title}-${label}`} label={label} value={value} onCopy={() => onCopy(label, value)} onEdit={onEdit} />
         ))}
       </div>
     </div>
@@ -750,6 +868,36 @@ export default function AdminExport() {
       window.setTimeout(() => setCopiedField(''), 1500);
     } catch (err) {
       console.error(`Failed to copy ${label}:`, err);
+    }
+  };
+
+  const handleInlineMetadataEdit = async (label, config, value) => {
+    if (!selectedRelease?.id) return;
+    setErrorMessage('');
+    setSuccessMessage('');
+    try {
+      const { data } = await adminAPI.updateExportMetadata(selectedRelease.id, {
+        field: config.field,
+        value,
+      });
+      if (!data?.release) throw new Error('The saved release was not returned.');
+      const updatedRelease = normalizeQueueRelease(data.release);
+      updateReleaseInState(updatedRelease);
+      if (config.field === 'upc' || config.field === 'isrc') {
+        setFormState((current) => ({
+          ...current,
+          [selectedRelease.id]: {
+            ...(current[selectedRelease.id] || {}),
+            [config.field]: config.field === 'upc' ? normalizeStoredUpc(updatedRelease.upc) : (updatedRelease.isrc || ''),
+          },
+        }));
+      }
+      setSuccessMessage(`${label} saved. The release remains in the export queue.`);
+    } catch (err) {
+      const detail = err.response?.data?.detail;
+      const message = formatApiErrorMessage(detail, err.message || `Failed to save ${label}.`);
+      setErrorMessage(message);
+      throw err;
     }
   };
 
@@ -1340,11 +1488,11 @@ export default function AdminExport() {
 
                 {renderAcoustIdInsight(selectedRelease)}
 
-                <MetadataSection title="Quick Copy" rows={metadataRows} onCopy={handleCopy} />
+                <MetadataSection title="Quick Copy" rows={metadataRows} onCopy={handleCopy} onEdit={handleInlineMetadataEdit} />
 
                 <div className="grid gap-4">
                   {detailSections.map((section) => (
-                    <MetadataSection key={section.title} title={section.title} rows={section.rows} onCopy={handleCopy} />
+                    <MetadataSection key={section.title} title={section.title} rows={section.rows} onCopy={handleCopy} onEdit={handleInlineMetadataEdit} />
                   ))}
                 </div>
 

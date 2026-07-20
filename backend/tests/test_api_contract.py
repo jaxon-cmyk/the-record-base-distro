@@ -8551,6 +8551,37 @@ def test_toolost_admin_export_allows_pending_moderation_to_reach_preflight(monke
     preflight.assert_called_once()
 
 
+def test_admin_export_inline_metadata_edit_preserves_artist_profiles_and_queue_fields():
+    release = {
+        "status": "approved",
+        "moderation_status": "CLEARED",
+        "primary_artists_full": [{"name": "Existing Artist", "spotifyUri": "spotify:artist:123"}],
+    }
+
+    update = server.build_admin_export_inline_metadata_update(
+        release,
+        "primary_artists",
+        "Existing Artist, New Artist",
+    )
+
+    assert update["primary_artists"] == ["Existing Artist", "New Artist"]
+    assert update["primary_artists_full"][0]["spotifyUri"] == "spotify:artist:123"
+    assert update["primary_artists_full"][1] == {"name": "New Artist", "isNewArtist": False}
+    assert "status" not in update
+    assert "moderation_status" not in update
+
+
+def test_admin_export_inline_metadata_edit_validates_fields_and_dates():
+    with pytest.raises(server.HTTPException) as field_error:
+        server.build_admin_export_inline_metadata_update({}, "status", "distributed")
+    assert field_error.value.status_code == 400
+
+    with pytest.raises(server.HTTPException) as date_error:
+        server.build_admin_export_inline_metadata_update({}, "release_date", "07/20/2026")
+    assert date_error.value.status_code == 422
+    assert "YYYY-MM-DD" in str(date_error.value.detail)
+
+
 def test_toolost_export_rechecks_claimed_snapshot_before_remote_calls(monkeypatch):
     initial_release = {
         "id": "supplemental-claim-race",

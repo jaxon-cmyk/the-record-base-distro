@@ -797,6 +797,7 @@ export const adminAPI = {
   updateReleaseForEdit: (id, data) => api.patch(`/admin/releases/${id}`, data),
   updateReleaseStatus: (id, data) => api.patch(`/admin/releases/${id}/status`, data),
   updateReleaseCodes: (id, data) => api.patch(`/admin/releases/${id}/codes`, data),
+  updateExportMetadata: (id, data) => api.patch(`/admin/releases/${id}/export-metadata`, data),
   getQueue: (distributionMode, options = {}) => api.get('/admin/queue', {
     params: {
       ...(distributionMode ? { distribution_mode: distributionMode } : {}),
