@@ -5206,12 +5206,15 @@ def test_mark_release_distributed_sends_release_to_pending_distribution(monkeypa
         )
     )
 
-    assert result["message"] == "Release sent to distribution"
+    assert result["message"] == "Release marked Sent without API"
     assert result["warnings"] == []
     updated_release = fake_db.releases.docs[0]
     assert updated_release["status"] == "pending_distribution"
     assert updated_release["is_exported"] is True
     assert updated_release["distributed_at"] is None
+    assert updated_release["distribution_method"] == "manual_without_api"
+    assert updated_release["sent_without_api"] is True
+    assert updated_release["sent_without_api_by"] == "admin-1"
     assert updated_release["upc"] == "123456789012"
     assert updated_release["isrc"] == "USABC2400001"
 
@@ -5269,7 +5272,7 @@ def test_mark_release_distributed_preserves_existing_codes_when_form_is_blank(mo
         )
     )
 
-    assert result["message"] == "Release sent to distribution"
+    assert result["message"] == "Release marked Sent without API"
     updated_release = fake_db.releases.docs[0]
     assert updated_release["status"] == "pending_distribution"
     assert updated_release["upc"] == "123456789012"
@@ -5332,6 +5335,8 @@ def test_mark_release_distributed_allows_force_override(monkeypatch):
     assert updated_release["status"] == "pending_distribution"
     assert updated_release["distribution_override"] is True
     assert updated_release["distribution_override_by"] == "admin-1"
+    assert updated_release["sent_without_api"] is True
+    assert updated_release["distribution_method"] == "manual_without_api"
 
 
 def test_dismiss_trial_offer_records_dismissal_without_hiding_it(monkeypatch):
@@ -8556,6 +8561,7 @@ def test_admin_export_inline_metadata_edit_preserves_artist_profiles_and_queue_f
         "status": "approved",
         "moderation_status": "CLEARED",
         "primary_artists_full": [{"name": "Existing Artist", "spotifyUri": "spotify:artist:123"}],
+        "tracks": [{"track_number": 1, "title": "Track One", "primary_artists": ["Existing Artist"]}],
     }
 
     update = server.build_admin_export_inline_metadata_update(
@@ -8567,6 +8573,8 @@ def test_admin_export_inline_metadata_edit_preserves_artist_profiles_and_queue_f
     assert update["primary_artists"] == ["Existing Artist", "New Artist"]
     assert update["primary_artists_full"][0]["spotifyUri"] == "spotify:artist:123"
     assert update["primary_artists_full"][1] == {"name": "New Artist", "isNewArtist": False}
+    assert update["tracks"][0]["primary_artists"] == ["Existing Artist", "New Artist"]
+    assert update["tracks"][0]["primary_artists_full"][0]["spotifyUri"] == "spotify:artist:123"
     assert "status" not in update
     assert "moderation_status" not in update
 
@@ -8580,6 +8588,70 @@ def test_admin_export_inline_metadata_edit_validates_fields_and_dates():
         server.build_admin_export_inline_metadata_update({}, "release_date", "07/20/2026")
     assert date_error.value.status_code == 422
     assert "YYYY-MM-DD" in str(date_error.value.detail)
+
+
+def test_admin_export_inline_metadata_edit_updates_values_preferred_by_toolost_tracks():
+    release = {
+        "title": "Old Title",
+        "language": "English",
+        "is_explicit": False,
+        "isrc": "OLDISRC12345",
+        "tracks": [{
+            "track_number": 1,
+            "title": "Old Title",
+            "language": "English",
+            "is_explicit": False,
+            "isrc": "OLDISRC12345",
+        }],
+    }
+
+    title_update = server.build_admin_export_inline_metadata_update(release, "title", "New Title")
+    language_update = server.build_admin_export_inline_metadata_update(release, "language", "Spanish")
+    explicit_update = server.build_admin_export_inline_metadata_update(release, "is_explicit", True)
+    isrc_update = server.build_admin_export_inline_metadata_update(release, "isrc", "NEWISRC12345")
+
+    assert title_update["tracks"][0]["title"] == "New Title"
+    assert language_update["tracks"][0]["language"] == "Spanish"
+    assert explicit_update["tracks"][0]["is_explicit"] is True
+    assert isrc_update["tracks"][0]["isrc"] == "NEWISRC12345"
+
+
+def test_admin_export_inline_metadata_endpoint_persists_provider_ready_value(monkeypatch):
+    release = {
+        "id": "inline-save-release",
+        "title": "Provider Ready",
+        "status": "approved",
+        "distribution_mode": "music",
+        "is_exported": False,
+        "language": "English",
+        "tracks": [{"track_number": 1, "title": "Provider Ready", "language": "English"}],
+    }
+    updated_release = {
+        **release,
+        "language": "Spanish",
+        "tracks": [{"track_number": 1, "title": "Provider Ready", "language": "Spanish"}],
+    }
+    update_one = AsyncMock(return_value=SimpleNamespace(matched_count=1))
+    releases = SimpleNamespace(
+        find_one=AsyncMock(side_effect=[release, updated_release]),
+        update_one=update_one,
+    )
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases))
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value={"_id": "admin-1"}))
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda *_args: None)
+    monkeypatch.setattr(server, "log_activity_event", AsyncMock())
+
+    response = asyncio.run(server.update_admin_export_metadata(
+        release["id"],
+        server.AdminExportMetadataUpdateRequest(field="language", value="Spanish"),
+        SimpleNamespace(),
+    ))
+
+    saved_fields = update_one.await_args.args[1]["$set"]
+    assert saved_fields["language"] == "Spanish"
+    assert saved_fields["tracks"][0]["language"] == "Spanish"
+    assert response["release"]["language"] == "Spanish"
+    assert response["release"]["status"] == "approved"
 
 
 def test_toolost_export_rechecks_claimed_snapshot_before_remote_calls(monkeypatch):

@@ -50443,6 +50443,10 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
         "is_exported": True,
         "exported_at": exported_at,
         "distributed_at": None,
+        "distribution_method": "manual_without_api",
+        "sent_without_api": True,
+        "sent_without_api_at": exported_at,
+        "sent_without_api_by": str(user.get("_id") or ""),
         "updated_at": exported_at,
         "upc": final_upc,
         "isrc": final_isrc,
@@ -50477,16 +50481,16 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
         logger.warning("Failed TRB Store sync while marking %s distributed: %s", release_id, exc)
     await log_activity_event(
         action="release_sent_to_distribution",
-        message=f'Sent "{release.get("title", "Untitled Release")}" to distribution.',
+        message=f'Marked "{release.get("title", "Untitled Release")}" Sent without API.',
         actor=user,
         release=updated_release,
-        metadata={"status": "pending_distribution", "override_used": override_used, "moderation_status": moderation_status},
+        metadata={"status": "pending_distribution", "method": "manual_without_api", "override_used": override_used, "moderation_status": moderation_status},
     )
     await log_audit_event(
         actor_user=user,
         action="authorized",
         subject=f"Release {release.get('title', 'Untitled Release')}",
-        note="Sent to distribution by override" if override_used else "Sent to distribution",
+        note="Sent without API by override" if override_used else "Sent without API",
         department="Distribution",
         occurred_at=datetime.now(timezone.utc),
     )
@@ -50504,7 +50508,7 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
             warnings.append({"step": "first_release_award", "message": str(exc)})
     refreshed_release = await db.releases.find_one({"id": release_id}, {"_id": 0}) or updated_release
     return {
-        "message": "Release sent to distribution",
+        "message": "Release marked Sent without API",
         "exported_at": exported_at,
         "distributed_at": None,
         "override_used": override_used,
@@ -54331,6 +54335,43 @@ ADMIN_EXPORT_INLINE_METADATA_FIELDS = {
 }
 
 
+def sync_admin_export_inline_metadata_to_tracks(release: dict, field: str, update_fields: dict) -> dict:
+    """Keep fields preferred by Too Lost's track payload aligned with an inline release edit."""
+    tracks = copy.deepcopy(release.get("tracks") or [])
+    if not tracks:
+        return update_fields
+
+    if field == "title" and len(tracks) == 1:
+        existing_track_title = str(tracks[0].get("title") or "").strip()
+        existing_release_title = str(release.get("title") or "").strip()
+        if not existing_track_title or existing_track_title == existing_release_title:
+            tracks[0]["title"] = update_fields["title"]
+    elif field == "language":
+        for track in tracks:
+            track["language"] = update_fields["language"]
+    elif field == "is_explicit":
+        for track in tracks:
+            track["is_explicit"] = update_fields["is_explicit"]
+            track["explicit"] = update_fields["is_explicit"]
+    elif field == "isrc" and len(tracks) == 1:
+        tracks[0]["isrc"] = update_fields["isrc"]
+    elif field in {"primary_artists", "featured_artists"}:
+        full_field = f"{field}_full"
+        for track in tracks:
+            track[field] = copy.deepcopy(update_fields[field])
+            track[full_field] = copy.deepcopy(update_fields[full_field])
+    elif field in {"producers", "remixers", "songwriter_names"}:
+        for track in tracks:
+            track[field] = copy.deepcopy(update_fields[field])
+        if field == "remixers":
+            for track in tracks:
+                track["remixers_full"] = [{"name": name} for name in update_fields[field]]
+    else:
+        return update_fields
+
+    return {**update_fields, "tracks": tracks}
+
+
 def build_admin_export_inline_metadata_update(release: dict, field: str, value: Any) -> dict:
     """Normalize one admin export edit without changing review or queue state."""
     if field not in ADMIN_EXPORT_INLINE_METADATA_FIELDS:
@@ -54342,7 +54383,7 @@ def build_admin_export_inline_metadata_update(release: dict, field: str, value: 
         update_fields = {field: value}
         if field == "is_explicit":
             update_fields["explicit"] = value
-        return update_fields
+        return sync_admin_export_inline_metadata_to_tracks(release, field, update_fields)
 
     if field in {"primary_artists", "featured_artists", "producers", "remixers", "songwriter_names"}:
         names = _toolost_name_list(value.split(",") if isinstance(value, str) else value)
@@ -54359,8 +54400,12 @@ def build_admin_export_inline_metadata_update(release: dict, field: str, value: 
             for name in names:
                 existing = existing_profiles.get(name.casefold())
                 profiles.append({**existing, "name": name} if existing else {"name": name, "isNewArtist": False})
-            return {field: names, full_field: profiles}
-        return {field: names}
+            return sync_admin_export_inline_metadata_to_tracks(
+                release,
+                field,
+                {field: names, full_field: profiles},
+            )
+        return sync_admin_export_inline_metadata_to_tracks(release, field, {field: names})
 
     normalized = str(value or "").strip()
     if field in {"title", "genre", "language", "release_date"} and not normalized:
@@ -54384,7 +54429,7 @@ def build_admin_export_inline_metadata_update(release: dict, field: str, value: 
         normalized = normalize_apple_artist_id(normalized)
     else:
         normalized = normalized or None
-    return {field: normalized}
+    return sync_admin_export_inline_metadata_to_tracks(release, field, {field: normalized})
 
 
 @api_router.patch("/admin/releases/{release_id}/export-metadata")
@@ -54399,10 +54444,10 @@ async def update_admin_export_metadata(release_id: str, payload: AdminExportMeta
         raise HTTPException(status_code=409, detail="This release is no longer waiting in the export queue")
 
     update_fields = build_admin_export_inline_metadata_update(release, payload.field, payload.value)
-    if payload.field == "title":
+    if payload.field in {"title", "primary_artists"}:
         update_fields["promo_slug"] = await build_release_slug(
-            update_fields["title"],
-            release.get("primary_artists") or [],
+            update_fields.get("title") or release.get("title"),
+            update_fields.get("primary_artists") or release.get("primary_artists") or [],
             release_id=release_id,
         )
     update_fields["updated_at"] = datetime.now(timezone.utc).isoformat()

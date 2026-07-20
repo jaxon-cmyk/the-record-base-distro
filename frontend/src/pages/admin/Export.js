@@ -1025,10 +1025,10 @@ export default function AdminExport() {
         upc: form.upc || normalizeStoredUpc(release.upc),
         isrc: form.isrc || release.isrc || (tracks.length === 1 ? tracks[0].isrc : '') || '',
         external_pre_save_url: form.external_pre_save_url || '',
-        force: false,
+        force: true,
         tracks,
       });
-      setSuccessMessage(data.message || `${release.title} moved to pending distribution.`);
+      setSuccessMessage(data.message || `${release.title} was marked Sent without API.`);
       setSelectedRelease(null);
       setSelectedIds((current) => current.filter((id) => id !== release.id));
       await loadPageData();
@@ -1721,24 +1721,22 @@ export default function AdminExport() {
                     {actionLoading === `toolost-${selectedRelease.id}` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Send className="w-4 h-4 mr-2" />}
                     {toolostStatus?.is_sandbox ? 'Test in Too Lost Sandbox' : 'Send via Too Lost API'}
                   </Button>
-                  {selectedRelease.moderation_status === 'CLEARED' && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => handleMarkDistributed(selectedRelease)}
-                      disabled={Boolean(actionLoading) || selectedRelease.toolost_export_locked || selectedRelease.edit_pending_review || selectedRelease.is_exported || selectedRelease.exported_at}
-                      className="border-white/10 text-gray-300 hover:bg-white/5"
-                    >
-                      <Save className="w-4 h-4 mr-2" />
-                      {toolostStatus?.is_sandbox ? 'Queue without API (live)' : 'Queue without API'}
-                    </Button>
-                  )}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => handleMarkDistributed(selectedRelease)}
+                    disabled={Boolean(actionLoading) || selectedRelease.toolost_export_locked || selectedRelease.is_exported || selectedRelease.exported_at}
+                    className="border-white/10 text-gray-300 hover:bg-white/5"
+                  >
+                    {actionLoading === selectedRelease.id ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
+                    {toolostStatus?.is_sandbox ? 'Sent without API (live)' : 'Sent without API'}
+                  </Button>
                 </div>
                 {selectedRelease.moderation_status !== 'CLEARED' && (
                   <p className="text-xs text-amber-200">
                     {toolostStatus?.is_sandbox
                       ? 'You can test this pending release in the sandbox. The hidden test copy will not move the original release out of this queue.'
-                      : 'Admin override is available: this release can be sent to Too Lost before moderation clears.'}
+                      : 'Admin override is available: send it through the Too Lost API or mark it Sent without API before moderation clears.'}
                   </p>
                 )}
               </div>
