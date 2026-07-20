@@ -6,7 +6,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from cryptography.exceptions import InvalidTag
 
 from fastapi import BackgroundTasks, Response
@@ -8517,6 +8517,40 @@ def test_toolost_supplemental_assets_are_rejected_before_any_remote_call(monkeyp
     assert server.is_release_waiting_in_admin_export_queue(queued_release) is True
 
 
+def test_toolost_admin_export_allows_pending_moderation_to_reach_preflight(monkeypatch):
+    queued_release = {
+        "id": "pending-moderation-override",
+        "status": "approved",
+        "distribution_mode": "music",
+        "is_exported": False,
+        "moderation_status": "PENDING",
+        "edit_pending_review": True,
+        "tracks": [{"track_number": 1}],
+    }
+    releases = SimpleNamespace(
+        find_one=AsyncMock(return_value=queued_release),
+        find_one_and_update=AsyncMock(return_value=queued_release),
+        update_one=AsyncMock(return_value=SimpleNamespace(matched_count=1)),
+    )
+    preflight = Mock(side_effect=server.HTTPException(status_code=418, detail="preflight reached"))
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases))
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value={"_id": "admin-1"}))
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda *_args: None)
+    monkeypatch.setattr(server, "validate_toolost_release_preflight", preflight)
+    monkeypatch.setattr(server, "create_toolost_export_log", AsyncMock())
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.export_admin_toolost_release(
+            queued_release["id"],
+            server.ToolostProductionExportRequest(),
+            SimpleNamespace(),
+        ))
+
+    assert exc_info.value.status_code == 418
+    assert exc_info.value.detail == "preflight reached"
+    preflight.assert_called_once()
+
+
 def test_toolost_export_rechecks_claimed_snapshot_before_remote_calls(monkeypatch):
     initial_release = {
         "id": "supplemental-claim-race",
@@ -8638,7 +8672,6 @@ def test_approved_asset_mutation_atomically_returns_release_to_review(monkeypatc
     assert set_fields["edit_baseline_snapshot"]["submission_attachment"] == "Not set"
     mutated_release = {**approved_release, **set_fields}
     assert server.is_release_waiting_in_admin_export_queue(mutated_release) is False
-    assert server.toolost_review_allows_export(mutated_release, "production") is False
     finalize_review.assert_awaited_once()
 
 
@@ -9109,15 +9142,6 @@ def test_missing_toolost_remote_draft_reset_preserves_only_lookup_checkpoints():
     assert fields["toolost_production_export_stage"] == "remote_draft_missing"
     assert fields["toolost_production_export_error"] is None
     assert fields["toolost_production_remote_draft_recreated_at"]
-
-
-def test_toolost_sandbox_can_test_pending_release_without_production_override():
-    pending_release = {"moderation_status": "PENDING", "edit_pending_review": True}
-    cleared_release = {"moderation_status": "CLEARED", "edit_pending_review": False}
-
-    assert server.toolost_review_allows_export(pending_release, "sandbox") is True
-    assert server.toolost_review_allows_export(pending_release, "production") is False
-    assert server.toolost_review_allows_export(cleared_release, "production") is True
 
 
 def test_resolve_media_binary_rejects_missing_configured_path(tmp_path):

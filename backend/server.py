@@ -2653,13 +2653,6 @@ def build_toolost_missing_remote_draft_reset_fields(completed_stages: Any) -> di
     }
 
 
-def toolost_review_allows_export(release: dict, environment: Optional[str] = None) -> bool:
-    active_environment = str(environment or TOOLOST_ENVIRONMENT).strip().lower()
-    if active_environment == "sandbox":
-        return True
-    return release.get("moderation_status") == "CLEARED" and not release.get("edit_pending_review")
-
-
 def build_toolost_metadata_payload(release: dict) -> dict:
     release_year = _toolost_year_from_release(release)
     artwork_url = build_export_artwork_url(release) or str(release.get("artwork_url") or release.get("artwork_external_url") or "").strip()
@@ -31946,8 +31939,6 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         # before the claim is never overwritten by stale form data.
         validate_toolost_supplemental_assets(source_release)
         source_release = _apply_toolost_code_overrides(source_release, payload)
-        if not toolost_review_allows_export(source_release):
-            raise HTTPException(status_code=400, detail="Only cleared releases with no pending edit review can be sent to Too Lost")
         validate_toolost_release_preflight(source_release)
         source_payload_updates = {
             "upc": source_release.get("upc"),

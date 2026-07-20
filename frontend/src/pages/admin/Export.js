@@ -1567,7 +1567,7 @@ export default function AdminExport() {
                   <Button
                     type="button"
                     onClick={() => handleTooLostExport(selectedRelease)}
-                    disabled={Boolean(actionLoading) || selectedRelease.toolost_export_locked || !toolostStatus?.connected || (!toolostStatus?.is_sandbox && (selectedRelease.moderation_status !== 'CLEARED' || selectedRelease.edit_pending_review)) || (selectedRelease.is_cover_song && selectedRelease.cover_song_license_payment_status !== 'paid') || selectedRelease.is_exported || selectedRelease.exported_at}
+                    disabled={Boolean(actionLoading) || selectedRelease.toolost_export_locked || !toolostStatus?.connected || (selectedRelease.is_cover_song && selectedRelease.cover_song_license_payment_status !== 'paid') || selectedRelease.is_exported || selectedRelease.exported_at}
                     className="bg-emerald-500 hover:bg-emerald-600 text-white"
                   >
                     {actionLoading === `toolost-${selectedRelease.id}` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Send className="w-4 h-4 mr-2" />}
@@ -1590,7 +1590,7 @@ export default function AdminExport() {
                   <p className="text-xs text-amber-200">
                     {toolostStatus?.is_sandbox
                       ? 'You can test this pending release in the sandbox. The hidden test copy will not move the original release out of this queue.'
-                      : 'This release must clear moderation before it can be sent to Too Lost production.'}
+                      : 'Admin override is available: this release can be sent to Too Lost before moderation clears.'}
                   </p>
                 )}
               </div>
