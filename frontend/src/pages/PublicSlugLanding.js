@@ -9,7 +9,7 @@ import { createBreadcrumbSchema, createProfileSchema } from '../lib/seo';
 import AffiliateLanding from './AffiliateLanding';
 import PublicNotFound from './PublicNotFound';
 import { useAuth } from '../contexts/AuthContext';
-import { hasEnterprisePortalAccess } from '../lib/entitlements';
+import { isPortalSuperAdmin } from '../lib/entitlements';
 
 function BrandedEnterpriseAccess({ site, slug, user, authLoading }) {
   const navigate = useNavigate();
@@ -20,7 +20,18 @@ function BrandedEnterpriseAccess({ site, slug, user, authLoading }) {
   const [submitting, setSubmitting] = useState(false);
   const [loginError, setLoginError] = useState('');
   const signedIn = !authLoading && Boolean(user && user !== false);
-  const canEnter = signedIn && hasEnterprisePortalAccess(user);
+  const canAccessSite = (nextUser) => {
+    if (isPortalSuperAdmin(nextUser)) return true;
+    const siteTeamId = String(site.owner_team_id || '').trim();
+    const siteOwnerId = String(site.owner_user_id || '').trim();
+    const userTeamId = String(nextUser?.team_id || '').trim();
+    const userId = String(nextUser?.id || nextUser?._id || '').trim();
+    return Boolean(
+      (siteTeamId && userTeamId && siteTeamId === userTeamId)
+      || (siteOwnerId && userId && siteOwnerId === userId)
+    );
+  };
+  const canEnter = signedIn && canAccessSite(user);
   const needsEnabledAccount = !authLoading && signedIn && !canEnter;
 
   const handleSubmit = async (event) => {
@@ -29,12 +40,12 @@ function BrandedEnterpriseAccess({ site, slug, user, authLoading }) {
     setLoginError('');
     try {
       const nextUser = await login(email, password);
-      if (!hasEnterprisePortalAccess(nextUser)) {
-        setLoginError(`That account is not enabled for ${site.label_name}. Sign in with an approved enterprise account.`);
+      if (!canAccessSite(nextUser)) {
+        setLoginError(`That account is not enabled for ${site.label_name}.`);
         await logout();
         return;
       }
-      navigate('/overview', { replace: true });
+      navigate('/dashboard', { replace: true });
     } catch (err) {
       setLoginError(err.message || 'Login failed');
     } finally {
@@ -65,7 +76,7 @@ function BrandedEnterpriseAccess({ site, slug, user, authLoading }) {
             </Link>
             <div className="hidden items-center gap-2 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-3 py-1 text-xs font-medium text-emerald-200 sm:flex">
               <ShieldCheck className="h-3.5 w-3.5" />
-              Enterprise Access
+              Client Portal
             </div>
           </div>
 
@@ -80,7 +91,7 @@ function BrandedEnterpriseAccess({ site, slug, user, authLoading }) {
               </div>
               <h1 className="font-unbounded text-4xl font-black leading-tight text-white sm:text-6xl">{site.label_name}</h1>
               <p className="mt-5 max-w-2xl text-lg leading-8 text-white/72">
-                {site.headline || `Access the ${site.label_name} enterprise workspace.`}
+                {site.headline || `Access the ${site.label_name} client portal.`}
               </p>
               {site.about && <p className="mt-4 max-w-2xl text-sm leading-7 text-white/55">{site.about}</p>}
             </div>
@@ -95,7 +106,7 @@ function BrandedEnterpriseAccess({ site, slug, user, authLoading }) {
                   <p className="text-xs uppercase tracking-[0.22em] text-emerald-300">Signed in</p>
                   <h2 className="mt-2 font-unbounded text-2xl text-white">Your workspace is ready.</h2>
                   <Button asChild className="mt-6 w-full bg-[#0070f3] text-white hover:bg-[#328bf6]">
-                    <Link to="/overview">
+                    <Link to="/dashboard">
                       <ArrowRight className="mr-2 h-4 w-4" />
                       Enter Dashboard
                     </Link>

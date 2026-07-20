@@ -132,7 +132,8 @@ export default function SignupVerification() {
     }
   };
 
-  const declined = ['declined', 'expired', 'abandoned'].includes(status);
+  const expired = status === 'expired';
+  const declined = ['declined', 'abandoned'].includes(status);
   const inReview = ['in_review', 'review', 'pending_review', 'manual_review'].includes(status);
   const missingAttempt = !attempt && !user;
   const supportSubject = encodeURIComponent('Age verification help');
@@ -154,10 +155,12 @@ export default function SignupVerification() {
             {declined ? <AlertTriangle className="h-6 w-6" /> : <ShieldCheck className="h-6 w-6" />}
           </div>
           <h1 className="font-unbounded text-2xl font-bold">
-            {declined ? 'Verification needs attention' : inReview ? 'Verification under review' : 'Complete age verification'}
+            {expired ? 'Verification expired — access restored' : declined ? 'Verification needs attention' : inReview ? 'Verification under review' : 'Complete age verification'}
           </h1>
           <p className="mt-3 text-sm leading-6 text-gray-400">
-            {inReview
+            {expired
+              ? 'This verification session expired, but it does not block your account. You can continue into The Record Base.'
+              : inReview
               ? 'Your age check is being reviewed. You cannot access the portal until the review is approved.'
               : 'The Record Base is available to artists 13 and older. Complete this quick check to finish creating your account.'}
           </p>
@@ -168,13 +171,13 @@ export default function SignupVerification() {
             </div>
           )}
 
-          {!missingAttempt && (
+          {!missingAttempt && !expired && (
             <div className="mt-4 rounded-md border border-white/10 bg-black/20 p-3 text-sm text-gray-300">
               If you cannot complete the age check, contact support. The team can review your case and help with an alternate path.
             </div>
           )}
 
-          {!missingAttempt && !inReview && !declined && (
+          {!missingAttempt && !inReview && !declined && !expired && (
             <div className="mt-4 rounded-md border border-[#66a8ff]/30 bg-[#0070f3]/10 p-3 text-sm leading-6 text-blue-100">
               If you are a teenager, or a younger person helping a parent or guardian confirm eligibility, please talk with a parent or legal guardian before participating in the age check. A parent or legal guardian may complete the check with you or for you where appropriate. Users under 13 may not create an account.
             </div>
@@ -192,7 +195,7 @@ export default function SignupVerification() {
           )}
 
           <div className="mt-6 flex flex-col gap-3">
-            {status === 'approved' ? (
+            {status === 'approved' || expired ? (
               <Button onClick={continueAfterApproval} disabled={continuing} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
                 {continuing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
                 Continue

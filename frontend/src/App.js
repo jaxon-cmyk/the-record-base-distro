@@ -301,7 +301,7 @@ function HomeRoute() {
     };
   }, [hostname, isPortalHost, shouldLoadPortalSite]);
 
-  if (isPortalHost || customPortalDetected) return <Navigate to="/overview" replace />;
+  if (isPortalHost || customPortalDetected) return <Navigate to="/dashboard" replace />;
   if (portalCheckLoading) return <RouteLoadingFallback />;
   if (isSupportHost) return <Navigate to="/support" replace />;
   if (isStatusHost) return <Navigate to="/status" replace />;
@@ -395,6 +395,7 @@ function HostGate({ children }) {
     const allowedExact = new Set([
       '/',
       '/overview',
+      '/dashboard',
       '/login',
       '/signup',
       '/signup/verify',
@@ -403,9 +404,16 @@ function HostGate({ children }) {
       '/enterprise/access-denied',
       '/enterprise/upload',
       '/enterprise/upload/bulk',
+      '/upload',
+      '/upload/bulk',
       '/music',
+      '/videos',
       '/content-id',
       '/bank',
+      '/billing',
+      '/social',
+      '/artist-profile',
+      '/fans',
       '/awards',
       '/tools',
       '/tools/acrcloud-scanner',
@@ -427,7 +435,7 @@ function HostGate({ children }) {
     const path = location.pathname || '/';
     const allowed = allowedExact.has(path) || allowedPrefixes.some((prefix) => path.startsWith(prefix));
     if (!allowed) {
-      return <Navigate to="/overview" replace />;
+      return <Navigate to="/dashboard" replace />;
     }
   }
 
@@ -722,9 +730,7 @@ function App() {
             </ProtectedRoute>
           } />
           <Route path="/enterprise/upload" element={
-            <ProtectedRoute requiredAccess="enterprise_portal">
-              <Upload enterpriseMode />
-            </ProtectedRoute>
+            <Navigate to="/upload" replace />
           } />
           <Route path="/music" element={
             <ProtectedRoute>
@@ -743,14 +749,10 @@ function App() {
             </ProtectedRoute>
           } />
           <Route path="/overview" element={
-            <ProtectedRoute requiredAccess="enterprise_portal">
-              <EnterpriseDashboard section="overview" />
-            </ProtectedRoute>
+            <Navigate to="/dashboard" replace />
           } />
           <Route path="/catalog" element={
-            <ProtectedRoute requiredAccess="enterprise_portal">
-              <EnterpriseDashboard section="catalog" />
-            </ProtectedRoute>
+            <Navigate to="/music" replace />
           } />
           <Route path="/enterprise/qc" element={
             <ProtectedRoute requiredAccess="enterprise_portal">
@@ -758,20 +760,14 @@ function App() {
             </ProtectedRoute>
           } />
           <Route path="/video-network" element={
-            <ProtectedRoute requiredAccess="enterprise_portal">
-              <TRBVideoComingSoon />
-            </ProtectedRoute>
+            <Navigate to="/videos" replace />
           } />
           <Route path="/vevo" element={<Navigate to="/video-network" replace />} />
           <Route path="/finance" element={
-            <ProtectedRoute requiredAccess="enterprise_portal">
-              <EnterpriseDashboard section="finance" />
-            </ProtectedRoute>
+            <Navigate to="/bank" replace />
           } />
           <Route path="/oac-request" element={
-            <ProtectedRoute requiredAccess="enterprise_portal">
-              <EnterpriseDashboard section="oac-request" />
-            </ProtectedRoute>
+            <Navigate to="/tools" replace />
           } />
           <Route path="/videos/channel/create" element={
             <ProtectedRoute>
@@ -830,13 +826,11 @@ function App() {
             </ProtectedRoute>
           } />
           <Route path="/enterprise/dashboard" element={
-            <Navigate to="/overview" replace />
+            <Navigate to="/dashboard" replace />
           } />
           <Route path="/enterprise/access-denied" element={<EnterpriseAccessDenied />} />
           <Route path="/enterprise/dashboard/team" element={
-            <ProtectedRoute requiredAccess="enterprise_portal">
-              <EnterpriseDashboard section="team" />
-            </ProtectedRoute>
+            <Navigate to="/team" replace />
           } />
           <Route path="/website" element={
             <ProtectedRoute requiredAccess="team_management">
@@ -896,11 +890,7 @@ function App() {
             </ProtectedRoute>
           } />
           <Route path="/enterprise/upload/bulk" element={
-            <ProtectedRoute requiredAccess="enterprise_portal">
-              <ProtectedRoute requiredAccess="bulk_upload">
-                <BulkUpload enterpriseMode />
-              </ProtectedRoute>
-            </ProtectedRoute>
+            <Navigate to="/upload/bulk" replace />
           } />
           <Route path="/music/:releaseId/command-center" element={
             <ProtectedRoute>

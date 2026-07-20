@@ -185,6 +185,7 @@ export function Layout({ children }) {
   const notificationsUserKey = user ? String(user._id || user.id || user.email || '') : '';
   const isEnterpriseAccount = !isAdminHost && hasEnterprisePortalAccess(user);
   const artistPortalUser = (isPortalHost || shouldLoadPortalSiteByHost) && isWhiteLabelArtistPortalUser(user);
+  const isBrandedPortalAccount = !isAdminHost && (isEnterpriseAccount || artistPortalUser);
 
   const isAdmin = user && ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
   const visibleAdminNavItems = adminNavItems.filter((item) => item.roles.includes(user?.role));
@@ -201,7 +202,6 @@ export function Layout({ children }) {
     user
     && user.role !== 'viewer'
     && !isAdmin
-    && !artistPortalUser
     && (getEffectivePlan(user) || 'artist') === 'artist'
   );
   const accountManagerPlanLabel = ['label', 'enterprise', 'partner'].includes((displayPlan || '').toLowerCase())
@@ -222,15 +222,15 @@ export function Layout({ children }) {
       || Boolean(user?.enterprise_partner)
     )
   );
-  const enterpriseBrandName = isEnterpriseAccount
+  const enterpriseBrandName = isBrandedPortalAccount
     ? enterpriseBrandProfile?.label_name || user?.label_name || user?.artist_name || user?.name || 'Enterprise Portal'
     : 'The Record Base';
-  const enterpriseBrandLogo = isEnterpriseAccount ? buildManagedImageUrl(enterpriseBrandProfile?.logo_url || '') : '';
-  const logoTarget = isEnterpriseAccount ? '/overview' : '/';
+  const enterpriseBrandLogo = isBrandedPortalAccount ? buildManagedImageUrl(enterpriseBrandProfile?.logo_url || '') : '';
+  const logoTarget = isBrandedPortalAccount ? '/dashboard' : '/';
   const impersonation = user?.impersonation?.active ? user.impersonation : null;
 
   useEffect(() => {
-    if (!isEnterpriseAccount) {
+    if (!isBrandedPortalAccount) {
       setEnterpriseBrandProfile(null);
       return undefined;
     }
@@ -259,7 +259,7 @@ export function Layout({ children }) {
     return () => {
       active = false;
     };
-  }, [hostname, isEnterpriseAccount, shouldLoadPortalSiteByHost, user?.id, user?.label_name, user?.team_id]);
+  }, [hostname, isBrandedPortalAccount, shouldLoadPortalSiteByHost, user?.id, user?.label_name, user?.team_id]);
 
   useEffect(() => {
     if (!isAdminHost || typeof document === 'undefined') return undefined;
@@ -466,6 +466,7 @@ export function Layout({ children }) {
       { path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
       { path: '/api-portal', label: 'API Portal', icon: KeyRound },
       { path: '/upload', label: 'Upload', icon: Upload },
+      ...(isEnterpriseAccount ? [{ path: '/enterprise/qc', label: 'QC Queue', icon: ShieldCheck }] : []),
       { path: '/music', label: 'Music', icon: Music },
       { path: '/videos', label: 'TRB Video', icon: Video },
       { path: '/content-id', label: 'Content ID', icon: Youtube },
@@ -479,27 +480,21 @@ export function Layout({ children }) {
       { path: '/enterprise/artists', label: 'Artists', icon: Users, requiresRoster: true },
       { path: '/support', label: 'Support', icon: HelpCircle, externalUrl: SUPPORT_CENTER_URL },
     ];
-    if (artistPortalUser) {
-      return [
-        { path: '/overview', label: 'Dashboard', icon: LayoutDashboard },
-        { path: '/enterprise/upload', label: 'Upload', icon: Upload },
-        { path: '/music', label: 'Music', icon: Music },
-        { path: '/content-id', label: 'Content ID', icon: Youtube },
-        { path: '/bank', label: 'Bank', icon: Wallet, requiresBank: true },
-        { path: '/awards', label: 'Awards', icon: Award },
-        { path: '/tools', label: 'Tools', icon: Wrench },
-        { path: '/support', label: 'Support', icon: HelpCircle, externalUrl: SUPPORT_CENTER_URL },
-      ];
-    }
     return isViewer
       ? baseItems.filter((item) => ['/dashboard', '/music', '/videos', '/bank'].includes(item.path))
       : baseItems;
   };
 
   const navItems = getNavItems();
-  const primaryNavPaths = new Set(artistPortalUser
-    ? ['/overview', '/enterprise/upload', '/music', '/bank', '/awards']
-    : ['/dashboard', '/upload', '/music', '/videos', '/bank', '/awards']);
+  const primaryNavPaths = new Set([
+    '/dashboard',
+    '/upload',
+    ...(isEnterpriseAccount ? ['/enterprise/qc'] : []),
+    '/music',
+    '/videos',
+    '/bank',
+    '/awards',
+  ]);
   const primaryNavItems = navItems.filter((item) => primaryNavPaths.has(item.path));
   const overflowNavItems = navItems.filter((item) => !primaryNavPaths.has(item.path));
   const overflowNavActive = overflowNavItems.some((item) => location.pathname === item.path);

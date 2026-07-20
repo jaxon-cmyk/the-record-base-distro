@@ -34,7 +34,7 @@ import {
 import { motion } from 'framer-motion';
 import { adminAPI, cmgAPI, paymentsAPI, releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, hasBulkUploadAccess, hasEnterprisePortalAccess, hasVideoDistributionAccess, getEntitlementPlan, getPlanComplianceRules, formatPlanName } from '../lib/entitlements';
+import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, hasBulkUploadAccess, hasVideoDistributionAccess, getEntitlementPlan, getPlanComplianceRules, formatPlanName } from '../lib/entitlements';
 import { format } from 'date-fns';
 import { EnterpriseShell } from '../components/EnterpriseShell';
 import ManualReviewNotice from '../components/ManualReviewNotice';
@@ -976,7 +976,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const isViewer = user?.role === 'viewer';
   const manualReviewLocked = !adminEditMode && isManualReviewActive(user);
   const canAccessVideoDistribution = hasVideoDistributionAccess(user);
-  const isEnterprisePortal = !cmgMode && (enterpriseMode || hasEnterprisePortalAccess(user));
+  const isEnterprisePortal = !cmgMode && enterpriseMode;
   const Shell = cmgMode ? CMGUploadShell : isEnterprisePortal ? EnterpriseShell : Layout;
   const selectedMode = (
     canAccessVideoDistribution && searchParams.get('mode') === 'video'

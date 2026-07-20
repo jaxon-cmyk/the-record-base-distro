@@ -194,7 +194,7 @@ export default function Signup() {
         signup_intent_promo_code: isGiveawaySignup ? GIVEAWAY_CODE : undefined,
         white_label_portal_domain: portalSignupDomain || undefined,
       });
-      let nextPath = isPortalSignup ? '/overview' : `/onboarding/plan${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : ''}`;
+      let nextPath = isPortalSignup ? '/dashboard' : `/onboarding/plan${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : ''}`;
       if (!isPortalSignup && inviteId) {
         nextPath = `/invite/${encodeURIComponent(inviteId)}`;
       } else if (!isPortalSignup && isGiveawaySignup && paidPlans.has(giveawayPlan)) {

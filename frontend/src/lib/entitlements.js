@@ -141,7 +141,9 @@ export function isWhiteLabelArtistPortalUser(user) {
 export function hasEnterprisePortalAccess(user) {
   if (isPortalSuperAdmin(user)) return true;
   if (INTERNAL_ROLES.has(user?.role)) return true;
-  if (isLabelTeamMember(user)) return true;
+  // White-label artists get the normal client dashboard. Ignore the legacy
+  // enterprise flags that older portal signups may still have on their record.
+  if (isWhiteLabelArtistPortalUser(user)) return false;
   const plan = getEntitlementPlan(user);
   if (plan === 'enterprise') return true;
   const explicitEnterprise = ['plan', 'active_paid_plan', 'current_plan', 'subscription_plan', 'plan_type']
@@ -151,6 +153,7 @@ export function hasEnterprisePortalAccess(user) {
 
 export function hasApiPortalAccess(user) {
   if (INTERNAL_ROLES.has(user?.role)) return true;
+  if (isWhiteLabelArtistPortalUser(user)) return false;
   const explicitEnterprise = ['plan', 'active_paid_plan', 'current_plan', 'subscription_plan', 'plan_type']
     .some((field) => String(user?.[field] || '').trim().toLowerCase() === 'enterprise');
   if (explicitEnterprise || user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner) return true;
@@ -173,6 +176,7 @@ export function hasPrioritySupportAccess(user) {
 
 export function hasFreeArtistWebsiteAccess(user) {
   if (INTERNAL_ROLES.has(user?.role)) return true;
+  if (isWhiteLabelArtistPortalUser(user)) return false;
   if (isLabelTeamMember(user)) return true;
   const plan = getEntitlementPlan(user);
   if (plan === 'label' || plan === 'enterprise') return true;

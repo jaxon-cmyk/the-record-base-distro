@@ -8,7 +8,7 @@ import { Music, Loader2, Eye, EyeOff } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { getAdminLandingPath, hasAdminHostAccess } from '../components/ProtectedRoute';
-import { hasEnterprisePortalAccess, isPortalSuperAdmin } from '../lib/entitlements';
+import { hasEnterprisePortalAccess, isPortalSuperAdmin, isWhiteLabelArtistPortalUser } from '../lib/entitlements';
 import { publicAPI } from '../lib/api';
 import { getCurrentHostname, isPortalSubdomain, shouldLookupWhiteLabelPortalByHost } from '../lib/portalHost';
 
@@ -73,12 +73,12 @@ export default function Login() {
 
   const isAllowedForCustomPortal = (nextUser) => {
     if (isPortalSuperAdmin(nextUser)) return true;
-    if (!customPortalSite) return hasEnterprisePortalAccess(nextUser);
+    if (!customPortalSite) return isWhiteLabelArtistPortalUser(nextUser) || hasEnterprisePortalAccess(nextUser);
     const siteTeamId = String(customPortalSite.owner_team_id || '').trim();
     const siteOwnerId = String(customPortalSite.owner_user_id || '').trim();
     const userTeamId = String(nextUser?.team_id || '').trim();
     const userId = String(nextUser?.id || nextUser?._id || '').trim();
-    return hasEnterprisePortalAccess(nextUser) && (
+    return (
       (siteTeamId && userTeamId && siteTeamId === userTeamId)
       || (siteOwnerId && userId && siteOwnerId === userId)
       || ['owner', 'admin', 'qc_officer'].includes(nextUser?.role)
@@ -105,7 +105,7 @@ export default function Login() {
         await logout();
         setError(customPortalSite
           ? `That account is not enabled for ${customPortalSite.label_name}.`
-          : 'Enterprise portal access required.');
+          : 'Portal access required.');
         return;
       }
       if (user.signup_kyc_required) {
@@ -113,7 +113,7 @@ export default function Login() {
       } else if (inviteId) {
         navigate(`/invite/${inviteId}`);
       } else if (location.state?.enterpriseAccess) {
-        navigate(hasEnterprisePortalAccess(user) ? '/overview' : '/enterprise/access-denied');
+        navigate(hasEnterprisePortalAccess(user) ? '/dashboard' : '/enterprise/access-denied');
       } else if (location.state?.plan === 'enterprise' || location.state?.autoStartPlan === 'enterprise') {
         navigate('/onboarding/enterprise');
       } else if (isAdminHost) {
@@ -123,7 +123,7 @@ export default function Login() {
           navigate(getAdminLandingPath(user));
         }
       } else if (portalAuthActive) {
-        navigate(hasEnterprisePortalAccess(user) ? '/overview' : '/enterprise/access-denied');
+        navigate('/dashboard');
       } else if (redirectPath) {
         navigate(`${redirectPath}${redirectSearch}`);
       } else if (user.role === 'support_agent') {
@@ -209,7 +209,7 @@ export default function Login() {
               <div className="mb-6 rounded border border-[#0070f3]/30 bg-[#0070f3]/10 p-4" data-testid="already-signed-in-panel">
                 <p className="text-sm font-medium text-white">You are already signed in.</p>
                 <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                  <Link to={portalAuthActive ? '/overview' : '/dashboard'} className="flex-1">
+                  <Link to="/dashboard" className="flex-1">
                     <Button className="w-full bg-[#0070f3] text-white hover:bg-[#328bf6]" data-testid="login-dashboard-link">
                       {portalAuthActive ? 'Open Workspace' : 'Open Dashboard'}
                     </Button>

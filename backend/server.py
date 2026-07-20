@@ -3575,8 +3575,11 @@ def has_enterprise_portal_access(user: dict) -> bool:
         return True
     if user.get("role") in INTERNAL_ROLES:
         return True
-    if is_label_team_member(user):
-        return True
+    # White-label artists use the standard client dashboard. Older portal
+    # accounts may still carry legacy enterprise flags, but those flags must
+    # not grant access to the label-owner QC workspace.
+    if is_white_label_artist_portal_user(user):
+        return False
     plan = get_user_plan(user)
     if plan == "enterprise" or any(
         str(user.get(field) or "").strip().lower() == "enterprise"
@@ -3611,6 +3614,8 @@ def user_has_explicit_enterprise_access(user: Optional[dict]) -> bool:
         return True
     if user.get("role") in INTERNAL_ROLES:
         return True
+    if is_white_label_artist_portal_user(user):
+        return False
     plan = get_user_plan(user)
     if plan == "enterprise" or any(
         str(user.get(field) or "").strip().lower() == "enterprise"
@@ -3636,6 +3641,8 @@ def has_artist_site_access(user: dict) -> bool:
 def has_free_artist_site_access(user: dict) -> bool:
     if user.get("role") in INTERNAL_ROLES:
         return True
+    if is_white_label_artist_portal_user(user):
+        return False
     if is_label_team_member(user):
         return True
     plan = get_user_plan(user)
@@ -17321,7 +17328,7 @@ def get_age_verification_email_status(status: str) -> Optional[str]:
         return "approved"
     if normalized in {"in_review", "review", "pending_review", "manual_review"}:
         return "in_review"
-    if normalized in {"declined", "rejected", "denied", "abandoned", "expired"}:
+    if normalized in {"declined", "rejected", "denied", "abandoned"}:
         return "denied"
     return None
 
@@ -18423,8 +18430,24 @@ def user_signup_kyc_status(user: dict) -> str:
     return (user.get("signup_kyc_status") or "not_required").strip().lower()
 
 
+def user_age_verification_was_forced(user: dict) -> bool:
+    return bool(user.get("age_verification_forced_at"))
+
+
+def build_default_signup_kyc_fields() -> dict:
+    return {
+        "signup_kyc_required": False,
+        "signup_kyc_provider": None,
+        "signup_kyc_status": "not_required",
+    }
+
+
 def user_signup_kyc_required(user: dict) -> bool:
-    return bool(user.get("signup_kyc_required")) and user_signup_kyc_status(user) != "approved"
+    return bool(
+        user.get("signup_kyc_required")
+        and user_age_verification_was_forced(user)
+        and user_signup_kyc_status(user) not in {"approved", "expired"}
+    )
 
 
 def require_signup_age_verified(user: dict) -> None:
@@ -18437,10 +18460,11 @@ def require_signup_age_verified(user: dict) -> None:
 
 
 def serialize_signup_kyc_payload(user: dict) -> dict:
+    required = user_signup_kyc_required(user)
     return {
-        "required": user_signup_kyc_required(user),
+        "required": required,
         "status": user_signup_kyc_status(user),
-        "provider": user.get("signup_kyc_provider") or ("didit" if user.get("signup_kyc_required") else None),
+        "provider": user.get("signup_kyc_provider") or ("didit" if required else None),
         "session_id": user.get("signup_kyc_session_id"),
         "session_url": user.get("signup_kyc_session_url"),
         "verified_at": user.get("signup_kyc_verified_at"),
@@ -18758,6 +18782,10 @@ async def create_didit_signup_session(user: dict) -> Optional[dict]:
 async def start_or_reuse_signup_kyc_session(user: dict) -> dict:
     if not DIDIT_SIGNUP_KYC_ACTIVE:
         return {"required": False, "status": "not_required", "url": None}
+    if not user_age_verification_was_forced(user):
+        return {"required": False, "status": user_signup_kyc_status(user), "url": None}
+    if user_signup_kyc_status(user) == "expired":
+        return {"required": False, "status": "expired", "url": None}
     if user_signup_kyc_status(user) == "approved":
         return {"required": False, "status": "approved", "url": None}
     if user.get("signup_kyc_session_url") and not didit_status_is_terminal(user_signup_kyc_status(user)):
@@ -18820,6 +18848,7 @@ async def apply_didit_signup_status(user: dict, payload: dict, decision: Optiona
         update["signup_kyc_session_id"] = session_id
     if approved:
         update.update({
+            "signup_kyc_required": False,
             "signup_kyc_verified": True,
             "signup_kyc_verified_at": now,
             "age_verified": True,
@@ -18828,6 +18857,8 @@ async def apply_didit_signup_status(user: dict, payload: dict, decision: Optiona
         })
     elif status in {"declined", "abandoned", "expired"}:
         update["signup_kyc_verified"] = False
+        if status == "expired":
+            update["signup_kyc_required"] = False
 
     await db.users.update_one({"_id": resolve_user_record_id(user.get("_id") or user.get("id"))}, {"$set": update})
     await db.kyc_sessions.update_one(
@@ -27332,8 +27363,8 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "team_id": white_label_team_id if white_label_site else None,
         "team_access_enabled": bool(white_label_site),
         "bulk_upload_enabled": False,
-        "enterprise_portal_enabled": bool(white_label_site),
-        "enterprise_access_enabled": bool(white_label_site),
+        "enterprise_portal_enabled": False,
+        "enterprise_access_enabled": False,
         "enterprise_partner": False,
         "team_seat_limit": None,
         "seat_limit": None,
@@ -27352,23 +27383,11 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "white_label_label_name": (white_label_site or {}).get("label_name"),
         "created_at": datetime.now(timezone.utc).isoformat()
     }
-    if DIDIT_SIGNUP_KYC_ACTIVE:
-        user_doc.update({
-            "signup_kyc_required": True,
-            "signup_kyc_provider": "didit",
-            "signup_kyc_status": "pending",
-            "signup_kyc_min_age": DIDIT_SIGNUP_MIN_AGE,
-        })
+    user_doc.update(build_default_signup_kyc_fields())
     result = await db.users.insert_one(user_doc)
     user_id = str(result.inserted_id)
     user_doc["_id"] = user_id
-    signup_kyc_session = await start_or_reuse_signup_kyc_session(user_doc) if DIDIT_SIGNUP_KYC_ACTIVE else None
-    if signup_kyc_session:
-        user_doc.update({
-            "signup_kyc_session_id": signup_kyc_session.get("session_id"),
-            "signup_kyc_session_url": signup_kyc_session.get("url"),
-            "signup_kyc_status": signup_kyc_session.get("status") or user_doc.get("signup_kyc_status"),
-        })
+    signup_kyc_session = None
     
     access_token, refresh_token = await issue_auth_tokens(user_id, email)
     
@@ -27795,7 +27814,7 @@ async def clear_security_attempts(identifier: str) -> None:
 async def get_signup_kyc_status(request: Request):
     user = await get_current_user(request)
     if (
-        user.get("signup_kyc_required")
+        user_signup_kyc_required(user)
         and user.get("signup_kyc_session_id")
         and user_signup_kyc_status(user) not in {"approved", "declined", "abandoned", "expired"}
     ):
@@ -27813,6 +27832,11 @@ async def get_signup_kyc_status(request: Request):
 @api_router.post("/kyc/signup/start")
 async def start_signup_kyc(request: Request):
     user = await get_current_user(request)
+    if not user_signup_kyc_required(user):
+        return {
+            "signup_kyc": serialize_signup_kyc_payload(user),
+            "url": None,
+        }
     session = await start_or_reuse_signup_kyc_session(user)
     updated_user = {**user}
     if session.get("session_id"):
@@ -46573,6 +46597,7 @@ async def get_all_users(request: Request):
         u["account_manager_eligible"] = account_manager_assignment.get("eligible", False)
         u["account_manager_assignment_source"] = account_manager_assignment.get("source")
         u["account_manager"] = account_manager_assignment.get("manager")
+        u["signup_kyc_required"] = user_signup_kyc_required(u)
         u["id"] = str(u.pop("_id"))
         users_list.append(u)
     return users_list

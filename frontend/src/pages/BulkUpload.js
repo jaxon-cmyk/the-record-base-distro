@@ -4,7 +4,7 @@ import { Layout } from '../components/Layout';
 import { EnterpriseShell } from '../components/EnterpriseShell';
 import { releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { getEffectivePlan, hasEnterprisePortalAccess } from '../lib/entitlements';
+import { getEffectivePlan } from '../lib/entitlements';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import {
@@ -630,7 +630,7 @@ export default function BulkUpload({ enterpriseMode = false }) {
   const { user, refreshUser } = useAuth();
   const navigate = useNavigate();
   const manualReviewLocked = isManualReviewActive(user);
-  const isEnterprisePortal = enterpriseMode || hasEnterprisePortalAccess(user);
+  const isEnterprisePortal = enterpriseMode;
   const Shell = isEnterprisePortal ? EnterpriseShell : Layout;
   const shellProps = isEnterprisePortal ? {
     title: 'Enterprise Batch Import',

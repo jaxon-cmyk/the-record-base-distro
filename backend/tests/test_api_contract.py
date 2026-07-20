@@ -1382,10 +1382,13 @@ def test_white_label_artist_portal_user_stays_artist_scoped():
     }
 
     assert server.is_white_label_artist_portal_user(user) is True
-    assert server.has_enterprise_portal_access(user) is True
+    assert server.has_enterprise_portal_access(user) is False
+    assert server.user_has_explicit_enterprise_access(user) is False
+    assert server.has_api_portal_access(user) is False
     assert server.has_team_access(user) is False
     assert server.has_artist_roster_access(user) is False
     assert server.has_branding_access(user) is False
+    assert server.has_free_artist_site_access(user) is False
     assert server.get_artist_profile_scope_query(user) == {"owner_user_id": "artist-user-1"}
     assert server.get_release_scope_query(user) == {"user_id": "artist-user-1"}
 
@@ -3059,13 +3062,14 @@ def test_active_paid_subscription_best_effort_times_out_quickly(monkeypatch):
 
     assert result is None
 
-def test_enterprise_portal_access_allows_label_scoped_team_access():
+def test_enterprise_qc_access_is_separate_from_label_team_access():
     assert server.has_enterprise_portal_access({"role": "label_owner"}) is False
     assert server.has_enterprise_portal_access({"role": "label_manager"}) is False
-    assert server.has_enterprise_portal_access({"role": "label_owner", "team_id": "team-1"}) is True
-    assert server.has_enterprise_portal_access({"role": "label_manager", "team_id": "team-1"}) is True
-    assert server.has_enterprise_portal_access({"role": "artist", "team_id": "team-1"}) is True
-    assert server.has_enterprise_portal_access({"role": "viewer", "team_id": "team-1"}) is True
+    assert server.has_enterprise_portal_access({"role": "label_owner", "team_id": "team-1"}) is False
+    assert server.has_enterprise_portal_access({"role": "label_manager", "team_id": "team-1"}) is False
+    assert server.has_enterprise_portal_access({"role": "artist", "team_id": "team-1"}) is False
+    assert server.has_enterprise_portal_access({"role": "viewer", "team_id": "team-1"}) is False
+    assert server.has_enterprise_portal_access({"role": "label_owner", "enterprise_access_enabled": True}) is True
     assert server.has_team_access({"role": "label_owner"}) is True
     assert server.has_team_access({"role": "label_manager"}) is True
     assert server.has_branding_access({"role": "artist", "team_id": "team-1", "plan": "artist"}) is True
@@ -8652,6 +8656,61 @@ def test_admin_export_inline_metadata_endpoint_persists_provider_ready_value(mon
     assert saved_fields["tracks"][0]["language"] == "Spanish"
     assert response["release"]["language"] == "Spanish"
     assert response["release"]["status"] == "approved"
+
+
+def test_signup_age_verification_defaults_to_not_required():
+    assert server.build_default_signup_kyc_fields() == {
+        "signup_kyc_required": False,
+        "signup_kyc_provider": None,
+        "signup_kyc_status": "not_required",
+    }
+
+
+def test_signup_age_verification_gate_requires_explicit_admin_force():
+    legacy_automatic = {"signup_kyc_required": True, "signup_kyc_status": "pending"}
+    forced_pending = {
+        **legacy_automatic,
+        "age_verification_forced_at": "2026-07-20T12:00:00+00:00",
+    }
+    forced_expired = {**forced_pending, "signup_kyc_status": "expired"}
+
+    assert server.user_signup_kyc_required(legacy_automatic) is False
+    assert server.user_signup_kyc_required(forced_pending) is True
+    assert server.user_signup_kyc_required(forced_expired) is False
+    server.require_signup_age_verified(legacy_automatic)
+    server.require_signup_age_verified(forced_expired)
+    with pytest.raises(server.HTTPException) as exc_info:
+        server.require_signup_age_verified(forced_pending)
+    assert exc_info.value.status_code == 403
+
+
+def test_signup_age_verification_does_not_start_without_admin_force(monkeypatch):
+    create_session = AsyncMock()
+    monkeypatch.setattr(server, "DIDIT_SIGNUP_KYC_ACTIVE", True)
+    monkeypatch.setattr(server, "create_didit_signup_session", create_session)
+
+    result = asyncio.run(server.start_or_reuse_signup_kyc_session({
+        "id": "user-1",
+        "signup_kyc_required": True,
+        "signup_kyc_status": "pending",
+    }))
+
+    assert result == {"required": False, "status": "pending", "url": None}
+    create_session.assert_not_awaited()
+
+
+def test_expired_age_verification_is_non_blocking_and_not_a_denial_email():
+    user = {
+        "signup_kyc_required": True,
+        "signup_kyc_status": "expired",
+        "signup_kyc_provider": "didit",
+        "age_verification_forced_at": "2026-07-20T12:00:00+00:00",
+    }
+
+    payload = server.serialize_signup_kyc_payload(user)
+    assert payload["required"] is False
+    assert payload["status"] == "expired"
+    assert server.get_age_verification_email_status("expired") is None
 
 
 def test_toolost_export_rechecks_claimed_snapshot_before_remote_calls(monkeypatch):
