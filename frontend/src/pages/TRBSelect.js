@@ -156,7 +156,7 @@ function TRBSelectMap({ selectedLevel, onSelectLevel }) {
                 <span className={`rounded-full border px-3 py-1 text-xs ${
                   selectedLevel === level.id ? 'border-teal-300/35 bg-teal-300/10 text-teal-100' : 'border-white/10 text-gray-400'
                 }`}>
-                  {selectedLevel === level.id ? 'Active' : 'Selective'}
+                  {selectedLevel === level.id ? 'Active' : 'Paid program'}
                 </span>
               </div>
             </button>
@@ -182,7 +182,7 @@ export default function TRBSelect() {
 
   useDocumentMeta({
     title: 'TRB Select | The Record Base',
-    description: 'Learn how TRB Select works for independent artists and labels, including Core, Grow, and Select levels based on listeners, roster activity, momentum, and support needs.',
+    description: 'Learn how the paid TRB Select program works for independent artists and labels, including Core, Grow, and Select levels assigned after application review.',
     canonicalPath: '/trb-select',
     structuredData: createBreadcrumbSchema([
       { name: 'Home', path: '/' },
@@ -216,9 +216,9 @@ export default function TRBSelect() {
       });
       setSubmitted(true);
       setForm(initialForm);
-      toast.success('TRB Select request sent.');
+      toast.success('TRB Select application sent.');
     } catch (err) {
-      toast.error(err?.response?.data?.detail || 'Could not send the TRB Select request.');
+      toast.error(err?.response?.data?.detail || 'Could not send the TRB Select application.');
     } finally {
       setLoading(false);
     }
@@ -227,9 +227,9 @@ export default function TRBSelect() {
   return (
     <PublicPageShell
       eyebrow="TRB Select"
-      title={<>A selective imprint program with Core, Grow, and Select levels.</>}
-      description="TRB Select is for independent artists and labels that should release under the TRB Select imprint. It is not a checkout plan. Access is reviewed, artists are unlimited, and the level depends on listener signals, roster activity, release momentum, and support needs."
-      primaryCta={{ to: '#request', label: 'Request Info' }}
+      title={<>A paid imprint program with Core, Grow, and Select levels.</>}
+      description="TRB Select is a paid application program for independent artists and labels that should release under the TRB Select imprint. Fit, level, and pricing are confirmed after review based on listener signals, roster activity, release momentum, and support needs."
+      primaryCta={{ to: '#request', label: 'Apply to TRB Select' }}
       secondaryCta={{ to: '/pricing', label: 'Back to Pricing' }}
       navLinks={navLinks}
       heroAside={<TRBSelectMap selectedLevel={selectedLevel} onSelectLevel={selectLevel} />}
@@ -382,10 +382,10 @@ export default function TRBSelect() {
       <section id="request" className="border-t border-white/10 bg-[radial-gradient(circle_at_bottom,rgba(20,184,166,0.16),transparent_34%)]">
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-16 sm:px-6 lg:grid-cols-[0.9fr_1.1fr] lg:px-8">
           <div>
-            <p className="text-sm uppercase tracking-[0.24em] text-teal-200">Request info</p>
-            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Tell us which level fits.</h2>
+            <p className="text-sm uppercase tracking-[0.24em] text-teal-200">Paid program application</p>
+            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Apply for the level that fits.</h2>
             <p className="mt-4 text-sm leading-7 text-gray-400">
-              Pick the level you think matches the artist, label, listener base, or roster. We can move it up or down during review if another level makes more sense.
+              Pick the level you think matches the artist, label, listener base, or roster. We will confirm eligibility, final level, and pricing after review.
             </p>
             <div className="mt-6 grid gap-3">
               {levels.map((level) => (
@@ -411,7 +411,7 @@ export default function TRBSelect() {
           <form onSubmit={handleSubmit} className="rounded-3xl border border-white/10 bg-surface p-6">
             {submitted && (
               <div className="mb-5 rounded-2xl border border-emerald-300/25 bg-emerald-300/10 p-4 text-sm text-emerald-100">
-                Request sent. We will review the fit and follow up by email.
+                Application sent. We will review the fit and follow up with level and pricing information.
               </div>
             )}
             <div className="mb-5 rounded-2xl border border-teal-300/20 bg-teal-300/10 p-4">
@@ -458,7 +458,7 @@ export default function TRBSelect() {
             </div>
 
             <Button type="submit" disabled={loading} className="mt-5 w-full bg-teal-300 font-semibold text-black hover:bg-teal-200">
-              {loading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Sending...</> : <>Send TRB Select Request <ArrowRight className="ml-2 h-4 w-4" /></>}
+              {loading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Sending...</> : <>Submit TRB Select Application <ArrowRight className="ml-2 h-4 w-4" /></>}
             </Button>
           </form>
         </div>

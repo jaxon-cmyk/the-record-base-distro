@@ -833,6 +833,7 @@ def test_admin_resubmit_release_preserves_existing_artwork_and_audio(monkeypatch
     monkeypatch.setattr(server, "db", SimpleNamespace(releases=fake_releases))
     monkeypatch.setattr(server, "get_current_user", fake_current_user)
     monkeypatch.setattr(server, "require_admin_panel_access", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "get_missing_release_audio_track_numbers", lambda _release: [])
 
     result = asyncio.run(server.admin_resubmit_release("release-1", SimpleNamespace(), BackgroundTasks()))
 
@@ -891,6 +892,7 @@ def test_user_submit_rejected_release_clears_needs_fixes_state(monkeypatch):
     monkeypatch.setattr(server, "require_non_viewer", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(server, "can_access_release", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(server, "log_activity_event", fake_log_activity_event)
+    monkeypatch.setattr(server, "get_missing_release_audio_track_numbers", lambda _release: [])
 
     result = asyncio.run(server.submit_release("release-1", SimpleNamespace(), BackgroundTasks()))
 
@@ -938,6 +940,42 @@ def test_user_submit_requires_explicit_rights_certification(monkeypatch):
     assert "certify" in exc_info.value.detail.lower()
 
 
+def test_user_submit_blocks_when_audio_file_is_not_persisted(monkeypatch, tmp_path):
+    release = {
+        "id": "release-missing-audio",
+        "user_id": "user-1",
+        "title": "Missing Master",
+        "status": "draft",
+        "rights_certified": True,
+        "artwork_path": "uploads/artwork/release-missing-audio.jpg",
+        "tracks": [{
+            "track_number": 1,
+            "title": "Missing Master",
+            "audio_path": str(tmp_path / "not-uploaded.wav"),
+        }],
+    }
+
+    class FakeReleaseCollection:
+        async def find_one(self, query, *_args, **_kwargs):
+            return dict(release) if query == {"id": release["id"]} else None
+
+    async def fake_current_user(_request):
+        return {"_id": "user-1", "email": "artist@example.com", "role": "artist"}
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleaseCollection()))
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "require_non_viewer", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "require_not_manual_review", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "can_access_release", lambda *_args, **_kwargs: True)
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.submit_release(release["id"], SimpleNamespace(), BackgroundTasks()))
+
+    assert exc_info.value.status_code == 400
+    assert "could not be confirmed" in exc_info.value.detail.lower()
+    assert "track(s) 1" in exc_info.value.detail.lower()
+
+
 def test_user_submit_cover_song_requires_paid_license_and_marks_needs_fixes(monkeypatch):
     release = {
         "id": "cover-release",
@@ -977,6 +1015,7 @@ def test_user_submit_cover_song_requires_paid_license_and_marks_needs_fixes(monk
     monkeypatch.setattr(server, "require_not_manual_review", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(server, "can_access_release", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(server, "log_activity_event", async_noop)
+    monkeypatch.setattr(server, "get_missing_release_audio_track_numbers", lambda _release: [])
 
     with pytest.raises(server.HTTPException) as exc_info:
         asyncio.run(server.submit_release(release["id"], SimpleNamespace(), BackgroundTasks()))
@@ -1092,6 +1131,86 @@ def test_submitted_release_cannot_be_saved_back_as_a_draft(monkeypatch):
 
     assert exc_info.value.status_code == 409
     assert "submit these changes for review" in exc_info.value.detail.lower()
+
+
+def test_rejected_release_can_stage_edits_before_replacement_audio_upload(monkeypatch):
+    release = {
+        "id": "rejected-release",
+        "user_id": "user-1",
+        "title": "Rejected Song",
+        "status": "rejected",
+        "rights_certified": True,
+        "rejection_reason": "Replace the audio master.",
+    }
+
+    class FakeReleaseCollection:
+        def __init__(self):
+            self.doc = dict(release)
+
+        async def find_one(self, query, *_args, **_kwargs):
+            return dict(self.doc) if query.get("id") == release["id"] else None
+
+        async def update_one(self, _query, update):
+            self.doc.update(update.get("$set", {}))
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+    releases = FakeReleaseCollection()
+
+    async def fake_current_user(_request):
+        return {"_id": "user-1", "email": "artist@example.com", "role": "artist", "plan": "artist"}
+
+    async def async_noop(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases))
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "require_non_viewer", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "require_not_manual_review", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "can_access_release", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(server, "sync_release_split_records", async_noop)
+    monkeypatch.setattr(server, "log_activity_event", async_noop)
+
+    result = asyncio.run(server.update_release(
+        release["id"],
+        server.ReleaseUpdate(
+            submitter_review_notes="Replacement audio selected.",
+            defer_review_submission=True,
+        ),
+        SimpleNamespace(client=SimpleNamespace(host="127.0.0.1")),
+        BackgroundTasks(),
+    ))
+
+    assert result["message"] == "Release updated"
+    assert releases.doc["status"] == "rejected"
+    assert releases.doc["rejection_reason"] == "Replace the audio master."
+    assert releases.doc["submitter_review_notes"] == "Replacement audio selected."
+
+
+def test_release_audio_confirmation_requires_every_persisted_track_file(tmp_path):
+    first_audio = tmp_path / "track-1.wav"
+    first_audio.write_bytes(b"RIFF")
+    release = {
+        "id": "album-release",
+        "tracks": [
+            {"track_number": 1, "audio_path": str(first_audio)},
+            {"track_number": 2, "audio_path": str(tmp_path / "missing-track-2.wav")},
+        ],
+    }
+
+    assert server.get_missing_release_audio_track_numbers(release) == [2]
+
+
+def test_preserve_legacy_release_audio_fallback_uses_release_id():
+    merged = server.preserve_existing_track_audio_metadata(
+        [{"track_number": 1, "title": "Legacy Song", "audio_path": None}],
+        [],
+        release_audio_path="/secure/audio/legacy.wav",
+        release_id="legacy-release",
+    )
+
+    assert merged[0]["audio_path"] == "/secure/audio/legacy.wav"
+    assert merged[0]["audio_url"] == server.build_track_audio_url("legacy-release", 1)
+    assert merged[0]["audio_uploaded"] is True
 
 
 def test_draft_update_records_explicit_rights_certification(monkeypatch):
@@ -1391,6 +1510,26 @@ def test_white_label_artist_portal_user_stays_artist_scoped():
     assert server.has_free_artist_site_access(user) is False
     assert server.get_artist_profile_scope_query(user) == {"owner_user_id": "artist-user-1"}
     assert server.get_release_scope_query(user) == {"user_id": "artist-user-1"}
+
+
+def test_paid_label_plan_includes_api_portal_access():
+    assert server.has_api_portal_access({
+        "role": "artist",
+        "plan": "label",
+        "has_paid_subscription": True,
+        "active_paid_plan": "label",
+    }) is True
+    assert server.has_api_portal_access({
+        "role": "artist",
+        "plan": "label",
+        "has_paid_subscription": False,
+        "active_paid_plan": None,
+    }) is False
+    assert server.has_api_portal_access({
+        "role": "label_manager",
+        "plan": "artist",
+        "team_id": "label-team-1",
+    }) is True
 
 
 def test_label_team_artist_can_access_team_release_scope():

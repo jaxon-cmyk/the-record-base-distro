@@ -59,7 +59,7 @@ const faqs = [
   },
   {
     q: 'How do labels and agencies fit in?',
-    a: 'That is where the Label and Enterprise plans fit. They are built for roster management, branding, splits, onboarding, and bigger release operations.',
+    a: 'That is where Label fits. It includes roster management, branding, splits, team workflow, and API access. White-label and QC operations are available later as an Enterprise add-on.',
   },
 ];
 
@@ -185,7 +185,7 @@ export default function Compare() {
               },
               {
                 title: 'Pricing stays transparent',
-                body: 'The pricing page shows the free plan, the paid upgrades, and the enterprise path without making you guess.',
+                body: 'The pricing page shows four standard tiers plus the paid TRB Select application path without making you guess.',
               },
               {
                 title: 'Support stays reachable',

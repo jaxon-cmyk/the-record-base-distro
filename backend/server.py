@@ -181,7 +181,7 @@ PLAN_CATALOG = {
     },
     "trb_core": {
         "display_name": "TRB Core",
-        "price": "Selective",
+        "price": "Paid program",
         "artist_limit": None,
         "royalty_split": 100,
         "custom_branding": False,
@@ -191,7 +191,7 @@ PLAN_CATALOG = {
     },
     "trb_grow": {
         "display_name": "TRB Grow",
-        "price": "Selective",
+        "price": "Paid program",
         "artist_limit": None,
         "royalty_split": 100,
         "custom_branding": False,
@@ -201,7 +201,7 @@ PLAN_CATALOG = {
     },
     "trb_select": {
         "display_name": "TRB Select",
-        "price": "Selective",
+        "price": "Paid program",
         "artist_limit": None,
         "royalty_split": 100,
         "custom_branding": False,
@@ -232,6 +232,7 @@ PLAN_CATALOG = {
         "custom_branding": True,
         "distribution_target": "all_stores",
         "self_serve_checkout": True,
+        "api_access": True,
     },
     "api_portal": {
         "display_name": "API Portal",
@@ -3592,9 +3593,17 @@ def has_enterprise_portal_access(user: dict) -> bool:
 def has_api_portal_access(user: dict) -> bool:
     if user.get("role") in INTERNAL_ROLES:
         return True
+    if is_white_label_artist_portal_user(user):
+        return False
     if user_has_explicit_enterprise_access(user):
         return True
-    plan = get_user_plan(user)
+    plan = get_user_entitlement_plan(user)
+    if plan == "label":
+        if is_label_team_member(user):
+            return True
+        if plan in SELF_SERVE_PAID_PLANS:
+            return bool(user.get("has_paid_subscription") and user.get("active_paid_plan") == "label")
+        return True
     if plan != "api_portal":
         return False
     if plan in SELF_SERVE_PAID_PLANS:
@@ -3604,7 +3613,7 @@ def has_api_portal_access(user: dict) -> bool:
 
 def require_api_portal_access(user: dict) -> None:
     if not has_api_portal_access(user):
-        raise HTTPException(status_code=403, detail="API Portal access is required")
+        raise HTTPException(status_code=403, detail="A paid Label plan with API access is required")
 
 
 def user_has_explicit_enterprise_access(user: Optional[dict]) -> bool:
@@ -5058,7 +5067,7 @@ def get_plan_terms_body() -> str:
         f"{PLAN_CATALOG['musician']['display_name']} ({PLAN_CATALOG['musician']['price']}): 100% royalties, 1 artist, The Record Base label line, all-store delivery.",
         f"{PLAN_CATALOG['trb_select']['display_name']} ({PLAN_CATALOG['trb_select']['price']}): selective Core, Grow, and Select levels with 100% royalties, unlimited artists, TRB Select label line, all-store delivery, priority options, and roster support.",
         f"{PLAN_CATALOG['musician_pro']['display_name']} ({PLAN_CATALOG['musician_pro']['price']}): 100% royalties, 5 artists, custom label name, all-store delivery.",
-        f"{PLAN_CATALOG['label']['display_name']} ({PLAN_CATALOG['label']['price']}): 100% royalties, unlimited artists, custom label name, all-store delivery.",
+        f"{PLAN_CATALOG['label']['display_name']} ({PLAN_CATALOG['label']['price']}): 100% royalties, unlimited artists, custom label name, all-store delivery, API keys, and ingestion access.",
         f"{PLAN_CATALOG['api_portal']['display_name']} ({PLAN_CATALOG['api_portal']['price']}): 100% royalties, 5 artists, 1 primary label node, API keys, and ingestion rails.",
         f"{PLAN_CATALOG['enterprise']['display_name']} ({PLAN_CATALOG['enterprise']['price']}): 100% royalties, unlimited artists, full white-label matrix, private portal, dedicated queue, and 10 included seats. Additional Enterprise seats may be billed at $2/month per seat unless a separate written order says otherwise.",
         "Partner (Legacy): 95% royalties, 1 artist, priority review, and all-store delivery for artists signed to our distribution service.",
@@ -5249,7 +5258,7 @@ def normalize_additional_delivery_services(
     return selected, confirmations
 
 SUBSCRIPTION_PLAN_CHANGE_TERMS_BODY = (
-    "Musician, Musician Pro, Label, and API Portal are self-serve Stripe subscriptions from the Pricing page. TRB Select is a selective program with Core, Grow, and Select levels and does not start Stripe checkout. Enterprise requires approval before checkout. "
+    "Musician, Musician Pro, and Label are the self-serve Stripe subscriptions shown on the Pricing page. Label includes API access. Existing API Portal subscriptions remain supported but are not offered as a separate new public tier. TRB Select is a paid application program with Core, Grow, and Select levels; fit, level, and pricing are confirmed after review rather than through immediate checkout. Enterprise is an approval-based add-on for eligible Label customers. "
     "Paid subscriptions renew on the billing interval shown for the active plan unless canceled or changed according to the billing tools available in your account. "
     "Downgrades may require support assistance when a lower plan would conflict with roster size, branding, API access, or Enterprise portal features. "
     "Grandfathered plans such as Partner, Artist+, or Growth are legacy access types and are not available for new public checkout unless we separately approve them in writing."
@@ -8314,6 +8323,7 @@ def preserve_existing_track_audio_metadata(
     existing_tracks: Optional[List[dict]],
     *,
     release_audio_path: Optional[str] = None,
+    release_id: Optional[str] = None,
 ) -> List[dict]:
     existing_track_list = existing_tracks if isinstance(existing_tracks, list) else []
     existing_by_track_id = {
@@ -8384,7 +8394,11 @@ def preserve_existing_track_audio_metadata(
 
     if merged_tracks and release_audio_path and not merged_tracks[0].get("audio_path"):
         merged_tracks[0]["audio_path"] = release_audio_path
-        merged_tracks[0]["audio_url"] = build_track_audio_url(release_id, int(merged_tracks[0].get("track_number") or 1))
+        if release_id:
+            merged_tracks[0]["audio_url"] = build_track_audio_url(
+                release_id,
+                int(merged_tracks[0].get("track_number") or 1),
+            )
         merged_tracks[0]["audio_uploaded"] = True
 
     return merged_tracks
@@ -24164,6 +24178,7 @@ class ReleaseUpdate(BaseModel):
     additional_delivery_rights_confirmations: Optional[dict] = None
     marketing_settings: Optional[MarketingSettings] = None
     save_as_draft: Optional[bool] = False
+    defer_review_submission: Optional[bool] = False
 
 
 class AdminCatalogImportTrack(BaseModel):
@@ -30510,7 +30525,7 @@ async def get_my_developer_account(request: Request):
             "can_create_api_keys": False,
             "api_portal_access": False,
             "upgrade_required": True,
-            "upgrade_message": "API Portal access is required to create and manage developer API keys.",
+            "upgrade_message": "A paid Label plan is required to create and manage developer API keys.",
         }
     ownership_query = {
         "$or": [
@@ -35741,10 +35756,16 @@ async def update_release(
 
     update_dict = {k: v for k, v in update_data.model_dump(by_alias=True).items() if v is not None}
     save_as_draft = bool(update_dict.pop("save_as_draft", False))
+    defer_review_submission = bool(update_dict.pop("defer_review_submission", False))
     if save_as_draft and release.get("status") != "draft":
         raise HTTPException(
             status_code=409,
             detail="Only releases that are still drafts can be saved as drafts. Submit these changes for review instead.",
+        )
+    if defer_review_submission and str(release.get("status") or "draft").strip().lower() not in PRIMARY_ASSET_MUTABLE_RELEASE_STATUSES:
+        raise HTTPException(
+            status_code=409,
+            detail="Audio uploads can only be staged while a release is a draft or has been returned for fixes.",
         )
     update_dict = remove_server_owned_release_update_fields(update_dict, user)
     now = datetime.now(timezone.utc).isoformat()
@@ -35913,6 +35934,7 @@ async def update_release(
             update_dict["tracks"],
             release.get("tracks"),
             release_audio_path=release.get("audio_path"),
+            release_id=release_id,
         )
         update_dict.update(summarize_release_ai_disclosure_from_tracks(update_dict["tracks"]))
         first_track_audio_path = update_dict["tracks"][0].get("audio_path") if update_dict["tracks"] else None
@@ -36027,7 +36049,12 @@ async def update_release(
         )
 
     split_only_update = release_update_is_split_only(update_dict, release)
-    should_resubmit_for_review = release.get("status") != "draft" and not split_only_update and not is_imported_catalog_release
+    should_resubmit_for_review = (
+        release.get("status") != "draft"
+        and not split_only_update
+        and not is_imported_catalog_release
+        and not defer_review_submission
+    )
     effective_rights_certified = update_dict.get("rights_certified") if "rights_certified" in update_dict else release.get("rights_certified")
     if should_resubmit_for_review and effective_rights_certified is not True:
         raise HTTPException(status_code=400, detail="You must certify that you own the rights to this audio and artwork")
@@ -36225,6 +36252,28 @@ async def ensure_release_additional_content_id_applications(
     return created_count
 
 
+def get_missing_release_audio_track_numbers(release: dict) -> List[int]:
+    """Return tracks whose persisted source master cannot be resolved on disk."""
+    tracks = release.get("tracks") if isinstance(release.get("tracks"), list) else []
+    release_id = str(release.get("id") or "").strip()
+    if not tracks:
+        return [] if resolve_release_audio_path(release) else [1]
+
+    missing: List[int] = []
+    for index, track in enumerate(tracks):
+        track_number = index + 1
+        if not isinstance(track, dict):
+            missing.append(track_number)
+            continue
+        try:
+            track_number = max(1, int(track.get("track_number") or track_number))
+        except (TypeError, ValueError):
+            track_number = index + 1
+        if not resolve_track_audio_path(release_id, track):
+            missing.append(track_number)
+    return missing
+
+
 @api_router.post("/releases/{release_id}/submit")
 async def submit_release(release_id: str, request: Request, background_tasks: BackgroundTasks):
     user = await get_current_user(request)
@@ -36261,8 +36310,13 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
     else:
         if not release.get("artwork_path"):
             raise HTTPException(status_code=400, detail="Artwork must be uploaded before submission")
-        if tracks and any(not track.get("audio_path") for track in tracks):
-            raise HTTPException(status_code=400, detail="Every track must have an uploaded audio file before submission")
+        missing_audio_tracks = get_missing_release_audio_track_numbers(release)
+        if missing_audio_tracks:
+            track_list = ", ".join(str(track_number) for track_number in missing_audio_tracks)
+            raise HTTPException(
+                status_code=400,
+                detail=f"Audio upload could not be confirmed for track(s) {track_list}. Upload them again before submission.",
+            )
         for index, track in enumerate(tracks):
             if not isinstance(track, dict) or not track.get("dolby_atmos_enabled"):
                 continue
@@ -45474,10 +45528,13 @@ async def admin_resubmit_release(release_id: str, request: Request, background_t
     else:
         if not release.get("artwork_path"):
             raise HTTPException(status_code=400, detail="Artwork must be uploaded before resubmitting this release")
-        if tracks and any(not track.get("audio_path") for track in tracks if isinstance(track, dict)):
-            raise HTTPException(status_code=400, detail="Every track must have uploaded audio before resubmitting this release")
-        if not tracks and not release.get("audio_path"):
-            raise HTTPException(status_code=400, detail="Audio must be uploaded before resubmitting this release")
+        missing_audio_tracks = get_missing_release_audio_track_numbers(release)
+        if missing_audio_tracks:
+            track_list = ", ".join(str(track_number) for track_number in missing_audio_tracks)
+            raise HTTPException(
+                status_code=400,
+                detail=f"Audio upload could not be confirmed for track(s) {track_list}. Upload them again before resubmitting.",
+            )
 
     now = datetime.now(timezone.utc).isoformat()
     update_fields = {

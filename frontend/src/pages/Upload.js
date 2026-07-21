@@ -2136,6 +2136,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         lastError = err;
         if (attempt === 3) break;
         if (onRetryState) onRetryState(attempt);
+        await new Promise((resolve) => window.setTimeout(resolve, attempt * 750));
       }
     }
     throw lastError;
@@ -3234,6 +3235,10 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         additional_delivery_rights_confirmations: isVideoDistribution ? {} : additionalDeliveryRights,
         p_line: canCustomizePlines ? pLine.trim() || null : null,
         c_line: canCustomizePlines ? cLine.trim() || null : null,
+        defer_review_submission: Boolean(
+          isEditMode
+          && ['draft', 'rejected', 'store_rejected'].includes(String(existingRelease?.status || 'draft').toLowerCase())
+        ),
       };
 
       let releaseId = editingReleaseId;
@@ -3349,7 +3354,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           return next;
         });
 
-        await runWithConcurrency(audioUploadItems, 3, async ({ track, trackIndex }) => {
+        await runWithConcurrency(audioUploadItems, 1, async ({ track, trackIndex }) => {
           setTrackUploadStatus((current) => ({
             ...current,
             [trackIndex]: { state: 'uploading', message: 'Uploading...' },
@@ -3410,7 +3415,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           return next;
         });
 
-        await runWithConcurrency(atmosUploadItems, 2, async ({ track, trackIndex }) => {
+        await runWithConcurrency(atmosUploadItems, 1, async ({ track, trackIndex }) => {
           setAtmosUploadStatus((current) => ({
             ...current,
             [trackIndex]: { state: 'uploading', message: 'Uploading Dolby Atmos file...' },

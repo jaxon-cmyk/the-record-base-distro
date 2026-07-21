@@ -20,12 +20,12 @@ import { createBreadcrumbSchema } from '../lib/seo';
 import { publicTestimonials, trustStats } from '../lib/publicProof';
 import { PLAN_CATALOG, PUBLIC_PAID_PLANS, formatPlanName } from '../lib/entitlements';
 
-const planComparisonOrder = ['artist', 'musician', 'trb_core', 'trb_grow', 'trb_select', 'musician_pro', 'label', 'api_portal', 'enterprise'];
+const planComparisonOrder = ['artist', 'musician', 'musician_pro', 'label', 'trb_select'];
+const publicPlanOrder = ['artist', 'musician', 'musician_pro', 'label', 'trb_select'];
 const suiteLayerOrder = ['launch', 'operations', 'team'];
 const trbSelectLevelLabels = {
   trb_core: 'TRB Core',
   trb_grow: 'TRB Grow',
-  trb_select: 'Select',
 };
 
 function getPlanPriceParts(planId) {
@@ -51,15 +51,15 @@ const audienceGuides = [
   },
   {
     eyebrow: 'Growing creators',
-    title: 'Join TRB Select',
-    body: 'Request TRB Select when an independent artist or label needs a selective imprint lane. Levels depend on listeners, roster activity, release momentum, and support needs.',
+    title: 'Apply to TRB Select',
+    body: 'Apply to the paid TRB Select program when you want a selective imprint lane. The accepted level depends on listeners, roster activity, release momentum, and support needs.',
     planId: 'trb_select',
     cta: 'Jump to TRB Select',
   },
   {
     eyebrow: 'Labels and teams',
     title: 'Run a roster',
-    body: 'Use Label, API Portal, or Enterprise when branding, ingestion, migration, and roster operations matter.',
+    body: 'Use Label when branding, roster operations, team access, royalty splits, and API ingestion matter.',
     planId: 'label',
     cta: 'Jump to Label',
   },
@@ -106,7 +106,7 @@ const planPerks = {
     'TRB Select imprint',
     'Provided to YouTube by TRB Select',
     'Locked P-Line and C-Line under TRB Select',
-    'Selective program access',
+    'Paid program access',
     'Unlimited releases',
     'Unlimited lyrics',
     'Smart links and pre-save pages',
@@ -124,7 +124,7 @@ const planPerks = {
     '100% royalties',
     'TRB Select imprint',
     'Provided to YouTube by TRB Select',
-    'Selective program access',
+    'Paid program access',
     'Priority release handling',
     'Growth checklist and campaign prep',
     'Smart links and pre-save pages',
@@ -142,7 +142,7 @@ const planPerks = {
     '100% royalties',
     'TRB Select imprint',
     'Provided to YouTube by TRB Select',
-    'Selective program access',
+    'Paid program access',
     'Select roster support',
     'Priority release handling',
     'Team management for staff and artists',
@@ -193,6 +193,8 @@ const planPerks = {
     'Release scheduling',
     'Centralized catalog visibility',
     'Shared release workflow',
+    'API keys and ingestion access',
+    'Enterprise white-label and QC add-on available',
   ],
   api_portal: [
     '5 roster artists',
@@ -236,7 +238,7 @@ const planPerks = {
   ],
 };
 
-const pricingShowcasePlans = [
+const allPricingShowcasePlans = [
   {
     id: 'artist',
     name: PLAN_CATALOG.artist.label,
@@ -273,16 +275,16 @@ const pricingShowcasePlans = [
     id: 'trb_select',
     name: 'TRB Select',
     ...getPlanPriceParts('trb_select'),
-    badge: 'Selective Program',
+    badge: 'Paid Program',
     badgeTone: 'border-teal-400/30 text-teal-200 bg-teal-400/10',
     surface: 'bg-[#0b1b1a]',
     buttonClass: 'bg-teal-400 hover:bg-teal-300 text-black',
-    description: 'Selective imprint access for independent artists and labels. Levels depend on listeners, roster activity, momentum, and support needs.',
-    cta: 'More Info',
+    description: 'A paid selective-imprint program for independent artists and labels. Pricing and level are confirmed after application review.',
+    cta: 'Apply to TRB Select',
     ctaAction: 'trb_select',
     layer: 'team',
-    bestFor: 'Independent artists, managers, labels, and rosters that should release under the TRB Select imprint',
-    solves: 'Keeps releases credited under TRB Select while audience and roster signals help decide the support level.',
+    bestFor: 'Artists, managers, labels, and rosters that want to release under the TRB Select imprint',
+    solves: 'Provides a paid TRB Select relationship with the support level matched during review.',
     levels: [
       { name: 'TRB Core', text: 'TRB Select imprint, all-store delivery, unlimited artists.' },
       { name: 'TRB Grow', text: 'Core plus priority release handling and growth prep.' },
@@ -314,12 +316,12 @@ const pricingShowcasePlans = [
     badgeTone: 'border-[#0070f3]/30 text-[#9fc8ff] bg-[#0070f3]/10',
     surface: 'bg-[#0f1726]',
     buttonClass: 'bg-[#0070f3] hover:bg-[#328bf6] text-white',
-    description: 'Run an unlimited roster with custom branding and all-store distribution.',
+    description: 'Run an unlimited roster with custom branding, all-store distribution, and API access.',
     cta: 'Start Label',
     ctaAction: 'label',
     layer: 'team',
     bestFor: 'Labels, managers, and unlimited roster operators',
-    solves: 'Unlock branding, splits, staff access, and a roster-ready release system.',
+    solves: 'Unlock branding, splits, staff access, API ingestion, and a roster-ready release system. Enterprise white-label and QC can be added later.',
     features: planPerks.label,
   },
   {
@@ -356,6 +358,10 @@ const pricingShowcasePlans = [
   },
 ];
 
+const pricingShowcasePlans = publicPlanOrder
+  .map((planId) => allPricingShowcasePlans.find((plan) => plan.id === planId))
+  .filter(Boolean);
+
 const suiteLayerMeta = {
   launch: {
     label: 'Launch Layer',
@@ -376,28 +382,28 @@ const suiteLayerMeta = {
 
 const inquiryContent = {
   trb_core: {
-    title: 'TRB Select Info',
-    intro: 'TRB Select is a selective imprint lane for artists and rosters that should release under TRB Select instead of a custom label. The Core level includes unlimited artists, all-store delivery, 100% royalties, and TRB Select P-Line/C-Line handling.',
+    title: 'Apply to Paid TRB Select',
+    intro: 'TRB Core is the entry level of the paid TRB Select program. Fit and pricing are confirmed after review.',
     icon: Music,
-    submitLabel: 'Request TRB Select Info',
-    successTitle: 'TRB Select Request Sent',
-    successText: "We'll review your TRB Select request and follow up by email.",
+    submitLabel: 'Apply to TRB Select',
+    successTitle: 'TRB Select Application Sent',
+    successText: "We'll review your paid-program application and follow up with fit, level, and pricing.",
   },
   trb_grow: {
-    title: 'TRB Select Info',
-    intro: 'TRB Select is a selective imprint lane for artists and rosters that should release under TRB Select. The Grow level adds priority release handling and growth prep for active campaigns.',
+    title: 'Apply to Paid TRB Select',
+    intro: 'TRB Grow is the campaign-support level of the paid TRB Select program. Fit and pricing are confirmed after review.',
     icon: ArrowRight,
-    submitLabel: 'Request TRB Select Info',
-    successTitle: 'TRB Select Request Sent',
-    successText: "We'll review your TRB Select request and follow up by email.",
+    submitLabel: 'Apply to TRB Select',
+    successTitle: 'TRB Select Application Sent',
+    successText: "We'll review your paid-program application and follow up with fit, level, and pricing.",
   },
   trb_select: {
-    title: 'TRB Select Info',
-    intro: 'TRB Select is the selective roster lane for unlimited artists, TRB Select label-line delivery, priority support, team workflow, and catalog visibility under the TRB Select imprint.',
+    title: 'Apply to Paid TRB Select',
+    intro: 'TRB Select is a paid selective program with Core, Grow, and Select levels. Tell us about your music, roster, and momentum so we can review fit, level, and pricing with you.',
     icon: Building2,
-    submitLabel: 'Request TRB Select Info',
-    successTitle: 'TRB Select Request Sent',
-    successText: "We'll review your TRB Select request and follow up by email.",
+    submitLabel: 'Apply to TRB Select',
+    successTitle: 'TRB Select Application Sent',
+    successText: "We'll review your paid-program application and follow up with fit, level, and pricing.",
   },
   enterprise: {
     title: 'Book an Enterprise Demo',
@@ -452,7 +458,7 @@ const pricingShowcaseFeatures = [
   },
   {
     label: 'API keys',
-    values: { artist: false, musician: false, trb_core: false, trb_grow: false, trb_select: false, musician_pro: false, label: false, api_portal: true, enterprise: true },
+    values: { artist: false, musician: false, trb_core: false, trb_grow: false, trb_select: false, musician_pro: false, label: true, api_portal: true, enterprise: true },
   },
   {
     label: 'Royalty split tools',
@@ -481,31 +487,31 @@ const competitorComparisonRows = [
     label: 'Team collaboration',
     typicalCompetitor: 'Limited or paid extra',
     patchworkStack: 'Manual coordination across apps',
-    theRecordBase: 'Label and Enterprise ready',
+    theRecordBase: 'Included with Label',
   },
   {
     label: 'Custom branding',
     typicalCompetitor: 'Usually reserved for higher tiers',
     patchworkStack: 'Managed manually by the team',
-    theRecordBase: 'Musician Pro, Label, API Portal, and Enterprise',
+    theRecordBase: 'Musician Pro and Label',
   },
   {
     label: 'Analytics and release control',
     typicalCompetitor: 'Basic reports only',
     patchworkStack: 'Limited visibility across apps',
-    theRecordBase: 'Musician Pro, Label, API Portal, and Enterprise ready',
+    theRecordBase: 'Musician Pro and Label ready',
   },
   {
     label: 'Royalty split tools',
     typicalCompetitor: 'Add-on or external process',
     patchworkStack: 'Built outside the distributor',
-    theRecordBase: 'Included on Label and Enterprise',
+    theRecordBase: 'Included with Label',
   },
   {
-    label: 'Enterprise support',
+    label: 'White-label and QC operations',
     typicalCompetitor: 'Dedicated help is rare',
     patchworkStack: 'Requires a custom services contract',
-    theRecordBase: 'Dedicated onboarding, migration, and account help',
+    theRecordBase: 'Available as an Enterprise add-on to Label',
   },
 ];
 
@@ -839,7 +845,7 @@ export default function Pricing() {
               Pick the plan that matches your workload.
             </h1>
             <p className="text-lg text-gray-400 max-w-3xl mx-auto">
-              Start free when you just need distribution. Move up when releases need more control. Choose Label or Enterprise when the work starts looking like a real roster operation.
+              Start free, move up as your release work grows, or choose Label when you need a roster, team tools, and API access. TRB Select is a separate paid application program.
             </p>
             <div className="mx-auto mt-8 flex max-w-3xl flex-col items-center justify-between gap-4 rounded-lg border border-[#0070f3]/25 bg-[#0070f3]/10 px-5 py-4 text-left sm:flex-row">
               <div>
@@ -887,7 +893,7 @@ export default function Pricing() {
               <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">Plan logic</p>
               <h2 className="mt-2 font-unbounded text-3xl font-bold text-white">Each upgrade should solve a more serious release problem.</h2>
               <p className="mt-4 text-sm leading-7 text-gray-400">
-                Artist keeps free releases limited. Musician opens all stores. TRB Select is selective, includes unlimited artists, and offers Core, Grow, and Select levels under one imprint. Musician Pro adds custom label identity. Label goes unlimited. API Portal adds ingestion rails. Enterprise adds white-label operations.
+                Artist keeps free releases limited. Musician opens all stores. Musician Pro adds a small roster and custom label identity. Label adds unlimited artists, team tools, splits, and API access. TRB Select stays a separate paid program with Core, Grow, and Select levels under one imprint.
               </p>
               <div className="mt-6">
                 <Link to="/product-suite">
@@ -954,7 +960,7 @@ export default function Pricing() {
               </p>
             </div>
 
-            <div className="grid gap-4 px-4 pb-4 sm:px-6 xl:grid-cols-3 2xl:grid-cols-7 2xl:gap-0 2xl:px-0">
+            <div className="grid gap-4 px-4 pb-4 sm:px-6 xl:grid-cols-5 2xl:gap-0 2xl:px-0">
                 {pricingShowcasePlans.map((plan, index) => (
                   <motion.div
                     key={plan.id}
@@ -979,7 +985,7 @@ export default function Pricing() {
                       <p className="mt-3 text-[11px] font-semibold uppercase tracking-[0.2em] text-[#66a8ff]">
                         {suiteLayerMeta[plan.layer].label}
                       </p>
-                      <p className="mt-4 text-sm text-gray-400">{plan.price === 'Selective' ? 'Access' : 'Starting at'}</p>
+                      <p className="mt-4 text-sm text-gray-400">{plan.price === 'Paid program' ? 'Application-based' : 'Starting at'}</p>
                       <div className="mt-1 flex min-w-0 flex-wrap items-baseline justify-center gap-x-1 gap-y-0.5">
                         <span className="min-w-0 font-unbounded text-[clamp(2.15rem,3vw,2.75rem)] font-black leading-none text-white">{plan.price}</span>
                         <span className="shrink-0 text-sm text-gray-400">{plan.period}</span>
@@ -1026,23 +1032,13 @@ export default function Pricing() {
                       >
                         {plan.cta}
                       </Button>
-                      {plan.id === 'enterprise' && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={() => navigate('/book-demo')}
-                          className="mt-3 w-full rounded-xl border-white/10 bg-white/5 py-6 text-sm font-semibold text-white hover:bg-white/10"
-                        >
-                          View Enterprise Demo
-                        </Button>
-                      )}
                     </div>
                   </motion.div>
                 ))}
               </div>
 
               <div className="border-t border-white/10">
-                <div className="grid grid-cols-[1.4fr_repeat(9,minmax(0,1fr))] bg-black/20 text-xs font-semibold uppercase tracking-[0.18em] text-gray-400">
+                <div className="grid grid-cols-[1.4fr_repeat(5,minmax(0,1fr))] bg-black/20 text-xs font-semibold uppercase tracking-[0.18em] text-gray-400">
                   <div className="px-4 py-4 sm:px-6">Recommended for</div>
                   {planComparisonOrder.map((planId) => (
                     <div
@@ -1062,7 +1058,7 @@ export default function Pricing() {
                 {pricingShowcaseFeatures.map((feature, index) => (
                   <div
                     key={feature.label}
-                    className={`grid grid-cols-[1.4fr_repeat(9,minmax(0,1fr))] border-t border-white/10 ${
+                    className={`grid grid-cols-[1.4fr_repeat(5,minmax(0,1fr))] border-t border-white/10 ${
                       index % 2 === 0 ? 'bg-surface' : 'bg-surface-elevated/70'
                     }`}
                   >
@@ -1145,10 +1141,10 @@ export default function Pricing() {
                 Built for growth
               </div>
               <h3 className="mt-5 font-unbounded text-2xl font-bold text-white">
-                Label, API Portal, and Enterprise carry more of the load, so lower tiers stay simple.
+                Label carries the operational load, while TRB Select remains its own paid program.
               </h3>
               <p className="mt-4 text-sm leading-7 text-gray-400">
-                Artist stays free and limited, Musician opens all stores, TRB Select adds selective Core, Grow, and Select level support with unlimited artists under one imprint, Musician Pro adds custom label control, Label goes unlimited, API Portal adds direct ingestion, and Enterprise adds private white-label operations.
+                Artist stays free and limited, Musician opens all stores, Musician Pro adds custom label control, and Label adds unlimited artists, team workflow, splits, and API ingestion. Enterprise white-label and QC access can be added to a Label account, while TRB Select has its own paid application path.
               </p>
               <div className="mt-6 space-y-3">
                 {[
@@ -1175,7 +1171,7 @@ export default function Pricing() {
               <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">Social proof</p>
               <h2 className="mt-2 font-unbounded text-3xl font-bold text-white">Proof that supports the plan story.</h2>
               <p className="mt-4 text-sm leading-7 text-gray-400">
-                The pricing page now carries the same trust layer as the rest of the site: artist confidence, label consistency, and an enterprise migration story.
+                The pricing page carries the same trust layer as the rest of the site: artist confidence, label consistency, and a clear paid TRB Select path.
               </p>
               <div className="mt-6 grid gap-3 sm:grid-cols-2">
                 {trustStats.map((item) => (
@@ -1226,9 +1222,9 @@ export default function Pricing() {
               <p className="text-sm leading-6 text-gray-400">See how branding, splits, and collaboration work together for labels.</p>
             </Link>
             <Link to="/developer" className="rounded-2xl border border-white/10 bg-surface p-6 transition-colors hover:border-[#0070f3]/40">
-              <p className="text-[11px] uppercase tracking-[0.24em] text-[#66a8ff] mb-3">API Portal</p>
-              <h3 className="font-unbounded text-xl text-white mb-2">Direct ingestion rails</h3>
-              <p className="text-sm leading-6 text-gray-400">Use API keys, a primary label node, and technical release workflows.</p>
+              <p className="text-[11px] uppercase tracking-[0.24em] text-[#66a8ff] mb-3">Label API</p>
+              <h3 className="font-unbounded text-xl text-white mb-2">API access included</h3>
+              <p className="text-sm leading-6 text-gray-400">Label customers can use API keys and technical ingestion workflows without buying a separate public plan.</p>
             </Link>
           </div>
         </div>
@@ -1247,20 +1243,20 @@ export default function Pricing() {
                 a: 'Yes. Artist is completely free for one artist, pays 90% royalties, and routes new releases to TikTok, Instagram, Facebook, and YouTube/YouTube Music with The Record Base as the label.',
               },
               {
-                q: "What's the difference between Musician, TRB Select, Musician Pro, Label, and API Portal?",
-                a: 'Musician keeps one artist but unlocks all stores and 100% royalties. TRB Select is selective, includes unlimited artists, and has Core, Grow, and Select levels under the TRB Select imprint. Musician Pro adds five artist profiles with custom label branding. Label adds unlimited artists. API Portal is monthly and adds direct API keys plus ingestion rails for technical workflows.',
+                q: "What's the difference between Musician, Musician Pro, Label, and TRB Select?",
+                a: 'Musician keeps one artist but unlocks all stores and 100% royalties. Musician Pro adds five artist profiles with custom label branding. Label adds unlimited artists, team workflow, royalty splits, and API access. TRB Select is a separate paid application program with Core, Grow, and Select support levels under the TRB Select imprint.',
               },
               {
                 q: 'What does the Label plan include?',
-                a: 'Label gives you unlimited roster artists, 100% royalties, custom branding, team management, royalty split tools, and all-store distribution for a yearly Stripe subscription.',
+                a: 'Label gives you unlimited roster artists, 100% royalties, custom branding, team management, royalty split tools, API access, and all-store distribution for a yearly Stripe subscription.',
               },
               {
-                q: 'How does Enterprise work?',
-                a: 'Enterprise is a white-label subscription for labels, agencies, and roster-heavy operations that need a branded portal, onboarding, migration help, and workflow planning.',
+                q: 'How does the Enterprise add-on work?',
+                a: 'Eligible Label customers can request the Enterprise add-on when they need a white-label portal, migration help, and the QC Queue. It is not a separate public pricing tier.',
               },
               {
                 q: 'Can I upgrade later?',
-                a: 'Yes. You can start on Artist and move into Musician, request TRB Select, or move into Musician Pro, Label, API Portal, or Enterprise as your operation grows.',
+                a: 'Yes. You can start on Artist, move into Musician or Musician Pro, upgrade to Label, apply to the paid TRB Select program, or request the Enterprise add-on from a Label account.',
               }
             ].map((faq, i) => (
               <div key={i} className="border-b border-white/10 pb-6" data-testid={`faq-${i}`}>

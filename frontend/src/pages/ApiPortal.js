@@ -214,10 +214,10 @@ export default function ApiPortal() {
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-cyan-500/15">
               <KeyRound className="h-6 w-6 text-cyan-200" />
             </div>
-            <p className="mt-6 text-xs uppercase tracking-[0.24em] text-[#66a8ff]">API Portal</p>
-            <h1 className="mt-2 font-unbounded text-3xl text-white">API Portal access is required.</h1>
+            <p className="mt-6 text-xs uppercase tracking-[0.24em] text-[#66a8ff]">Label API</p>
+            <h1 className="mt-2 font-unbounded text-3xl text-white">Label access is required.</h1>
             <p className="mt-4 max-w-2xl text-sm leading-7 text-gray-400">
-              Upgrade to API Portal or Enterprise to manage API keys, monitor usage, and review your ingested catalog from one dashboard.
+              Upgrade to Label to manage API keys, monitor usage, and review your ingested catalog from one dashboard.
             </p>
             <div className="mt-6 flex flex-col gap-3 sm:flex-row">
               <Link to="/pricing">
@@ -488,7 +488,7 @@ export default function ApiPortal() {
             <div className="grid gap-4 md:grid-cols-3">
               {[
                 { to: '/api-docs', label: 'API documentation', body: 'Review endpoints, auth, scopes, and examples.', icon: Server },
-                { to: '/billing', label: 'Billing', body: 'Manage the API Portal subscription and invoices.', icon: CheckCircle2 },
+                { to: '/billing', label: 'Billing', body: 'Manage your Label subscription and invoices.', icon: CheckCircle2 },
                 { to: '/support', label: 'Support', body: 'Open a ticket for API ingestion or key issues.', icon: KeyRound },
               ].map((item) => {
                 const Icon = item.icon;

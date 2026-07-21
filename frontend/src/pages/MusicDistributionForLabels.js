@@ -96,7 +96,7 @@ export default function MusicDistributionForLabels() {
             <p className="text-[11px] uppercase tracking-[0.2em] text-[#66a8ff]">Best next step</p>
             <h3 className="mt-4 font-unbounded text-3xl text-white">Go straight to Label pricing if you already know the roster needs structure.</h3>
             <p className="mt-4 text-sm leading-7 text-gray-400">
-              The Label plan is the clearest fit for branding, splits, staff access, and shared release workflow. Enterprise is there when white-label needs, migration, or bigger onboarding enter the picture.
+              The Label plan includes branding, splits, staff access, shared release workflow, and API access. White-label portals, migration help, and the QC Queue are available later through the Enterprise add-on.
             </p>
             <div className="mt-6 flex flex-col gap-3 sm:flex-row">
               <Link to="/pricing">

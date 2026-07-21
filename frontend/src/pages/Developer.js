@@ -337,8 +337,8 @@ export default function Developer() {
     return (
       <PublicPageShell
         eyebrow="Developer program"
-        title={<>API Portal access unlocks self-serve API keys.</>}
-        description="Upgrade to API Portal or Enterprise to generate scoped keys, review API activity, and monitor your ingested catalog from the API Portal dashboard."
+        title={<>Label includes self-serve API keys.</>}
+        description="Upgrade to Label to generate scoped keys, review API activity, and monitor your ingested catalog from the API dashboard."
         primaryCta={{ to: '/pricing', label: 'View Pricing' }}
         secondaryCta={{ to: '/api-docs', label: 'View API Docs' }}
         navLinks={[
@@ -353,9 +353,9 @@ export default function Developer() {
             <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-cyan-500/15">
               <KeyRound className="h-6 w-6 text-cyan-200" />
             </div>
-            <h2 className="mt-6 font-unbounded text-2xl text-white">Your current plan does not include API Portal keys.</h2>
+            <h2 className="mt-6 font-unbounded text-2xl text-white">Your current plan does not include API keys.</h2>
             <p className="mt-3 max-w-2xl text-sm leading-7 text-gray-400">
-              The API docs stay public, but key generation and usage monitoring are gated to API Portal and Enterprise accounts.
+              The API docs stay public, but key generation and usage monitoring are included with paid Label accounts.
             </p>
           </div>
         </section>

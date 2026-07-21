@@ -3,9 +3,9 @@ const PORTAL_SUPER_ADMIN_EMAILS = new Set(['jaxon@therecordbase.com']);
 export const PLAN_CATALOG = {
   artist: { label: 'Artist', price: '$0/year', royaltySplit: 90, artistLimit: 1, customBranding: false },
   musician: { label: 'Musician', price: '$10.99/year', royaltySplit: 100, artistLimit: 1, customBranding: false },
-  trb_core: { label: 'TRB Core', price: 'Selective', royaltySplit: 100, artistLimit: null, customBranding: false, imprintName: 'TRB Select' },
-  trb_grow: { label: 'TRB Grow', price: 'Selective', royaltySplit: 100, artistLimit: null, customBranding: false, imprintName: 'TRB Select' },
-  trb_select: { label: 'TRB Select', price: 'Selective', royaltySplit: 100, artistLimit: null, customBranding: false, imprintName: 'TRB Select' },
+  trb_core: { label: 'TRB Core', price: 'Paid program', royaltySplit: 100, artistLimit: null, customBranding: false, imprintName: 'TRB Select' },
+  trb_grow: { label: 'TRB Grow', price: 'Paid program', royaltySplit: 100, artistLimit: null, customBranding: false, imprintName: 'TRB Select' },
+  trb_select: { label: 'TRB Select', price: 'Paid program', royaltySplit: 100, artistLimit: null, customBranding: false, imprintName: 'TRB Select' },
   musician_pro: { label: 'Musician Pro', price: '$25.99/year', royaltySplit: 100, artistLimit: 5, customBranding: true },
   label: { label: 'Label', price: '$30.99/year', royaltySplit: 100, artistLimit: null, customBranding: true },
   api_portal: { label: 'API Portal', price: '$30.99/month', royaltySplit: 100, artistLimit: 5, customBranding: true, apiAccess: true },
@@ -15,7 +15,7 @@ export const PLAN_CATALOG = {
   growth: { label: 'Growth', price: 'Legacy', royaltySplit: 90, artistLimit: null, customBranding: false, legacy: true },
 };
 
-export const PUBLIC_PAID_PLANS = ['musician', 'musician_pro', 'label', 'api_portal'];
+export const PUBLIC_PAID_PLANS = ['musician', 'musician_pro', 'label'];
 const SELF_SERVE_PAID_PLANS = new Set([...PUBLIC_PAID_PLANS, 'manager', 'growth', 'enterprise']);
 const TEAM_ENABLED_PLANS = new Set(['trb_select', 'musician_pro', 'label', 'api_portal', 'enterprise', 'manager']);
 const ROSTER_ENABLED_PLANS = new Set(['artist', 'musician', 'trb_core', 'trb_grow', 'trb_select', 'musician_pro', 'label', 'api_portal', 'enterprise', 'manager']);
@@ -157,7 +157,10 @@ export function hasApiPortalAccess(user) {
   const explicitEnterprise = ['plan', 'active_paid_plan', 'current_plan', 'subscription_plan', 'plan_type']
     .some((field) => String(user?.[field] || '').trim().toLowerCase() === 'enterprise');
   if (explicitEnterprise || user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner) return true;
-  const plan = getEffectivePlan(user);
+  const plan = getEntitlementPlan(user);
+  if (plan === 'label') {
+    return isLabelTeamMember(user) || Boolean(user?.has_paid_subscription && user?.active_paid_plan === 'label');
+  }
   return Boolean(plan === 'api_portal' && user?.has_paid_subscription && user?.active_paid_plan === 'api_portal');
 }
 
