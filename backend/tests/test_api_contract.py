@@ -8398,6 +8398,25 @@ def test_toolost_track_payload_assigns_composer_to_first_existing_writer_when_mi
     ]
 
 
+def test_toolost_track_payload_can_force_composer_instrumentalist_for_provider_recovery():
+    payload = server.build_toolost_track_payload(
+        {
+            "language": "English",
+            "primary_artists": ["Primary Artist"],
+            "songwriter_names": ["Existing Songwriter", "Second Songwriter"],
+        },
+        {"title": "Provider Role Recovery"},
+        "tracks/provider-role-recovery.flac",
+        1,
+        force_composer_instrumentalist=True,
+    )
+
+    assert payload["writers"] == [
+        {"name": "Existing Songwriter", "role": ["composer", "instrumentalist"]},
+        {"name": "Second Songwriter", "role": ["composer"]},
+    ]
+
+
 def test_toolost_track_payload_preserves_explicit_empty_track_metadata():
     payload = server.build_toolost_track_payload(
         {
@@ -10142,8 +10161,13 @@ def test_toolost_export_recovers_expired_audio_keys_and_stale_payload_mapping(mo
             {"name": "Example Artist", "role": ["primary"]},
             {"name": "Featured Guest", "role": ["featuring"]},
         ]
+        expected_example_writer_roles = (
+            ["composer", "instrumentalist"]
+            if recovery_scenario == "composer_metadata"
+            else ["composer"]
+        )
         assert track_requests[-1]["tracks"][0]["writers"] == [
-            {"name": "Example Writer", "role": ["composer"]},
+            {"name": "Example Writer", "role": expected_example_writer_roles},
             {"name": "Legal Lyricist", "role": ["lyricist"]},
         ]
         assert track_requests[-1]["tracks"][0]["credits"] == [
@@ -10152,13 +10176,15 @@ def test_toolost_export_recovers_expired_audio_keys_and_stale_payload_mapping(mo
         assert releases.doc["toolost_production_payload_mapping_version"] == server.TOOLOST_PAYLOAD_MAPPING_VERSION
         if recovery_scenario == "composer_metadata":
             assert releases.doc["toolost_production_writer_roles_refreshed_at"]
+            assert releases.doc["toolost_production_writer_role_fallback"] == "composer_instrumentalist"
         upload_file.assert_not_called()
     elif recovery_scenario == "composer_rebuild":
         assert releases.doc["toolost_production_release_id"] == "toolost-release-2"
         assert releases.doc["toolost_production_replaced_writer_role_draft_id"] == "toolost-release-1"
         assert releases.doc["toolost_production_writer_role_draft_rebuilt_at"]
+        assert releases.doc["toolost_production_writer_role_fallback"] == "composer_instrumentalist"
         assert track_requests[-1]["tracks"][0]["writers"] == [
-            {"name": "Example Writer", "role": ["composer"]},
+            {"name": "Example Writer", "role": ["composer", "instrumentalist"]},
             {"name": "Legal Lyricist", "role": ["lyricist"]},
         ]
         upload_file.assert_called_once_with(

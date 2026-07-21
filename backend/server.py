@@ -2446,7 +2446,7 @@ TOOLOST_ADDITIONAL_DELIVERY_KEYS = {
     "lyricfind": "lyricfind",
 }
 TOOLOST_API_DISABLED_ADDITIONAL_DELIVERY_SERVICES = {"lyricfind"}
-TOOLOST_PAYLOAD_MAPPING_VERSION = 5
+TOOLOST_PAYLOAD_MAPPING_VERSION = 6
 
 
 def _toolost_name_list(value: Any) -> list[str]:
@@ -2838,7 +2838,14 @@ def build_toolost_metadata_payload(release: dict) -> dict:
     return {key: value for key, value in payload.items() if value not in (None, "", [])}
 
 
-def build_toolost_track_payload(release: dict, track: dict, audio_file_key: str, index: int) -> dict:
+def build_toolost_track_payload(
+    release: dict,
+    track: dict,
+    audio_file_key: str,
+    index: int,
+    *,
+    force_composer_instrumentalist: bool = False,
+) -> dict:
     primary_names = _toolost_name_list(_toolost_track_or_release_value(
         release,
         track,
@@ -2864,9 +2871,20 @@ def build_toolost_track_payload(release: dict, track: dict, audio_file_key: str,
         for name in names:
             _toolost_add_contributor(artists_by_name, name, [role])
     artists = list(artists_by_name.values())
+    writer_records = build_toolost_track_writers(release, track)
+    if force_composer_instrumentalist and writer_records:
+        fallback_writer = next(
+            (writer for writer in writer_records if "composer" in (writer.get("role") or [])),
+            writer_records[0],
+        )
+        fallback_roles = fallback_writer.setdefault("role", [])
+        if "composer" not in fallback_roles:
+            fallback_roles.insert(0, "composer")
+        if "instrumentalist" not in fallback_roles:
+            fallback_roles.append("instrumentalist")
     writers = [
         _toolost_writer_payload(writer)
-        for writer in build_toolost_track_writers(release, track)
+        for writer in writer_records
     ]
     credits = build_toolost_track_credits(release, track)
     if track.get("is_explicit") is not None:
@@ -32615,11 +32633,17 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 file_keys[key] = file_key
                 await complete_stage(f"audio_uploaded_{index}", {"toolost_production_audio_file_keys": file_keys})
 
-        async def register_toolost_tracks() -> None:
+        async def register_toolost_tracks(*, force_composer_instrumentalist: bool = False) -> None:
             nonlocal current_stage, latest_response
             current_stage = "tracks"
             track_payloads = [
-                build_toolost_track_payload(release, track, file_keys[str(index)], index)
+                build_toolost_track_payload(
+                    release,
+                    track,
+                    file_keys[str(index)],
+                    index,
+                    force_composer_instrumentalist=force_composer_instrumentalist,
+                )
                 for index, track in enumerate(tracks, start=1)
             ]
             await assert_job_lock()
@@ -32664,9 +32688,10 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 "Replaying Too Lost track metadata after stale composer validation for release %s",
                 source_release_id,
             )
-            await register_toolost_tracks()
+            await register_toolost_tracks(force_composer_instrumentalist=True)
             await complete_stage("tracks", {
                 "toolost_production_writer_roles_refreshed_at": datetime.now(timezone.utc).isoformat(),
+                "toolost_production_writer_role_fallback": "composer_instrumentalist",
             })
 
         async def rebuild_writer_role_draft() -> str:
@@ -32728,9 +32753,10 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             )
             await complete_stage("delivery")
             await upload_missing_track_audio()
-            await register_toolost_tracks()
+            await register_toolost_tracks(force_composer_instrumentalist=True)
             await complete_stage("tracks", {
                 "toolost_production_writer_role_draft_rebuilt_at": datetime.now(timezone.utc).isoformat(),
+                "toolost_production_writer_role_fallback": "composer_instrumentalist",
             })
             return previous_release_id
 
