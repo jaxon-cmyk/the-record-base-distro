@@ -2446,7 +2446,7 @@ TOOLOST_ADDITIONAL_DELIVERY_KEYS = {
     "lyricfind": "lyricfind",
 }
 TOOLOST_API_DISABLED_ADDITIONAL_DELIVERY_SERVICES = {"lyricfind"}
-TOOLOST_PAYLOAD_MAPPING_VERSION = 4
+TOOLOST_PAYLOAD_MAPPING_VERSION = 5
 
 
 def _toolost_name_list(value: Any) -> list[str]:
@@ -2711,6 +2711,24 @@ def build_toolost_payload_mapping_refresh_fields(completed_stages: Any) -> dict:
         "toolost_production_export_stage": "payload_mapping_refresh",
         "toolost_production_export_error": None,
         "toolost_production_payload_mapping_refreshed_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def build_toolost_writer_role_draft_reset_fields(completed_stages: Any) -> dict:
+    """Reset a provider draft whose writer-role relationships stayed stale."""
+    reusable_stages = sorted(
+        stage
+        for stage in set(completed_stages or [])
+        if stage in {"platform_lookup", "genre_lookup"}
+    )
+    return {
+        "toolost_production_release_id": None,
+        "toolost_production_completed_stages": reusable_stages,
+        "toolost_production_audio_file_keys": {},
+        "toolost_production_export_stage": "writer_role_draft_rebuild",
+        "toolost_production_export_error": None,
+        "toolost_production_writer_role_draft_rebuilt_at": datetime.now(timezone.utc).isoformat(),
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -32561,6 +32579,8 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         tracks = _toolost_track_list(release)
         expired_upload_recovery_attempted = False
         composer_metadata_recovery_attempted = False
+        writer_role_draft_rebuild_attempted = False
+        invalid_writer_role_draft_id: Optional[str] = None
 
         async def upload_missing_track_audio() -> None:
             nonlocal current_stage, latest_response
@@ -32649,6 +32669,71 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 "toolost_production_writer_roles_refreshed_at": datetime.now(timezone.utc).isoformat(),
             })
 
+        async def rebuild_writer_role_draft() -> str:
+            nonlocal current_stage, latest_response, toolost_release_id, file_keys, stages
+            nonlocal writer_role_draft_rebuild_attempted
+            writer_role_draft_rebuild_attempted = True
+            previous_release_id = str(toolost_release_id)
+            current_stage = "writer_role_draft_rebuild"
+            reset_fields = build_toolost_writer_role_draft_reset_fields(stages)
+            await assert_job_lock()
+            await _ensure_toolost_export_capacity({**release, **reset_fields})
+            reset_result = await job_collection.update_one(
+                {"id": job_id, "toolost_production_export_lock_id": lock_id},
+                {"$set": reset_fields},
+            )
+            if reset_result.matched_count != 1:
+                lock_lost.set()
+                raise HTTPException(
+                    status_code=409,
+                    detail="The broken Too Lost writer metadata could not be rebuilt because the export lock changed",
+                )
+            release.update(reset_fields)
+            stages = set(reset_fields["toolost_production_completed_stages"])
+            file_keys = {}
+            toolost_release_id = None
+
+            create_payload = {
+                "type": infer_toolost_release_type(release),
+                "title": release.get("title") or "Untitled Release",
+                "label": release.get("label_name") or release.get("sublabel_name") or "The Record Base",
+                "participants": build_toolost_participants(release),
+            }
+            await assert_job_lock()
+            latest_response = await request_toolost_api("POST", "/releases", create_payload)
+            replacement_release_id = toolost_response_data(latest_response).get("id")
+            if not replacement_release_id:
+                raise HTTPException(status_code=502, detail="Too Lost did not return an ID for the repaired writer-role draft")
+            toolost_release_id = str(replacement_release_id)
+            await complete_stage("draft_created", {
+                "toolost_production_release_id": toolost_release_id,
+                "toolost_production_replaced_writer_role_draft_id": previous_release_id,
+            })
+
+            current_stage = "metadata"
+            await assert_job_lock()
+            latest_response = await request_toolost_api(
+                "PATCH",
+                f"/releases/{toolost_release_id}/metadata",
+                build_toolost_metadata_payload(release),
+            )
+            await complete_stage("metadata")
+
+            current_stage = "delivery"
+            await assert_job_lock()
+            latest_response = await request_toolost_api(
+                "PATCH",
+                f"/releases/{toolost_release_id}/delivery",
+                delivery_payload,
+            )
+            await complete_stage("delivery")
+            await upload_missing_track_audio()
+            await register_toolost_tracks()
+            await complete_stage("tracks", {
+                "toolost_production_writer_role_draft_rebuilt_at": datetime.now(timezone.utc).isoformat(),
+            })
+            return previous_release_id
+
         await upload_missing_track_audio()
 
         if "tracks" not in stages:
@@ -32668,34 +32753,46 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 "YouTube Music" in (delivery_data.get("platforms") or [])
                 or bool((delivery_data.get("additional") or {}).get("youtube"))
             )
-            submit_payload = {
-                "acceptTerms": True,
-                "confirmRights": bool(release.get("rights_certified", True)),
-                "confirmYoutubeRights": confirm_youtube,
-                "idempotencyKey": build_toolost_submit_idempotency_key(toolost_release_id, source_fingerprint),
-            }
-            await assert_job_lock()
-            try:
-                latest_response = await request_toolost_api(
-                    "POST",
-                    f"/releases/{toolost_release_id}/submit",
-                    submit_payload,
-                )
-            except HTTPException as exc:
-                if not expired_upload_recovery_attempted and toolost_error_indicates_expired_upload_key(exc):
-                    await refresh_expired_upload_keys()
-                elif not composer_metadata_recovery_attempted and toolost_error_indicates_missing_composer(exc):
-                    await refresh_stale_writer_roles()
-                else:
-                    raise
+            while True:
+                submit_payload = {
+                    "acceptTerms": True,
+                    "confirmRights": bool(release.get("rights_certified", True)),
+                    "confirmYoutubeRights": confirm_youtube,
+                    "idempotencyKey": build_toolost_submit_idempotency_key(toolost_release_id, source_fingerprint),
+                }
                 current_stage = "submit"
                 await assert_job_lock()
-                latest_response = await request_toolost_api(
-                    "POST",
-                    f"/releases/{toolost_release_id}/submit",
-                    submit_payload,
-                )
+                try:
+                    latest_response = await request_toolost_api(
+                        "POST",
+                        f"/releases/{toolost_release_id}/submit",
+                        submit_payload,
+                    )
+                    break
+                except HTTPException as exc:
+                    if not expired_upload_recovery_attempted and toolost_error_indicates_expired_upload_key(exc):
+                        await refresh_expired_upload_keys()
+                        continue
+                    if toolost_error_indicates_missing_composer(exc):
+                        if not composer_metadata_recovery_attempted:
+                            await refresh_stale_writer_roles()
+                            continue
+                        if not writer_role_draft_rebuild_attempted:
+                            invalid_writer_role_draft_id = await rebuild_writer_role_draft()
+                            continue
+                    raise
             submission_accepted = True
+            if invalid_writer_role_draft_id and invalid_writer_role_draft_id != str(toolost_release_id):
+                try:
+                    await assert_job_lock()
+                    await request_toolost_api("DELETE", f"/releases/{invalid_writer_role_draft_id}")
+                except Exception as cleanup_exc:
+                    logger.warning(
+                        "Too Lost accepted replacement draft %s but old writer-role draft %s could not be deleted: %s",
+                        toolost_release_id,
+                        invalid_writer_role_draft_id,
+                        cleanup_exc,
+                    )
             submitted_at = datetime.now(timezone.utc).isoformat()
             submitted_fields = {
                 "toolost_production_export_status": "submitted",
