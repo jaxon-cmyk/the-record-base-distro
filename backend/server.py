@@ -2536,13 +2536,13 @@ def _toolost_split_legal_name(value: Any) -> tuple[str, str]:
 
 def _toolost_writer_payload(writer: dict) -> dict:
     first_name, last_name = _toolost_split_legal_name(writer.get("name"))
+    full_name = " ".join(part for part in (first_name, last_name) if part)
     return {
-        **writer,
-        # Too Lost validates this separately from firstName/lastName. Keep it
-        # provider-only so the customer's stored/displayed name is unchanged.
-        "fullName": " ".join(part for part in (first_name, last_name) if part),
-        "firstName": first_name,
-        "lastName": last_name,
+        # Too Lost's writer contract validates `name` as the full legal name.
+        # Apply the mononym fallback only at this provider boundary; the TRB
+        # release and track records keep the customer-entered name unchanged.
+        "name": full_name,
+        "role": list(writer.get("role") or []),
     }
 
 
