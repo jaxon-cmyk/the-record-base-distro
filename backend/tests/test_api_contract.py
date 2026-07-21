@@ -1926,6 +1926,25 @@ def test_additional_delivery_requires_an_individual_rights_confirmation():
     assert "SoundExchange" in exc_info.value.detail
 
 
+def test_retired_roblox_additional_delivery_is_ignored_for_legacy_export_queue_releases():
+    selected, confirmations = server.normalize_additional_delivery_services(
+        ["roblox", "youtube_content_id"],
+        {"roblox": True, "youtube_content_id": True},
+        require_confirmations=True,
+    )
+
+    assert selected == ["youtube_content_id"]
+    assert confirmations == {"youtube_content_id": True}
+
+    serialized = server.serialize_release({
+        "id": "legacy-roblox-release",
+        "additional_delivery_services": ["roblox", "youtube_content_id"],
+        "additional_delivery_rights_confirmations": {"roblox": True, "youtube_content_id": True},
+    })
+    assert serialized["additional_delivery_services"] == ["youtube_content_id"]
+    assert serialized["additional_delivery_rights_confirmations"] == {"youtube_content_id": True}
+
+
 def test_additional_content_id_creates_sourceaudio_queue_applications(monkeypatch):
     class FakeContentIdCases:
         def __init__(self):
@@ -8562,6 +8581,19 @@ def test_toolost_delivery_payload_omits_empty_additional_delivery():
 
     assert payload == {"delivery": {"platforms": ["Spotify", "Apple Music"]}}
     assert "additional" not in payload["delivery"]
+
+
+def test_toolost_delivery_payload_ignores_legacy_roblox_request():
+    payload = server.build_toolost_delivery_payload(
+        {
+            "delivery_store_mode": "all_stores",
+            "additional_delivery_services": ["roblox"],
+            "additional_delivery_rights_confirmations": {"roblox": True},
+        },
+        {"platforms": ["Spotify", "Apple Music"]},
+    )
+
+    assert payload == {"delivery": {"platforms": ["Spotify", "Apple Music"]}}
 
 
 def test_toolost_delivery_payload_rejects_unsupported_destinations():

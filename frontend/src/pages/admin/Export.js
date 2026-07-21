@@ -78,9 +78,9 @@ const additionalDeliveryLabels = {
   tracklib: 'Tracklib',
   hook: 'Hook',
   lyricfind: 'LyricFind',
-  roblox: 'Roblox',
   udio: 'Udio',
 };
+const retiredAdditionalDeliveryIds = new Set(['roblox']);
 
 function formatDeliveryStores(release) {
   const mode = (release?.delivery_store_mode || '').toLowerCase();
@@ -100,7 +100,9 @@ function formatDeliveryStores(release) {
 }
 
 function formatAdditionalDeliveries(release) {
-  const services = Array.isArray(release?.additional_delivery_services) ? release.additional_delivery_services : [];
+  const services = Array.isArray(release?.additional_delivery_services)
+    ? release.additional_delivery_services.filter((serviceId) => !retiredAdditionalDeliveryIds.has(serviceId))
+    : [];
   const confirmations = release?.additional_delivery_rights_confirmations || {};
   if (!services.length) return 'None requested';
   return services

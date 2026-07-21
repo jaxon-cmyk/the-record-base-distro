@@ -397,9 +397,9 @@ const additionalDeliveryOptions = [
   { id: 'tracklib', label: 'Tracklib', description: 'Let producers sample and clear your original music for official use.' },
   { id: 'hook', label: 'Hook', description: 'Get paid when your music is used in remixes by other creators.' },
   { id: 'lyricfind', label: 'LyricFind', description: 'Lyric licensing and synchronization across major music platforms.' },
-  { id: 'roblox', label: 'Roblox', description: 'Make your music available in Roblox for hundreds of millions of gamers.' },
   { id: 'udio', label: 'Udio', description: 'Request participation in royalty-bearing AI model training programs.' },
 ];
+const additionalDeliveryOptionIds = new Set(additionalDeliveryOptions.map((option) => option.id));
 
 function CMGUploadShell({ children }) {
   return (
@@ -1482,6 +1482,33 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       videoDistributionPaid,
     });
   }, [additionalDeliveryRights, additionalDeliveryServices, aiDisclosureReady, artworkFile, collaboratorSplits, collaboratorTotal, deliveryStoreMode, effectiveGenre, existingRelease?.artwork_path, existingRelease?.video_path, hasLimitedDeliveryPlan, isTransfer, isVideoDistribution, language, licenseType, originalIsrc, originalReleaseDate, originalUpc, preorderDate, primaryArtists, releaseDate, releaseFormat, releaseTimezone, rightsCertified, selectedDeliveryStores.length, territories, title, tracks, vevoChannelReady, videoBetaAcknowledged, videoDistributionPaid, videoFile]);
+  const audioProgressItems = useMemo(() => tracks.map((track, trackIndex) => {
+    const status = trackUploadStatus[trackIndex];
+    if (!status || !['uploading', 'retrying', 'processing', 'done', 'error'].includes(status.state)) {
+      return null;
+    }
+    const uploadedPercentMatch = String(status.message || '').match(/(\d{1,3})%/);
+    const uploadedPercent = uploadedPercentMatch ? Math.min(100, Number(uploadedPercentMatch[1])) : 0;
+    const progress = status.state === 'done' || status.state === 'error'
+      ? 100
+      : status.state === 'processing'
+        ? 85
+        : status.state === 'retrying'
+          ? 10
+          : Math.max(5, Math.round(uploadedPercent * 0.7));
+    return {
+      trackIndex,
+      title: track.title?.trim() || `Track ${trackIndex + 1}`,
+      state: status.state,
+      message: status.message,
+      progress,
+    };
+  }).filter(Boolean), [trackUploadStatus, tracks]);
+  const completedAudioTrackCount = audioProgressItems.filter((item) => item.state === 'done').length;
+  const failedAudioTrackCount = audioProgressItems.filter((item) => item.state === 'error').length;
+  const albumAudioProgress = audioProgressItems.length > 0
+    ? Math.round((completedAudioTrackCount / audioProgressItems.length) * 100)
+    : 0;
   const currentGuidance = isVideoDistribution && currentStep === 5
     ? {
       eyebrow: 'Video delivery',
@@ -1612,8 +1639,15 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             : allDeliveryStoreIds;
         setDeliveryStoreMode(hydratedDeliveryMode);
         setSelectedDeliveryStores(hydratedStores);
-        setAdditionalDeliveryServices(Array.isArray(data.additional_delivery_services) ? data.additional_delivery_services : []);
-        setAdditionalDeliveryRights(data.additional_delivery_rights_confirmations || {});
+        const hydratedAdditionalServices = Array.isArray(data.additional_delivery_services)
+          ? data.additional_delivery_services.filter((serviceId) => additionalDeliveryOptionIds.has(serviceId))
+          : [];
+        const savedAdditionalRights = data.additional_delivery_rights_confirmations || {};
+        setAdditionalDeliveryServices(hydratedAdditionalServices);
+        setAdditionalDeliveryRights(hydratedAdditionalServices.reduce((rights, serviceId) => ({
+          ...rights,
+          [serviceId]: savedAdditionalRights[serviceId] === true,
+        }), {}));
         setVideoFile(null);
         setAgreementFile(null);
         setSubmissionAttachmentFile(null);
@@ -2168,9 +2202,14 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
   useEffect(() => clearAudioPolling, [clearAudioPolling]);
 
-  const waitForAudioProcessing = useCallback((taskIds) => {
-    const uniqueTaskIds = [...new Set(taskIds.filter(Boolean))];
-    if (uniqueTaskIds.length === 0) return Promise.resolve();
+  const waitForAudioProcessing = useCallback((tasks) => {
+    const uniqueTasks = [...new Map(
+      tasks
+        .filter((task) => task?.taskId)
+        .map((task) => [task.taskId, task])
+    ).values()];
+    const uniqueTaskIds = uniqueTasks.map((task) => task.taskId);
+    if (uniqueTasks.length === 0) return Promise.resolve();
 
     clearAudioPolling();
     setAudioProcessingTaskIds(uniqueTaskIds);
@@ -2204,7 +2243,24 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           const responses = await Promise.all(uniqueTaskIds.map((taskId) => releasesAPI.getTrackStatus(taskId)));
           pollFailures = 0;
           const statuses = responses.map(({ data }) => data?.status);
-          const failedTask = responses.find(({ data }) => data?.status === 'failed');
+          const failedTaskIndex = responses.findIndex(({ data }) => data?.status === 'failed');
+          const completedCount = statuses.filter((status) => status === 'success').length;
+          setAudioProcessingMessage(`Processing Audio... ${completedCount}/${uniqueTasks.length} complete`);
+          setTrackUploadStatus((current) => {
+            const next = { ...current };
+            responses.forEach(({ data }, responseIndex) => {
+              const trackIndex = uniqueTasks[responseIndex].trackIndex;
+              if (data?.status === 'success') {
+                next[trackIndex] = { state: 'done', message: 'Audio processed successfully.' };
+              } else if (data?.status === 'failed') {
+                next[trackIndex] = { state: 'error', message: data?.error || 'Audio processing failed.' };
+              } else {
+                next[trackIndex] = { state: 'processing', message: 'Processing Audio...' };
+              }
+            });
+            return next;
+          });
+          const failedTask = failedTaskIndex >= 0 ? responses[failedTaskIndex] : null;
           if (failedTask) {
             finish(reject, new Error(failedTask.data?.error || 'Audio processing failed.'));
             return;
@@ -3387,9 +3443,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         });
       }
 
-      const audioTaskIds = audioTasks.map((task) => task.taskId);
-      await waitForAudioProcessing(audioTaskIds);
-      if (audioTaskIds.length > 0) {
+      await waitForAudioProcessing(audioTasks);
+      if (audioTasks.length > 0) {
         setTrackUploadStatus((current) => {
           const next = { ...current };
           audioTasks.forEach(({ trackIndex }) => {
@@ -7168,6 +7223,60 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           {currentStep === 6 && complianceStatus !== 'VERIFIED' && (
             <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
               W-9 is optional for release submission. Upload it later from the Dashboard if you want payouts to be active.
+            </div>
+          )}
+
+          {isSubmitting && audioProgressItems.length > 0 && (
+            <div
+              className="mt-6 rounded-xl border border-[#0070f3]/25 bg-[#0070f3]/5 p-4 sm:p-5"
+              data-testid="album-audio-processing-progress"
+              aria-live="polite"
+            >
+              <div className="mb-3 flex items-start justify-between gap-4">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#66a8ff]">Audio processing</p>
+                  <p className="mt-1 text-sm text-white">
+                    {completedAudioTrackCount} of {audioProgressItems.length} tracks complete
+                  </p>
+                </div>
+                <span className="text-sm font-semibold text-[#9fc8ff]">{albumAudioProgress}%</span>
+              </div>
+              <Progress
+                value={albumAudioProgress}
+                aria-label={`${completedAudioTrackCount} of ${audioProgressItems.length} audio tracks processed`}
+                className="h-2"
+              />
+              <div className="mt-4 max-h-72 space-y-3 overflow-y-auto pr-1">
+                {audioProgressItems.map((item) => (
+                  <div key={item.trackIndex} className="rounded-lg border border-white/10 bg-surface/80 px-3 py-3">
+                    <div className="mb-2 flex items-center justify-between gap-3 text-sm">
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-white">{item.trackIndex + 1}. {item.title}</p>
+                        <p className={`truncate text-xs ${item.state === 'error' ? 'text-red-300' : item.state === 'done' ? 'text-emerald-300' : 'text-gray-400'}`}>
+                          {item.message}
+                        </p>
+                      </div>
+                      {item.state === 'done' ? (
+                        <Check className="h-4 w-4 shrink-0 text-emerald-300" aria-label="Done processing" />
+                      ) : item.state === 'error' ? (
+                        <AlertTriangle className="h-4 w-4 shrink-0 text-red-300" aria-label="Processing failed" />
+                      ) : (
+                        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#66a8ff]" aria-label="Processing" />
+                      )}
+                    </div>
+                    <Progress
+                      value={item.progress}
+                      aria-label={`Track ${item.trackIndex + 1} ${item.state === 'done' ? 'processing complete' : item.message}`}
+                      className="h-1.5"
+                    />
+                  </div>
+                ))}
+              </div>
+              {failedAudioTrackCount > 0 && (
+                <p className="mt-3 text-xs text-red-300">
+                  {failedAudioTrackCount} track{failedAudioTrackCount === 1 ? '' : 's'} need attention before submission can continue.
+                </p>
+              )}
             </div>
           )}
 

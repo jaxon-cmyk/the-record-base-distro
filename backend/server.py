@@ -5212,9 +5212,9 @@ ADDITIONAL_DELIVERY_SERVICES = {
     "tracklib": "Tracklib",
     "hook": "Hook",
     "lyricfind": "LyricFind",
-    "roblox": "Roblox",
     "udio": "Udio",
 }
+RETIRED_ADDITIONAL_DELIVERY_SERVICES = {"roblox"}
 DELIVERY_STORE_ADDITIONAL_SERVICE_NAMES = {
     "youtube content id",
     "soundexchange",
@@ -5268,6 +5268,8 @@ def normalize_additional_delivery_services(
     for raw_service in selected_services or []:
         service_id = str(raw_service or "").strip().lower()
         if not service_id or service_id in seen:
+            continue
+        if service_id in RETIRED_ADDITIONAL_DELIVERY_SERVICES:
             continue
         if service_id not in ADDITIONAL_DELIVERY_SERVICES:
             raise HTTPException(status_code=400, detail=f"Unsupported additional delivery service: {service_id}")
@@ -24719,6 +24721,17 @@ def serialize_release(release: dict) -> dict:
         for store_id in selected_delivery_stores
         if store_id
     }
+    additional_delivery_services = [
+        str(service_id).strip().lower()
+        for service_id in (serialized.get("additional_delivery_services") or [])
+        if str(service_id).strip().lower() not in RETIRED_ADDITIONAL_DELIVERY_SERVICES
+    ]
+    additional_delivery_confirmations = serialized.get("additional_delivery_rights_confirmations") or {}
+    serialized["additional_delivery_services"] = additional_delivery_services
+    serialized["additional_delivery_rights_confirmations"] = {
+        service_id: additional_delivery_confirmations.get(service_id) is True
+        for service_id in additional_delivery_services
+    }
     serialized["upc"] = sanitize_display_code(serialized.get("upc"))
     serialized["isrc"] = sanitize_display_code(serialized.get("isrc"))
     serialized["tracks"] = [
@@ -32098,11 +32111,29 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         # before the claim is never overwritten by stale form data.
         validate_toolost_supplemental_assets(source_release)
         source_release = _apply_toolost_code_overrides(source_release, payload)
+        source_additional_services, source_additional_confirmations = normalize_additional_delivery_services(
+            source_release.get("additional_delivery_services") or [],
+            source_release.get("additional_delivery_rights_confirmations") or {},
+            require_confirmations=True,
+        )
+        source_release = {
+            **source_release,
+            "additional_delivery_services": source_additional_services,
+            "additional_delivery_rights_confirmations": source_additional_confirmations,
+            "additional_delivery_requested_at": (
+                source_release.get("additional_delivery_requested_at")
+                if source_additional_services
+                else None
+            ),
+        }
         validate_toolost_release_preflight(source_release)
         source_payload_updates = {
             "upc": source_release.get("upc"),
             "isrc": source_release.get("isrc"),
             "tracks": source_release.get("tracks") or [],
+            "additional_delivery_services": source_additional_services,
+            "additional_delivery_rights_confirmations": source_additional_confirmations,
+            "additional_delivery_requested_at": source_release.get("additional_delivery_requested_at"),
             "updated_at": now_iso,
         }
         submitted_pre_save_url = get_external_pre_save_url(source_release)
