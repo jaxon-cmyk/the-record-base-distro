@@ -2446,7 +2446,7 @@ TOOLOST_ADDITIONAL_DELIVERY_KEYS = {
     "lyricfind": "lyricfind",
 }
 TOOLOST_API_DISABLED_ADDITIONAL_DELIVERY_SERVICES = {"lyricfind"}
-TOOLOST_PAYLOAD_MAPPING_VERSION = 6
+TOOLOST_PAYLOAD_MAPPING_VERSION = 7
 
 
 def _toolost_name_list(value: Any) -> list[str]:
@@ -2525,6 +2525,117 @@ def _toolost_add_contributor(contributors: dict[str, dict], name: Any, roles: li
     for cleaned_role in cleaned_roles:
         if cleaned_role not in record["role"]:
             record["role"].append(cleaned_role)
+
+
+def _toolost_artist_profiles(value: Any) -> list[dict]:
+    """Keep rich artist profile fields while accepting legacy name-only lists."""
+    if value in (None, ""):
+        return []
+    entries = value if isinstance(value, (list, tuple, set)) else [value]
+    profiles: list[dict] = []
+    for entry in entries:
+        if isinstance(entry, dict):
+            profile = dict(entry)
+            name = str(profile.get("name") or profile.get("artist_name") or "").strip()
+        else:
+            name = str(entry or "").strip()
+            profile = {"name": name}
+        if not name:
+            continue
+        profile["name"] = name
+        profiles.append(profile)
+    return profiles
+
+
+def _toolost_artist_profiles_from_aliases(
+    source: Any,
+    profile_keys: tuple[str, ...],
+    name_keys: tuple[str, ...],
+) -> tuple[list[dict], bool]:
+    """Use authoritative name lists while enriching matching names from full profiles."""
+    profile_value, has_profile_key = _toolost_preferred_present_value(source, profile_keys)
+    name_value, has_name_key = _toolost_preferred_present_value(source, name_keys)
+    rich_profiles = _toolost_artist_profiles(profile_value)
+    if has_name_key:
+        rich_by_name = {profile["name"].casefold(): profile for profile in rich_profiles}
+        merged_profiles: list[dict] = []
+        for name_profile in _toolost_artist_profiles(name_value):
+            merged = dict(rich_by_name.get(name_profile["name"].casefold()) or {})
+            merged.update(name_profile)
+            merged_profiles.append(merged)
+        return merged_profiles, True
+    return rich_profiles, has_profile_key
+
+
+def _toolost_artist_connect(*profiles: Optional[dict]) -> Optional[dict]:
+    """Build Too Lost's documented external artist-profile connection object."""
+    usable_profiles = [profile for profile in profiles if isinstance(profile, dict)]
+    if any(profile.get("isNewArtist") is True or profile.get("is_new_artist") is True for profile in usable_profiles):
+        return None
+
+    def first_value(keys: tuple[str, ...]) -> Any:
+        for profile in usable_profiles:
+            for key in keys:
+                value = profile.get(key)
+                if value not in (None, ""):
+                    return value
+        return None
+
+    spotify_url = build_spotify_artist_url(first_value((
+        "spotifyUri", "spotify_uri", "spotifyUrl", "spotify_url", "spotify",
+    )))
+    apple_url = build_apple_music_artist_url(first_value((
+        "appleId", "apple_id", "appleUri", "apple_uri", "appleUrl", "apple_url", "apple",
+    )))
+    connect: dict[str, dict[str, str]] = {}
+    if apple_url:
+        connect["apple"] = {"url": apple_url}
+    if spotify_url:
+        connect["spotify"] = {"url": spotify_url}
+    return connect or None
+
+
+def _toolost_release_artist_profiles(release: dict) -> dict[str, dict]:
+    """Index saved release artist IDs so name-only legacy tracks can inherit their own profile links."""
+    profiles_by_name: dict[str, dict] = {}
+    for field in ("primary_artists_full", "featured_artists_full", "remixers_full"):
+        for profile in _toolost_artist_profiles(release.get(field)):
+            profiles_by_name.setdefault(profile["name"].casefold(), profile)
+
+    primary_names = _toolost_name_list(
+        release.get("primary_artists_full") or release.get("primary_artists")
+    )
+    if primary_names:
+        primary_profile = profiles_by_name.setdefault(
+            primary_names[0].casefold(),
+            {"name": primary_names[0]},
+        )
+        # Older TRB releases stored the first primary artist's links only on
+        # the release. Hydrate that same artist without applying the IDs to
+        # unrelated track participants.
+        if not any(primary_profile.get(key) for key in ("spotifyUri", "spotify_uri")):
+            primary_profile["spotify_uri"] = release.get("spotify_uri")
+        if not any(primary_profile.get(key) for key in ("appleId", "apple_id", "apple_uri")):
+            primary_profile["apple_uri"] = release.get("apple_uri")
+    return profiles_by_name
+
+
+def _toolost_add_artist(
+    contributors: dict[str, dict],
+    profile: dict,
+    role: str,
+    fallback_profile: Optional[dict] = None,
+) -> None:
+    name = str(profile.get("name") or "").strip()
+    _toolost_add_contributor(contributors, name, [role])
+    if not name:
+        return
+    record = contributors.get(name.casefold())
+    connect = _toolost_artist_connect(profile, fallback_profile)
+    if record is not None and connect:
+        record_connect = record.setdefault("connect", {})
+        for platform, platform_data in connect.items():
+            record_connect.setdefault(platform, platform_data)
 
 
 def _toolost_split_legal_name(value: Any) -> tuple[str, str]:
@@ -2846,30 +2957,46 @@ def build_toolost_track_payload(
     *,
     force_composer_instrumentalist: bool = False,
 ) -> dict:
-    primary_names = _toolost_name_list(_toolost_track_or_release_value(
-        release,
+    primary_profiles, has_track_primary_profiles = _toolost_artist_profiles_from_aliases(
         track,
-        ("primary_artists", "primary_artists_full", "artists", "artists_full"),
-        ("primary_artists", "primary_artists_full"),
-    ))
-    featured_names = _toolost_name_list(_toolost_preferred_present_value(
+        ("primary_artists_full", "artists_full"),
+        ("primary_artists", "artists"),
+    )
+    if not has_track_primary_profiles:
+        primary_profiles, _ = _toolost_artist_profiles_from_aliases(
+            release,
+            ("primary_artists_full",),
+            ("primary_artists",),
+        )
+    featured_profiles, _ = _toolost_artist_profiles_from_aliases(
         track,
-        ("featured_artists_full", "featured_artists"),
-    )[0])
-    featured_keys = {name.casefold() for name in featured_names}
-    primary_names = [name for name in primary_names if name.casefold() not in featured_keys]
-    remixer_names = _toolost_name_list(_toolost_preferred_present_value(
+        ("featured_artists_full",),
+        ("featured_artists",),
+    )
+    featured_keys = {profile["name"].casefold() for profile in featured_profiles}
+    primary_profiles = [
+        profile for profile in primary_profiles
+        if profile["name"].casefold() not in featured_keys
+    ]
+    remixer_profiles, _ = _toolost_artist_profiles_from_aliases(
         track,
-        ("remixers_full", "remixers"),
-    )[0])
+        ("remixers_full",),
+        ("remixers",),
+    )
+    release_profiles = _toolost_release_artist_profiles(release)
     artists_by_name: dict[str, dict] = {}
-    for role, names in (
-        ("primary", primary_names),
-        ("featuring", featured_names),
-        ("remixer", remixer_names),
+    for role, profiles in (
+        ("primary", primary_profiles),
+        ("featuring", featured_profiles),
+        ("remixer", remixer_profiles),
     ):
-        for name in names:
-            _toolost_add_contributor(artists_by_name, name, [role])
+        for profile in profiles:
+            _toolost_add_artist(
+                artists_by_name,
+                profile,
+                role,
+                release_profiles.get(profile["name"].casefold()),
+            )
     artists = list(artists_by_name.values())
     writer_records = build_toolost_track_writers(release, track)
     if force_composer_instrumentalist and writer_records:
@@ -3489,7 +3616,11 @@ def normalize_apple_artist_id(value: Optional[str]) -> Optional[str]:
 
 def build_apple_music_artist_url(value: Optional[str]) -> Optional[str]:
     artist_id = normalize_apple_artist_id(value)
-    return f"https://music.apple.com/artist/id{artist_id}" if artist_id else None
+    if not artist_id or not str(artist_id).isdigit():
+        return None
+    # Apple accepts the stable ID-only route and redirects it to the artist's
+    # localized, slugged page. Too Lost requires a complete URI in connect.apple.url.
+    return f"https://music.apple.com/us/artist/{artist_id}"
 
 
 def normalize_artist_profile_links(artist: dict) -> dict:

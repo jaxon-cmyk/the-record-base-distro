@@ -8319,6 +8319,96 @@ def test_toolost_track_payload_preserves_primary_and_featured_artist_roles():
     ]
 
 
+def test_toolost_track_payload_sends_canonical_spotify_and_apple_artist_connections():
+    payload = server.build_toolost_track_payload(
+        {
+            "primary_artists": ["Linked Artist"],
+            "primary_artists_full": [{
+                "name": "Linked Artist",
+                "spotifyUri": "spotify:artist:2CIMQHirSU0MQqyYHq0eOx",
+                "appleId": "https://music.apple.com/us/artist/linked-artist/id1452946818",
+            }],
+            "songwriter_names": ["Legal Writer"],
+            "language": "English",
+        },
+        {
+            "title": "Connected Profiles",
+            # Legacy tracks may retain only the artist name. The matching
+            # release profile is the authoritative source for its saved IDs.
+            "primary_artists": ["Linked Artist"],
+            "featured_artists_full": [{
+                "name": "Featured Artist",
+                "spotifyUri": "https://open.spotify.com/artist/0TnOYISbd1XYRBk9myaseg?si=test",
+                "appleId": "id1065981054",
+            }],
+        },
+        "tracks/connected-profiles.flac",
+        1,
+    )
+
+    assert payload["artists"] == [
+        {
+            "name": "Linked Artist",
+            "role": ["primary"],
+            "connect": {
+                "apple": {"url": "https://music.apple.com/us/artist/1452946818"},
+                "spotify": {"url": "https://open.spotify.com/artist/2CIMQHirSU0MQqyYHq0eOx"},
+            },
+        },
+        {
+            "name": "Featured Artist",
+            "role": ["featuring"],
+            "connect": {
+                "apple": {"url": "https://music.apple.com/us/artist/1065981054"},
+                "spotify": {"url": "https://open.spotify.com/artist/0TnOYISbd1XYRBk9myaseg"},
+            },
+        },
+    ]
+
+
+def test_toolost_track_payload_uses_legacy_release_artist_ids_without_leaking_them_to_other_artists():
+    payload = server.build_toolost_track_payload(
+        {
+            "primary_artists": ["Release Artist", "Second Artist"],
+            "spotify_uri": "spotify:artist:2CIMQHirSU0MQqyYHq0eOx",
+            "apple_uri": "1452946818",
+            "songwriter_names": ["Legal Writer"],
+            "language": "English",
+        },
+        {
+            "title": "Legacy Connections",
+            "primary_artists": ["Release Artist", "Second Artist"],
+        },
+        "tracks/legacy-connections.flac",
+        1,
+    )
+
+    assert payload["artists"] == [
+        {
+            "name": "Release Artist",
+            "role": ["primary"],
+            "connect": {
+                "apple": {"url": "https://music.apple.com/us/artist/1452946818"},
+                "spotify": {"url": "https://open.spotify.com/artist/2CIMQHirSU0MQqyYHq0eOx"},
+            },
+        },
+        {"name": "Second Artist", "role": ["primary"]},
+    ]
+
+
+def test_toolost_artist_connections_omit_new_artists_and_invalid_apple_ids():
+    assert server._toolost_artist_connect({
+        "name": "New Artist",
+        "isNewArtist": True,
+        "spotifyUri": "spotify:artist:2CIMQHirSU0MQqyYHq0eOx",
+        "appleId": "1452946818",
+    }) is None
+    assert server._toolost_artist_connect({
+        "name": "Invalid Apple",
+        "appleId": "not-an-apple-artist-id",
+    }) is None
+
+
 def test_toolost_release_and_track_payloads_do_not_promote_featured_artists_to_primary():
     release = {
         "primary_artists": ["Primary Artist"],
