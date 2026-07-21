@@ -9752,6 +9752,193 @@ def test_missing_toolost_remote_draft_reset_preserves_only_lookup_checkpoints():
     assert fields["toolost_production_remote_draft_recreated_at"]
 
 
+def test_toolost_expired_upload_key_error_detection_handles_nested_provider_response():
+    error = server.HTTPException(
+        status_code=422,
+        detail={
+            "message": "Too Lost rejected the track payload",
+            "response": {
+                "body": {
+                    "errors": ["Upload key has expired. Request a new upload URL."],
+                },
+            },
+        },
+    )
+
+    assert server.toolost_error_indicates_expired_upload_key(error) is True
+    assert server.toolost_error_indicates_expired_upload_key(
+        server.HTTPException(status_code=422, detail="Writer full name is required"),
+    ) is False
+
+
+def test_expired_toolost_upload_key_reset_keeps_non_audio_checkpoints():
+    fields = server.build_toolost_expired_upload_key_reset_fields([
+        "platform_lookup",
+        "genre_lookup",
+        "draft_created",
+        "metadata",
+        "delivery",
+        "audio_uploaded_1",
+        "audio_uploaded_12",
+        "tracks",
+    ])
+
+    assert fields["toolost_production_completed_stages"] == [
+        "delivery",
+        "draft_created",
+        "genre_lookup",
+        "metadata",
+        "platform_lookup",
+    ]
+    assert fields["toolost_production_audio_file_keys"] == {}
+    assert fields["toolost_production_export_stage"] == "audio_upload_key_refresh"
+    assert fields["toolost_production_export_error"] is None
+    assert fields["toolost_production_upload_keys_refreshed_at"]
+
+
+@pytest.mark.parametrize("expired_stage", ["tracks", "submit"])
+def test_toolost_export_automatically_refreshes_expired_audio_upload_key(monkeypatch, tmp_path, expired_stage):
+    source_fingerprint = "stable-source-fingerprint"
+    release = {
+        "id": "expired-upload-key-release",
+        "status": "approved",
+        "distribution_mode": "music",
+        "is_exported": False,
+        "title": "Fresh Upload Key",
+        "label_name": "TRB Select",
+        "genre": "Rock",
+        "language": "English",
+        "release_date": "2026-08-07",
+        "primary_artists": ["Example Artist"],
+        "rights_certified": True,
+        "delivery_store_mode": "all_stores",
+        "tracks": [{
+            "track_number": 1,
+            "title": "Example Track",
+            "audio_path": "uploads/example.wav",
+            "primary_artists": ["Example Artist"],
+            "songwriter_names": ["Example Writer"],
+        }],
+        "toolost_production_source_fingerprint": source_fingerprint,
+        "toolost_production_release_id": "toolost-release-1",
+        "toolost_production_platform_lookup": {"platforms": ["Spotify"]},
+        "toolost_production_genre_lookup": ["Rock"],
+        "toolost_production_completed_stages": [
+            "platform_lookup",
+            "genre_lookup",
+            "draft_created",
+            "metadata",
+            "delivery",
+            "audio_uploaded_1",
+        ] + (["tracks"] if expired_stage == "submit" else []),
+        "toolost_production_audio_file_keys": {"1": "expired-file-key"},
+        "toolost_production_export_status": "failed",
+    }
+
+    class ExportCollection:
+        def __init__(self, document):
+            self.doc = dict(document)
+
+        def apply_update(self, update):
+            self.doc.update(update.get("$set") or {})
+            for key in (update.get("$unset") or {}):
+                self.doc.pop(key, None)
+
+        async def find_one(self, _query, _projection=None):
+            return dict(self.doc)
+
+        async def find_one_and_update(self, _query, update, projection=None, return_document=None):
+            self.apply_update(update)
+            return dict(self.doc)
+
+        async def update_one(self, _query, update):
+            self.apply_update(update)
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+    releases = ExportCollection(release)
+    remote_calls = []
+    submit_calls = 0
+    track_calls = 0
+
+    async def request_toolost(method, path, payload=None):
+        nonlocal submit_calls, track_calls
+        remote_calls.append((method, path, payload))
+        if method == "GET" and path == "/releases/toolost-release-1":
+            return {"body": {"data": {"id": "toolost-release-1"}}}
+        if method == "POST" and path.endswith("/tracks/upload-url"):
+            return {
+                "body": {
+                    "data": {
+                        "uploadUrl": "https://uploads.example.test/fresh",
+                        "fileKey": "fresh-file-key",
+                        "method": "PUT",
+                    },
+                },
+            }
+        if method == "PUT" and path.endswith("/tracks"):
+            track_calls += 1
+            if expired_stage == "tracks" and track_calls == 1:
+                raise server.HTTPException(
+                    status_code=422,
+                    detail={"message": "Upload key has expired. Request a new upload URL."},
+                )
+            return {"body": {"data": {"tracks": payload["tracks"]}}}
+        if method == "POST" and path.endswith("/submit"):
+            submit_calls += 1
+            if expired_stage == "submit" and submit_calls == 1:
+                raise server.HTTPException(
+                    status_code=422,
+                    detail={"message": "Upload key has expired. Request a new upload URL."},
+                )
+            return {"body": {"data": {"status": "submitted"}}}
+        raise AssertionError(f"Unexpected Too Lost request: {method} {path}")
+
+    flac_path = tmp_path / "example.flac"
+    flac_path.write_bytes(b"fake-flac")
+    quota_check = AsyncMock()
+    upload_file = Mock()
+    monkeypatch.setattr(server, "TOOLOST_ENVIRONMENT", "production")
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases))
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value={"_id": "admin-1"}))
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda *_args: None)
+    monkeypatch.setattr(server, "validate_toolost_release_preflight", lambda *_args: None)
+    monkeypatch.setattr(server, "build_toolost_source_fingerprint", lambda *_args: source_fingerprint)
+    monkeypatch.setattr(server, "_ensure_toolost_export_capacity", quota_check)
+    monkeypatch.setattr(server, "request_toolost_api", request_toolost)
+    monkeypatch.setattr(server, "prepare_toolost_flac", AsyncMock(return_value=flac_path))
+    monkeypatch.setattr(server, "put_toolost_presigned_file", upload_file)
+    monkeypatch.setattr(server, "create_toolost_export_log", AsyncMock())
+    monkeypatch.setattr(server, "ensure_release_in_store", AsyncMock())
+    monkeypatch.setattr(server, "log_audit_event", AsyncMock())
+    monkeypatch.setattr(server, "get_release_owner", AsyncMock(return_value=None))
+    monkeypatch.setattr(server, "log_activity_event", AsyncMock())
+    monkeypatch.setattr(server, "get_toolost_usage_status_best_effort", AsyncMock(return_value={}))
+
+    response = asyncio.run(server.export_admin_toolost_release(
+        release["id"],
+        server.ToolostProductionExportRequest(),
+        SimpleNamespace(),
+    ))
+
+    track_requests = [payload for method, path, payload in remote_calls if method == "PUT" and path.endswith("/tracks")]
+    upload_url_requests = [call for call in remote_calls if call[0] == "POST" and call[1].endswith("/tracks/upload-url")]
+    assert response["message"] == "Release submitted to Too Lost and moved to pending distribution"
+    assert submit_calls == (2 if expired_stage == "submit" else 1)
+    assert track_calls == (2 if expired_stage == "tracks" else 1)
+    assert len(upload_url_requests) == 1
+    assert track_requests[-1]["tracks"][0]["audioFileKey"] == "fresh-file-key"
+    assert releases.doc["toolost_production_audio_file_keys"] == {"1": "fresh-file-key"}
+    assert "submitted" in releases.doc["toolost_production_completed_stages"]
+    assert releases.doc["toolost_production_upload_keys_refreshed_at"]
+    assert quota_check.await_count == 2
+    upload_file.assert_called_once_with(
+        "https://uploads.example.test/fresh",
+        flac_path,
+        {},
+        "PUT",
+    )
+
+
 def test_resolve_media_binary_rejects_missing_configured_path(tmp_path):
     assert server.resolve_media_binary("ffmpeg", str(tmp_path / "missing-ffmpeg")) is None
 

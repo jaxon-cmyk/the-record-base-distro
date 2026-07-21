@@ -2676,6 +2676,47 @@ def build_toolost_missing_remote_draft_reset_fields(completed_stages: Any) -> di
     }
 
 
+def toolost_error_indicates_expired_upload_key(error: Any) -> bool:
+    """Recognize Too Lost's stale audio file-key response in nested API errors."""
+    values: list[str] = []
+
+    def collect(value: Any) -> None:
+        if isinstance(value, HTTPException):
+            collect(value.detail)
+        elif isinstance(value, dict):
+            for nested in value.values():
+                collect(nested)
+        elif isinstance(value, (list, tuple, set)):
+            for nested in value:
+                collect(nested)
+        elif isinstance(value, str):
+            values.append(value)
+
+    collect(error)
+    message = " ".join(values).casefold()
+    return (
+        ("upload key" in message and "expired" in message)
+        or "request a new upload url" in message
+    )
+
+
+def build_toolost_expired_upload_key_reset_fields(completed_stages: Any) -> dict:
+    """Discard only stale audio checkpoints so the existing draft can resume."""
+    reusable_stages = sorted(
+        stage
+        for stage in set(completed_stages or [])
+        if stage != "tracks" and not str(stage).startswith("audio_uploaded_")
+    )
+    return {
+        "toolost_production_completed_stages": reusable_stages,
+        "toolost_production_audio_file_keys": {},
+        "toolost_production_export_stage": "audio_upload_key_refresh",
+        "toolost_production_export_error": None,
+        "toolost_production_upload_keys_refreshed_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 def build_toolost_metadata_payload(release: dict) -> dict:
     release_year = _toolost_year_from_release(release)
     artwork_url = build_export_artwork_url(release) or str(release.get("artwork_url") or release.get("artwork_external_url") or "").strip()
@@ -32408,43 +32449,93 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             await complete_stage("delivery")
 
         tracks = _toolost_track_list(release)
-        for index, track in enumerate(tracks, start=1):
-            key = str(index)
-            if file_keys.get(key):
-                continue
-            current_stage = f"audio_upload_{index}"
+        expired_upload_recovery_attempted = False
+
+        async def upload_missing_track_audio() -> None:
+            nonlocal current_stage, latest_response
+            for index, track in enumerate(tracks, start=1):
+                key = str(index)
+                if file_keys.get(key):
+                    continue
+                current_stage = f"audio_upload_{index}"
+                await assert_job_lock()
+                flac_path = await prepare_toolost_flac(release, track, index)
+                await assert_job_lock()
+                safe_title = re.sub(r"[^A-Za-z0-9._-]+", "-", str(track.get("title") or f"track-{index}")).strip("-.") or f"track-{index}"
+                latest_response = await request_toolost_api("POST", f"/releases/{toolost_release_id}/tracks/upload-url", {
+                    "kind": "audio",
+                    "fileName": f"{safe_title[:200]}.flac",
+                    "contentType": "audio/flac",
+                })
+                upload_data = toolost_response_data(latest_response)
+                upload_url = upload_data.get("uploadUrl")
+                file_key = upload_data.get("fileKey")
+                if not upload_url or not file_key:
+                    raise HTTPException(status_code=502, detail=f"Too Lost did not return upload details for track {index}")
+                await assert_job_lock()
+                await asyncio.to_thread(
+                    put_toolost_presigned_file,
+                    upload_url,
+                    flac_path,
+                    upload_data.get("headers") or {},
+                    upload_data.get("method") or "PUT",
+                )
+                await assert_job_lock()
+                file_keys[key] = file_key
+                await complete_stage(f"audio_uploaded_{index}", {"toolost_production_audio_file_keys": file_keys})
+
+        async def register_toolost_tracks() -> None:
+            nonlocal current_stage, latest_response
+            current_stage = "tracks"
+            track_payloads = [
+                build_toolost_track_payload(release, track, file_keys[str(index)], index)
+                for index, track in enumerate(tracks, start=1)
+            ]
             await assert_job_lock()
-            flac_path = await prepare_toolost_flac(release, track, index)
-            await assert_job_lock()
-            safe_title = re.sub(r"[^A-Za-z0-9._-]+", "-", str(track.get("title") or f"track-{index}")).strip("-.") or f"track-{index}"
-            latest_response = await request_toolost_api("POST", f"/releases/{toolost_release_id}/tracks/upload-url", {
-                "kind": "audio",
-                "fileName": f"{safe_title[:200]}.flac",
-                "contentType": "audio/flac",
-            })
-            upload_data = toolost_response_data(latest_response)
-            upload_url = upload_data.get("uploadUrl")
-            file_key = upload_data.get("fileKey")
-            if not upload_url or not file_key:
-                raise HTTPException(status_code=502, detail=f"Too Lost did not return upload details for track {index}")
-            await assert_job_lock()
-            await asyncio.to_thread(
-                put_toolost_presigned_file,
-                upload_url,
-                flac_path,
-                upload_data.get("headers") or {},
-                upload_data.get("method") or "PUT",
+            latest_response = await request_toolost_api(
+                "PUT",
+                f"/releases/{toolost_release_id}/tracks",
+                {"tracks": track_payloads},
             )
+
+        async def refresh_expired_upload_keys() -> None:
+            nonlocal current_stage, expired_upload_recovery_attempted, file_keys, stages
+            expired_upload_recovery_attempted = True
+            current_stage = "audio_upload_key_refresh"
+            reset_fields = build_toolost_expired_upload_key_reset_fields(stages)
             await assert_job_lock()
-            file_keys[key] = file_key
-            await complete_stage(f"audio_uploaded_{index}", {"toolost_production_audio_file_keys": file_keys})
+            # Re-run the quota guard with every audio key marked missing before
+            # spending the calls required to regenerate the upload URLs.
+            await _ensure_toolost_export_capacity({**release, **reset_fields})
+            reset_result = await job_collection.update_one(
+                {"id": job_id, "toolost_production_export_lock_id": lock_id},
+                {"$set": reset_fields},
+            )
+            if reset_result.matched_count != 1:
+                lock_lost.set()
+                raise HTTPException(
+                    status_code=409,
+                    detail="Expired Too Lost upload keys could not be refreshed because the export lock changed",
+                )
+            release.update(reset_fields)
+            stages = set(reset_fields["toolost_production_completed_stages"])
+            file_keys = {}
+            logger.info("Refreshing expired Too Lost audio upload keys for release %s", source_release_id)
+            await upload_missing_track_audio()
+            await register_toolost_tracks()
+            await complete_stage("tracks")
+
+        await upload_missing_track_audio()
 
         if "tracks" not in stages:
-            current_stage = "tracks"
-            track_payloads = [build_toolost_track_payload(release, track, file_keys[str(index)], index) for index, track in enumerate(tracks, start=1)]
-            await assert_job_lock()
-            latest_response = await request_toolost_api("PUT", f"/releases/{toolost_release_id}/tracks", {"tracks": track_payloads})
-            await complete_stage("tracks")
+            try:
+                await register_toolost_tracks()
+            except HTTPException as exc:
+                if not toolost_error_indicates_expired_upload_key(exc):
+                    raise
+                await refresh_expired_upload_keys()
+            else:
+                await complete_stage("tracks")
 
         if "submitted" not in stages:
             current_stage = "submit"
@@ -32453,13 +32544,30 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 "YouTube Music" in (delivery_data.get("platforms") or [])
                 or bool((delivery_data.get("additional") or {}).get("youtube"))
             )
-            await assert_job_lock()
-            latest_response = await request_toolost_api("POST", f"/releases/{toolost_release_id}/submit", {
+            submit_payload = {
                 "acceptTerms": True,
                 "confirmRights": bool(release.get("rights_certified", True)),
                 "confirmYoutubeRights": confirm_youtube,
                 "idempotencyKey": build_toolost_submit_idempotency_key(toolost_release_id, source_fingerprint),
-            })
+            }
+            await assert_job_lock()
+            try:
+                latest_response = await request_toolost_api(
+                    "POST",
+                    f"/releases/{toolost_release_id}/submit",
+                    submit_payload,
+                )
+            except HTTPException as exc:
+                if expired_upload_recovery_attempted or not toolost_error_indicates_expired_upload_key(exc):
+                    raise
+                await refresh_expired_upload_keys()
+                current_stage = "submit"
+                await assert_job_lock()
+                latest_response = await request_toolost_api(
+                    "POST",
+                    f"/releases/{toolost_release_id}/submit",
+                    submit_payload,
+                )
             submission_accepted = True
             submitted_at = datetime.now(timezone.utc).isoformat()
             submitted_fields = {
