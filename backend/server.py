@@ -457,14 +457,18 @@ TOOLOST_REMOTE_CALL_RESERVE = read_int_env("TOOLOST_REMOTE_CALL_RESERVE", 500, m
 TOOLOST_REQUESTS_PER_MINUTE = read_int_env("TOOLOST_REQUESTS_PER_MINUTE", 25, minimum=1, maximum=25)
 TOOLOST_EXPORT_LOCK_STALE_SECONDS = read_int_env("TOOLOST_EXPORT_LOCK_STALE_SECONDS", 600, minimum=300, maximum=7200)
 TOOLOST_EXPORT_LOCK_HEARTBEAT_SECONDS = min(60, max(15, TOOLOST_EXPORT_LOCK_STALE_SECONDS // 4))
-# Artwork and 200 MB audio uploads can take longer than an API request. Keep a
-# separate, longer stale window so an export can never snapshot a half-written
-# source file, while still allowing recovery after an interrupted upload.
+# Source-file mutations renew a short lease while they are active. This keeps
+# exports away from partially replaced files without leaving a release blocked
+# for an hour when an upload worker exits before its finally block runs.
 TOOLOST_SOURCE_MUTATION_LOCK_STALE_SECONDS = read_int_env(
     "TOOLOST_SOURCE_MUTATION_LOCK_STALE_SECONDS",
-    3600,
-    minimum=900,
-    maximum=14400,
+    45,
+    minimum=15,
+    maximum=300,
+)
+TOOLOST_SOURCE_MUTATION_LOCK_HEARTBEAT_SECONDS = min(
+    15,
+    max(5, TOOLOST_SOURCE_MUTATION_LOCK_STALE_SECONDS // 3),
 )
 
 
@@ -4047,22 +4051,34 @@ def get_audio_file_path(release_id: str, extension: str = "wav") -> Path:
     return AUDIO_UPLOAD_DIR / f"{release_id}_audio.{extension}"
 
 
+def normalize_asset_track_number(value: Any, *, default: int = 0) -> int:
+    try:
+        track_number = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return track_number if track_number > 0 else default
+
+
 def get_track_audio_file_path(release_id: str, track_number: int, extension: str = "wav") -> Path:
-    if track_number == 1:
+    normalized_track_number = normalize_asset_track_number(track_number, default=1)
+    if normalized_track_number == 1:
         return get_audio_file_path(release_id, extension)
-    return AUDIO_UPLOAD_DIR / f"{release_id}_track_{track_number}.{extension}"
+    return AUDIO_UPLOAD_DIR / f"{release_id}_track_{normalized_track_number}.{extension}"
 
 
 def get_track_atmos_file_path(release_id: str, track_number: int, extension: str = "wav") -> Path:
-    return ATMOS_UPLOAD_DIR / f"{release_id}_track_{max(1, int(track_number or 1))}_atmos.{extension}"
+    track_number = normalize_asset_track_number(track_number, default=1)
+    return ATMOS_UPLOAD_DIR / f"{release_id}_track_{track_number}_atmos.{extension}"
 
 
 def get_track_instrumental_alternate_file_path(release_id: str, track_number: int, extension: str = "wav") -> Path:
-    return TRACK_VARIANT_UPLOAD_DIR / f"{release_id}_track_{max(1, int(track_number or 1))}_instrumental_alternate.{extension}"
+    track_number = normalize_asset_track_number(track_number, default=1)
+    return TRACK_VARIANT_UPLOAD_DIR / f"{release_id}_track_{track_number}_instrumental_alternate.{extension}"
 
 
 def get_track_apple_digital_master_file_path(release_id: str, track_number: int, extension: str = "wav") -> Path:
-    return TRACK_VARIANT_UPLOAD_DIR / f"{release_id}_track_{max(1, int(track_number or 1))}_apple_digital_master.{extension}"
+    track_number = normalize_asset_track_number(track_number, default=1)
+    return TRACK_VARIANT_UPLOAD_DIR / f"{release_id}_track_{track_number}_apple_digital_master.{extension}"
 
 
 def get_audio_file_candidates(release_id: str) -> List[Path]:
@@ -4070,24 +4086,36 @@ def get_audio_file_candidates(release_id: str) -> List[Path]:
 
 
 def get_track_audio_file_candidates(release_id: str, track_number: int) -> List[Path]:
+    track_number = normalize_asset_track_number(track_number)
+    if track_number <= 0:
+        return []
     if track_number == 1:
         return get_audio_file_candidates(release_id)
     return sorted(AUDIO_UPLOAD_DIR.glob(f"{release_id}_track_{track_number}.*"))
 
 
 def get_track_atmos_file_candidates(release_id: str, track_number: int) -> List[Path]:
-    return sorted(ATMOS_UPLOAD_DIR.glob(f"{release_id}_track_{max(1, int(track_number or 1))}_atmos.*"))
+    track_number = normalize_asset_track_number(track_number)
+    if track_number <= 0:
+        return []
+    return sorted(ATMOS_UPLOAD_DIR.glob(f"{release_id}_track_{track_number}_atmos.*"))
 
 
 def get_track_instrumental_alternate_file_candidates(release_id: str, track_number: int) -> List[Path]:
+    track_number = normalize_asset_track_number(track_number)
+    if track_number <= 0:
+        return []
     return sorted(TRACK_VARIANT_UPLOAD_DIR.glob(
-        f"{release_id}_track_{max(1, int(track_number or 1))}_instrumental_alternate.*"
+        f"{release_id}_track_{track_number}_instrumental_alternate.*"
     ))
 
 
 def get_track_apple_digital_master_file_candidates(release_id: str, track_number: int) -> List[Path]:
+    track_number = normalize_asset_track_number(track_number)
+    if track_number <= 0:
+        return []
     return sorted(TRACK_VARIANT_UPLOAD_DIR.glob(
-        f"{release_id}_track_{max(1, int(track_number or 1))}_apple_digital_master.*"
+        f"{release_id}_track_{track_number}_apple_digital_master.*"
     ))
 
 
@@ -4130,7 +4158,7 @@ def resolve_track_audio_path(release_id: str, track: Optional[dict]) -> Optional
     if track_audio_path and Path(track_audio_path).exists():
         return track_audio_path
 
-    track_number = int(track.get("track_number") or 0)
+    track_number = normalize_asset_track_number(track.get("track_number"))
     if track_number <= 0:
         return None
 
@@ -4148,7 +4176,7 @@ def resolve_track_atmos_path(release_id: str, track: Optional[dict]) -> Optional
     if atmos_path and Path(atmos_path).exists():
         return atmos_path
 
-    track_number = int(track.get("track_number") or 0)
+    track_number = normalize_asset_track_number(track.get("track_number"))
     if track_number <= 0:
         return None
 
@@ -4166,7 +4194,7 @@ def resolve_track_instrumental_alternate_path(release_id: str, track: Optional[d
     if stored_path and Path(stored_path).exists():
         return stored_path
 
-    track_number = int(track.get("track_number") or 0)
+    track_number = normalize_asset_track_number(track.get("track_number"))
     if track_number <= 0:
         return None
     for candidate in get_track_instrumental_alternate_file_candidates(release_id, track_number):
@@ -4183,7 +4211,7 @@ def resolve_track_apple_digital_master_path(release_id: str, track: Optional[dic
     if stored_path and Path(stored_path).exists():
         return stored_path
 
-    track_number = int(track.get("track_number") or 0)
+    track_number = normalize_asset_track_number(track.get("track_number"))
     if track_number <= 0:
         return None
     for candidate in get_track_apple_digital_master_file_candidates(release_id, track_number):
@@ -15260,9 +15288,15 @@ async def update_audio_processing_task(task_id: str, status: str, *, error: Opti
 async def process_track_audio_task(task_id: str, release_id: str, audio_path: str, *, track_number: Optional[int] = None) -> None:
     try:
         await process_release_audio_scan_background(release_id, audio_path, track_number=track_number)
-        release = await db.releases.find_one({"id": release_id}, {"_id": 0, "moderation_status": 1, "moderation_reason": 1})
+        release = await db.releases.find_one(
+            {"id": release_id},
+            {"_id": 0, "moderation_status": 1, "moderation_reason": 1, "moderation_details": 1},
+        )
         moderation_status = str((release or {}).get("moderation_status") or "").upper()
-        if moderation_status == "FAILED":
+        moderation_details = (release or {}).get("moderation_details")
+        preflight_details = moderation_details.get("preflight") if isinstance(moderation_details, dict) else None
+        preflight_failed = isinstance(preflight_details, dict) and preflight_details.get("passed") is False
+        if moderation_status == "FAILED" or preflight_failed:
             await update_audio_processing_task(
                 task_id,
                 "failed",
@@ -31710,18 +31744,51 @@ def is_release_waiting_in_admin_export_queue(release: Optional[dict]) -> bool:
     )
 
 
+def toolost_source_mutation_lease_timestamp(release: Optional[dict]) -> Optional[datetime]:
+    if not release or not release.get("toolost_source_mutation_lock_id"):
+        return None
+    raw_timestamp = (
+        release.get("toolost_source_mutation_heartbeat_at")
+        or release.get("toolost_source_mutation_locked_at")
+    )
+    try:
+        timestamp = datetime.fromisoformat(str(raw_timestamp).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
+    return timestamp
+
+
+def toolost_source_mutation_unlocked_clause(*, now: datetime) -> dict:
+    """Allow no lock or an abandoned lease, while honoring a fresh heartbeat."""
+    stale_before = (now - timedelta(seconds=TOOLOST_SOURCE_MUTATION_LOCK_STALE_SECONDS)).isoformat()
+    missing_heartbeat = {"$or": [
+        {"toolost_source_mutation_heartbeat_at": {"$exists": False}},
+        {"toolost_source_mutation_heartbeat_at": None},
+        {"toolost_source_mutation_heartbeat_at": ""},
+    ]}
+    missing_or_stale_locked_at = {"$or": [
+        {"toolost_source_mutation_locked_at": {"$exists": False}},
+        {"toolost_source_mutation_locked_at": None},
+        {"toolost_source_mutation_locked_at": ""},
+        {"toolost_source_mutation_locked_at": {"$lt": stale_before}},
+    ]}
+    return {"$or": [
+        {"toolost_source_mutation_lock_id": {"$exists": False}},
+        {"toolost_source_mutation_lock_id": None},
+        {"toolost_source_mutation_lock_id": ""},
+        {"toolost_source_mutation_heartbeat_at": {"$lt": stale_before}},
+        {"$and": [missing_heartbeat, missing_or_stale_locked_at]},
+    ]}
+
+
 def is_toolost_export_lock_active(release: Optional[dict]) -> bool:
     if not release:
         return False
     if release.get("toolost_source_mutation_lock_id"):
-        mutation_locked_at = release.get("toolost_source_mutation_locked_at")
-        try:
-            mutation_locked_at_dt = datetime.fromisoformat(str(mutation_locked_at).replace("Z", "+00:00"))
-            if mutation_locked_at_dt.tzinfo is None:
-                mutation_locked_at_dt = mutation_locked_at_dt.replace(tzinfo=timezone.utc)
-        except (TypeError, ValueError):
-            return True
-        if mutation_locked_at_dt >= datetime.now(timezone.utc) - timedelta(seconds=TOOLOST_SOURCE_MUTATION_LOCK_STALE_SECONDS):
+        mutation_lease_at = toolost_source_mutation_lease_timestamp(release)
+        if mutation_lease_at and mutation_lease_at >= datetime.now(timezone.utc) - timedelta(seconds=TOOLOST_SOURCE_MUTATION_LOCK_STALE_SECONDS):
             return True
     has_lock = bool(
         release.get("toolost_queue_export_lock_id")
@@ -31748,7 +31815,6 @@ def toolost_release_unlocked_query(
     """Build an atomic mutation filter that cannot cross an active export/upload."""
     now = now or datetime.now(timezone.utc)
     export_stale_before = (now - timedelta(seconds=TOOLOST_EXPORT_LOCK_STALE_SECONDS)).isoformat()
-    mutation_stale_before = (now - timedelta(seconds=TOOLOST_SOURCE_MUTATION_LOCK_STALE_SECONDS)).isoformat()
     clauses: list[dict] = [
         {"id": release_id},
         {
@@ -31767,14 +31833,7 @@ def toolost_release_unlocked_query(
                 {"toolost_production_export_locked_at": {"$lt": export_stale_before}},
             ]
         },
-        {
-            "$or": [
-                {"toolost_source_mutation_lock_id": {"$exists": False}},
-                {"toolost_source_mutation_lock_id": None},
-                {"toolost_source_mutation_lock_id": ""},
-                {"toolost_source_mutation_locked_at": {"$lt": mutation_stale_before}},
-            ]
-        },
+        toolost_source_mutation_unlocked_clause(now=now),
     ]
     if extra_query:
         clauses.append(extra_query)
@@ -31819,6 +31878,49 @@ def ensure_toolost_safe_release_mutation(result: Any) -> None:
         raise HTTPException(status_code=409, detail="This release changed or its Too Lost export started; retry after the export finishes")
 
 
+_toolost_source_mutation_heartbeat_tasks: dict[str, asyncio.Task] = {}
+
+
+async def heartbeat_toolost_source_file_mutation(release_id: str, lock_id: str) -> bool:
+    """Renew an owned mutation lease; return False when ownership was lost."""
+    heartbeat_at = datetime.now(timezone.utc).isoformat()
+    result = await db.releases.update_one(
+        toolost_owned_source_mutation_query(release_id, lock_id),
+        {"$set": {"toolost_source_mutation_heartbeat_at": heartbeat_at}},
+    )
+    return toolost_safe_release_mutation_matched(result)
+
+
+async def _run_toolost_source_mutation_heartbeat(release_id: str, lock_id: str) -> None:
+    try:
+        while True:
+            await asyncio.sleep(TOOLOST_SOURCE_MUTATION_LOCK_HEARTBEAT_SECONDS)
+            try:
+                if not await heartbeat_toolost_source_file_mutation(release_id, lock_id):
+                    return
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning(
+                    "Could not renew Too Lost source mutation lock for release %s: %s",
+                    release_id,
+                    exc,
+                )
+    except asyncio.CancelledError:
+        return
+
+
+def start_toolost_source_mutation_heartbeat(release_id: str, lock_id: str) -> None:
+    task = asyncio.create_task(_run_toolost_source_mutation_heartbeat(release_id, lock_id))
+    _toolost_source_mutation_heartbeat_tasks[lock_id] = task
+
+    def remove_finished_task(finished_task: asyncio.Task) -> None:
+        if _toolost_source_mutation_heartbeat_tasks.get(lock_id) is finished_task:
+            _toolost_source_mutation_heartbeat_tasks.pop(lock_id, None)
+
+    task.add_done_callback(remove_finished_task)
+
+
 async def claim_toolost_source_file_mutation(release_id: str) -> tuple[str, dict]:
     """Fence artwork/audio writes so Too Lost cannot read a partially replaced file."""
     lock_id = str(uuid.uuid4())
@@ -31828,11 +31930,13 @@ async def claim_toolost_source_file_mutation(release_id: str) -> tuple[str, dict
         {"$set": {
             "toolost_source_mutation_lock_id": lock_id,
             "toolost_source_mutation_locked_at": now_iso,
+            "toolost_source_mutation_heartbeat_at": now_iso,
         }},
         projection={"_id": 0},
         return_document=ReturnDocument.AFTER,
     )
     if release:
+        start_toolost_source_mutation_heartbeat(release_id, lock_id)
         return lock_id, release
     if not await db.releases.find_one({"id": release_id}, {"_id": 1}):
         raise HTTPException(status_code=404, detail="Release not found")
@@ -31840,11 +31944,16 @@ async def claim_toolost_source_file_mutation(release_id: str) -> tuple[str, dict
 
 
 async def release_toolost_source_file_mutation(release_id: str, lock_id: str) -> None:
+    heartbeat_task = _toolost_source_mutation_heartbeat_tasks.pop(lock_id, None)
+    if heartbeat_task:
+        heartbeat_task.cancel()
+        await asyncio.gather(heartbeat_task, return_exceptions=True)
     await db.releases.update_one(
         {"id": release_id, "toolost_source_mutation_lock_id": lock_id},
         {"$unset": {
             "toolost_source_mutation_lock_id": "",
             "toolost_source_mutation_locked_at": "",
+            "toolost_source_mutation_heartbeat_at": "",
         }},
     )
 
@@ -33171,7 +33280,8 @@ async def stream_release_video_preview(release_id: str, request: Request):
     )
 
 
-@api_router.api_route("/public/releases/{release_ref}/pre-save", methods=["GET", "POST"])
+@api_router.get("/public/releases/{release_ref}/pre-save")
+@api_router.post("/public/releases/{release_ref}/pre-save")
 async def public_release_pre_save(release_ref: str, request: Request):
     release = await get_release_by_ref(release_ref)
     if not release:
@@ -46873,7 +46983,7 @@ async def provision_admin_podcast(user_id: str, request: Request):
 
 
 @api_router.get("/admin/demo/accounts")
-@api_router.get("/admin/demo-accounts")
+@api_router.get("/admin/demo-accounts", include_in_schema=False)
 async def get_demo_accounts(request: Request):
     admin = await get_current_user(request)
     require_admin_panel_access(admin, "demo_accounts")
@@ -46886,7 +46996,7 @@ async def get_demo_accounts(request: Request):
 
 
 @api_router.post("/admin/demo/accounts")
-@api_router.post("/admin/demo-accounts")
+@api_router.post("/admin/demo-accounts", include_in_schema=False)
 async def create_demo_account(payload: AdminDemoAccountCreateRequest, request: Request):
     admin = await get_current_user(request)
     require_admin_panel_access(admin, "demo_accounts")
@@ -46941,7 +47051,7 @@ async def create_demo_account(payload: AdminDemoAccountCreateRequest, request: R
 
 
 @api_router.patch("/admin/demo/accounts/{account_id}")
-@api_router.patch("/admin/demo-accounts/{account_id}")
+@api_router.patch("/admin/demo-accounts/{account_id}", include_in_schema=False)
 async def update_demo_account(account_id: str, payload: AdminDemoAccountUpdateRequest, request: Request):
     admin = await get_current_user(request)
     require_admin_panel_access(admin, "demo_accounts")
@@ -46980,7 +47090,7 @@ async def update_demo_account(account_id: str, payload: AdminDemoAccountUpdateRe
 
 
 @api_router.delete("/admin/demo/accounts/{account_id}")
-@api_router.delete("/admin/demo-accounts/{account_id}")
+@api_router.delete("/admin/demo-accounts/{account_id}", include_in_schema=False)
 async def delete_demo_account(account_id: str, request: Request):
     admin = await get_current_user(request)
     require_admin_panel_access(admin, "demo_accounts")
@@ -56760,7 +56870,8 @@ async def create_public_calendar_booking(payload: CalendarBookingCreate, request
 
 
 # Health check
-@api_router.api_route("/", methods=["GET", "HEAD"])
+@api_router.get("/")
+@api_router.head("/", include_in_schema=False)
 async def root(request: Request):
     code = (request.query_params.get("code") or "").strip()
     oauth_error = (request.query_params.get("error") or "").strip()

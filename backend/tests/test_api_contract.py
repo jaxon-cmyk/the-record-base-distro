@@ -1200,6 +1200,25 @@ def test_release_audio_confirmation_requires_every_persisted_track_file(tmp_path
     assert server.get_missing_release_audio_track_numbers(release) == [2]
 
 
+def test_audio_asset_resolvers_handle_malformed_legacy_track_numbers():
+    malformed_track = {
+        "track_number": "not-a-number",
+        "audio_path": "/missing/audio.wav",
+        "atmos_audio_path": "/missing/atmos.wav",
+        "instrumental_alternate_path": "/missing/instrumental.wav",
+        "apple_digital_master_path": "/missing/apple-master.wav",
+    }
+
+    assert server.resolve_track_audio_path("legacy-release", malformed_track) is None
+    assert server.resolve_track_atmos_path("legacy-release", malformed_track) is None
+    assert server.resolve_track_instrumental_alternate_path("legacy-release", malformed_track) is None
+    assert server.resolve_track_apple_digital_master_path("legacy-release", malformed_track) is None
+    assert server.get_missing_release_audio_track_numbers({
+        "id": "legacy-release",
+        "tracks": [malformed_track],
+    }) == [1]
+
+
 def test_preserve_legacy_release_audio_fallback_uses_release_id():
     merged = server.preserve_existing_track_audio_metadata(
         [{"track_number": 1, "title": "Legacy Song", "audio_path": None}],
@@ -9030,6 +9049,18 @@ def test_draft_or_needs_fixes_primary_assets_remain_mutable(status):
     assert server.require_release_primary_assets_mutable({"id": "editable-assets", "status": status}) is None
 
 
+@pytest.mark.parametrize("isrc", [None, "US-TRB-26-00001"])
+def test_stereo_audio_mutability_does_not_depend_on_isrc(isrc):
+    release = {
+        "id": "audio-with-existing-isrc",
+        "status": "draft",
+        "isrc": isrc,
+        "tracks": [{"track_number": 1, "isrc": isrc}],
+    }
+
+    assert server.require_release_primary_assets_mutable(release) is None
+
+
 def test_needs_fixes_primary_asset_routes_allow_replacement(monkeypatch, tmp_path):
     rejected_release = {
         "id": "needs-fixes-core-assets",
@@ -9424,6 +9455,119 @@ def test_toolost_submit_checkpoint_recovery_is_retryable_and_unlocked():
     assert fields["toolost_production_export_stage"] == "submit_checkpoint"
     assert fields["toolost_production_export_locked_at"] is None
     assert "safely reconcile" in fields["toolost_production_export_error"]
+
+
+class SourceMutationLeaseCollection(FakeCollection):
+    async def find_one_and_update(self, query, update, projection=None, return_document=None):
+        for doc in self.docs:
+            if self._matches(query, doc):
+                doc.update(update.get("$set") or {})
+                return self._project(doc, projection)
+        return None
+
+    async def update_one(self, query, update):
+        for doc in self.docs:
+            if not self._matches(query, doc):
+                continue
+            doc.update(update.get("$set") or {})
+            for key in (update.get("$unset") or {}):
+                doc.pop(key, None)
+            return SimpleNamespace(matched_count=1)
+        return SimpleNamespace(matched_count=0)
+
+
+def test_abandoned_source_mutation_lock_is_reclaimed_for_audio_upload(monkeypatch):
+    stale_at = (
+        datetime.now(timezone.utc)
+        - timedelta(seconds=server.TOOLOST_SOURCE_MUTATION_LOCK_STALE_SECONDS + 5)
+    ).isoformat()
+    releases = SourceMutationLeaseCollection([{
+        "id": "stale-audio-upload",
+        "status": "draft",
+        "toolost_source_mutation_lock_id": "abandoned-lock",
+        "toolost_source_mutation_locked_at": stale_at,
+    }])
+    start_heartbeat = Mock()
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases))
+    monkeypatch.setattr(server, "start_toolost_source_mutation_heartbeat", start_heartbeat)
+
+    lock_id, claimed_release = asyncio.run(
+        server.claim_toolost_source_file_mutation("stale-audio-upload")
+    )
+
+    assert lock_id != "abandoned-lock"
+    assert claimed_release["toolost_source_mutation_lock_id"] == lock_id
+    assert claimed_release["toolost_source_mutation_heartbeat_at"]
+    start_heartbeat.assert_called_once_with("stale-audio-upload", lock_id)
+
+
+def test_active_source_mutation_heartbeat_still_blocks_competing_audio_upload(monkeypatch):
+    old_started_at = (
+        datetime.now(timezone.utc)
+        - timedelta(seconds=server.TOOLOST_SOURCE_MUTATION_LOCK_STALE_SECONDS + 30)
+    ).isoformat()
+    fresh_heartbeat_at = datetime.now(timezone.utc).isoformat()
+    releases = SourceMutationLeaseCollection([{
+        "_id": "mongo-active-audio-upload",
+        "id": "active-audio-upload",
+        "status": "draft",
+        "toolost_source_mutation_lock_id": "active-lock",
+        "toolost_source_mutation_locked_at": old_started_at,
+        "toolost_source_mutation_heartbeat_at": fresh_heartbeat_at,
+    }])
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases))
+    monkeypatch.setattr(server, "start_toolost_source_mutation_heartbeat", Mock())
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.claim_toolost_source_file_mutation("active-audio-upload"))
+
+    assert exc_info.value.status_code == 409
+    assert releases.docs[0]["toolost_source_mutation_lock_id"] == "active-lock"
+
+
+def test_source_mutation_heartbeat_renews_owned_lease(monkeypatch):
+    releases = SourceMutationLeaseCollection([{
+        "id": "heartbeat-audio-upload",
+        "toolost_source_mutation_lock_id": "heartbeat-lock",
+    }])
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases))
+
+    renewed = asyncio.run(
+        server.heartbeat_toolost_source_file_mutation(
+            "heartbeat-audio-upload",
+            "heartbeat-lock",
+        )
+    )
+
+    assert renewed is True
+    assert releases.docs[0]["toolost_source_mutation_heartbeat_at"]
+
+
+def test_source_mutation_release_stops_heartbeat_and_clears_lease(monkeypatch):
+    releases = SourceMutationLeaseCollection([{
+        "id": "finished-audio-upload",
+        "toolost_source_mutation_lock_id": "finished-lock",
+        "toolost_source_mutation_locked_at": datetime.now(timezone.utc).isoformat(),
+        "toolost_source_mutation_heartbeat_at": datetime.now(timezone.utc).isoformat(),
+    }])
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases))
+
+    async def release_with_running_heartbeat():
+        heartbeat_task = asyncio.create_task(asyncio.sleep(60))
+        server._toolost_source_mutation_heartbeat_tasks["finished-lock"] = heartbeat_task
+        await server.release_toolost_source_file_mutation(
+            "finished-audio-upload",
+            "finished-lock",
+        )
+        return heartbeat_task
+
+    heartbeat_task = asyncio.run(release_with_running_heartbeat())
+
+    assert heartbeat_task.done()
+    assert "finished-lock" not in server._toolost_source_mutation_heartbeat_tasks
+    assert "toolost_source_mutation_lock_id" not in releases.docs[0]
+    assert "toolost_source_mutation_locked_at" not in releases.docs[0]
+    assert "toolost_source_mutation_heartbeat_at" not in releases.docs[0]
 
 
 def test_missing_toolost_remote_draft_reset_preserves_only_lookup_checkpoints():

@@ -1461,14 +1461,15 @@ def test_mark_release_sent_to_distribution_updates_codes_and_export_flags(monkey
     monkeypatch.setattr(server, "log_activity_event", lambda *_args, **_kwargs: asyncio.sleep(0))
     monkeypatch.setattr(server, "log_audit_event", lambda *_args, **_kwargs: asyncio.sleep(0))
 
-    payload = server.MarkDistributedRequest(upc="CUSTOMUPC", isrc="CUSTOMISRC")
+    payload = server.MarkDistributedRequest(upc="123456789012", isrc="CUSTOMISRC")
     response = run(server.mark_release_distributed("release-6", payload, make_request()))
 
-    assert response["message"] == "Release sent to distribution"
+    assert response["message"] == "Release marked Sent without API"
     stored = fake_db.releases.docs["release-6"]
     assert stored["status"] == "pending_distribution"
     assert stored["is_exported"] is True
-    assert stored["upc"] == "CUSTOMUPC"
+    assert stored["sent_without_api"] is True
+    assert stored["upc"] == "123456789012"
     assert stored["isrc"] == "CUSTOMISRC"
     assert stored["exported_at"] is not None
 
@@ -1996,6 +1997,41 @@ def test_process_release_audio_scan_background_flags_invalid_audio(monkeypatch):
     assert recorded["states"][0][0] == "release-bad-audio"
     assert recorded["states"][0][1] == "FLAGGED"
     assert "valid audio stream" in recorded["states"][0][2].lower()
+
+
+def test_track_processing_task_reports_invalid_audio_preflight_as_failed(monkeypatch):
+    class FakeReleases:
+        async def find_one(self, _query, _projection=None):
+            return {
+                "moderation_status": "FLAGGED",
+                "moderation_reason": "Uploaded file is not a valid audio stream.",
+                "moderation_details": {"preflight": {"passed": False}},
+            }
+
+    async def fake_process(*_args, **_kwargs):
+        return None
+
+    task_updates = []
+
+    async def fake_update_task(task_id, status, *, error=None):
+        task_updates.append((task_id, status, error))
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=FakeReleases()))
+    monkeypatch.setattr(server, "process_release_audio_scan_background", fake_process)
+    monkeypatch.setattr(server, "update_audio_processing_task", fake_update_task)
+
+    run(server.process_track_audio_task(
+        "task-invalid-audio",
+        "release-invalid-audio",
+        "/tmp/invalid.wav",
+        track_number=1,
+    ))
+
+    assert task_updates == [(
+        "task-invalid-audio",
+        "failed",
+        "Uploaded file is not a valid audio stream.",
+    )]
 
 
 def test_drain_content_id_acrcloud_queue_claims_oldest_case(monkeypatch):

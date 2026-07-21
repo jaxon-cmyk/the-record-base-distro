@@ -87,9 +87,9 @@ class FakeCheckoutRequest:
 
 def test_new_plan_price_ids_and_legacy_configs_are_available():
     assert server.get_paid_plan_config("musician")["price_id"] == "price_1TbpB1FsKFZProJ1Allixg6F"
-    assert server.PLAN_CATALOG["trb_core"]["price"] == "Selective"
-    assert server.PLAN_CATALOG["trb_grow"]["price"] == "Selective"
-    assert server.PLAN_CATALOG["trb_select"]["price"] == "Selective"
+    assert server.PLAN_CATALOG["trb_core"]["price"] == "Paid program"
+    assert server.PLAN_CATALOG["trb_grow"]["price"] == "Paid program"
+    assert server.PLAN_CATALOG["trb_select"]["price"] == "Paid program"
     assert "amount_cents" not in server.PLAN_CATALOG["trb_core"]
     assert "price_id" not in server.PLAN_CATALOG["trb_core"]
     with pytest.raises(HTTPException) as exc_info:
