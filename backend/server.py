@@ -2446,7 +2446,7 @@ TOOLOST_ADDITIONAL_DELIVERY_KEYS = {
     "lyricfind": "lyricfind",
 }
 TOOLOST_API_DISABLED_ADDITIONAL_DELIVERY_SERVICES = {"lyricfind"}
-TOOLOST_PAYLOAD_MAPPING_VERSION = 3
+TOOLOST_PAYLOAD_MAPPING_VERSION = 4
 
 
 def _toolost_name_list(value: Any) -> list[str]:
@@ -2604,7 +2604,13 @@ def build_toolost_track_writers(release: dict, track: dict) -> list[dict]:
         ]
         if writer_only_roles:
             add_writer(str(credit.get("name") or ""), writer_only_roles)
-    return list(writer_roles.values())
+    writers = list(writer_roles.values())
+    if writers and not any("composer" in (writer.get("role") or []) for writer in writers):
+        # Too Lost will not accept a track that only has lyricist writer roles.
+        # Use the first existing songwriter as its Composer/Instrumentalist
+        # fallback without inventing a contributor or changing TRB's saved name.
+        writers[0]["role"].insert(0, "composer")
+    return writers
 
 
 def build_toolost_track_credits(release: dict, track: dict) -> list[dict]:

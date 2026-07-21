@@ -8375,6 +8375,29 @@ def test_toolost_track_payload_separates_writer_roles_from_other_credits():
     assert payload["credits"] == [{"name": "Producer One", "role": ["producer"]}]
 
 
+def test_toolost_track_payload_assigns_composer_to_first_existing_writer_when_missing():
+    payload = server.build_toolost_track_payload(
+        {
+            "language": "English",
+            "primary_artists": ["Primary Artist"],
+        },
+        {
+            "title": "Composer Safety",
+            "credits": [
+                {"name": "First Lyricist", "role": "lyricist"},
+                {"name": "Second Lyricist", "role": "author"},
+            ],
+        },
+        "tracks/composer-safety.flac",
+        1,
+    )
+
+    assert payload["writers"] == [
+        {"name": "First Lyricist", "role": ["composer", "lyricist"]},
+        {"name": "Second Lyricist", "role": ["lyricist"]},
+    ]
+
+
 def test_toolost_track_payload_preserves_explicit_empty_track_metadata():
     payload = server.build_toolost_track_payload(
         {
