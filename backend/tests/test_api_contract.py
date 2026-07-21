@@ -9860,6 +9860,27 @@ def test_toolost_expired_upload_key_error_detection_handles_nested_provider_resp
     ) is False
 
 
+def test_toolost_missing_composer_error_detection_handles_nested_provider_response():
+    error = server.HTTPException(
+        status_code=422,
+        detail={
+            "message": "Fix your track(s) metadata information",
+            "response": {
+                "body": {
+                    "errors": [
+                        'Track "Hard Times (Faith)" must have a writer with the Composer/Instrumentalist role.',
+                    ],
+                },
+            },
+        },
+    )
+
+    assert server.toolost_error_indicates_missing_composer(error) is True
+    assert server.toolost_error_indicates_missing_composer(
+        server.HTTPException(status_code=422, detail="Writer full name is required"),
+    ) is False
+
+
 def test_expired_toolost_upload_key_reset_keeps_non_audio_checkpoints():
     fields = server.build_toolost_expired_upload_key_reset_fields([
         "platform_lookup",
@@ -9885,7 +9906,7 @@ def test_expired_toolost_upload_key_reset_keeps_non_audio_checkpoints():
     assert fields["toolost_production_upload_keys_refreshed_at"]
 
 
-@pytest.mark.parametrize("recovery_scenario", ["tracks", "submit", "payload_mapping"])
+@pytest.mark.parametrize("recovery_scenario", ["tracks", "submit", "payload_mapping", "composer_metadata"])
 def test_toolost_export_recovers_expired_audio_keys_and_stale_payload_mapping(monkeypatch, tmp_path, recovery_scenario):
     source_fingerprint = "stable-source-fingerprint"
     release = {
@@ -9932,7 +9953,7 @@ def test_toolost_export_recovers_expired_audio_keys_and_stale_payload_mapping(mo
             "metadata",
             "delivery",
             "audio_uploaded_1",
-        ] + (["tracks"] if recovery_scenario in {"submit", "payload_mapping"} else []),
+        ] + (["tracks"] if recovery_scenario in {"submit", "payload_mapping", "composer_metadata"} else []),
         "toolost_production_audio_file_keys": {"1": "expired-file-key"},
         "toolost_production_export_status": "failed",
     }
@@ -9998,6 +10019,16 @@ def test_toolost_export_recovers_expired_audio_keys_and_stale_payload_mapping(mo
                     status_code=422,
                     detail={"message": "Upload key has expired. Request a new upload URL."},
                 )
+            if recovery_scenario == "composer_metadata" and submit_calls == 1:
+                raise server.HTTPException(
+                    status_code=422,
+                    detail={
+                        "message": "Fix your track(s) metadata information",
+                        "errors": [
+                            'Track "Hard Times (Faith)" must have a writer with the Composer/Instrumentalist role.',
+                        ],
+                    },
+                )
             return {"body": {"data": {"status": "submitted"}}}
         raise AssertionError(f"Unexpected Too Lost request: {method} {path}")
 
@@ -10031,19 +10062,22 @@ def test_toolost_export_recovers_expired_audio_keys_and_stale_payload_mapping(mo
     track_requests = [payload for method, path, payload in remote_calls if method == "PUT" and path.endswith("/tracks")]
     upload_url_requests = [call for call in remote_calls if call[0] == "POST" and call[1].endswith("/tracks/upload-url")]
     assert response["message"] == "Release submitted to Too Lost and moved to pending distribution"
-    assert submit_calls == (2 if recovery_scenario == "submit" else 1)
-    assert track_calls == (2 if recovery_scenario == "tracks" else 1)
-    assert len(upload_url_requests) == (0 if recovery_scenario == "payload_mapping" else 1)
-    expected_file_key = "expired-file-key" if recovery_scenario == "payload_mapping" else "fresh-file-key"
+    assert submit_calls == (2 if recovery_scenario in {"submit", "composer_metadata"} else 1)
+    expected_track_calls = 2 if recovery_scenario == "tracks" else 1
+    assert track_calls == expected_track_calls
+    preserves_audio = recovery_scenario in {"payload_mapping", "composer_metadata"}
+    assert len(upload_url_requests) == (0 if preserves_audio else 1)
+    expected_file_key = "expired-file-key" if preserves_audio else "fresh-file-key"
     assert track_requests[-1]["tracks"][0]["audioFileKey"] == expected_file_key
     assert releases.doc["toolost_production_audio_file_keys"] == {"1": expected_file_key}
     assert "submitted" in releases.doc["toolost_production_completed_stages"]
-    assert quota_check.await_count == (1 if recovery_scenario == "payload_mapping" else 2)
-    if recovery_scenario == "payload_mapping":
+    assert quota_check.await_count == (1 if preserves_audio else 2)
+    if recovery_scenario in {"payload_mapping", "composer_metadata"}:
         metadata_requests = [payload for method, path, payload in remote_calls if method == "PATCH" and path.endswith("/metadata")]
         delivery_requests = [payload for method, path, payload in remote_calls if method == "PATCH" and path.endswith("/delivery")]
-        assert metadata_requests[0]["participants"] == [{"name": "Example Artist", "role": ["primary"]}]
-        assert delivery_requests[0] == {"delivery": {"platforms": ["Spotify"]}}
+        if recovery_scenario == "payload_mapping":
+            assert metadata_requests[0]["participants"] == [{"name": "Example Artist", "role": ["primary"]}]
+            assert delivery_requests[0] == {"delivery": {"platforms": ["Spotify"]}}
         assert track_requests[-1]["tracks"][0]["artists"] == [
             {"name": "Example Artist", "role": ["primary"]},
             {"name": "Featured Guest", "role": ["featuring"]},
@@ -10056,6 +10090,8 @@ def test_toolost_export_recovers_expired_audio_keys_and_stale_payload_mapping(mo
             {"name": "Example Producer", "role": ["producer"]},
         ]
         assert releases.doc["toolost_production_payload_mapping_version"] == server.TOOLOST_PAYLOAD_MAPPING_VERSION
+        if recovery_scenario == "composer_metadata":
+            assert releases.doc["toolost_production_writer_roles_refreshed_at"]
         upload_file.assert_not_called()
     else:
         assert releases.doc["toolost_production_upload_keys_refreshed_at"]

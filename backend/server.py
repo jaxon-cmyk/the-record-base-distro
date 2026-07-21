@@ -2446,7 +2446,7 @@ TOOLOST_ADDITIONAL_DELIVERY_KEYS = {
     "lyricfind": "lyricfind",
 }
 TOOLOST_API_DISABLED_ADDITIONAL_DELIVERY_SERVICES = {"lyricfind"}
-TOOLOST_PAYLOAD_MAPPING_VERSION = 2
+TOOLOST_PAYLOAD_MAPPING_VERSION = 3
 
 
 def _toolost_name_list(value: Any) -> list[str]:
@@ -2730,6 +2730,34 @@ def toolost_error_indicates_expired_upload_key(error: Any) -> bool:
     return (
         ("upload key" in message and "expired" in message)
         or "request a new upload url" in message
+    )
+
+
+def toolost_error_indicates_missing_composer(error: Any) -> bool:
+    """Recognize Too Lost's submit-time stale writer-role validation."""
+    values: list[str] = []
+
+    def collect(value: Any) -> None:
+        if isinstance(value, HTTPException):
+            collect(value.detail)
+        elif isinstance(value, dict):
+            for nested in value.values():
+                collect(nested)
+        elif isinstance(value, (list, tuple, set)):
+            for nested in value:
+                collect(nested)
+        elif isinstance(value, str):
+            values.append(value)
+
+    collect(error)
+    message = " ".join(values).casefold()
+    return (
+        "must have a writer" in message
+        and (
+            "composer/instrumentalist" in message
+            or "composer or instrumentalist" in message
+            or "composer role" in message
+        )
     )
 
 
@@ -32526,6 +32554,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
 
         tracks = _toolost_track_list(release)
         expired_upload_recovery_attempted = False
+        composer_metadata_recovery_attempted = False
 
         async def upload_missing_track_audio() -> None:
             nonlocal current_stage, latest_response
@@ -32601,6 +32630,19 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             await register_toolost_tracks()
             await complete_stage("tracks")
 
+        async def refresh_stale_writer_roles() -> None:
+            nonlocal current_stage, composer_metadata_recovery_attempted
+            composer_metadata_recovery_attempted = True
+            current_stage = "writer_role_refresh"
+            logger.info(
+                "Replaying Too Lost track metadata after stale composer validation for release %s",
+                source_release_id,
+            )
+            await register_toolost_tracks()
+            await complete_stage("tracks", {
+                "toolost_production_writer_roles_refreshed_at": datetime.now(timezone.utc).isoformat(),
+            })
+
         await upload_missing_track_audio()
 
         if "tracks" not in stages:
@@ -32634,9 +32676,12 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                     submit_payload,
                 )
             except HTTPException as exc:
-                if expired_upload_recovery_attempted or not toolost_error_indicates_expired_upload_key(exc):
+                if not expired_upload_recovery_attempted and toolost_error_indicates_expired_upload_key(exc):
+                    await refresh_expired_upload_keys()
+                elif not composer_metadata_recovery_attempted and toolost_error_indicates_missing_composer(exc):
+                    await refresh_stale_writer_roles()
+                else:
                     raise
-                await refresh_expired_upload_keys()
                 current_stage = "submit"
                 await assert_job_lock()
                 latest_response = await request_toolost_api(
