@@ -2525,6 +2525,24 @@ def _toolost_add_contributor(contributors: dict[str, dict], name: Any, roles: li
             record["role"].append(cleaned_role)
 
 
+def _toolost_split_legal_name(value: Any) -> tuple[str, str]:
+    """Split a legal name without dropping middle names from the given-name field."""
+    parts = re.sub(r"\s+", " ", str(value or "")).strip().split(" ")
+    parts = [part for part in parts if part]
+    if len(parts) < 2:
+        return (parts[0] if parts else "", "")
+    return " ".join(parts[:-1]), parts[-1]
+
+
+def _toolost_writer_payload(writer: dict) -> dict:
+    first_name, last_name = _toolost_split_legal_name(writer.get("name"))
+    return {
+        **writer,
+        "firstName": first_name,
+        "lastName": last_name,
+    }
+
+
 def normalize_toolost_genre(value: Any) -> Optional[str]:
     normalized = str(value or "").strip()
     if not normalized or normalized.casefold() in {"other", "instrumental"}:
@@ -2615,11 +2633,8 @@ def build_toolost_track_credits(release: dict, track: dict) -> list[dict]:
 def build_toolost_participants(release: dict) -> list[dict]:
     participants: dict[str, dict] = {}
     primary_names = _toolost_name_list(release.get("primary_artists_full") or release.get("primary_artists"))
-    featured_names = _toolost_name_list(release.get("featured_artists_full") or release.get("featured_artists"))
-    remixer_names = _toolost_name_list(release.get("remixers_full") or release.get("remixers"))
-    for role, names in (("primary", primary_names), ("featuring", featured_names), ("remixer", remixer_names)):
-        for name in names:
-            _toolost_add_contributor(participants, name, [role])
+    for name in primary_names:
+        _toolost_add_contributor(participants, name, ["primary"])
     return list(participants.values())
 
 
@@ -2701,18 +2716,14 @@ def build_toolost_track_payload(release: dict, track: dict, audio_file_key: str,
         ("primary_artists_full", "primary_artists", "artists_full", "artists"),
         ("primary_artists_full", "primary_artists"),
     ))
-    featured_names = _toolost_name_list(_toolost_track_or_release_value(
-        release,
+    featured_names = _toolost_name_list(_toolost_preferred_present_value(
         track,
         ("featured_artists_full", "featured_artists"),
-        ("featured_artists_full", "featured_artists"),
-    ))
-    remixer_names = _toolost_name_list(_toolost_track_or_release_value(
-        release,
+    )[0])
+    remixer_names = _toolost_name_list(_toolost_preferred_present_value(
         track,
         ("remixers_full", "remixers"),
-        ("remixers_full", "remixers"),
-    ))
+    )[0])
     artists_by_name: dict[str, dict] = {}
     for role, names in (
         ("primary", primary_names),
@@ -2722,7 +2733,10 @@ def build_toolost_track_payload(release: dict, track: dict, audio_file_key: str,
         for name in names:
             _toolost_add_contributor(artists_by_name, name, [role])
     artists = list(artists_by_name.values())
-    writers = build_toolost_track_writers(release, track)
+    writers = [
+        _toolost_writer_payload(writer)
+        for writer in build_toolost_track_writers(release, track)
+    ]
     credits = build_toolost_track_credits(release, track)
     if track.get("is_explicit") is not None:
         track_explicit = bool(track.get("is_explicit"))
@@ -2859,8 +2873,13 @@ def validate_toolost_release_preflight(release: dict) -> None:
     for index, track in enumerate(_toolost_track_list(release), start=1):
         if not str(track.get("title") or "").strip():
             errors.append(f"track {index} title is missing")
-        if not build_toolost_track_writers(release, track):
+        track_writers = build_toolost_track_writers(release, track)
+        if not track_writers:
             errors.append(f"track {index} needs at least one writer credit")
+        for writer in track_writers:
+            first_name, last_name = _toolost_split_legal_name(writer.get("name"))
+            if not first_name or not last_name:
+                errors.append(f"track {index} writer {writer.get('name') or 'name'} must include a first and last legal name")
         primary_names = _toolost_name_list(_toolost_track_or_release_value(
             release,
             track,
@@ -8113,11 +8132,7 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
             raise HTTPException(status_code=400, detail=f"Track {index + 1} is missing a title")
         title = normalize_tier_title(title)
         track_primary_artists = []
-        raw_track_primary_artists = (
-            track.get("primary_artists")
-            if "primary_artists" in track
-            else primary_artists
-        ) or []
+        raw_track_primary_artists = track.get("primary_artists") or []
         for artist in raw_track_primary_artists:
             if isinstance(artist, dict):
                 track_primary_artists.append(normalize_artist_profile_links(artist))
@@ -8130,11 +8145,7 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
             for artist in track_primary_artists
             if artist.get("name", "").strip()
         ]
-        raw_featured_artists = (
-            track.get("featured_artists")
-            if "featured_artists" in track
-            else release_data.featured_artists
-        ) or []
+        raw_featured_artists = track.get("featured_artists") or []
         track_featured_artists = normalize_featured_artist_entries(raw_featured_artists)
         raw_credits = track.get("credits") if "credits" in track else release_data.credits
         raw_songwriter_names = (
@@ -8143,7 +8154,7 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
             else release_data.songwriter_names
         )
         raw_producers = track.get("producers") if "producers" in track else release_data.producers
-        raw_remixers = track.get("remixers") if "remixers" in track else release_data.remixers
+        raw_remixers = track.get("remixers") or []
         track_is_instrumental = bool(
             track.get("is_instrumental")
             if track.get("is_instrumental") is not None
@@ -31283,13 +31294,9 @@ async def create_release_for_user(
     release_format = release_format or infer_toolost_release_type({"tracks": tracks})
     ai_disclosure_summary = summarize_release_ai_disclosure_from_tracks(tracks)
     primary_track = tracks[0]
-    featured_artists = normalize_featured_artist_entries(release_data.featured_artists or [])
-    for track in tracks:
-        for artist in track.get("featured_artists_full", []):
-            key = (artist.get("name", "") or "").strip().lower()
-            if not key or any((existing.get("name", "") or "").strip().lower() == key for existing in featured_artists):
-                continue
-            featured_artists.append(artist)
+    # Guest artists and remixers are track metadata. Never promote them to the
+    # release-level participant list, where they would appear on every track.
+    featured_artists: list[dict] = []
     
     # Extract artist name lists for CSV/display
     primary_names = [a.get("name", "") for a in primary_artists]
@@ -31333,7 +31340,7 @@ async def create_release_for_user(
         "featured_artists": featured_names,
         "featured_artists_full": featured_artists,
         "producers": _toolost_name_list(release_data.producers or primary_track.get("producers")),
-        "remixers": _toolost_name_list(release_data.remixers or primary_track.get("remixers")),
+        "remixers": [],
         "spotify_uri": spotify_uri,
         "apple_uri": apple_uri,
         "is_transfer": is_transfer,
@@ -36112,17 +36119,9 @@ async def update_release(
                 update_dict["songwriter_names"] = _toolost_name_list(primary_track.get("songwriter_names"))
             if "producers" not in update_dict:
                 update_dict["producers"] = _toolost_name_list(primary_track.get("producers"))
-            if "remixers" not in update_dict:
-                update_dict["remixers"] = _toolost_name_list(primary_track.get("remixers"))
-            merged_featured = normalize_featured_artist_entries(update_dict.get("featured_artists_full") or release.get("featured_artists_full") or [])
-            for track in update_dict["tracks"]:
-                for artist in track.get("featured_artists_full", []):
-                    key = (artist.get("name", "") or "").strip().lower()
-                    if not key or any((existing.get("name", "") or "").strip().lower() == key for existing in merged_featured):
-                        continue
-                    merged_featured.append(artist)
-            update_dict["featured_artists_full"] = merged_featured
-            update_dict["featured_artists"] = [artist.get("name", "").strip() for artist in merged_featured if artist.get("name", "").strip()]
+            update_dict["remixers"] = []
+            update_dict["featured_artists_full"] = []
+            update_dict["featured_artists"] = []
 
     if "is_explicit" in update_dict:
         update_dict["explicit"] = bool(update_dict["is_explicit"])
@@ -51757,11 +51756,6 @@ def _toolost_release_participants(release: dict) -> str:
         if name:
             parts.append(f"primary:{name}")
 
-    for artist in release.get("featured_artists_full") or []:
-        name = str(artist.get("name") or "").strip()
-        if name:
-            parts.append(f"featuring:{name}")
-
     for producer_name in release.get("producers") or []:
         name = str(producer_name or "").strip()
         if name:
@@ -51772,9 +51766,8 @@ def _toolost_release_participants(release: dict) -> str:
         name = str(credit.get("name") or "").strip()
         if not role or not name:
             continue
-        if role in {"composer", "producer", "featuring", "featured", "primary"}:
-            normalized_role = "featuring" if role == "featured" else role
-            parts.append(f"{normalized_role}:{name}")
+        if role in {"composer", "producer", "primary"}:
+            parts.append(f"{role}:{name}")
 
     for songwriter_name in release.get("songwriter_names") or []:
         name = str(songwriter_name or "").strip()
@@ -51800,12 +51793,15 @@ def _toolost_track_participants(release: dict, track: dict) -> str:
     track_featured = track.get("featured_artists_full") or []
     if not track_featured:
         track_featured = [{"name": name} for name in track.get("featured_artists") or []]
-    if not track_featured:
-        track_featured = release.get("featured_artists_full") or []
     for artist in track_featured:
         name = str(artist.get("name") or "").strip()
         if name:
             parts.append(f"featuring:{name}")
+
+    for remixer in track.get("remixers") or []:
+        name = str(remixer.get("name") if isinstance(remixer, dict) else remixer or "").strip()
+        if name:
+            parts.append(f"remixer:{name}")
 
     for producer_name in track.get("producers") or release.get("producers") or []:
         name = str(producer_name or "").strip()

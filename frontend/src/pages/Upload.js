@@ -267,12 +267,12 @@ const uploadStepGuidance = {
   },
   2: {
     eyebrow: 'Artist mapping',
-    title: 'Send music to the right profiles',
-    description: 'Confirm every primary and featured artist before delivery so stores do not create duplicate artist pages.',
+    title: 'Set the release artist profile',
+    description: 'Confirm the main release artist here, then assign every guest artist and remixer only on the tracks where they appear.',
     tips: [
       'Use the existing Spotify URI and Apple Music ID whenever an artist already has profiles.',
       'Mark an artist as new only when no matching store profile exists.',
-      'Put track-only guests in the Tracks step instead of the release-level artist list.',
+      'Add featured artists, additional primary artists, and remixers inside each track in the Tracks step.',
     ],
   },
   3: {
@@ -618,9 +618,11 @@ const flattenCreditEntries = (entries = []) => entries
     return credit.roles.map((role) => ({ ...creditMetadata, name: credit.name.trim(), role }));
   });
 
+const hasFirstAndLastLegalName = (value = '') => String(value || '').trim().split(/\s+/).filter(Boolean).length >= 2;
+
 const trackHasCompleteWriter = (track = {}) => (track.writers || [])
   .map(normalizeCreditEntry)
-  .some((writer) => writer.name.trim() && writer.roles.some((role) => writerRoleSet.has(role.toLowerCase())));
+  .some((writer) => hasFirstAndLastLegalName(writer.name) && writer.roles.some((role) => writerRoleSet.has(role.toLowerCase())));
 
 const extractSpotifyArtistId = (value = '') => {
   const trimmed = value.trim();
@@ -1086,7 +1088,6 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     tiktok: '',
     libraryKey: ''
   }]);
-  const [featuredArtists, setFeaturedArtists] = useState([]);
   
   // Step 3: Codes
   const [upc, setUpc] = useState('');
@@ -1691,11 +1692,6 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           libraryKey: '',
         })));
 
-        setFeaturedArtists((data.remixers || []).map((name) => createContributorEntry({
-            name: name || '',
-            roleType: 'remixer',
-          })));
-
         setCollaboratorSplits((data.collaborator_splits || []).map((split) => ({
           email: split.email || '',
           sharePercent: String(split.share_percent || ''),
@@ -1765,13 +1761,9 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 tiktok: artist.tiktok || '',
                 libraryKey: '',
               })),
-              ...((Array.isArray(track.remixers) ? track.remixers : [])
-                .filter((artist) => {
-                  const name = typeof artist === 'object' ? (artist.name || '') : (artist || '');
-                  return !(Array.isArray(data.remixers) ? data.remixers : []).some((releaseRemixer) => (
-                    (typeof releaseRemixer === 'object' ? releaseRemixer.name : releaseRemixer) || ''
-                  ).trim().toLowerCase() === name.trim().toLowerCase());
-                })
+              ...((Array.isArray(track.remixers)
+                ? track.remixers
+                : ((data.tracks || []).length === 1 ? (data.remixers || []) : []))
                 .map((artist) => createContributorEntry({
                   name: typeof artist === 'object' ? (artist.name || '') : (artist || ''),
                   roleType: 'remixer',
@@ -2434,7 +2426,6 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   };
 
   const primaryArtistLibrary = artistLibrary;
-  const featuredArtistLibrary = artistLibrary;
   const savedRosterArtists = artistLibrary.filter((artist) => (artist.types || []).includes('saved'));
 
   const applySavedPrimaryArtist = (index, artistKey) => {
@@ -2444,18 +2435,6 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     const updated = [...primaryArtists];
     updated[index] = buildArtistPrefill(savedArtist);
     setPrimaryArtists(updated);
-  };
-
-  const applySavedFeaturedArtist = (index, artistKey) => {
-    const savedArtist = featuredArtistLibrary.find((artist) => artist.key === artistKey);
-    if (!savedArtist) return;
-
-    const updated = [...featuredArtists];
-    updated[index] = createContributorEntry({
-      ...normalizeContributorEntry(updated[index]),
-      ...buildArtistPrefill(savedArtist),
-    });
-    setFeaturedArtists(updated);
   };
 
   const applySavedTrackContributor = (trackIndex, contributorIndex, artistKey) => {
@@ -2543,13 +2522,14 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const validateTrackCreditRequirements = () => {
     for (const [index, track] of tracks.entries()) {
       const trackWriters = (track.writers || []).map(normalizeCreditEntry);
-      if (!trackWriters.some((writer) => writer.name.trim() && writer.roles.some((role) => writerRoleSet.has(role.toLowerCase())))) {
-        return failTrackValidation(index, `Track ${index + 1} needs at least one writer with a legal name and a Composer or Lyricist role.`, 'writers');
+      if (!trackWriters.some((writer) => hasFirstAndLastLegalName(writer.name) && writer.roles.some((role) => writerRoleSet.has(role.toLowerCase())))) {
+        return failTrackValidation(index, `Track ${index + 1} needs at least one writer with a first and last legal name and a Composer or Lyricist role.`, 'writers');
       }
       for (const writer of trackWriters) {
         const hasStartedWriter = writer.name.trim() || writer.roles.length > 0;
         if (!hasStartedWriter) continue;
         if (!writer.name.trim()) return failTrackValidation(index, `Track ${index + 1} has a writer role without a legal name.`, 'writers');
+        if (!hasFirstAndLastLegalName(writer.name)) return failTrackValidation(index, `Track ${index + 1} writer ${writer.name.trim()} needs a first and last legal name.`, 'writers');
         if (writer.name.trim().length > 120) return failTrackValidation(index, `Track ${index + 1} writer names must be 120 characters or fewer.`, 'writers');
         if (!writer.roles.some((role) => writerRoleSet.has(role.toLowerCase()))) {
           return failTrackValidation(index, `Track ${index + 1} writer ${writer.name.trim()} needs a Composer or Lyricist role.`, 'writers');
@@ -3116,15 +3096,6 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         tiktok: a.showSocials ? (a.tiktok || null) : null
       }));
       
-      const releaseContributors = featuredArtists
-        .map((artist) => normalizeContributorEntry(artist))
-        .filter((artist) => artist.name?.trim());
-
-      const remixerData = releaseContributors
-        .filter((artist) => artist.roleType === 'remixer')
-        .map((artist) => artist.name.trim())
-        .filter(Boolean);
-
       const trackPayload = isVideoDistribution ? [] : tracks.map((track, index) => {
         const trackContributors = (track.guestContributors || [])
           .map((artist) => normalizeContributorEntry(artist))
@@ -3173,12 +3144,10 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               instagram: artist.showSocials ? (artist.instagram || null) : null,
               tiktok: artist.showSocials ? (artist.tiktok || null) : null,
             })),
-          remixers: Array.from(new Set([
-            ...remixerData,
-            ...trackContributors
-              .filter((artist) => artist.roleType === 'remixer')
-              .map((artist) => artist.name.trim()),
-          ].filter(Boolean))),
+          remixers: Array.from(new Set(trackContributors
+            .filter((artist) => artist.roleType === 'remixer')
+            .map((artist) => artist.name.trim())
+            .filter(Boolean))),
           primary_artists: [...primaryData, ...additionalPrimaryArtists],
           credits: flattenedCredits,
           producers: trackProducerNames,
@@ -3196,15 +3165,6 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         };
       });
 
-      const featuredData = isVideoDistribution
-        ? []
-        : trackPayload
-        .flatMap((track) => track.featured_artists || [])
-        .reduce((acc, artist) => {
-          const key = (artist.name || '').trim().toLowerCase();
-          if (!key || acc.some((entry) => (entry.name || '').trim().toLowerCase() === key)) return acc;
-          return [...acc, artist];
-        }, []);
       const producerData = Array.from(new Set(
         trackPayload
           .flatMap((track) => track.credits || [])
@@ -3259,9 +3219,9 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         original_isrc: isTransfer ? (originalIsrc.trim() || null) : null,
         rights_certified: rightsCertified,
         primary_artists: primaryData,
-        featured_artists: featuredData,
+        featured_artists: [],
         producers: producerData,
-        remixers: remixerData,
+        remixers: [],
         spotify_uri: hasNewArtist ? null : primarySpotifyUri,
         apple_uri: hasNewArtist ? null : primaryAppleId,
         upc: (upc || (isTransfer ? originalUpc.trim() : '')) || null,
@@ -4684,75 +4644,11 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 </div>
               </div>
 
-              {/* Release Remixers */}
-              <div>
-                <Label className="text-gray-300">Release Remixers</Label>
-                <p className="text-xs text-gray-400 mb-2">Featured artists are assigned per track below. Use this area for release-level remixers.</p>
-                <div className="space-y-3 mt-2">
-                  {featuredArtists.map((artist, i) => {
-                    const currentArtist = { ...normalizeContributorEntry(artist), roleType: 'remixer' };
-
-                    return (
-                      <div key={i} className="p-3 rounded-lg bg-surface-elevated border border-white/5">
-                        {featuredArtistLibrary.length > 0 && (
-                          <div className="mb-3">
-                            <Label className="text-gray-400 text-xs">Use a used artist</Label>
-                            <Select
-                              value={currentArtist.libraryKey || undefined}
-                              onValueChange={(value) => applySavedFeaturedArtist(i, value)}
-                            >
-                              <SelectTrigger aria-label={`Use a saved remixer for remixer ${i + 1}`} className="mt-1 bg-surface border-white/10 text-white" data-testid={`used-featured-artist-${i}`}>
-                                <SelectValue placeholder="Choose from previously used artists" />
-                              </SelectTrigger>
-                              <SelectContent className="bg-surface border-white/10">
-                                {featuredArtistLibrary.map((savedArtist) => (
-                                  <SelectItem key={savedArtist.key} value={savedArtist.key} className="text-white">
-                                    {savedArtist.name}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </div>
-                        )}
-                        <div className="grid sm:grid-cols-[1.4fr_0.8fr_auto] gap-2 mb-2">
-                          <Input
-                            value={currentArtist.name || ''}
-                            onChange={(e) => {
-                              const updated = [...featuredArtists];
-                              updated[i] = { ...currentArtist, name: e.target.value, libraryKey: '' };
-                              setFeaturedArtists(updated);
-                            }}
-                            placeholder="Contributor name"
-                            className="bg-surface border-white/10 text-white"
-                            data-testid={`featured-artist-${i}`}
-                          />
-                          <div className="rounded-md border border-white/10 bg-black/10 px-3 py-2 text-sm text-gray-300 flex items-center">
-                            Remixer
-                          </div>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => setFeaturedArtists(featuredArtists.filter((_, idx) => idx !== i))}
-                            className="text-gray-400 hover:text-red-400 shrink-0"
-                            aria-label={`Remove remixer ${i + 1}`}
-                          >
-                            <X className="w-4 h-4" />
-                          </Button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setFeaturedArtists([...featuredArtists, createContributorEntry()])}
-                    className="text-[#0070f3]"
-                  >
-                    <Plus className="w-4 h-4 mr-1" /> Add Remixer
-                  </Button>
-                </div>
+              <div className="rounded-lg border border-[#0070f3]/30 bg-[#0070f3]/10 p-4">
+                <p className="text-sm font-medium text-white">Guest artists are assigned per track</p>
+                <p className="mt-1 text-xs text-gray-300">
+                  Add featured artists, additional primary artists, and remixers from each track&apos;s Artist Roles tab. They will only be delivered on that track.
+                </p>
               </div>
             </div>
           </TooltipProvider>
@@ -6099,7 +5995,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   >
                     <Label className="text-gray-300">Writer Roles</Label>
                     <p className="text-xs text-gray-400 mt-1">
-                      Every track needs at least one songwriter. Enter each legal name and choose Composer and/or Lyricist.
+                      Every track needs at least one songwriter. Enter the full first and last legal name; TRB automatically splits it for Too Lost. Then choose Composer and/or Lyricist.
                     </p>
                     <div className="space-y-3 mt-2">
                       {(track.writers || []).map((writer, writerIndex) => (
@@ -6557,10 +6453,6 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   {tracks.map((track, trackIndex) => {
                   const trackArtistNames = [
                     ...(track.inheritedPrimaryArtists || []),
-                    ...featuredArtists
-                      .map((artist) => normalizeContributorEntry(artist))
-                      .filter((artist) => artist.roleType === 'remixer' && artist.name?.trim())
-                      .map((artist) => `${artist.name.trim()} (remixer)`),
                     ...((track.guestContributors || [])
                       .map((artist) => normalizeContributorEntry(artist))
                       .filter((artist) => artist.name?.trim())

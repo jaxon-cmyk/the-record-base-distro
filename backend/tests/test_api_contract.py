@@ -8035,7 +8035,6 @@ def test_toolost_metadata_payload_matches_production_contract(monkeypatch):
     assert payload["coverUrl"] == "https://cdn.example.com/artwork.jpg"
     assert payload["participants"] == [
         {"name": "Nova Waves", "role": ["primary"]},
-        {"name": "Guest Artist", "role": ["featuring"]},
     ]
 
 
@@ -8145,7 +8144,32 @@ def test_toolost_track_payload_uses_uploaded_file_key_and_writers():
     assert payload["audioFileKey"] == "external/tracks/v1/releases/73518/audio/file.flac"
     assert payload["isrc"] == "USABC1234567"
     assert payload["artists"] == [{"name": "Nova Waves", "role": ["primary"]}]
-    assert payload["writers"] == [{"name": "John Doe", "role": ["composer"]}]
+    assert payload["writers"] == [{
+        "name": "John Doe",
+        "role": ["composer"],
+        "firstName": "John",
+        "lastName": "Doe",
+    }]
+
+
+def test_toolost_writer_payload_keeps_middle_names_with_first_name():
+    payload = server.build_toolost_track_payload(
+        {
+            "language": "English",
+            "primary_artists": ["Legal Name Artist"],
+            "songwriter_names": ["Jacob Charles McGown"],
+        },
+        {"title": "Full Legal Name"},
+        "tracks/legal-name.flac",
+        1,
+    )
+
+    assert payload["writers"] == [{
+        "name": "Jacob Charles McGown",
+        "role": ["composer"],
+        "firstName": "Jacob Charles",
+        "lastName": "McGown",
+    }]
 
 
 def test_toolost_track_payload_supports_version_zxx_tiktok_explicit_false_and_clean():
@@ -8270,7 +8294,7 @@ def test_toolost_track_payload_preserves_primary_and_featured_artist_roles():
             "songwriter_names": ["Primary Writer"],
             "language": "English",
         },
-        {"title": "Role Test"},
+        {"title": "Role Test", "featured_artists_full": [{"name": "Featured Artist"}]},
         "tracks/role-test.flac",
         1,
     )
@@ -8299,8 +8323,8 @@ def test_toolost_track_payload_separates_writer_roles_from_other_credits():
     )
 
     assert payload["writers"] == [
-        {"name": "Writer One", "role": ["composer"]},
-        {"name": "Lyricist One", "role": ["author"]},
+        {"name": "Writer One", "role": ["composer"], "firstName": "Writer", "lastName": "One"},
+        {"name": "Lyricist One", "role": ["author"], "firstName": "Lyricist", "lastName": "One"},
     ]
     assert payload["credits"] == [{"name": "Producer One", "role": ["producer"]}]
 
@@ -8334,7 +8358,7 @@ def test_toolost_track_payload_preserves_explicit_empty_track_metadata():
     assert "credits" not in payload
 
 
-def test_toolost_track_payload_legacy_missing_metadata_inherits_and_consolidates_roles():
+def test_toolost_track_payload_does_not_inherit_release_guest_artists():
     payload = server.build_toolost_track_payload(
         {
             "primary_artists": ["Shared Artist"],
@@ -8355,11 +8379,10 @@ def test_toolost_track_payload_legacy_missing_metadata_inherits_and_consolidates
     )
 
     assert payload["artists"] == [
-        {"name": "Shared Artist", "role": ["primary", "remixer"]},
-        {"name": "Featured Artist", "role": ["featuring"]},
+        {"name": "Shared Artist", "role": ["primary"]},
     ]
     assert payload["writers"] == [
-        {"name": "Writer One", "role": ["composer", "author"]},
+        {"name": "Writer One", "role": ["composer", "author"], "firstName": "Writer", "lastName": "One"},
     ]
     assert payload["credits"] == [
         {"name": "Credit Person", "role": ["producer", "mixer"]},
@@ -8385,14 +8408,13 @@ def test_toolost_payload_preview_uses_delivery_builders_without_audio_keys():
 
     assert preview["metadata"]["participants"] == [
         {"name": "Preview Artist", "role": ["primary"]},
-        {"name": "Preview Remixer", "role": ["remixer"]},
     ]
     assert preview["tracks"][0]["artists"] == [
         {"name": "Preview Artist", "role": ["primary"]},
         {"name": "Preview Remixer", "role": ["remixer"]},
     ]
     assert preview["tracks"][0]["writers"] == [
-        {"name": "Preview Writer", "role": ["composer"]},
+        {"name": "Preview Writer", "role": ["composer"], "firstName": "Preview", "lastName": "Writer"},
     ]
     assert preview["tracks"][0]["credits"] == [
         {"name": "Preview Producer", "role": ["producer"]},
@@ -8436,11 +8458,16 @@ def test_admin_export_queue_embeds_local_toolost_payload_preview(monkeypatch):
     response = asyncio.run(server.admin_export_pending_releases(SimpleNamespace()))
 
     preview = response[0]["toolost_payload_preview"]
-    assert preview["tracks"][0]["writers"] == [{"name": "Queue Writer", "role": ["composer"]}]
+    assert preview["tracks"][0]["writers"] == [{
+        "name": "Queue Writer",
+        "role": ["composer"],
+        "firstName": "Queue",
+        "lastName": "Writer",
+    }]
     assert preview["tracks"][0]["credits"] == [{"name": "Queue Producer", "role": ["producer"]}]
 
 
-def test_normalize_release_tracks_persists_remixers_and_preserves_explicit_empty_groups():
+def test_normalize_release_tracks_keeps_artist_groups_track_specific():
     release_data = server.ReleaseCreate(
         title="Normalization Test",
         genre="Pop",
@@ -8473,10 +8500,10 @@ def test_normalize_release_tracks_persists_remixers_and_preserves_explicit_empty
         primary_artists=[{"name": "Release Artist"}],
     )
 
-    assert tracks[0]["primary_artists"] == ["Release Artist"]
-    assert tracks[0]["featured_artists"] == ["Release Feature"]
+    assert tracks[0]["primary_artists"] == []
+    assert tracks[0]["featured_artists"] == []
     assert tracks[0]["producers"] == ["Release Producer"]
-    assert tracks[0]["remixers"] == ["Release Remixer"]
+    assert tracks[0]["remixers"] == []
     assert tracks[0]["credits"] == [{"name": "Release Writer", "role": "Composer"}]
     assert tracks[0]["songwriter_names"] == ["Legacy Writer"]
     assert tracks[1]["primary_artists"] == []
