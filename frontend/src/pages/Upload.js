@@ -41,6 +41,7 @@ import ManualReviewNotice from '../components/ManualReviewNotice';
 import UploadHowToGuide from '../components/UploadHowToGuide';
 import { COVER_SONG_LICENSE_PRICE_LABEL } from '../lib/coverSongLicensing';
 import { isManualReviewActive } from '../lib/manualReview';
+import { isReleaseInNeedsFixes, normalizeReleaseWorkflowStatus } from '../lib/releaseTimeline';
 
 const genres = [
   'Pop', 'Hip-Hop/Rap', 'R&B/Soul', 'Rock', 'Electronic', 'Dance', 'House',
@@ -1175,15 +1176,17 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     () => tracks.some((track) => !track.isInstrumental && String(track.lyrics || '').trim()),
     [tracks]
   );
-  const existingReleaseStatus = (existingRelease?.status || '').trim().toLowerCase();
+  const existingReleaseStatus = normalizeReleaseWorkflowStatus(existingRelease?.status);
   const editingStoredDraft = existingReleaseStatus === 'draft';
+  const releaseNeedsFixes = isReleaseInNeedsFixes(existingRelease);
   const importedEditMode = Boolean(isEditMode && existingRelease?.imported_from_catalog);
   const canSaveAsDraft = !isEditMode || editingStoredDraft;
   const submittedEditMode = Boolean(isEditMode && existingRelease && !editingStoredDraft && !importedEditMode);
   const primaryAssetFilesLocked = Boolean(
     isEditMode
     && existingRelease
-    && !['draft', 'rejected', 'store_rejected'].includes(existingReleaseStatus)
+    && !editingStoredDraft
+    && !releaseNeedsFixes
   );
 
   useEffect(() => {
@@ -3300,7 +3303,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         c_line: canCustomizePlines ? cLine.trim() || null : null,
         defer_review_submission: Boolean(
           isEditMode
-          && ['draft', 'rejected', 'store_rejected'].includes(String(existingRelease?.status || 'draft').toLowerCase())
+          && (editingStoredDraft || releaseNeedsFixes)
         ),
       };
 
@@ -5105,9 +5108,18 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     accept="audio/wav,audio/x-wav,audio/mpeg,audio/flac,audio/mp4,audio/x-m4a,.wav,.mp3,.flac,.m4a"
                     multiple
                     onChange={(e) => applyBulkAudioFiles(e.target.files)}
+                    disabled={primaryAssetFilesLocked}
                     className="hidden"
                   />
-                  <Button type="button" variant="outline" onClick={() => bulkAudioRef.current?.click()} className="w-full border-white/10 text-white hover:bg-white/5 sm:w-auto">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      if (!primaryAssetFilesLocked) bulkAudioRef.current?.click();
+                    }}
+                    disabled={primaryAssetFilesLocked}
+                    className="w-full border-white/10 text-white hover:bg-white/5 sm:w-auto"
+                  >
                     <UploadCloud className="w-4 h-4 mr-2" />
                     Bulk Add Audio
                   </Button>
@@ -5118,12 +5130,25 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 onDragOver={(event) => event.preventDefault()}
                 onDrop={(event) => {
                   event.preventDefault();
+                  if (primaryAssetFilesLocked) return;
                   applyBulkAudioFiles(event.dataTransfer.files);
                 }}
-                className="rounded-lg border border-dashed border-white/10 bg-surface-elevated px-4 py-5 text-center"
+                className={`rounded-lg border border-dashed px-4 py-5 text-center ${
+                  primaryAssetFilesLocked
+                    ? 'border-amber-500/25 bg-amber-500/5'
+                    : 'border-white/10 bg-surface-elevated'
+                }`}
               >
-                <p className="text-sm text-white">Drop multiple audio files here to auto-match them by track title or number.</p>
-                <p className="text-xs text-gray-400 mt-1">Supported: WAV, MP3, FLAC, M4A up to 200MB each.</p>
+                <p className="text-sm text-white">
+                  {primaryAssetFilesLocked
+                    ? 'Audio stays locked while this release is in review.'
+                    : 'Drop multiple audio files here to auto-match them by track title or number.'}
+                </p>
+                <p className="text-xs text-gray-400 mt-1">
+                  {primaryAssetFilesLocked
+                    ? 'TRB must return it as Needs Fixes before masters can be replaced.'
+                    : 'Supported: WAV, MP3, FLAC, M4A up to 200MB each.'}
+                </p>
               </div>
 
               <div ref={trackManagerRef} className="overflow-hidden rounded-xl border border-white/10 bg-black/20" data-testid="track-manager">
@@ -5432,6 +5457,11 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   </div>
 
                   <div className={activeTrackPanel === 'audio' ? 'block' : 'hidden'}>
+                    {releaseNeedsFixes && (
+                      <div className="mb-4 rounded-lg border border-emerald-400/25 bg-emerald-400/10 px-4 py-3 text-xs leading-5 text-emerald-200">
+                        This release is in Needs Fixes. Replace any track master here, then save to upload the new audio and send the release back into review.
+                      </div>
+                    )}
                     <div className="mb-4 rounded-lg border border-[#66a8ff]/20 bg-[#0070f3]/10 px-4 py-3 text-xs leading-5 text-[#9fc8ff]">
                       Stereo, Dolby Atmos, instrumental alternates, and Apple Digital Master files stay attached to this TRB review/export submission. The export team finalizes supported provider delivery after review.
                     </div>

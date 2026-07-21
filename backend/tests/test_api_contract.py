@@ -9330,7 +9330,10 @@ def test_submitted_primary_asset_routes_reject_before_claim_or_file_read(monkeyp
     audio_file.read.assert_not_awaited()
 
 
-@pytest.mark.parametrize("status", ["draft", "rejected", "store_rejected"])
+@pytest.mark.parametrize(
+    "status",
+    ["draft", "rejected", "store_rejected", "needs_fixes", "Needs Fixes", "needs-fixes", "changes_requested"],
+)
 def test_draft_or_needs_fixes_primary_assets_remain_mutable(status):
     assert server.require_release_primary_assets_mutable({"id": "editable-assets", "status": status}) is None
 
@@ -9404,7 +9407,8 @@ def test_needs_fixes_primary_asset_routes_allow_replacement(monkeypatch, tmp_pat
         return 128
 
     monkeypatch.setattr(server, "stream_upload_file_to_path", write_fake_audio)
-    monkeypatch.setattr(server, "queue_single_admin_release_rescan", AsyncMock())
+    queue_rescan = AsyncMock()
+    monkeypatch.setattr(server, "queue_single_admin_release_rescan", queue_rescan)
     monkeypatch.setattr(server, "create_audio_processing_task", AsyncMock(return_value="audio-task"))
     audio_file = SimpleNamespace(filename="track.wav")
     asyncio.run(server.upload_track_audio(
@@ -9422,6 +9426,18 @@ def test_needs_fixes_primary_asset_routes_allow_replacement(monkeypatch, tmp_pat
         assert "edit_pending_review" not in set_fields
         assert "is_exported" not in set_fields
         assert "exported_at" not in set_fields
+    audio_set_fields = update_one.await_args_list[-1].args[1]["$set"]
+    assert audio_set_fields["tracks.0.audio_path"].endswith(".wav")
+    assert audio_set_fields["tracks.0.audio_uploaded"] is True
+    assert audio_set_fields["tracks.0.audio_original_filename"] == "track.wav"
+    assert audio_set_fields["moderation_status"] == "PROCESSING"
+    assert audio_set_fields["moderation_reason"] is None
+    assert audio_set_fields["moderation_details"] is None
+    queue_rescan.assert_awaited_once_with(
+        rejected_release["id"],
+        requested_by="user-1",
+        reason="audio_reupload",
+    )
     assert finalize_review.await_count == 2
 
 
@@ -9440,7 +9456,10 @@ def test_delivered_asset_mutations_are_rejected_without_rewinding_status():
     assert "already been sent" in str(exc_info.value.detail)
 
 
-@pytest.mark.parametrize("status", ["draft", "rejected", "store_rejected"])
+@pytest.mark.parametrize(
+    "status",
+    ["draft", "rejected", "store_rejected", "needs_fixes", "Needs Fixes", "needs-fixes", "changes_requested"],
+)
 def test_editable_release_status_overrides_stale_provider_asset_markers(status):
     fields = server.build_release_asset_mutation_review_fields(
         {

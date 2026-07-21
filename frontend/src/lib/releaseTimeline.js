@@ -49,6 +49,21 @@ const STAGE_INDEX = RELEASE_TIMELINE_STAGES.reduce((acc, stage, index) => {
   return acc;
 }, {});
 
+const NEEDS_FIXES_RELEASE_STATUSES = new Set([
+  'rejected',
+  'store_rejected',
+  'needs_fixes',
+  'changes_requested',
+]);
+
+export function normalizeReleaseWorkflowStatus(value) {
+  return String(value || 'draft').trim().toLowerCase().replace(/[\s-]+/g, '_');
+}
+
+export function isReleaseInNeedsFixes(release = {}) {
+  return NEEDS_FIXES_RELEASE_STATUSES.has(normalizeReleaseWorkflowStatus(release?.status));
+}
+
 function getDateOnly(value) {
   if (!value) return null;
   const text = String(value).trim();
@@ -70,12 +85,12 @@ function isReleaseDayReached(releaseDate) {
 }
 
 export function getReleaseTimelineStageKey(release = {}) {
-  const status = String(release?.status || 'draft').trim().toLowerCase();
+  const status = normalizeReleaseWorkflowStatus(release?.status);
   const delivered = status === 'pending_distribution' || status === 'distributed' || release?.is_exported;
   if (delivered && isReleaseDayReached(release?.release_date)) return 'live';
   if (delivered) return 'delivered';
   if (status === 'approved') return 'approved';
-  if (status === 'rejected' || status === 'store_rejected') return 'needs_fixes';
+  if (isReleaseInNeedsFixes(release)) return 'needs_fixes';
   if (status === 'pending' || status === 'owner_review' || release?.edit_pending_review) return 'in_review';
   if (release?.submitted_at) return 'submitted';
   return 'draft';

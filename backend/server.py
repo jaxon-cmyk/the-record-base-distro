@@ -9124,12 +9124,19 @@ PRIMARY_ASSET_MUTABLE_RELEASE_STATUSES = {
     "draft",
     "rejected",
     "store_rejected",
+    "needs_fixes",
+    "changes_requested",
 }
+
+
+def normalize_release_asset_mutation_status(value: Any) -> str:
+    """Normalize workflow status aliases used by customer and white-label portals."""
+    return re.sub(r"[\s-]+", "_", str(value or "draft").strip().lower())
 
 
 def require_release_primary_assets_mutable(release: dict) -> None:
     """Keep submitted artwork and stereo masters immutable until review returns them for fixes."""
-    status = str(release.get("status") or "draft").strip().lower()
+    status = normalize_release_asset_mutation_status(release.get("status"))
     if status in PRIMARY_ASSET_MUTABLE_RELEASE_STATUSES:
         return
     raise HTTPException(
@@ -9143,7 +9150,7 @@ def require_release_primary_assets_mutable(release: dict) -> None:
 
 def build_release_asset_mutation_review_fields(release: dict, updated_at: str) -> dict:
     """Return review-reset fields that must be committed with a mutable release asset."""
-    status = str(release.get("status") or "draft").strip().lower()
+    status = normalize_release_asset_mutation_status(release.get("status"))
     # Draft and Needs Fixes are authoritative editable states. Historical
     # delivery/export checkpoints remain useful for audit and safe provider
     # reconciliation, but they must not prevent the replacement asset from
@@ -36421,7 +36428,7 @@ async def update_release(
             status_code=409,
             detail="Only releases that are still drafts can be saved as drafts. Submit these changes for review instead.",
         )
-    if defer_review_submission and str(release.get("status") or "draft").strip().lower() not in PRIMARY_ASSET_MUTABLE_RELEASE_STATUSES:
+    if defer_review_submission and normalize_release_asset_mutation_status(release.get("status")) not in PRIMARY_ASSET_MUTABLE_RELEASE_STATUSES:
         raise HTTPException(
             status_code=409,
             detail="Audio uploads can only be staged while a release is a draft or has been returned for fixes.",
