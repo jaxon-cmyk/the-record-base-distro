@@ -2538,6 +2538,9 @@ def _toolost_writer_payload(writer: dict) -> dict:
     first_name, last_name = _toolost_split_legal_name(writer.get("name"))
     return {
         **writer,
+        # Too Lost validates this separately from firstName/lastName. Keep it
+        # provider-only so the customer's stored/displayed name is unchanged.
+        "fullName": " ".join(part for part in (first_name, last_name) if part),
         "firstName": first_name,
         "lastName": last_name,
     }

@@ -8147,6 +8147,7 @@ def test_toolost_track_payload_uses_uploaded_file_key_and_writers():
     assert payload["writers"] == [{
         "name": "John Doe",
         "role": ["composer"],
+        "fullName": "John Doe",
         "firstName": "John",
         "lastName": "Doe",
     }]
@@ -8167,6 +8168,7 @@ def test_toolost_writer_payload_keeps_middle_names_with_first_name():
     assert payload["writers"] == [{
         "name": "Jacob Charles McGown",
         "role": ["composer"],
+        "fullName": "Jacob Charles McGown",
         "firstName": "Jacob Charles",
         "lastName": "McGown",
     }]
@@ -8187,6 +8189,7 @@ def test_toolost_writer_payload_uses_a_as_mononym_last_name_fallback():
     assert payload["writers"] == [{
         "name": "S-I-L-V-E-R",
         "role": ["composer"],
+        "fullName": "S-I-L-V-E-R A",
         "firstName": "S-I-L-V-E-R",
         "lastName": "A",
     }]
@@ -8343,8 +8346,8 @@ def test_toolost_track_payload_separates_writer_roles_from_other_credits():
     )
 
     assert payload["writers"] == [
-        {"name": "Writer One", "role": ["composer"], "firstName": "Writer", "lastName": "One"},
-        {"name": "Lyricist One", "role": ["author"], "firstName": "Lyricist", "lastName": "One"},
+        {"name": "Writer One", "role": ["composer"], "fullName": "Writer One", "firstName": "Writer", "lastName": "One"},
+        {"name": "Lyricist One", "role": ["author"], "fullName": "Lyricist One", "firstName": "Lyricist", "lastName": "One"},
     ]
     assert payload["credits"] == [{"name": "Producer One", "role": ["producer"]}]
 
@@ -8402,7 +8405,7 @@ def test_toolost_track_payload_does_not_inherit_release_guest_artists():
         {"name": "Shared Artist", "role": ["primary"]},
     ]
     assert payload["writers"] == [
-        {"name": "Writer One", "role": ["composer", "author"], "firstName": "Writer", "lastName": "One"},
+        {"name": "Writer One", "role": ["composer", "author"], "fullName": "Writer One", "firstName": "Writer", "lastName": "One"},
     ]
     assert payload["credits"] == [
         {"name": "Credit Person", "role": ["producer", "mixer"]},
@@ -8434,7 +8437,7 @@ def test_toolost_payload_preview_uses_delivery_builders_without_audio_keys():
         {"name": "Preview Remixer", "role": ["remixer"]},
     ]
     assert preview["tracks"][0]["writers"] == [
-        {"name": "Preview Writer", "role": ["composer"], "firstName": "Preview", "lastName": "Writer"},
+        {"name": "Preview Writer", "role": ["composer"], "fullName": "Preview Writer", "firstName": "Preview", "lastName": "Writer"},
     ]
     assert preview["tracks"][0]["credits"] == [
         {"name": "Preview Producer", "role": ["producer"]},
@@ -8481,6 +8484,7 @@ def test_admin_export_queue_embeds_local_toolost_payload_preview(monkeypatch):
     assert preview["tracks"][0]["writers"] == [{
         "name": "Queue Writer",
         "role": ["composer"],
+        "fullName": "Queue Writer",
         "firstName": "Queue",
         "lastName": "Writer",
     }]
