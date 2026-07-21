@@ -8172,6 +8172,26 @@ def test_toolost_writer_payload_keeps_middle_names_with_first_name():
     }]
 
 
+def test_toolost_writer_payload_uses_a_as_mononym_last_name_fallback():
+    payload = server.build_toolost_track_payload(
+        {
+            "language": "English",
+            "primary_artists": ["Mononym Artist"],
+            "songwriter_names": ["S-I-L-V-E-R"],
+        },
+        {"title": "Mononym Writer"},
+        "tracks/mononym.flac",
+        1,
+    )
+
+    assert payload["writers"] == [{
+        "name": "S-I-L-V-E-R",
+        "role": ["composer"],
+        "firstName": "S-I-L-V-E-R",
+        "lastName": "A",
+    }]
+
+
 def test_toolost_track_payload_supports_version_zxx_tiktok_explicit_false_and_clean():
     payload = server.build_toolost_track_payload(
         {

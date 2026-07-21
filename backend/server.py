@@ -2526,11 +2526,11 @@ def _toolost_add_contributor(contributors: dict[str, dict], name: Any, roles: li
 
 
 def _toolost_split_legal_name(value: Any) -> tuple[str, str]:
-    """Split a legal name without dropping middle names from the given-name field."""
+    """Split a legal name, using Too Lost's requested fallback for mononyms."""
     parts = re.sub(r"\s+", " ", str(value or "")).strip().split(" ")
     parts = [part for part in parts if part]
     if len(parts) < 2:
-        return (parts[0] if parts else "", "")
+        return (parts[0], "A") if parts else ("", "")
     return " ".join(parts[:-1]), parts[-1]
 
 
@@ -2876,10 +2876,6 @@ def validate_toolost_release_preflight(release: dict) -> None:
         track_writers = build_toolost_track_writers(release, track)
         if not track_writers:
             errors.append(f"track {index} needs at least one writer credit")
-        for writer in track_writers:
-            first_name, last_name = _toolost_split_legal_name(writer.get("name"))
-            if not first_name or not last_name:
-                errors.append(f"track {index} writer {writer.get('name') or 'name'} must include a first and last legal name")
         primary_names = _toolost_name_list(_toolost_track_or_release_value(
             release,
             track,

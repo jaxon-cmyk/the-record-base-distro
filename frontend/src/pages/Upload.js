@@ -618,11 +618,11 @@ const flattenCreditEntries = (entries = []) => entries
     return credit.roles.map((role) => ({ ...creditMetadata, name: credit.name.trim(), role }));
   });
 
-const hasFirstAndLastLegalName = (value = '') => String(value || '').trim().split(/\s+/).filter(Boolean).length >= 2;
+const hasUsableWriterName = (value = '') => Boolean(String(value || '').trim());
 
 const trackHasCompleteWriter = (track = {}) => (track.writers || [])
   .map(normalizeCreditEntry)
-  .some((writer) => hasFirstAndLastLegalName(writer.name) && writer.roles.some((role) => writerRoleSet.has(role.toLowerCase())));
+  .some((writer) => hasUsableWriterName(writer.name) && writer.roles.some((role) => writerRoleSet.has(role.toLowerCase())));
 
 const extractSpotifyArtistId = (value = '') => {
   const trimmed = value.trim();
@@ -2522,14 +2522,13 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const validateTrackCreditRequirements = () => {
     for (const [index, track] of tracks.entries()) {
       const trackWriters = (track.writers || []).map(normalizeCreditEntry);
-      if (!trackWriters.some((writer) => hasFirstAndLastLegalName(writer.name) && writer.roles.some((role) => writerRoleSet.has(role.toLowerCase())))) {
-        return failTrackValidation(index, `Track ${index + 1} needs at least one writer with a first and last legal name and a Composer or Lyricist role.`, 'writers');
+      if (!trackWriters.some((writer) => hasUsableWriterName(writer.name) && writer.roles.some((role) => writerRoleSet.has(role.toLowerCase())))) {
+        return failTrackValidation(index, `Track ${index + 1} needs at least one writer name and a Composer or Lyricist role.`, 'writers');
       }
       for (const writer of trackWriters) {
         const hasStartedWriter = writer.name.trim() || writer.roles.length > 0;
         if (!hasStartedWriter) continue;
         if (!writer.name.trim()) return failTrackValidation(index, `Track ${index + 1} has a writer role without a legal name.`, 'writers');
-        if (!hasFirstAndLastLegalName(writer.name)) return failTrackValidation(index, `Track ${index + 1} writer ${writer.name.trim()} needs a first and last legal name.`, 'writers');
         if (writer.name.trim().length > 120) return failTrackValidation(index, `Track ${index + 1} writer names must be 120 characters or fewer.`, 'writers');
         if (!writer.roles.some((role) => writerRoleSet.has(role.toLowerCase()))) {
           return failTrackValidation(index, `Track ${index + 1} writer ${writer.name.trim()} needs a Composer or Lyricist role.`, 'writers');
@@ -5995,7 +5994,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   >
                     <Label className="text-gray-300">Writer Roles</Label>
                     <p className="text-xs text-gray-400 mt-1">
-                      Every track needs at least one songwriter. Enter the full first and last legal name; TRB automatically splits it for Too Lost. Then choose Composer and/or Lyricist.
+                      Every track needs at least one songwriter. TRB automatically splits full names for Too Lost; a one-word name uses A as the fallback last name. Then choose Composer and/or Lyricist.
                     </p>
                     <div className="space-y-3 mt-2">
                       {(track.writers || []).map((writer, writerIndex) => (
