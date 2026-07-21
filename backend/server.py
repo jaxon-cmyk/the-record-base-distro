@@ -8831,6 +8831,12 @@ def require_release_primary_assets_mutable(release: dict) -> None:
 def build_release_asset_mutation_review_fields(release: dict, updated_at: str) -> dict:
     """Return review-reset fields that must be committed with a mutable release asset."""
     status = str(release.get("status") or "draft").strip().lower()
+    # Draft and Needs Fixes are authoritative editable states. Historical
+    # delivery/export checkpoints remain useful for audit and safe provider
+    # reconciliation, but they must not prevent the replacement asset from
+    # being persisted locally.
+    if status in PRIMARY_ASSET_MUTABLE_RELEASE_STATUSES:
+        return {}
     has_delivery_marker = bool(
         release.get("is_exported")
         or release.get("exported_at")
@@ -54359,6 +54365,18 @@ async def update_admin_release_status(release_id: str, payload: AdminReleaseStat
             "edit_pending_review": status != "draft",
             "is_exported": False,
             "exported_at": None,
+        })
+    if status == "draft":
+        update_fields.update({
+            "distributed_at": None,
+            "live_at": None,
+            "distribution_method": None,
+            "sent_without_api": False,
+            "sent_without_api_at": None,
+            "sent_without_api_by": None,
+            "distribution_override": False,
+            "distribution_override_at": None,
+            "distribution_override_by": None,
         })
     if status in {"owner_review", "pending", "processing", "approved", "dummy_store_accepted", "pending_distribution", "distributed", "live"}:
         update_fields.update({

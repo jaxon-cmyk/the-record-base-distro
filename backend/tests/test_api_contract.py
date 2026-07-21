@@ -9154,6 +9154,79 @@ def test_delivered_asset_mutations_are_rejected_without_rewinding_status():
     assert "already been sent" in str(exc_info.value.detail)
 
 
+@pytest.mark.parametrize("status", ["draft", "rejected", "store_rejected"])
+def test_editable_release_status_overrides_stale_provider_asset_markers(status):
+    fields = server.build_release_asset_mutation_review_fields(
+        {
+            "id": "editable-provider-checkpoint",
+            "status": status,
+            "is_exported": True,
+            "exported_at": "2026-07-20T18:00:00+00:00",
+            "distributed_at": "2026-07-20T18:05:00+00:00",
+            "sent_without_api": True,
+            "toolost_production_export_status": "submitted",
+            "toolost_production_completed_stages": ["submitted"],
+        },
+        datetime.now(timezone.utc).isoformat(),
+    )
+
+    assert fields == {}
+
+
+def test_marking_release_draft_clears_current_delivery_flags(monkeypatch):
+    class StatusReleaseCollection(FakeCollection):
+        async def update_one(self, query, update):
+            for doc in self.docs:
+                if not self._matches(query, doc):
+                    continue
+                doc.update(update.get("$set") or {})
+                return SimpleNamespace(matched_count=1)
+            return SimpleNamespace(matched_count=0)
+
+    releases = StatusReleaseCollection([{
+        "id": "reopen-as-draft",
+        "title": "Reopen as Draft",
+        "status": "pending_distribution",
+        "is_exported": True,
+        "exported_at": "2026-07-20T18:00:00+00:00",
+        "distributed_at": "2026-07-20T18:05:00+00:00",
+        "live_at": "2026-07-20T18:10:00+00:00",
+        "distribution_method": "manual_without_api",
+        "sent_without_api": True,
+        "sent_without_api_at": "2026-07-20T18:00:00+00:00",
+        "sent_without_api_by": "admin-1",
+        "distribution_override": True,
+        "distribution_override_at": "2026-07-20T18:00:00+00:00",
+        "distribution_override_by": "admin-1",
+        "toolost_production_export_status": "submitted",
+        "toolost_production_completed_stages": ["submitted"],
+    }])
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases))
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value={"_id": "admin-1", "role": "admin"}))
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda *_args: None)
+    monkeypatch.setattr(server, "_delete_internal_approved_catalog_entries", AsyncMock())
+    monkeypatch.setattr(server, "_delete_chromaprint_catalog_entries", AsyncMock())
+    monkeypatch.setattr(server, "log_activity_event", AsyncMock())
+
+    result = asyncio.run(server.update_admin_release_status(
+        "reopen-as-draft",
+        server.AdminReleaseStatusUpdateRequest(status="draft"),
+        SimpleNamespace(),
+    ))
+
+    updated = releases.docs[0]
+    assert result["release"]["status"] == "draft"
+    assert updated["is_exported"] is False
+    assert updated["exported_at"] is None
+    assert updated["distributed_at"] is None
+    assert updated["live_at"] is None
+    assert updated["distribution_method"] is None
+    assert updated["sent_without_api"] is False
+    assert updated["sent_without_api_at"] is None
+    assert updated["sent_without_api_by"] is None
+    assert updated["distribution_override"] is False
+
+
 def test_toolost_safety_constants_preserve_headroom():
     assert server.TOOLOST_REQUESTS_PER_MINUTE <= 25
     assert server.TOOLOST_REMOTE_CALL_RESERVE >= 500
