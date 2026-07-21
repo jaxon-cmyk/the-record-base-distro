@@ -8026,6 +8026,7 @@ def test_toolost_metadata_payload_matches_production_contract(monkeypatch):
     assert payload["primaryGenre"] == "Alternative/Gothic"
     assert payload["language"] == "en"
     assert payload["releaseDate"] == "2026-04-04"
+    assert "originalReleaseDate" not in payload
     assert payload["cYear"] == 2026
     assert payload["cLine"] == "2026 Too Lost Records"
     assert payload["pYear"] == 2026
@@ -8036,6 +8037,24 @@ def test_toolost_metadata_payload_matches_production_contract(monkeypatch):
         {"name": "Nova Waves", "role": ["primary"]},
         {"name": "Guest Artist", "role": ["featuring"]},
     ]
+
+
+def test_toolost_metadata_only_includes_an_original_release_date_when_provided(monkeypatch):
+    monkeypatch.setattr(server, "build_export_artwork_url", lambda _release: "https://cdn.example.com/artwork.jpg")
+
+    payload = server.build_toolost_metadata_payload({
+        "title": "Midnight Echoes",
+        "genre": "Alternative/Gothic",
+        "language": "English",
+        "release_date": "2026-04-04",
+        "original_release_date": "2025-04-04",
+        "label_name": "Too Lost Records",
+        "primary_artists": ["Nova Waves"],
+        "tracks": [{"title": "Midnight Echoes"}],
+    })
+
+    assert payload["releaseDate"] == "2026-04-04"
+    assert payload["originalReleaseDate"] == "2025-04-04"
 
 
 @pytest.mark.parametrize("placeholder", ["HOLYHOUSERECORDS", "TRB-123", "12345", ""])

@@ -2662,6 +2662,7 @@ def build_toolost_metadata_payload(release: dict) -> dict:
     release_year = _toolost_year_from_release(release)
     artwork_url = build_export_artwork_url(release) or str(release.get("artwork_url") or release.get("artwork_external_url") or "").strip()
     release_timezone = str(release.get("release_timezone") or release.get("time_zone") or "").strip()
+    original_release_date = str(release.get("original_release_date") or "").strip()
     payload = {
         "type": infer_toolost_release_type(release),
         "title": release.get("title"),
@@ -2672,7 +2673,9 @@ def build_toolost_metadata_payload(release: dict) -> dict:
             "Instrumental" if release.get("is_instrumental") is True else release.get("language")
         ).lower() or None,
         "releaseDate": release.get("release_date"),
-        "originalReleaseDate": release.get("original_release_date") or release.get("release_date"),
+        # This field is optional for new releases. Falling back to releaseDate
+        # makes the two dates equal, which Too Lost correctly rejects.
+        "originalReleaseDate": original_release_date or None,
         "licenseType": release.get("license_type") if release.get("license_type") in {"Copyright", "Creative Commons", "CreativeCommons"} else "Copyright",
         "licenseInfo": release.get("license_info"),
         "cYear": int(release_year),
@@ -2819,8 +2822,22 @@ def validate_toolost_release_preflight(release: dict) -> None:
         errors.append("at least one primary artist is required")
     if not normalize_toolost_genre(release.get("genre")):
         errors.append("choose a specific Too Lost-compatible primary genre instead of Other or Instrumental")
-    if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(release.get("release_date") or "")):
+    release_date = str(release.get("release_date") or "").strip()
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", release_date):
         errors.append("release date is missing or invalid")
+    original_release_date = str(release.get("original_release_date") or "").strip()
+    if original_release_date:
+        try:
+            parsed_original_release_date = datetime.strptime(original_release_date, "%Y-%m-%d").date()
+        except ValueError:
+            errors.append("original release date is invalid")
+        else:
+            try:
+                parsed_release_date = datetime.strptime(release_date, "%Y-%m-%d").date()
+            except ValueError:
+                parsed_release_date = None
+            if parsed_release_date and parsed_original_release_date >= parsed_release_date:
+                errors.append("original release date must be before the release date")
     if not _toolost_language_code("Instrumental" if release.get("is_instrumental") is True else release.get("language")):
         errors.append("release language is missing")
     artwork_url = build_export_artwork_url(release) or str(release.get("artwork_url") or release.get("artwork_external_url") or "").strip()
@@ -51836,7 +51853,9 @@ def _toolost_export_rows_for_release(release: dict) -> list[list[str]]:
     label_name = str(release.get("label_name") or "The Record Base").strip() or "The Record Base"
     release_title = str(release.get("title") or "").strip()
     release_date = str(release.get("release_date") or "").strip()
-    original_release_date = str(release.get("original_release_date") or release_date).strip()
+    # Leave this optional CSV field blank when the customer did not provide it.
+    # Repeating release_date here causes the provider's strict-before check to fail.
+    original_release_date = str(release.get("original_release_date") or "").strip()
     upc_value = sanitize_export_code(release.get("upc"))
     year_value = _toolost_year_from_release(release)
     p_line = str(release.get("p_line") or label_name).replace("℗", "").strip() or label_name

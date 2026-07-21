@@ -2586,6 +2586,9 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     if (preorderDate && releaseDate && preorderDate > format(releaseDate, 'yyyy-MM-dd')) {
       return failReleaseValidation(1, 'Pre-order date cannot be after the release date');
     }
+    if (originalReleaseDate && releaseDate && originalReleaseDate >= format(releaseDate, 'yyyy-MM-dd')) {
+      return failReleaseValidation(1, 'Original release date must be before the release date');
+    }
     const titleError = getMetadataValidationError('Song title', title);
     if (titleError) return failReleaseValidation(1, titleError);
     if (isTransfer) {
@@ -2705,6 +2708,10 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         if (!releaseTimezone.trim()) { setError('Release timezone is required'); return false; }
         if (preorderDate && releaseDate && preorderDate > format(releaseDate, 'yyyy-MM-dd')) {
           setError('Pre-order date cannot be after the release date');
+          return false;
+        }
+        if (originalReleaseDate && releaseDate && originalReleaseDate >= format(releaseDate, 'yyyy-MM-dd')) {
+          setError('Original release date must be before the release date');
           return false;
         }
         {
