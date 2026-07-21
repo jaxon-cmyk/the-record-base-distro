@@ -8319,6 +8319,38 @@ def test_toolost_track_payload_preserves_primary_and_featured_artist_roles():
     ]
 
 
+def test_toolost_release_and_track_payloads_do_not_promote_featured_artists_to_primary():
+    release = {
+        "primary_artists": ["Primary Artist"],
+        "primary_artists_full": [
+            {"name": "Primary Artist"},
+            {"name": "Featured Artist"},
+        ],
+        "featured_artists": ["Featured Artist"],
+        "language": "English",
+        "songwriter_names": ["Legal Writer"],
+    }
+
+    assert server.build_toolost_participants(release) == [
+        {"name": "Primary Artist", "role": ["primary"]},
+    ]
+
+    payload = server.build_toolost_track_payload(
+        release,
+        {
+            "title": "Role Safety",
+            "primary_artists": ["Primary Artist", "Featured Artist"],
+            "featured_artists": ["Featured Artist"],
+        },
+        "tracks/role-safety.flac",
+        1,
+    )
+    assert payload["artists"] == [
+        {"name": "Primary Artist", "role": ["primary"]},
+        {"name": "Featured Artist", "role": ["featuring"]},
+    ]
+
+
 def test_toolost_track_payload_separates_writer_roles_from_other_credits():
     payload = server.build_toolost_track_payload(
         {
@@ -8338,7 +8370,7 @@ def test_toolost_track_payload_separates_writer_roles_from_other_credits():
 
     assert payload["writers"] == [
         {"name": "Writer One", "role": ["composer"]},
-        {"name": "Lyricist One", "role": ["author"]},
+        {"name": "Lyricist One", "role": ["lyricist"]},
     ]
     assert payload["credits"] == [{"name": "Producer One", "role": ["producer"]}]
 
@@ -8396,7 +8428,7 @@ def test_toolost_track_payload_does_not_inherit_release_guest_artists():
         {"name": "Shared Artist", "role": ["primary"]},
     ]
     assert payload["writers"] == [
-        {"name": "Writer One", "role": ["composer", "author"]},
+        {"name": "Writer One", "role": ["composer", "lyricist"]},
     ]
     assert payload["credits"] == [
         {"name": "Credit Person", "role": ["producer", "mixer"]},
@@ -8652,6 +8684,38 @@ def test_toolost_delivery_payload_ignores_legacy_roblox_request():
     )
 
     assert payload == {"delivery": {"platforms": ["Spotify", "Apple Music"]}}
+
+
+@pytest.mark.parametrize(
+    ("release", "lookup", "expected_platforms"),
+    [
+        (
+            {
+                "delivery_store_mode": "all_stores",
+                "additional_delivery_services": ["lyricfind"],
+                "additional_delivery_rights_confirmations": {"lyricfind": True},
+            },
+            {"platforms": ["Spotify", "LyricFind", "Apple Music"]},
+            ["Spotify", "Apple Music"],
+        ),
+        (
+            {
+                "delivery_store_mode": "manual",
+                "selected_delivery_stores": ["spotify", "lyricfind"],
+                "delivery_store_labels": {"spotify": "Spotify", "lyricfind": "LyricFind"},
+                "additional_delivery_services": ["lyricfind"],
+                "additional_delivery_rights_confirmations": {"lyricfind": True},
+            },
+            {"platforms": ["Spotify", "LyricFind"]},
+            ["Spotify"],
+        ),
+    ],
+)
+def test_toolost_delivery_payload_disables_lyricfind_for_api_exports(release, lookup, expected_platforms):
+    payload = server.build_toolost_delivery_payload(release, lookup)
+
+    assert payload == {"delivery": {"platforms": expected_platforms}}
+    assert "additional" not in payload["delivery"]
 
 
 def test_toolost_delivery_payload_rejects_unsupported_destinations():
@@ -9752,6 +9816,31 @@ def test_missing_toolost_remote_draft_reset_preserves_only_lookup_checkpoints():
     assert fields["toolost_production_remote_draft_recreated_at"]
 
 
+def test_toolost_payload_mapping_refresh_replays_participants_delivery_and_credits():
+    fields = server.build_toolost_payload_mapping_refresh_fields([
+        "platform_lookup",
+        "genre_lookup",
+        "draft_created",
+        "metadata",
+        "delivery",
+        "audio_uploaded_1",
+        "audio_uploaded_12",
+        "tracks",
+    ])
+
+    assert fields["toolost_production_completed_stages"] == [
+        "audio_uploaded_1",
+        "audio_uploaded_12",
+        "draft_created",
+        "genre_lookup",
+        "platform_lookup",
+    ]
+    assert fields["toolost_production_payload_mapping_version"] == server.TOOLOST_PAYLOAD_MAPPING_VERSION
+    assert fields["toolost_production_export_stage"] == "payload_mapping_refresh"
+    assert fields["toolost_production_export_error"] is None
+    assert fields["toolost_production_payload_mapping_refreshed_at"]
+
+
 def test_toolost_expired_upload_key_error_detection_handles_nested_provider_response():
     error = server.HTTPException(
         status_code=422,
@@ -9796,8 +9885,8 @@ def test_expired_toolost_upload_key_reset_keeps_non_audio_checkpoints():
     assert fields["toolost_production_upload_keys_refreshed_at"]
 
 
-@pytest.mark.parametrize("expired_stage", ["tracks", "submit"])
-def test_toolost_export_automatically_refreshes_expired_audio_upload_key(monkeypatch, tmp_path, expired_stage):
+@pytest.mark.parametrize("recovery_scenario", ["tracks", "submit", "payload_mapping"])
+def test_toolost_export_recovers_expired_audio_keys_and_stale_payload_mapping(monkeypatch, tmp_path, recovery_scenario):
     source_fingerprint = "stable-source-fingerprint"
     release = {
         "id": "expired-upload-key-release",
@@ -9810,14 +9899,27 @@ def test_toolost_export_automatically_refreshes_expired_audio_upload_key(monkeyp
         "language": "English",
         "release_date": "2026-08-07",
         "primary_artists": ["Example Artist"],
+        "primary_artists_full": [
+            {"name": "Example Artist"},
+            {"name": "Featured Guest"},
+        ],
+        "featured_artists": ["Featured Guest"],
         "rights_certified": True,
         "delivery_store_mode": "all_stores",
+        "additional_delivery_services": ["lyricfind"],
+        "additional_delivery_rights_confirmations": {"lyricfind": True},
         "tracks": [{
             "track_number": 1,
             "title": "Example Track",
             "audio_path": "uploads/example.wav",
-            "primary_artists": ["Example Artist"],
+            "primary_artists": ["Example Artist", "Featured Guest"],
+            "featured_artists": ["Featured Guest"],
             "songwriter_names": ["Example Writer"],
+            "credits": [
+                {"name": "Example Writer", "role": "composer"},
+                {"name": "Legal Lyricist", "role": "author"},
+                {"name": "Example Producer", "role": "producer"},
+            ],
         }],
         "toolost_production_source_fingerprint": source_fingerprint,
         "toolost_production_release_id": "toolost-release-1",
@@ -9830,10 +9932,12 @@ def test_toolost_export_automatically_refreshes_expired_audio_upload_key(monkeyp
             "metadata",
             "delivery",
             "audio_uploaded_1",
-        ] + (["tracks"] if expired_stage == "submit" else []),
+        ] + (["tracks"] if recovery_scenario in {"submit", "payload_mapping"} else []),
         "toolost_production_audio_file_keys": {"1": "expired-file-key"},
         "toolost_production_export_status": "failed",
     }
+    if recovery_scenario != "payload_mapping":
+        release["toolost_production_payload_mapping_version"] = server.TOOLOST_PAYLOAD_MAPPING_VERSION
 
     class ExportCollection:
         def __init__(self, document):
@@ -9875,9 +9979,13 @@ def test_toolost_export_automatically_refreshes_expired_audio_upload_key(monkeyp
                     },
                 },
             }
+        if method == "PATCH" and path.endswith("/metadata"):
+            return {"body": {"data": payload}}
+        if method == "PATCH" and path.endswith("/delivery"):
+            return {"body": {"data": payload}}
         if method == "PUT" and path.endswith("/tracks"):
             track_calls += 1
-            if expired_stage == "tracks" and track_calls == 1:
+            if recovery_scenario == "tracks" and track_calls == 1:
                 raise server.HTTPException(
                     status_code=422,
                     detail={"message": "Upload key has expired. Request a new upload URL."},
@@ -9885,7 +9993,7 @@ def test_toolost_export_automatically_refreshes_expired_audio_upload_key(monkeyp
             return {"body": {"data": {"tracks": payload["tracks"]}}}
         if method == "POST" and path.endswith("/submit"):
             submit_calls += 1
-            if expired_stage == "submit" and submit_calls == 1:
+            if recovery_scenario == "submit" and submit_calls == 1:
                 raise server.HTTPException(
                     status_code=422,
                     detail={"message": "Upload key has expired. Request a new upload URL."},
@@ -9923,20 +10031,40 @@ def test_toolost_export_automatically_refreshes_expired_audio_upload_key(monkeyp
     track_requests = [payload for method, path, payload in remote_calls if method == "PUT" and path.endswith("/tracks")]
     upload_url_requests = [call for call in remote_calls if call[0] == "POST" and call[1].endswith("/tracks/upload-url")]
     assert response["message"] == "Release submitted to Too Lost and moved to pending distribution"
-    assert submit_calls == (2 if expired_stage == "submit" else 1)
-    assert track_calls == (2 if expired_stage == "tracks" else 1)
-    assert len(upload_url_requests) == 1
-    assert track_requests[-1]["tracks"][0]["audioFileKey"] == "fresh-file-key"
-    assert releases.doc["toolost_production_audio_file_keys"] == {"1": "fresh-file-key"}
+    assert submit_calls == (2 if recovery_scenario == "submit" else 1)
+    assert track_calls == (2 if recovery_scenario == "tracks" else 1)
+    assert len(upload_url_requests) == (0 if recovery_scenario == "payload_mapping" else 1)
+    expected_file_key = "expired-file-key" if recovery_scenario == "payload_mapping" else "fresh-file-key"
+    assert track_requests[-1]["tracks"][0]["audioFileKey"] == expected_file_key
+    assert releases.doc["toolost_production_audio_file_keys"] == {"1": expected_file_key}
     assert "submitted" in releases.doc["toolost_production_completed_stages"]
-    assert releases.doc["toolost_production_upload_keys_refreshed_at"]
-    assert quota_check.await_count == 2
-    upload_file.assert_called_once_with(
-        "https://uploads.example.test/fresh",
-        flac_path,
-        {},
-        "PUT",
-    )
+    assert quota_check.await_count == (1 if recovery_scenario == "payload_mapping" else 2)
+    if recovery_scenario == "payload_mapping":
+        metadata_requests = [payload for method, path, payload in remote_calls if method == "PATCH" and path.endswith("/metadata")]
+        delivery_requests = [payload for method, path, payload in remote_calls if method == "PATCH" and path.endswith("/delivery")]
+        assert metadata_requests[0]["participants"] == [{"name": "Example Artist", "role": ["primary"]}]
+        assert delivery_requests[0] == {"delivery": {"platforms": ["Spotify"]}}
+        assert track_requests[-1]["tracks"][0]["artists"] == [
+            {"name": "Example Artist", "role": ["primary"]},
+            {"name": "Featured Guest", "role": ["featuring"]},
+        ]
+        assert track_requests[-1]["tracks"][0]["writers"] == [
+            {"name": "Example Writer", "role": ["composer"]},
+            {"name": "Legal Lyricist", "role": ["lyricist"]},
+        ]
+        assert track_requests[-1]["tracks"][0]["credits"] == [
+            {"name": "Example Producer", "role": ["producer"]},
+        ]
+        assert releases.doc["toolost_production_payload_mapping_version"] == server.TOOLOST_PAYLOAD_MAPPING_VERSION
+        upload_file.assert_not_called()
+    else:
+        assert releases.doc["toolost_production_upload_keys_refreshed_at"]
+        upload_file.assert_called_once_with(
+            "https://uploads.example.test/fresh",
+            flac_path,
+            {},
+            "PUT",
+        )
 
 
 def test_resolve_media_binary_rejects_missing_configured_path(tmp_path):

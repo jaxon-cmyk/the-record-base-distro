@@ -1171,6 +1171,10 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     : limitedDeliveryStoreIds;
   const availableDeliveryStoreIds = useMemo(() => deliveryStoreCatalog.map((store) => store.id), [deliveryStoreCatalog]);
   const availableDeliveryStoreLabels = useMemo(() => deliveryStoreCatalog.reduce((labels, store) => ({ ...labels, [store.id]: store.label }), { ...deliveryStoreLabels }), [deliveryStoreCatalog]);
+  const hasAnyTrackLyrics = useMemo(
+    () => tracks.some((track) => !track.isInstrumental && String(track.lyrics || '').trim()),
+    [tracks]
+  );
   const existingReleaseStatus = (existingRelease?.status || '').trim().toLowerCase();
   const editingStoredDraft = existingReleaseStatus === 'draft';
   const importedEditMode = Boolean(isEditMode && existingRelease?.imported_from_catalog);
@@ -1189,6 +1193,19 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     mediaQuery.addEventListener?.('change', updateOrientation);
     return () => mediaQuery.removeEventListener?.('change', updateOrientation);
   }, []);
+
+  useEffect(() => {
+    if (hasAnyTrackLyrics) return;
+    setAdditionalDeliveryServices((current) => current.includes('lyricfind')
+      ? current.filter((serviceId) => serviceId !== 'lyricfind')
+      : current);
+    setAdditionalDeliveryRights((current) => {
+      if (!Object.prototype.hasOwnProperty.call(current, 'lyricfind')) return current;
+      const next = { ...current };
+      delete next.lyricfind;
+      return next;
+    });
+  }, [hasAnyTrackLyrics]);
 
   useEffect(() => {
     let active = true;
@@ -1640,8 +1657,15 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             : allDeliveryStoreIds;
         setDeliveryStoreMode(hydratedDeliveryMode);
         setSelectedDeliveryStores(hydratedStores);
+        const hydratedHasTrackLyrics = (data.tracks || []).some((track) => (
+          !Boolean(track.is_instrumental ?? data.is_instrumental)
+          && String(track.lyrics || '').trim()
+        ));
         const hydratedAdditionalServices = Array.isArray(data.additional_delivery_services)
-          ? data.additional_delivery_services.filter((serviceId) => additionalDeliveryOptionIds.has(serviceId))
+          ? data.additional_delivery_services.filter((serviceId) => (
+              additionalDeliveryOptionIds.has(serviceId)
+              && (serviceId !== 'lyricfind' || hydratedHasTrackLyrics)
+            ))
           : [];
         const savedAdditionalRights = data.additional_delivery_rights_confirmations || {};
         setAdditionalDeliveryServices(hydratedAdditionalServices);
@@ -3031,13 +3055,24 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           {additionalDeliveryOptions.map((service) => {
             const selected = additionalDeliveryServices.includes(service.id);
             const rightsConfirmed = additionalDeliveryRights[service.id] === true;
+            const unavailableWithoutLyrics = service.id === 'lyricfind' && !hasAnyTrackLyrics;
             return (
-              <div key={service.id} className={`rounded-xl border p-4 ${selected ? 'border-cyan-400/30 bg-cyan-400/[0.07]' : 'border-white/10 bg-black/20'}`}>
-                <label className="flex cursor-pointer items-start gap-3">
-                  <Checkbox checked={selected} onCheckedChange={(checked) => toggleService(service.id, checked === true)} className="mt-0.5" />
+              <div key={service.id} className={`rounded-xl border p-4 ${selected ? 'border-cyan-400/30 bg-cyan-400/[0.07]' : 'border-white/10 bg-black/20'} ${unavailableWithoutLyrics ? 'opacity-60' : ''}`}>
+                <label className={`flex items-start gap-3 ${unavailableWithoutLyrics ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
+                  <Checkbox
+                    checked={selected}
+                    disabled={unavailableWithoutLyrics}
+                    onCheckedChange={(checked) => {
+                      if (!unavailableWithoutLyrics) toggleService(service.id, checked === true);
+                    }}
+                    className="mt-0.5"
+                  />
                   <span>
                     <span className="block text-sm font-medium text-white">{service.label}</span>
                     <span className="mt-1 block text-xs leading-5 text-gray-400">{service.description}</span>
+                    {unavailableWithoutLyrics && (
+                      <span className="mt-1 block text-xs leading-5 text-amber-300">Add lyrics to at least one track to request this separate service.</span>
+                    )}
                   </span>
                 </label>
                 {selected && (
@@ -3253,8 +3288,14 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           : deliveryStoreMode === 'manual'
             ? selectedDeliveryStores
             : [],
-        additional_delivery_services: isVideoDistribution ? [] : additionalDeliveryServices,
-        additional_delivery_rights_confirmations: isVideoDistribution ? {} : additionalDeliveryRights,
+        additional_delivery_services: isVideoDistribution
+          ? []
+          : additionalDeliveryServices.filter((serviceId) => serviceId !== 'lyricfind' || hasAnyTrackLyrics),
+        additional_delivery_rights_confirmations: isVideoDistribution
+          ? {}
+          : Object.fromEntries(Object.entries(additionalDeliveryRights).filter(
+              ([serviceId]) => serviceId !== 'lyricfind' || hasAnyTrackLyrics
+            )),
         p_line: canCustomizePlines ? pLine.trim() || null : null,
         c_line: canCustomizePlines ? cLine.trim() || null : null,
         defer_review_submission: Boolean(

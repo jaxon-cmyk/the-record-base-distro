@@ -2445,6 +2445,8 @@ TOOLOST_ADDITIONAL_DELIVERY_KEYS = {
     "hook": "hook",
     "lyricfind": "lyricfind",
 }
+TOOLOST_API_DISABLED_ADDITIONAL_DELIVERY_SERVICES = {"lyricfind"}
+TOOLOST_PAYLOAD_MAPPING_VERSION = 2
 
 
 def _toolost_name_list(value: Any) -> list[str]:
@@ -2571,8 +2573,8 @@ def build_toolost_track_writers(release: dict, track: dict) -> list[dict]:
         for role in roles or ["composer"]:
             if role in {"songwriter", "writer"}:
                 mapped_role = "composer"
-            elif role == "lyricist":
-                mapped_role = "author"
+            elif role in {"lyricist", "author"}:
+                mapped_role = "lyricist"
             else:
                 mapped_role = role
             if mapped_role not in mapped_roles:
@@ -2635,7 +2637,21 @@ def build_toolost_track_credits(release: dict, track: dict) -> list[dict]:
 
 def build_toolost_participants(release: dict) -> list[dict]:
     participants: dict[str, dict] = {}
-    primary_names = _toolost_name_list(release.get("primary_artists_full") or release.get("primary_artists"))
+    # The plain primary list is the authoritative album-level selection for
+    # legacy releases whose richer artist profile list may contain old guests.
+    featured_keys = {
+        name.casefold()
+        for name in _toolost_name_list(
+            release.get("featured_artists") or release.get("featured_artists_full")
+        )
+    }
+    primary_names = [
+        name
+        for name in _toolost_name_list(
+            release.get("primary_artists") or release.get("primary_artists_full")
+        )
+        if name.casefold() not in featured_keys
+    ]
     for name in primary_names:
         _toolost_add_contributor(participants, name, ["primary"])
     return list(participants.values())
@@ -2672,6 +2688,23 @@ def build_toolost_missing_remote_draft_reset_fields(completed_stages: Any) -> di
         "toolost_production_export_stage": "remote_draft_missing",
         "toolost_production_export_error": None,
         "toolost_production_remote_draft_recreated_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def build_toolost_payload_mapping_refresh_fields(completed_stages: Any) -> dict:
+    """Replay provider metadata after a TRB-to-Too-Lost mapping change."""
+    reusable_stages = sorted(
+        stage
+        for stage in set(completed_stages or [])
+        if stage not in {"metadata", "delivery", "tracks"}
+    )
+    return {
+        "toolost_production_completed_stages": reusable_stages,
+        "toolost_production_payload_mapping_version": TOOLOST_PAYLOAD_MAPPING_VERSION,
+        "toolost_production_export_stage": "payload_mapping_refresh",
+        "toolost_production_export_error": None,
+        "toolost_production_payload_mapping_refreshed_at": datetime.now(timezone.utc).isoformat(),
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -2757,13 +2790,15 @@ def build_toolost_track_payload(release: dict, track: dict, audio_file_key: str,
     primary_names = _toolost_name_list(_toolost_track_or_release_value(
         release,
         track,
-        ("primary_artists_full", "primary_artists", "artists_full", "artists"),
-        ("primary_artists_full", "primary_artists"),
+        ("primary_artists", "primary_artists_full", "artists", "artists_full"),
+        ("primary_artists", "primary_artists_full"),
     ))
     featured_names = _toolost_name_list(_toolost_preferred_present_value(
         track,
         ("featured_artists_full", "featured_artists"),
     )[0])
+    featured_keys = {name.casefold() for name in featured_names}
+    primary_names = [name for name in primary_names if name.casefold() not in featured_keys]
     remixer_names = _toolost_name_list(_toolost_preferred_present_value(
         track,
         ("remixers_full", "remixers"),
@@ -2875,7 +2910,7 @@ def validate_toolost_release_preflight(release: dict) -> None:
     errors: list[str] = []
     if not str(release.get("title") or "").strip():
         errors.append("release title is missing")
-    primary_names = _toolost_name_list(release.get("primary_artists_full") or release.get("primary_artists"))
+    primary_names = [participant["name"] for participant in build_toolost_participants(release)]
     if not primary_names:
         errors.append("at least one primary artist is required")
     if not normalize_toolost_genre(release.get("genre")):
@@ -2920,11 +2955,13 @@ def validate_toolost_release_preflight(release: dict) -> None:
         track_writers = build_toolost_track_writers(release, track)
         if not track_writers:
             errors.append(f"track {index} needs at least one writer credit")
+        elif not any("composer" in (writer.get("role") or []) for writer in track_writers):
+            errors.append(f"track {index} needs at least one composer credit")
         primary_names = _toolost_name_list(_toolost_track_or_release_value(
             release,
             track,
-            ("primary_artists_full", "primary_artists", "artists_full", "artists"),
-            ("primary_artists_full", "primary_artists"),
+            ("primary_artists", "primary_artists_full", "artists", "artists_full"),
+            ("primary_artists", "primary_artists_full"),
         ))
         if not primary_names:
             errors.append(f"track {index} needs at least one primary artist")
@@ -2973,7 +3010,9 @@ def build_toolost_delivery_payload(release: dict, lookup_data: dict) -> dict:
             store_id = str(raw_store_id or "").strip()
             label = requested_label(store_id)
             normalized_label = TOOLOST_PLATFORM_LABEL_ALIASES.get(label.casefold(), label)
-            if label.casefold() in {"soundcloud", "beatport", "lyricfind"} or store_id in {"soundcloud", "beatport", "lyricfind"}:
+            if label.casefold() == "lyricfind" or store_id == "lyricfind":
+                continue
+            if label.casefold() in {"soundcloud", "beatport"} or store_id in {"soundcloud", "beatport"}:
                 deferred_labels.append(f"{label} (TRB-managed; separate from Too Lost additional delivery)")
                 continue
             platform = available_by_key.get(normalized_label.casefold())
@@ -2998,7 +3037,8 @@ def build_toolost_delivery_payload(release: dict, lookup_data: dict) -> dict:
         platforms = [
             platform
             for platform in available_platforms
-            if not (is_ai_release and platform.casefold() in ai_excluded)
+            if platform.casefold() != "lyricfind"
+            and not (is_ai_release and platform.casefold() in ai_excluded)
         ]
 
     selected_services, _confirmations = normalize_additional_delivery_services(
@@ -3011,6 +3051,8 @@ def build_toolost_delivery_payload(release: dict, lookup_data: dict) -> dict:
         for item in ((lookup_data.get("additionalDelivery") or {}).get("excluded") or [])
     }
     for service_id in selected_services:
+        if service_id in TOOLOST_API_DISABLED_ADDITIONAL_DELIVERY_SERVICES:
+            continue
         api_key = TOOLOST_ADDITIONAL_DELIVERY_KEYS.get(service_id)
         if not api_key:
             deferred_labels.append(globals().get("ADDITIONAL_DELIVERY_SERVICES", {}).get(service_id, service_id))
@@ -32323,6 +32365,39 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 }
             job_id = str(release["id"])
 
+        completed_stages = set(release.get("toolost_production_completed_stages") or [])
+        already_submitted = (
+            release.get("toolost_production_export_status") == "submitted"
+            or "submitted" in completed_stages
+        )
+        has_existing_checkpoint = any(
+            key.startswith("toolost_production_")
+            and key not in {
+                "toolost_production_source_fingerprint",
+                "toolost_production_payload_mapping_version",
+            }
+            for key in release
+        )
+        if (
+            has_existing_checkpoint
+            and not already_submitted
+            and release.get("toolost_production_payload_mapping_version") != TOOLOST_PAYLOAD_MAPPING_VERSION
+        ):
+            mapping_refresh_fields = build_toolost_payload_mapping_refresh_fields(completed_stages)
+            mapping_refresh_query = {"id": job_id}
+            if TOOLOST_ENVIRONMENT == "production":
+                mapping_refresh_query["toolost_queue_export_lock_id"] = lock_id
+            mapping_refresh_result = await job_collection.update_one(
+                mapping_refresh_query,
+                {"$set": mapping_refresh_fields},
+            )
+            if mapping_refresh_result.matched_count != 1:
+                raise HTTPException(
+                    status_code=409,
+                    detail="The Too Lost participant and credit mapping could not be refreshed because the export changed",
+                )
+            release.update(mapping_refresh_fields)
+
         if release.get("toolost_production_export_status") == "submitted" or "submitted" in (release.get("toolost_production_completed_stages") or []):
             return {
                 "message": "Release was already submitted to Too Lost",
@@ -32350,6 +32425,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 "toolost_production_export_locked_at": now_iso,
                 "toolost_production_export_lock_id": lock_id,
                 "toolost_production_source_fingerprint": source_fingerprint,
+                "toolost_production_payload_mapping_version": TOOLOST_PAYLOAD_MAPPING_VERSION,
                 "toolost_production_exported_by": str(user.get("_id") or ""),
                 "updated_at": now_iso,
             }},
