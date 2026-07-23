@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call
 from cryptography.exceptions import InvalidTag
+from pydantic import ValidationError
 
 from fastapi import BackgroundTasks, Response
 from fastapi.testclient import TestClient
@@ -358,6 +359,9 @@ def test_social_and_verification_routes_are_exposed_in_openapi():
     expected = {
         "/api/social/feed": {"GET"},
         "/api/social/search": {"GET"},
+        "/api/social/suggestions": {"GET"},
+        "/api/social/bookmarks": {"GET"},
+        "/api/social/users/{user_id}": {"GET"},
         "/api/social/report-reasons": {"GET"},
         "/api/social/me/profile": {"GET", "PATCH"},
         "/api/social/me/status": {"GET"},
@@ -366,13 +370,20 @@ def test_social_and_verification_routes_are_exposed_in_openapi():
         "/api/social/posts/{post_id}": {"GET"},
         "/api/social/posts/{post_id}/comments": {"POST"},
         "/api/social/posts/{post_id}/like": {"POST", "DELETE"},
+        "/api/social/posts/{post_id}/bookmark": {"POST", "DELETE"},
+        "/api/social/posts/{post_id}/repost": {"POST", "DELETE"},
         "/api/social/posts/{post_id}/report": {"POST"},
         "/api/social/appeals": {"POST"},
         "/api/social/dmca-notices": {"POST"},
         "/api/social/artists/{artist_id}/follow": {"POST", "DELETE"},
+        "/api/social/users/{user_id}/follow": {"POST", "DELETE"},
         "/api/verification/me": {"GET"},
         "/api/verification/apply": {"POST"},
         "/api/admin/social/moderation-queue": {"GET"},
+        "/api/admin/social/auto-moderation/settings": {"GET", "PATCH"},
+        "/api/admin/social/auto-moderation/events": {"GET"},
+        "/api/admin/social/blocked-keywords": {"GET", "POST"},
+        "/api/admin/social/blocked-keywords/{rule_id}": {"PATCH", "DELETE"},
         "/api/admin/social/posts": {"GET"},
         "/api/admin/social/posts/{post_id}/review": {"PATCH"},
         "/api/admin/social/comments/{comment_id}/review": {"PATCH"},
@@ -397,6 +408,385 @@ def test_social_and_verification_routes_are_exposed_in_openapi():
           missing.append((path, sorted(methods - available)))
 
     assert not missing, f"Social routes missing from OpenAPI: {missing}"
+
+
+def test_social_post_and_verification_models_enforce_public_contracts():
+    assert server.SocialPostCreate(body="x" * 280).body == "x" * 280
+    with pytest.raises(ValidationError):
+        server.SocialPostCreate(body="x" * 281)
+    assert server.SocialCommentCreate(body="x" * 280).body == "x" * 280
+    with pytest.raises(ValidationError):
+        server.SocialCommentCreate(body="x" * 281)
+
+    gold = server.VerificationApplicationCreate(
+        evidence_summary="Official label registration and website.",
+        verification_type="gold",
+    )
+    assert gold.verification_type == "gold"
+    with pytest.raises(ValidationError):
+        server.VerificationApplicationCreate(
+            evidence_summary="Official staff account evidence.",
+            verification_type="gray",
+        )
+
+
+def test_social_url_and_author_serializers_block_unsafe_public_values():
+    with pytest.raises(server.HTTPException) as exc_info:
+        server.normalize_social_url("javascript:alert(1)", label="Post link")
+    assert exc_info.value.status_code == 422
+    assert server.get_safe_social_url("javascript:alert(1)") is None
+    assert server.get_safe_social_url("/uploads/social/avatar.png", allow_social_upload=True) == "/uploads/social/avatar.png"
+
+    legacy_author = server.serialize_social_author(None, {
+        "author_user_id": "user-1",
+        "author_name": "private@example.com",
+        "author_profile_image_url": "javascript:alert(1)",
+    })
+    assert legacy_author["name"] == "Record Base user"
+    assert legacy_author["profile_image_url"] is None
+
+
+def test_social_badge_type_only_serializes_for_current_verified_status():
+    verified = server.serialize_social_author({
+        "_id": "user-1",
+        "social_display_name": "Example Label",
+        "verification_status": "verified",
+        "verification_type": "gold",
+    })
+    revoked = server.serialize_social_author({
+        "_id": "user-1",
+        "social_display_name": "Example Label",
+        "verification_status": "revoked",
+        "verification_type": "gold",
+    })
+
+    assert verified["verified"] is True
+    assert verified["verification_type"] == "gold"
+    assert revoked["verified"] is False
+    assert revoked["verification_type"] is None
+
+
+def test_social_auto_moderation_uses_normalized_literal_phrase_boundaries():
+    rules = [
+        {"id": "word-rule", "keyword": "ass", "category": "custom", "scope": "all", "enabled": True},
+        {"id": "phrase-rule", "keyword": "send your password", "category": "credential_theft", "scope": "all", "enabled": True},
+        {"id": "post-only", "keyword": "buy fake streams", "category": "streaming_fraud", "scope": "posts", "enabled": True},
+    ]
+
+    assert server.normalize_social_moderation_tokens("  SEND—your\nPASSWORD!  ") == ["send", "your", "password"]
+    assert server.find_social_blocked_keyword_match("A classical release", rules, "post") is None
+    assert server.find_social_blocked_keyword_match("Please SEND—your password!", rules, "comment")["id"] == "phrase-rule"
+    assert server.find_social_blocked_keyword_match("Do not buy...fake streams", rules, "post")["id"] == "post-only"
+    assert server.find_social_blocked_keyword_match("Do not buy fake streams", rules, "comment") is None
+    assert server.find_social_blocked_keyword_match("That was ass!", rules, "comment")["id"] == "word-rule"
+
+
+def test_social_auto_moderation_defaults_are_high_confidence_and_editable():
+    defaults = {item["keyword"]: item for item in server.SOCIAL_DEFAULT_BLOCKED_KEYWORDS}
+
+    assert {
+        "send your password",
+        "send your login code",
+        "buy fake streams",
+        "guaranteed playlist placement",
+        "kill yourself",
+        "i will kill you",
+    }.issubset(defaults)
+    assert all(len(server.normalize_social_moderation_tokens(keyword)) > 1 for keyword in defaults)
+    assert all(item["scope"] == "all" for item in defaults.values())
+
+
+def test_social_auto_moderation_default_seeding_is_idempotent_with_existing_custom_rules(monkeypatch):
+    class SettingsCollection:
+        def __init__(self):
+            self.doc = None
+
+        async def find_one(self, _query, _projection=None):
+            return dict(self.doc) if self.doc else None
+
+        async def update_one(self, _query, update, upsert=False):
+            created = self.doc is None
+            self.doc = dict(self.doc or {})
+            if created:
+                self.doc.update(update.get("$setOnInsert", {}))
+            self.doc.update(update.get("$set", {}))
+            return SimpleNamespace(upserted_id="settings" if created and upsert else None)
+
+    class RulesCollection:
+        def __init__(self):
+            self.docs = [{"id": "custom-existing", "keyword": "custom phrase", "system_default": False}]
+            self.update_calls = 0
+
+        async def update_one(self, query, update, upsert=False):
+            self.update_calls += 1
+            if not any(item.get("id") == query.get("id") for item in self.docs):
+                self.docs.append(dict(update.get("$setOnInsert", {})))
+            return SimpleNamespace(upserted_id=query.get("id") if upsert else None)
+
+    settings = SettingsCollection()
+    rules = RulesCollection()
+    monkeypatch.setattr(server, "db", SimpleNamespace(site_settings=settings, social_blocked_keywords=rules))
+
+    asyncio.run(server.ensure_social_default_blocked_keywords())
+    first_call_count = rules.update_calls
+    asyncio.run(server.ensure_social_default_blocked_keywords())
+
+    assert first_call_count == len(server.SOCIAL_DEFAULT_BLOCKED_KEYWORDS)
+    assert rules.update_calls == first_call_count
+    assert settings.doc["default_rules_seeded_at"]
+    assert {item["id"] for item in rules.docs}.issuperset({item["id"] for item in server.SOCIAL_DEFAULT_BLOCKED_KEYWORDS})
+
+
+def test_social_publish_moderation_fields_publish_clean_and_soft_remove_matches():
+    now = "2026-07-23T12:00:00+00:00"
+    clean = server.build_social_publish_moderation_fields({"matched": False, "enabled": True}, "post", now)
+    blocked = server.build_social_publish_moderation_fields({
+        "matched": True,
+        "rule_id": "rule-1",
+        "category": "threats",
+        "scope": "all",
+    }, "comment", now)
+
+    assert clean["review_status"] == "approved"
+    assert clean["visibility"] == "public"
+    assert clean["moderation_status"] == "cleared"
+    assert clean["approved_at"] == now
+    assert clean["action_history"][0]["action"] == "post_auto_published"
+    assert blocked["review_status"] == "rejected"
+    assert blocked["visibility"] == "private"
+    assert blocked["moderation_status"] == "actioned"
+    assert blocked["auto_removed"] is True
+    assert blocked["auto_moderation_rule_id"] == "rule-1"
+    assert blocked["auto_moderation_category"] == "threats"
+    assert blocked["action_history"][0]["action"] == "comment_auto_removed"
+
+
+def test_social_post_creation_is_publish_first_and_returns_safe_removal_state(monkeypatch):
+    class InsertCollection:
+        def __init__(self):
+            self.docs = []
+
+        async def insert_one(self, doc):
+            self.docs.append(dict(doc))
+            return SimpleNamespace(inserted_id=doc["id"])
+
+    posts = InsertCollection()
+    user = {
+        "_id": "507f1f77bcf86cd799439011",
+        "email": "artist@example.com",
+        "name": "Artist",
+        "role": "artist",
+    }
+    decisions = [
+        {"matched": False, "enabled": True},
+        {"matched": True, "enabled": True, "rule_id": "rule-threat", "keyword": "i will kill you", "category": "threats", "scope": "all"},
+    ]
+    monkeypatch.setattr(server, "db", SimpleNamespace(social_posts=posts))
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value=user))
+    monkeypatch.setattr(server, "get_owned_artist_for_social", AsyncMock(return_value=None))
+    monkeypatch.setattr(server, "get_release_for_social_attachment", AsyncMock(return_value=None))
+    monkeypatch.setattr(server, "evaluate_social_auto_moderation", AsyncMock(side_effect=decisions))
+    monkeypatch.setattr(server, "record_social_auto_moderation_event", AsyncMock(return_value=None))
+    monkeypatch.setattr(server, "log_activity_event", AsyncMock(return_value=None))
+    monkeypatch.setattr(server, "serialize_social_post", AsyncMock(side_effect=lambda post, *_args, **_kwargs: dict(post)))
+
+    published = asyncio.run(server.create_social_post(server.SocialPostCreate(body="New music is out"), SimpleNamespace()))
+    removed = asyncio.run(server.create_social_post(server.SocialPostCreate(body="I will kill you"), SimpleNamespace()))
+
+    assert published["published"] is True
+    assert published["auto_removed"] is False
+    assert posts.docs[0]["review_status"] == "approved"
+    assert posts.docs[0]["visibility"] == "public"
+    assert posts.docs[0]["approved_at"]
+    assert removed["published"] is False
+    assert removed["auto_removed"] is True
+    assert removed["moderation_reason"] == "Automatically removed by the threats content rule."
+    assert posts.docs[1]["review_status"] == "rejected"
+    assert posts.docs[1]["visibility"] == "private"
+    assert "i will kill you" not in removed["moderation_reason"].lower()
+
+
+def test_social_comment_creation_publishes_and_counts_only_clean_replies(monkeypatch):
+    class CommentCollection:
+        def __init__(self):
+            self.docs = []
+
+        async def insert_one(self, doc):
+            self.docs.append(dict(doc))
+            return SimpleNamespace(inserted_id=doc["id"])
+
+    class PostCollection:
+        def __init__(self):
+            self.increments = 0
+
+        async def update_one(self, _query, update):
+            self.increments += int(update.get("$inc", {}).get("comment_count", 0))
+            return SimpleNamespace(modified_count=1)
+
+    comments = CommentCollection()
+    posts = PostCollection()
+    user = {"_id": "507f1f77bcf86cd799439011", "name": "Fan", "role": "artist"}
+    monkeypatch.setattr(server, "db", SimpleNamespace(social_comments=comments, social_posts=posts))
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value=user))
+    monkeypatch.setattr(server, "load_available_social_post", AsyncMock(return_value={"id": "post-1", "comments_locked": False}))
+    monkeypatch.setattr(server, "evaluate_social_auto_moderation", AsyncMock(side_effect=[
+        {"matched": False, "enabled": True},
+        {"matched": True, "enabled": True, "rule_id": "rule-1", "keyword": "kill yourself", "category": "harassment", "scope": "all"},
+    ]))
+    monkeypatch.setattr(server, "record_social_auto_moderation_event", AsyncMock(return_value=None))
+
+    clean = asyncio.run(server.create_social_comment("post-1", server.SocialCommentCreate(body="Great release"), SimpleNamespace()))
+    blocked = asyncio.run(server.create_social_comment("post-1", server.SocialCommentCreate(body="Kill yourself"), SimpleNamespace()))
+
+    assert clean["published"] is True
+    assert comments.docs[0]["approved_at"]
+    assert blocked["auto_removed"] is True
+    assert comments.docs[1]["review_status"] == "rejected"
+    assert posts.increments == 1
+
+
+def test_approved_social_post_appeal_restores_content_and_audit_history(monkeypatch):
+    admin = {"_id": "admin-1", "email": "moderator@example.com", "role": "owner"}
+    appeal = {"id": "appeal-1", "target_type": "post", "target_id": "post-1", "status": "pending"}
+    target = {
+        "id": "post-1",
+        "review_status": "rejected",
+        "visibility": "private",
+        "moderation_status": "actioned",
+        "auto_removed": True,
+    }
+    appeals = SimpleNamespace(
+        find_one=AsyncMock(return_value=appeal),
+        update_one=AsyncMock(return_value=SimpleNamespace(matched_count=1)),
+    )
+    posts = SimpleNamespace(
+        find_one=AsyncMock(return_value=target),
+        find_one_and_update=AsyncMock(return_value=target),
+        update_one=AsyncMock(),
+    )
+    monkeypatch.setattr(server, "db", SimpleNamespace(social_appeals=appeals, social_posts=posts, social_comments=SimpleNamespace()))
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value=admin))
+    monkeypatch.setattr(server, "require_admin_panel_access", Mock(return_value=None))
+    monkeypatch.setattr(server, "log_audit_event", AsyncMock(return_value=None))
+
+    result = asyncio.run(server.update_admin_social_appeal(
+        "appeal-1",
+        server.SocialAppealReviewUpdate(status="approved", note="The rule match was contextual."),
+        SimpleNamespace(),
+    ))
+
+    assert result["restored"] is True
+    assert result["restoration_status"] == "restored"
+    target_update = posts.find_one_and_update.await_args.args[1]
+    assert target_update["$set"]["review_status"] == "approved"
+    assert target_update["$set"]["visibility"] == "public"
+    assert target_update["$set"]["moderation_status"] == "cleared"
+    assert target_update["$set"]["approved_at"]
+    assert target_update["$set"]["auto_removed"] is False
+    assert target_update["$push"]["action_history"]["action"] == "post_appeal_restored"
+    appeal_update = appeals.update_one.await_args.args[1]
+    assert appeal_update["$set"]["status"] == "approved"
+    assert appeal_update["$set"]["restored"] is True
+
+
+@pytest.mark.parametrize(("existing_status", "expected_parent_updates"), [("rejected", 1), ("approved", 0)])
+def test_approved_social_comment_appeal_restores_and_counts_only_a_transition(monkeypatch, existing_status, expected_parent_updates):
+    admin = {"_id": "admin-1", "email": "moderator@example.com", "role": "owner"}
+    appeal = {"id": "appeal-comment", "target_type": "comment", "target_id": "comment-1", "status": "pending"}
+    target = {
+        "id": "comment-1",
+        "post_id": "post-1",
+        "review_status": existing_status,
+        "visibility": "private" if existing_status != "approved" else "public",
+        "moderation_status": "actioned" if existing_status != "approved" else "cleared",
+    }
+    appeals = SimpleNamespace(
+        find_one=AsyncMock(return_value=appeal),
+        update_one=AsyncMock(return_value=SimpleNamespace(matched_count=1)),
+    )
+    comments = SimpleNamespace(
+        find_one=AsyncMock(return_value=target),
+        find_one_and_update=AsyncMock(return_value=target),
+    )
+    posts = SimpleNamespace(update_one=AsyncMock(return_value=SimpleNamespace(matched_count=1)))
+    monkeypatch.setattr(server, "db", SimpleNamespace(social_appeals=appeals, social_posts=posts, social_comments=comments))
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value=admin))
+    monkeypatch.setattr(server, "require_admin_panel_access", Mock(return_value=None))
+    monkeypatch.setattr(server, "log_audit_event", AsyncMock(return_value=None))
+
+    result = asyncio.run(server.update_admin_social_appeal(
+        "appeal-comment",
+        server.SocialAppealReviewUpdate(status="approved", note="Reply restored after review."),
+        SimpleNamespace(),
+    ))
+
+    assert result["restored"] is True
+    comment_update = comments.find_one_and_update.await_args.args[1]
+    assert comment_update["$set"]["review_status"] == "approved"
+    assert comment_update["$set"]["visibility"] == "public"
+    assert comment_update["$set"]["moderation_status"] == "cleared"
+    assert comment_update["$push"]["action_history"]["action"] == "comment_appeal_restored"
+    assert posts.update_one.await_count == expected_parent_updates
+    if expected_parent_updates:
+        assert posts.update_one.await_args.args[1] == {"$inc": {"comment_count": 1}}
+
+
+def test_rejected_social_appeal_does_not_restore_target(monkeypatch):
+    admin = {"_id": "admin-1", "email": "moderator@example.com", "role": "owner"}
+    appeal = {"id": "appeal-reject", "target_type": "post", "target_id": "post-1", "status": "pending"}
+    appeals = SimpleNamespace(
+        find_one=AsyncMock(return_value=appeal),
+        update_one=AsyncMock(return_value=SimpleNamespace(matched_count=1)),
+    )
+    posts = SimpleNamespace(find_one=AsyncMock(), find_one_and_update=AsyncMock(), update_one=AsyncMock())
+    monkeypatch.setattr(server, "db", SimpleNamespace(social_appeals=appeals, social_posts=posts, social_comments=SimpleNamespace()))
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value=admin))
+    monkeypatch.setattr(server, "require_admin_panel_access", Mock(return_value=None))
+    monkeypatch.setattr(server, "log_audit_event", AsyncMock(return_value=None))
+
+    result = asyncio.run(server.update_admin_social_appeal(
+        "appeal-reject",
+        server.SocialAppealReviewUpdate(status="rejected", note="Original decision upheld."),
+        SimpleNamespace(),
+    ))
+
+    assert result["restored"] is False
+    assert result["restoration_status"] is None
+    posts.find_one.assert_not_awaited()
+    posts.find_one_and_update.assert_not_awaited()
+    posts.update_one.assert_not_awaited()
+    assert appeals.update_one.await_args.args[1]["$set"]["status"] == "rejected"
+
+
+def test_approved_social_appeal_records_missing_target_without_restoring(monkeypatch):
+    admin = {"_id": "admin-1", "email": "moderator@example.com", "role": "owner"}
+    appeal = {"id": "appeal-missing", "target_type": "post", "target_id": "missing-post", "status": "pending"}
+    appeals = SimpleNamespace(
+        find_one=AsyncMock(return_value=appeal),
+        update_one=AsyncMock(return_value=SimpleNamespace(matched_count=1)),
+    )
+    posts = SimpleNamespace(find_one=AsyncMock(return_value=None), find_one_and_update=AsyncMock())
+    monkeypatch.setattr(server, "db", SimpleNamespace(social_appeals=appeals, social_posts=posts, social_comments=SimpleNamespace()))
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value=admin))
+    monkeypatch.setattr(server, "require_admin_panel_access", Mock(return_value=None))
+    monkeypatch.setattr(server, "log_audit_event", AsyncMock(return_value=None))
+
+    result = asyncio.run(server.update_admin_social_appeal(
+        "appeal-missing",
+        server.SocialAppealReviewUpdate(status="approved", note="Approve after review."),
+        SimpleNamespace(),
+    ))
+
+    assert result == {
+        "message": "Appeal approved, but the referenced content no longer exists",
+        "restored": False,
+        "restoration_status": "target_missing",
+    }
+    posts.find_one_and_update.assert_not_awaited()
+    appeal_update = appeals.update_one.await_args.args[1]
+    assert appeal_update["$set"]["status"] == "approved"
+    assert appeal_update["$set"]["restoration_status"] == "target_missing"
+    assert appeal_update["$push"]["action_history"]["metadata"]["restoration_status"] == "target_missing"
 
 
 def test_developer_api_scopes_cover_documented_v1_surface():
@@ -3422,6 +3812,7 @@ def test_startup_does_not_wait_on_chromaprint_backfill(monkeypatch):
     monkeypatch.setattr(server, "_reconcile_approved_catalogs", fake_reconcile_approved_catalogs)
     monkeypatch.setattr(server.b2b_api, "startup_b2b", fake_noop)
     monkeypatch.setattr(server, "schedule_pending_admin_queue_acrcloud_backfill", fake_noop)
+    monkeypatch.setattr(server, "ensure_social_default_blocked_keywords", fake_noop)
     monkeypatch.setattr(server, "acquire_background_worker_lock", lambda: True)
     monkeypatch.setattr(server, "CHROMAPRINT_ENABLE_AUTO_RECONCILIATION", True)
     monkeypatch.setattr(server, "_catalog_reconciliation_task", None)

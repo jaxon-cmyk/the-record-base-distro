@@ -10,7 +10,7 @@ import os
 import logging
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
-from typing import Any, Iterable, List, Optional
+from typing import Any, Iterable, List, Literal, Optional
 from urllib.parse import quote_plus, unquote, urlparse, urlencode, urlunparse
 from urllib.request import Request as UrlRequest, urlopen
 from urllib.error import HTTPError, URLError
@@ -39,6 +39,7 @@ import traceback
 import tempfile
 import time
 import fcntl
+import unicodedata
 import requests
 import resend
 import stripe
@@ -6145,7 +6146,7 @@ LEGAL_PAGE_DEFAULTS = {
             },
             {
                 "title": "Social feed and verification data",
-                "body": "If you use TRB Feed, we process posts, comments, likes, follows, reports, review decisions, verification applications, badge status, sponsor disclosures, and related audit notes to run the social features, protect users, review public content, and enforce platform policies. Public approved posts, comments, artist names, release links, and verified badge status may be visible to visitors.",
+                "body": "If you use TRB Feed, we process posts, comments, likes, follows, reports, automated keyword-screening decisions, verification applications, badge status, sponsor disclosures, appeals, and related audit notes to run the social features, protect users, review public content, and enforce platform policies. Posts and comments normally publish immediately. Content matching an enabled blocked word or phrase is withheld automatically and retained privately for audit and appeal. Public posts, comments, artist names, release links, and verified badge status may be visible to visitors.",
             },
             {
                 "title": "Sharing",
@@ -6244,15 +6245,15 @@ LEGAL_PAGE_DEFAULTS = {
             },
             {
                 "title": "TRB Feed, Comments, and Community Rules",
-                "body": "TRB Feed is a music-focused social feature for artist updates, release posts, fan comments, follows, and likes. Public posts and comments may require moderation approval before publication. You may not post harassment, hate, threats, explicit sexual content, illegal content, scams, spam, impersonation, artificial streaming promotion, unsafe minor-directed behavior, or content that infringes another party's rights. We may reject, hide, remove, lock comments, restrict accounts, or escalate accounts to the Risk Queue or ban flow when content violates these rules.",
+                "body": "TRB Feed is a music-focused social feature for artist updates, release posts, fan comments, follows, and likes. Posts and comments normally publish immediately after automatic keyword screening. Content matching an enabled blocked word or phrase is withheld from public view, recorded with its rule category and audit history, and may be appealed. You may not post harassment, hate, threats, explicit sexual content, illegal content, scams, spam, impersonation, artificial streaming promotion, unsafe minor-directed behavior, or content that infringes another party's rights. We may reject, hide, remove, lock comments, restrict accounts, or escalate accounts to the Risk Queue or ban flow when content violates these rules.",
             },
             {
                 "title": "Paid or Sponsored Posts",
                 "body": "If a post includes a paid endorsement, sponsored placement, brand partnership, affiliate promotion, gifted product, or other material connection, you must mark it as sponsored and include a clear disclosure in the post. Platform labels do not replace your responsibility to make truthful and clear disclosures.",
             },
             {
-                "title": "Blue Badge Verification",
-                "body": "A blue badge means The Record Base has reviewed and verified the account or artist identity according to our internal process. It is not an endorsement, ranking, rights guarantee, copyright guarantee, or promise of platform treatment. Verification is generally available to paid plans, and free-plan accounts may apply only if an admin enables eligibility. We may approve, reject, revoke, or re-open verification at any time for impersonation, fraud, policy abuse, copyright or risk violations, account changes, or plan changes.",
+                "title": "Verification Badges",
+                "body": "A verification badge means The Record Base has reviewed the account identity according to our internal process. Blue identifies a verified artist or creator, gold a verified label or organization, and gray an official TRB staff account. A badge is not an endorsement, ranking, rights guarantee, copyright guarantee, or promise of platform treatment. Verification is generally available to paid plans, and free-plan accounts may apply only if an admin enables eligibility. We may approve, reject, revoke, or re-open verification at any time for impersonation, fraud, policy abuse, copyright or risk violations, account changes, or plan changes.",
             },
             {
                 "title": "API and Developer Terms",
@@ -6307,7 +6308,7 @@ LEGAL_PAGE_DEFAULTS = {
             },
             {
                 "title": "Review process",
-                "body": "We review takedown requests and may contact the uploader for additional information before removing or restricting content. Social posts and comments can also be reported from the feed and routed to the admin moderation queue for review.",
+                "body": "We review takedown requests and may contact the uploader for additional information before removing or restricting content. Social posts and comments publish immediately unless an enabled blocked phrase rule withholds them; they can also be reported from the feed and routed to the admin moderation queue. Copyright removals, automatic removals, reports, and appeals retain an internal action history.",
             },
             {
                 "title": "False claims",
@@ -6383,7 +6384,7 @@ LEGAL_PAGE_DEFAULTS = {
         "eyebrow": "Community Guidelines",
         "title": "TRB Feed Community Guidelines",
         "subtitle": None,
-        "last_updated": "Last updated: June 2, 2026",
+        "last_updated": "Last updated: July 23, 2026",
         "intro": "These guidelines explain what is and is not allowed in TRB Feed. They are operational defaults and should be reviewed before public launch.",
         "badge_text": None,
         "callout_title": "13+ social access",
@@ -6392,7 +6393,7 @@ LEGAL_PAGE_DEFAULTS = {
         "sections": [
             {
                 "title": "Allowed use",
-                "body": "Artists, labels, and fans may share music updates, release links, comments, follows, and likes. Public posts and comments remain pending until approved by moderation.",
+                "body": "Artists, labels, and fans may share music updates, release links, comments, follows, and likes. Posts and comments normally publish immediately after automatic keyword screening. A match is withheld from public view and remains available privately for audit and appeal.",
             },
             {
                 "title": "Prohibited content",
@@ -6400,7 +6401,7 @@ LEGAL_PAGE_DEFAULTS = {
             },
             {
                 "title": "Reports and moderation",
-                "body": "Users can report copyright, impersonation, harassment, illegal content, minor safety, spam or scam, sponsored-content, and other policy concerns. We may reject, hide, disable, lock comments, restore, escalate, restrict, or close reports with an audit note.",
+                "body": "Users can report copyright, impersonation, harassment, illegal content, minor safety, spam or scam, sponsored-content, and other policy concerns. Administrators can maintain literal blocked word and phrase rules; matching uses normalized whole-word or phrase boundaries, not regular expressions or partial-word matches. We may reject, hide, disable, lock comments, restore, escalate, restrict, or close reports with an audit note.",
             },
             {
                 "title": "Appeals",
@@ -6412,10 +6413,10 @@ LEGAL_PAGE_DEFAULTS = {
         "slug": "verification-policy",
         "key": "legal_page_verification_policy",
         "eyebrow": "Verification Policy",
-        "title": "Blue Badge Verification Policy",
+        "title": "Verification Badge Policy",
         "subtitle": None,
-        "last_updated": "Last updated: June 2, 2026",
-        "intro": "A blue badge means The Record Base reviewed an account or artist identity. It is not an endorsement, ranking, copyright guarantee, or promise of special treatment.",
+        "last_updated": "Last updated: July 23, 2026",
+        "intro": "TRB verification badges identify reviewed artists and creators (blue), labels and organizations (gold), or official TRB staff accounts (gray). They are not endorsements, rankings, copyright guarantees, or promises of special treatment.",
         "badge_text": None,
         "callout_title": None,
         "callout_body": None,
@@ -6423,7 +6424,7 @@ LEGAL_PAGE_DEFAULTS = {
         "sections": [
             {
                 "title": "Eligibility",
-                "body": "Paid-plan users may apply for blue badge verification. Free-plan users are ineligible unless an admin explicitly enables verification eligibility for that account.",
+                "body": "Eligible paid-plan users may apply for blue artist or creator verification. Label and organization accounts may request gold verification. Gray verification is assigned only by an admin to official TRB staff accounts. Free-plan users are ineligible unless an admin explicitly enables verification eligibility for that account.",
             },
             {
                 "title": "Review",
@@ -10437,9 +10438,13 @@ def serialize_artist_profile(artist: dict) -> dict:
     listener_count = int(float(serialized.get("monthly_listener_count") or 0) or 0)
     claimed = (serialized.get("claimed_status") or "").strip().lower() == "claimed"
     verified = bool(serialized.get("verified_by_trb")) or (serialized.get("verification_status") or "").strip().lower() == "verified"
+    verification_type = (serialized.get("verification_type") or "").strip().lower()
+    if verification_type not in {"blue", "gold", "gray"}:
+        verification_type = "blue" if verified else None
     serialized["monthly_listener_count"] = listener_count
     serialized["claimed_artist"] = claimed
     serialized["verified"] = verified
+    serialized["verification_type"] = verification_type if verified else None
     serialized["verification_progress"] = {
         "threshold": TRB_STORE_VERIFICATION_LISTENER_THRESHOLD,
         "current": listener_count,
@@ -10935,22 +10940,11 @@ async def refresh_trb_artist_verification(artist_id: str, actor: Optional[dict] 
     if should_verify:
         update_fields.update({
             "verification_status": "verified",
+            "verification_type": "blue",
             "verified_by_trb": True,
             "verified_by_trb_at": artist.get("verified_by_trb_at") or now,
             "verification_source": "trb_store_monthly_listeners",
         })
-        owner_id = artist.get("claimed_by_user_id") or artist.get("owner_user_id")
-        if owner_id:
-            await db.users.update_one(
-                {"_id": resolve_user_record_id(owner_id)},
-                {"$set": {
-                    "verification_status": "verified",
-                    "verification_reason": "Reached 10 unique monthly TRB store listeners on a claimed artist profile.",
-                    "verification_decided_by": str((actor or {}).get("_id") or "trb_store_auto"),
-                    "verification_decided_at": now,
-                    "updated_at": now,
-                }},
-            )
     await db.artist_profiles.update_one({"id": artist_id}, {"$set": update_fields})
     await db.store_releases.update_many(
         {"artist_id": artist_id},
@@ -19832,8 +19826,10 @@ async def serialize_auth_user(user: dict) -> dict:
         "has_paid_subscription": bool(subscription) or bool(user.get("has_paid_subscription")),
         "subscription_expires_at": subscription.get("expires_at") if subscription else user.get("subscription_expires_at"),
         "verification_status": user.get("verification_status") or "unverified",
+        "verification_type": get_verification_type(user),
         "verification_eligible_override": bool(user.get("verification_eligible_override")),
         "verified": (user.get("verification_status") or "").strip().lower() == "verified",
+        "social_handle": user.get("social_handle"),
         "social_display_name": user.get("social_display_name"),
         "social_bio": user.get("social_bio"),
         "social_profile_image_url": user.get("social_profile_image_url"),
@@ -25306,7 +25302,7 @@ class RightsAppealCreate(BaseModel):
 
 
 class SocialPostCreate(BaseModel):
-    body: str = Field(min_length=1, max_length=2500)
+    body: str = Field(min_length=1, max_length=280)
     post_type: str = Field(default="update", max_length=40)
     artist_id: Optional[str] = Field(default=None, max_length=120)
     release_id: Optional[str] = Field(default=None, max_length=120)
@@ -25314,10 +25310,11 @@ class SocialPostCreate(BaseModel):
     link_url: Optional[str] = Field(default=None, max_length=1000)
     is_sponsored: bool = False
     sponsor_name: Optional[str] = Field(default=None, max_length=160)
+    quote_post_id: Optional[str] = Field(default=None, max_length=120)
 
 
 class SocialCommentCreate(BaseModel):
-    body: str = Field(min_length=1, max_length=1000)
+    body: str = Field(min_length=1, max_length=280)
 
 
 class SocialReportCreate(BaseModel):
@@ -25331,6 +25328,26 @@ class SocialReviewUpdate(BaseModel):
     status: str = Field(max_length=40)
     note: Optional[str] = Field(default=None, max_length=1500)
     lock_comments: Optional[bool] = None
+
+
+class SocialAutoModerationSettingsUpdate(BaseModel):
+    enabled: bool
+
+
+class SocialBlockedKeywordCreate(BaseModel):
+    keyword: str = Field(min_length=1, max_length=160)
+    category: Literal["credential_theft", "streaming_fraud", "harassment", "threats", "spam_scam", "minor_safety", "custom"] = "custom"
+    scope: Literal["all", "posts", "comments"] = "all"
+    enabled: bool = True
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+class SocialBlockedKeywordUpdate(BaseModel):
+    keyword: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    category: Optional[Literal["credential_theft", "streaming_fraud", "harassment", "threats", "spam_scam", "minor_safety", "custom"]] = None
+    scope: Optional[Literal["all", "posts", "comments"]] = None
+    enabled: Optional[bool] = None
+    note: Optional[str] = Field(default=None, max_length=500)
 
 
 class SocialReportReviewUpdate(BaseModel):
@@ -25371,6 +25388,7 @@ class SocialDmcaReviewUpdate(BaseModel):
 
 
 class SocialProfileUpdate(BaseModel):
+    social_handle: Optional[str] = Field(default=None, max_length=20)
     display_name: Optional[str] = Field(default=None, max_length=160)
     bio: Optional[str] = Field(default=None, max_length=500)
     profile_image_url: Optional[str] = Field(default=None, max_length=1000)
@@ -25397,6 +25415,7 @@ class ArtistProfileSelfUpdate(BaseModel):
 class ArtistProfileVerificationRequest(BaseModel):
     evidence_url: Optional[str] = Field(default=None, max_length=1000)
     evidence_summary: str = Field(min_length=10, max_length=2500)
+    verification_type: Literal["blue", "gold"] = "blue"
 
 
 class SocialUserRestrictionUpdate(BaseModel):
@@ -25410,12 +25429,14 @@ class VerificationApplicationCreate(BaseModel):
     artist_id: Optional[str] = Field(default=None, max_length=120)
     evidence_url: Optional[str] = Field(default=None, max_length=1000)
     evidence_summary: str = Field(min_length=10, max_length=2500)
+    verification_type: Literal["blue", "gold"] = "blue"
 
 
 class VerificationApplicationReviewUpdate(BaseModel):
     status: str = Field(max_length=40)
     reason: Optional[str] = Field(default=None, max_length=1500)
     reopen: bool = False
+    verification_type: Optional[Literal["blue", "gold", "gray"]] = None
 
 
 class VerificationEligibilityUpdate(BaseModel):
@@ -25426,6 +25447,7 @@ class VerificationEligibilityUpdate(BaseModel):
 class VerificationStatusUpdate(BaseModel):
     status: str = Field(max_length=40)
     reason: Optional[str] = Field(default=None, max_length=1500)
+    verification_type: Optional[Literal["blue", "gold", "gray"]] = None
 
 
 class AdminStoreArtistBadgeUpdate(BaseModel):
@@ -27930,6 +27952,7 @@ STARTUP_INDEX_SPECS = [
     ("users", "role", {}),
     ("users", "plan", {}),
     ("users", "signup_kyc_session_id", {}),
+    ("users", "social_handle", {"unique": True, "sparse": True}),
     ("login_attempts", "identifier", {}),
     ("password_resets", "email", {}),
     ("password_resets", "token_hash", {}),
@@ -27976,6 +27999,27 @@ STARTUP_INDEX_SPECS = [
     ("store_releases", "artist_id", {}),
     ("store_tracks", "store_release_id", {}),
     ("pre_save_signups", "release_id", {}),
+    ("social_posts", "id", {"unique": True}),
+    ("social_posts", [("review_status", 1), ("visibility", 1), ("post_type", 1), ("approved_at", -1)], {}),
+    ("social_posts", [("author_user_id", 1), ("approved_at", -1)], {}),
+    ("social_posts", [("artist_id", 1), ("approved_at", -1)], {}),
+    ("social_comments", "id", {"unique": True}),
+    ("social_comments", [("post_id", 1), ("review_status", 1), ("approved_at", 1)], {}),
+    ("social_blocked_keywords", "id", {"unique": True}),
+    ("social_blocked_keywords", [("normalized_keyword", 1), ("scope", 1), ("archived_at", 1)], {}),
+    ("social_auto_moderation_events", [("created_at", -1), ("category", 1)], {}),
+    ("social_auto_moderation_events", [("rule_id", 1), ("created_at", -1)], {}),
+    ("social_likes", [("post_id", 1), ("user_id", 1)], {"unique": True}),
+    ("social_bookmarks", [("post_id", 1), ("user_id", 1)], {"unique": True}),
+    ("social_bookmarks", [("user_id", 1), ("created_at", -1)], {}),
+    ("social_reposts", [("post_id", 1), ("user_id", 1)], {"unique": True}),
+    ("social_reposts", [("user_id", 1), ("created_at", -1)], {}),
+    ("social_user_follows", [("user_id", 1), ("followed_user_id", 1)], {"unique": True}),
+    ("social_user_follows", "followed_user_id", {}),
+    ("social_follows", [("user_id", 1), ("artist_id", 1)], {
+        "unique": True,
+        "partialFilterExpression": {"user_id": {"$exists": True}, "artist_id": {"$exists": True}},
+    }),
     ("alarm_users", "email", {"unique": True}),
     ("alarm_users", "trb_user_id", {"unique": True, "sparse": True}),
     ("alarm_users", "panel_id", {}),
@@ -28559,6 +28603,7 @@ async def login(credentials: UserLogin, response: Response, request: Request):
         "has_paid_subscription": bool(subscription),
         "subscription_expires_at": subscription.get("expires_at") if subscription else None,
         "verification_status": user.get("verification_status") or "unverified",
+        "verification_type": get_verification_type(user),
         "verification_eligible_override": bool(user.get("verification_eligible_override")),
         "verified": user_is_verified(user),
         "upload_guide_do_not_ask_again": bool(user.get("upload_guide_do_not_ask_again", False)),
@@ -28988,6 +29033,7 @@ async def get_me(request: Request):
         "has_paid_subscription": user.get("has_paid_subscription", False),
         "subscription_expires_at": user.get("subscription_expires_at"),
         "verification_status": user.get("verification_status") or "unverified",
+        "verification_type": get_verification_type(user),
         "verification_eligible_override": bool(user.get("verification_eligible_override")),
         "verified": user_is_verified(user),
         "upload_guide_do_not_ask_again": bool(user.get("upload_guide_do_not_ask_again", False)),
@@ -35164,21 +35210,20 @@ async def get_public_artist_profile(artist_ref: str):
     featured_on.sort(key=lambda item: item.get("release_date") or "", reverse=True)
     signup_count = await db.artist_profile_signups.count_documents({"artist_id": artist.get("id")})
     featured_release = releases[0] if releases else None
-    owner = None
-    owner_id = artist.get("owner_user_id")
-    if owner_id:
-        owner = await db.users.find_one({"_id": resolve_user_record_id(owner_id)}, {"password_hash": 0})
     serialized_artist = serialize_artist_profile(artist)
     social_posts = await db.social_posts.find(
         {"artist_id": artist.get("id"), "review_status": "approved", "visibility": "public"},
         {"_id": 0},
     ).sort("approved_at", -1).to_list(20)
+    social_posts = await filter_social_posts_from_active_bans(social_posts)
+    artist_verified = bool(serialized_artist.get("verified"))
 
     return {
         "id": artist.get("id"),
         "name": artist.get("name"),
-        "verified": user_is_verified(owner) or bool(serialized_artist.get("verified")),
-        "verification_status": (owner or {}).get("verification_status") or artist.get("verification_status") or "unverified",
+        "verified": artist_verified,
+        "verification_status": "verified" if artist_verified else "unverified",
+        "verification_type": serialized_artist.get("verification_type"),
         "verified_by_trb": bool(artist.get("verified_by_trb")),
         "claimed_status": artist.get("claimed_status") or "unclaimed",
         "claimed_artist": bool(serialized_artist.get("claimed_artist")),
@@ -35275,8 +35320,62 @@ SOCIAL_DMCA_TARGET_TYPES = {"post", "comment", "artist"}
 SOCIAL_DMCA_STATUSES = {"open", "disabled", "counter_notice_received", "resolved", "dismissed"}
 SOCIAL_MODERATION_SLA_STATUSES = {"pending", "reviewing", "actioned", "appealed", "closed"}
 VERIFICATION_APPLICATION_STATUSES = {"pending", "approved", "rejected", "revoked"}
+VERIFICATION_TYPES = {"blue", "gold", "gray"}
 VERIFICATION_REAPPLY_COOLDOWN_DAYS = 14
 SPONSORED_REVIEW_TERMS = {"sponsored", "paid", "ad", "advertisement", "partner", "affiliate", "gifted", "promo", "promotion"}
+SOCIAL_AUTO_MODERATION_SETTINGS_KEY = "social_auto_moderation"
+SOCIAL_AUTO_MODERATION_CATEGORIES = {
+    "credential_theft", "streaming_fraud", "harassment", "threats", "spam_scam", "minor_safety", "custom",
+}
+SOCIAL_AUTO_MODERATION_SCOPES = {"all", "posts", "comments"}
+SOCIAL_DEFAULT_BLOCKED_KEYWORDS = (
+    {
+        "id": "default-send-your-password",
+        "keyword": "send your password",
+        "category": "credential_theft",
+        "scope": "all",
+        "note": "High-confidence request for account credentials.",
+    },
+    {
+        "id": "default-send-your-login-code",
+        "keyword": "send your login code",
+        "category": "credential_theft",
+        "scope": "all",
+        "note": "High-confidence request for an account login code.",
+    },
+    {
+        "id": "default-buy-fake-streams",
+        "keyword": "buy fake streams",
+        "category": "streaming_fraud",
+        "scope": "all",
+        "note": "High-confidence promotion of artificial streaming activity.",
+    },
+    {
+        "id": "default-guaranteed-playlist-placement",
+        "keyword": "guaranteed playlist placement",
+        "category": "streaming_fraud",
+        "scope": "all",
+        "note": "High-confidence fraudulent playlist-placement claim.",
+    },
+    {
+        "id": "default-kill-yourself",
+        "keyword": "kill yourself",
+        "category": "harassment",
+        "scope": "all",
+        "note": "High-confidence targeted self-harm harassment phrase.",
+    },
+    {
+        "id": "default-i-will-kill-you",
+        "keyword": "i will kill you",
+        "category": "threats",
+        "scope": "all",
+        "note": "High-confidence explicit direct-threat phrase.",
+    },
+)
+RESERVED_SOCIAL_HANDLES = {
+    "admin", "administrator", "support", "help", "security", "safety", "moderation", "official",
+    "trb", "recordbase", "record_base", "therecordbase", "the_record_base",
+}
 
 
 def social_user_age_allowed(user: dict) -> bool:
@@ -35292,7 +35391,7 @@ def get_social_display_name(user: Optional[dict]) -> str:
         or user.get("artist_name")
         or user.get("label_name")
         or user.get("name")
-        or user.get("email")
+        or (f"@{user.get('social_handle')}" if user.get("social_handle") else None)
         or "Record Base user"
     )
 
@@ -35306,8 +35405,94 @@ def user_has_paid_verification_eligibility(user: dict) -> bool:
     return plan in {"musician", "trb_core", "trb_grow", "trb_select", "musician_pro", "label", "api_portal", "enterprise", "manager", "growth", "partner"}
 
 
+def user_can_request_gold_verification(user: dict) -> bool:
+    role = (user.get("role") or "").strip().lower()
+    plan = (user.get("active_paid_plan") or user.get("plan") or "").strip().lower()
+    return bool(
+        user.get("label_name")
+        or role in {"label_owner", "label_manager"}
+        or plan in {"label", "api_portal", "enterprise", "manager", "partner"}
+    )
+
+
 def user_is_verified(user: Optional[dict]) -> bool:
     return bool(user and (user.get("verification_status") or "").strip().lower() == "verified")
+
+
+def get_verification_type(subject: Optional[dict], *, verified: Optional[bool] = None) -> Optional[str]:
+    if not subject:
+        return None
+    is_verified = user_is_verified(subject) if verified is None else bool(verified)
+    if not is_verified:
+        return None
+    verification_type = (subject.get("verification_type") or "").strip().lower()
+    return verification_type if verification_type in VERIFICATION_TYPES else "blue"
+
+
+def serialize_verification_application(application: Optional[dict]) -> Optional[dict]:
+    if not application:
+        return None
+    verification_type = (application.get("verification_type") or "").strip().lower()
+    return _json_safe_value({
+        **application,
+        "verification_type": verification_type if verification_type in VERIFICATION_TYPES else "blue",
+    })
+
+
+def get_safe_social_url(value: Optional[str], *, allow_social_upload: bool = False) -> Optional[str]:
+    normalized = (value or "").strip()
+    if not normalized:
+        return None
+    if is_supported_external_url(normalized):
+        return normalized
+    if allow_social_upload and re.fullmatch(r"/uploads/social/[A-Za-z0-9][A-Za-z0-9._-]{0,255}", normalized):
+        return normalized
+    return None
+
+
+def normalize_social_url(value: Optional[str], *, label: str, allow_social_upload: bool = False) -> Optional[str]:
+    normalized = (value or "").strip()
+    safe_url = get_safe_social_url(normalized, allow_social_upload=allow_social_upload)
+    if safe_url or not normalized:
+        return safe_url
+    allowed = "an http or https URL, or an uploaded TRB social-media path" if allow_social_upload else "an http or https URL"
+    raise HTTPException(status_code=422, detail=f"{label} must be {allowed}")
+
+
+async def sync_account_verification_to_artist_profiles(
+    user_id: Any,
+    *,
+    status: str,
+    verification_type: Optional[str],
+    now: str,
+) -> None:
+    resolved_id = resolve_user_record_id(user_id)
+    owner_ids = list({candidate for candidate in (user_id, resolved_id, str(resolved_id or "")) if candidate not in (None, "")})
+    owner_scope = {"$or": [
+        {"owner_user_id": {"$in": owner_ids}},
+        {"claimed_by_user_id": {"$in": owner_ids}},
+    ]}
+    query = {"$and": [owner_scope, {"verification_source": "account"}]}
+    artists = await db.artist_profiles.find(query, {"_id": 0, "id": 1}).to_list(1000)
+    artist_ids = [artist.get("id") for artist in artists if artist.get("id")]
+    if not artist_ids:
+        return
+    verified = status == "verified" and verification_type == "blue"
+    artist_status = "verified" if verified else (status if status != "verified" else "unverified")
+    await db.artist_profiles.update_many(
+        {"id": {"$in": artist_ids}},
+        {"$set": {
+            "verification_status": artist_status,
+            "verification_type": "blue" if verified else None,
+            "verified_by_trb": verified,
+            "verification_decided_at": now,
+            "updated_at": now,
+        }},
+    )
+    await db.store_releases.update_many(
+        {"artist_id": {"$in": artist_ids}},
+        {"$set": {"verified_by_trb": verified, "updated_at": now}},
+    )
 
 
 def get_active_social_suspension(user: Optional[dict]) -> Optional[dict]:
@@ -35342,33 +35527,64 @@ def require_social_not_suspended(user: dict, action: str = "use social features"
     raise HTTPException(status_code=423, detail=f"Social access is suspended. You cannot {action}. {detail}")
 
 
+def require_social_engagement_allowed(user: dict, action: str) -> None:
+    require_not_manual_review(user, action)
+    require_social_not_suspended(user, action)
+    if not social_user_age_allowed(user):
+        raise HTTPException(status_code=403, detail="Social features are available to users 13 and older")
+
+
 def serialize_social_author(user: Optional[dict], fallback: Optional[dict] = None) -> dict:
     source = fallback or {}
+    verified = user_is_verified(user) if user else bool(source.get("author_verified"))
+    fallback_name = (source.get("author_name") or "").strip()
+    if re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", fallback_name):
+        fallback_name = "Record Base user"
+    verification_type = get_verification_type(user, verified=verified) if user else get_verification_type(
+        {"verification_status": "verified" if verified else "unverified", "verification_type": source.get("author_verification_type")},
+        verified=verified,
+    )
+    handle = (user.get("social_handle") if user else source.get("author_handle")) or None
     return {
-        "id": str(user.get("_id") or source.get("id") or source.get("author_user_id") or "") if user else str(source.get("id") or source.get("author_user_id") or ""),
-        "name": get_social_display_name(user) if user else source.get("author_name") or "Unknown account",
-        "verified": user_is_verified(user) or bool(source.get("author_verified")),
-        "verification_status": (user.get("verification_status") if user else source.get("verification_status")) or "unverified",
-        "profile_image_url": (user.get("social_profile_image_url") if user else None) or source.get("author_profile_image_url"),
-        "banner_image_url": (user.get("social_banner_image_url") if user else None) or source.get("author_banner_image_url"),
+        "id": str(user.get("_id") or source.get("author_user_id") or source.get("user_id") or "") if user else str(source.get("author_user_id") or source.get("user_id") or ""),
+        "name": get_social_display_name(user) if user else fallback_name or "Unknown account",
+        "handle": handle,
+        "social_handle": handle,
+        "verified": verified,
+        "verification_status": "verified" if verified else "unverified",
+        "verification_type": verification_type,
+        "profile_image_url": get_safe_social_url(
+            (user.get("social_profile_image_url") if user else None) or source.get("author_profile_image_url"),
+            allow_social_upload=True,
+        ),
+        "banner_image_url": get_safe_social_url(
+            (user.get("social_banner_image_url") if user else None) or source.get("author_banner_image_url"),
+            allow_social_upload=True,
+        ),
         "bio": (user.get("social_bio") if user else None) or source.get("author_bio"),
     }
 
 
 def serialize_social_profile(user: dict) -> dict:
     return _json_safe_value({
+        "id": str(user.get("_id") or user.get("id") or ""),
+        "handle": user.get("social_handle") or "",
+        "social_handle": user.get("social_handle") or "",
         "display_name": get_social_display_name(user),
         "bio": user.get("social_bio") or "",
-        "profile_image_url": user.get("social_profile_image_url") or "",
-        "banner_image_url": user.get("social_banner_image_url") or "",
-        "website": user.get("social_website") or "",
+        "profile_image_url": get_safe_social_url(user.get("social_profile_image_url"), allow_social_upload=True) or "",
+        "banner_image_url": get_safe_social_url(user.get("social_banner_image_url"), allow_social_upload=True) or "",
+        "website": get_safe_social_url(user.get("social_website")) or "",
         "instagram": user.get("social_instagram") or "",
         "tiktok": user.get("social_tiktok") or "",
         "youtube": user.get("social_youtube") or "",
+        "verified": user_is_verified(user),
+        "verification_status": "verified" if user_is_verified(user) else "unverified",
+        "verification_type": get_verification_type(user),
     })
 
 
-async def serialize_public_social_user(user: dict) -> dict:
+async def serialize_public_social_user(user: dict, viewer: Optional[dict] = None) -> dict:
     user_id = str(user.get("_id") or user.get("id") or "")
     approved_posts = await db.social_posts.count_documents({
         "author_user_id": user_id,
@@ -35376,14 +35592,29 @@ async def serialize_public_social_user(user: dict) -> dict:
         "visibility": "public",
         "post_type": {"$nin": ["instant", "story"]},
     })
+    follower_count = await db.social_user_follows.count_documents({"followed_user_id": user_id})
+    following_count = await db.social_user_follows.count_documents({"user_id": user_id})
+    viewer_following = False
+    if viewer and str(viewer.get("_id") or viewer.get("id") or "") != user_id:
+        viewer_following = bool(await db.social_user_follows.find_one({
+            "user_id": str(viewer.get("_id") or viewer.get("id") or ""),
+            "followed_user_id": user_id,
+        }))
     return _json_safe_value({
         "id": user_id,
+        "handle": user.get("social_handle") or "",
+        "social_handle": user.get("social_handle") or "",
         "display_name": get_social_display_name(user),
         "bio": user.get("social_bio") or "",
-        "profile_image_url": user.get("social_profile_image_url") or "",
-        "banner_image_url": user.get("social_banner_image_url") or "",
+        "profile_image_url": get_safe_social_url(user.get("social_profile_image_url"), allow_social_upload=True) or "",
+        "banner_image_url": get_safe_social_url(user.get("social_banner_image_url"), allow_social_upload=True) or "",
+        "website": get_safe_social_url(user.get("social_website")) or "",
         "verified": user_is_verified(user),
-        "verification_status": user.get("verification_status") or "unverified",
+        "verification_status": "verified" if user_is_verified(user) else "unverified",
+        "verification_type": get_verification_type(user),
+        "viewer_following": viewer_following,
+        "follower_count": int(follower_count or 0),
+        "following_count": int(following_count or 0),
         "post_count": approved_posts,
         "created_at": user.get("created_at"),
     })
@@ -35405,9 +35636,11 @@ async def serialize_admin_social_user(user: dict) -> dict:
         "name": user.get("name"),
         "artist_name": user.get("artist_name"),
         "label_name": user.get("label_name"),
+        "role": user.get("role"),
         "display_name": get_social_display_name(user),
         "social_profile": serialize_social_profile(user),
         "verification_status": user.get("verification_status") or "unverified",
+        "verification_type": get_verification_type(user),
         "verification_eligible_override": bool(user.get("verification_eligible_override")),
         "verified": user_is_verified(user),
         "social_suspension": get_active_social_suspension(user),
@@ -35420,7 +35653,7 @@ async def serialize_admin_social_user(user: dict) -> dict:
         "banned_reason": user.get("banned_reason"),
         "social_copyright_notice_count": int(user.get("social_copyright_notice_count") or 0),
         "social_repeat_infringer_flag": bool(user.get("social_repeat_infringer_flag")),
-        "latest_verification_application": latest_application,
+        "latest_verification_application": serialize_verification_application(latest_application),
         "counts": {
             "posts": post_count,
             "comments": comment_count,
@@ -35457,6 +35690,210 @@ def social_action_history_entry(actor: Optional[dict], action: str, note: Option
     }
 
 
+def normalize_social_moderation_tokens(value: Optional[str]) -> List[str]:
+    """Normalize user text into Unicode-aware tokens for exact word/phrase matching."""
+    normalized = unicodedata.normalize("NFKC", value or "").casefold().replace("’", "'")
+    return re.findall(r"[^\W_]+(?:'[^\W_]+)?", normalized, flags=re.UNICODE)
+
+
+def normalize_social_blocked_keyword(value: Optional[str]) -> str:
+    tokens = normalize_social_moderation_tokens(value)
+    if not tokens:
+        raise HTTPException(status_code=422, detail="Blocked keyword must contain at least one letter or number")
+    if len(tokens) > 12:
+        raise HTTPException(status_code=422, detail="Blocked keyword phrases may contain at most 12 words")
+    return " ".join(tokens)
+
+
+def find_social_blocked_keyword_match(body: str, rules: Iterable[dict], target_type: str) -> Optional[dict]:
+    """Return the most-specific active rule whose complete token sequence occurs in body."""
+    content_tokens = normalize_social_moderation_tokens(body)
+    if not content_tokens:
+        return None
+    target_scope = "comments" if target_type == "comment" else "posts"
+    candidates = []
+    for rule in rules:
+        if not rule.get("enabled", True) or rule.get("archived_at"):
+            continue
+        if (rule.get("scope") or "all") not in {"all", target_scope}:
+            continue
+        rule_tokens = normalize_social_moderation_tokens(rule.get("normalized_keyword") or rule.get("keyword"))
+        if rule_tokens:
+            candidates.append((len(rule_tokens), str(rule.get("created_at") or ""), rule_tokens, rule))
+    candidates.sort(key=lambda item: (-item[0], item[1], str(item[3].get("id") or "")))
+    for _, _, rule_tokens, rule in candidates:
+        width = len(rule_tokens)
+        if any(content_tokens[index:index + width] == rule_tokens for index in range(len(content_tokens) - width + 1)):
+            return rule
+    return None
+
+
+def serialize_social_blocked_keyword(rule: dict) -> dict:
+    return _json_safe_value({key: value for key, value in rule.items() if key != "_id"})
+
+
+def default_social_auto_moderation_settings() -> dict:
+    return {
+        "key": SOCIAL_AUTO_MODERATION_SETTINGS_KEY,
+        "enabled": True,
+        "publish_mode": "publish_first",
+        "matched_action": "reject",
+        "matching_strategy": "exact_normalized_word_or_phrase",
+    }
+
+
+async def ensure_social_default_blocked_keywords() -> None:
+    settings = await db.site_settings.find_one({"key": SOCIAL_AUTO_MODERATION_SETTINGS_KEY}, {"_id": 0}) or {}
+    if settings.get("default_rules_seeded_at"):
+        return
+    now = datetime.now(timezone.utc).isoformat()
+    for seed in SOCIAL_DEFAULT_BLOCKED_KEYWORDS:
+        normalized_keyword = normalize_social_blocked_keyword(seed["keyword"])
+        await db.social_blocked_keywords.update_one(
+            {"id": seed["id"]},
+            {"$setOnInsert": {
+                **seed,
+                "normalized_keyword": normalized_keyword,
+                "enabled": True,
+                "system_default": True,
+                "match_count": 0,
+                "last_matched_at": None,
+                "archived_at": None,
+                "created_by": "system:auto-moderation",
+                "created_at": now,
+                "updated_at": now,
+            }},
+            upsert=True,
+        )
+    await db.site_settings.update_one(
+        {"key": SOCIAL_AUTO_MODERATION_SETTINGS_KEY},
+        {
+            "$set": {"default_rules_seeded_at": now, "updated_at": now},
+            "$setOnInsert": {**default_social_auto_moderation_settings(), "created_at": now},
+        },
+        upsert=True,
+    )
+
+
+async def load_social_auto_moderation_settings() -> dict:
+    await ensure_social_default_blocked_keywords()
+    stored = await db.site_settings.find_one({"key": SOCIAL_AUTO_MODERATION_SETTINGS_KEY}, {"_id": 0}) or {}
+    settings = {**default_social_auto_moderation_settings(), **stored}
+    settings["enabled"] = bool(settings.get("enabled", True))
+    settings["publish_mode"] = "publish_first"
+    settings["matched_action"] = "reject"
+    settings["matching_strategy"] = "exact_normalized_word_or_phrase"
+    return settings
+
+
+async def evaluate_social_auto_moderation(body: str, target_type: str) -> dict:
+    settings = await load_social_auto_moderation_settings()
+    if not settings["enabled"]:
+        return {"matched": False, "enabled": False}
+    target_scope = "comments" if target_type == "comment" else "posts"
+    rules = await db.social_blocked_keywords.find(
+        {"enabled": True, "archived_at": None, "scope": {"$in": ["all", target_scope]}},
+        {"_id": 0},
+    ).to_list(1000)
+    rule = find_social_blocked_keyword_match(body, rules, target_type)
+    if not rule:
+        return {"matched": False, "enabled": True}
+    return {
+        "matched": True,
+        "enabled": True,
+        "rule_id": rule.get("id"),
+        "keyword": rule.get("keyword"),
+        "category": rule.get("category") or "custom",
+        "scope": rule.get("scope") or "all",
+        "matching_strategy": "exact_normalized_word_or_phrase",
+    }
+
+
+def build_social_publish_moderation_fields(decision: dict, target_type: str, now: str) -> dict:
+    label = "Comment" if target_type == "comment" else "Post"
+    if decision.get("matched"):
+        category = decision.get("category") or "custom"
+        note = f"Automatically removed by the {category.replace('_', ' ')} content rule."
+        auto_moderation = {
+            "matched": True,
+            "action": "rejected",
+            "rule_id": decision.get("rule_id"),
+            "category": category,
+            "scope": decision.get("scope") or "all",
+            "matching_strategy": decision.get("matching_strategy") or "exact_normalized_word_or_phrase",
+            "matched_at": now,
+        }
+        return {
+            "review_status": "rejected",
+            "visibility": "private",
+            "moderation_status": "actioned",
+            "reviewed_at": now,
+            "reviewed_by": "system:auto-moderation",
+            "review_note": note,
+            "auto_removed": True,
+            "auto_removed_at": now,
+            "auto_moderation_rule_id": decision.get("rule_id"),
+            "auto_moderation_category": category,
+            "auto_moderation": auto_moderation,
+            "action_history": [social_action_history_entry(
+                None,
+                f"{target_type}_auto_removed",
+                note,
+                {"rule_id": decision.get("rule_id"), "category": category},
+            )],
+        }
+    screening_enabled = bool(decision.get("enabled", True))
+    note = (
+        f"{label} published immediately after automatic keyword screening."
+        if screening_enabled
+        else f"{label} published immediately while automatic keyword screening was disabled."
+    )
+    return {
+        "review_status": "approved",
+        "visibility": "public",
+        "moderation_status": "cleared",
+        "approved_at": now,
+        "auto_removed": False,
+        "auto_moderation": {"matched": False, "screened_at": now if screening_enabled else None, "enabled": screening_enabled},
+        "action_history": [social_action_history_entry(None, f"{target_type}_auto_published", note)],
+    }
+
+
+async def record_social_auto_moderation_event(
+    *,
+    target_type: str,
+    target: dict,
+    user: dict,
+    decision: dict,
+    now: str,
+) -> Optional[dict]:
+    if not decision.get("matched"):
+        return None
+    event = {
+        "id": str(uuid.uuid4()),
+        "target_type": target_type,
+        "target_id": target.get("id"),
+        "post_id": target.get("post_id") if target_type == "comment" else target.get("id"),
+        "author_user_id": str(user.get("_id") or user.get("id") or ""),
+        "author_name": get_social_display_name(user),
+        "rule_id": decision.get("rule_id"),
+        "keyword": decision.get("keyword"),
+        "category": decision.get("category") or "custom",
+        "scope": decision.get("scope") or "all",
+        "action": "rejected",
+        "content_preview": str(target.get("body") or "")[:280],
+        "created_at": now,
+    }
+    await db.social_auto_moderation_events.insert_one(event)
+    if decision.get("rule_id"):
+        await db.social_blocked_keywords.update_one(
+            {"id": decision["rule_id"]},
+            {"$inc": {"match_count": 1}, "$set": {"last_matched_at": now, "updated_at": now}},
+        )
+    event.pop("_id", None)
+    return event
+
+
 def post_needs_sponsored_review(body: str, link_url: Optional[str], is_sponsored: bool, sponsor_name: Optional[str]) -> bool:
     if is_sponsored or sponsor_name:
         return False
@@ -35474,7 +35911,75 @@ async def load_social_author(author_user_id: Optional[str]) -> Optional[dict]:
     return await db.users.find_one({"_id": author_user_id}, {"password_hash": 0})
 
 
-async def serialize_social_post(post: dict, viewer: Optional[dict] = None, *, include_comments: bool = False) -> dict:
+async def load_available_social_post(post_id: Optional[str], *, include_ephemeral: bool = False) -> Optional[dict]:
+    if not post_id:
+        return None
+    query = {"id": post_id, "review_status": "approved", "visibility": "public"}
+    if not include_ephemeral:
+        query["post_type"] = {"$nin": ["instant", "story"]}
+    post = await db.social_posts.find_one(query, {"_id": 0})
+    if not post:
+        return None
+    author = await load_social_author(post.get("author_user_id"))
+    return None if author and get_active_ban_status(author).get("active") else post
+
+
+async def filter_social_posts_from_active_bans(posts: List[dict]) -> List[dict]:
+    author_ids = {
+        str(author_id)
+        for post in posts
+        for author_id in (post.get("author_user_id"), (post.get("_feed_repost") or {}).get("user_id"))
+        if author_id
+    }
+    if not author_ids:
+        return posts
+    query_ids = []
+    seen_ids = set()
+    for author_id in author_ids:
+        for candidate in (author_id, resolve_user_record_id(author_id)):
+            marker = (type(candidate).__name__, str(candidate))
+            if candidate not in (None, "") and marker not in seen_ids:
+                seen_ids.add(marker)
+                query_ids.append(candidate)
+    users = await db.users.find({"_id": {"$in": query_ids}}, {"password_hash": 0}).to_list(len(query_ids))
+    banned_ids = {
+        str(user.get("_id") or user.get("id") or "")
+        for user in users
+        if get_active_ban_status(user).get("active")
+    }
+    return [
+        post for post in posts
+        if str(post.get("author_user_id") or "") not in banned_ids
+        and str((post.get("_feed_repost") or {}).get("user_id") or "") not in banned_ids
+    ]
+
+
+async def serialize_social_post_preview(post: dict) -> dict:
+    author = await load_social_author(post.get("author_user_id"))
+    return _json_safe_value({
+        "id": post.get("id"),
+        "post_type": post.get("post_type") or "update",
+        "body": post.get("body") or "",
+        "media_url": get_safe_social_url(post.get("media_url"), allow_social_upload=True),
+        "link_url": get_safe_social_url(post.get("link_url")),
+        "author": serialize_social_author(author, post),
+        "artist_id": post.get("artist_id"),
+        "artist_name": post.get("artist_name"),
+        "release_id": post.get("release_id"),
+        "created_at": post.get("created_at"),
+        "approved_at": post.get("approved_at"),
+        "unavailable": False,
+    })
+
+
+async def serialize_social_post(
+    post: dict,
+    viewer: Optional[dict] = None,
+    *,
+    include_comments: bool = False,
+    include_internal: bool = False,
+    viewer_state: Optional[dict] = None,
+) -> dict:
     author = await load_social_author(post.get("author_user_id"))
     artist = None
     if post.get("artist_id"):
@@ -35490,9 +35995,37 @@ async def serialize_social_post(post: dict, viewer: Optional[dict] = None, *, in
     comment_count = post.get("comment_count")
     if comment_count is None:
         comment_count = await db.social_comments.count_documents({"post_id": post_id, "review_status": "approved", "visibility": "public"})
+    repost_count = post.get("repost_count")
+    if repost_count is None:
+        repost_count = await db.social_reposts.count_documents({"post_id": post_id})
+    bookmark_count = post.get("bookmark_count")
+    if bookmark_count is None:
+        bookmark_count = await db.social_bookmarks.count_documents({"post_id": post_id})
     viewer_liked = False
+    viewer_bookmarked = False
+    viewer_reposted = False
     if viewer:
-        viewer_liked = bool(await db.social_likes.find_one({"post_id": post_id, "user_id": str(viewer.get("_id") or "")}))
+        viewer_id = str(viewer.get("_id") or viewer.get("id") or "")
+        if viewer_state is not None:
+            viewer_liked = post_id in viewer_state.get("liked", set())
+            viewer_bookmarked = post_id in viewer_state.get("bookmarked", set())
+            viewer_reposted = post_id in viewer_state.get("reposted", set())
+        else:
+            viewer_liked = bool(await db.social_likes.find_one({"post_id": post_id, "user_id": viewer_id}))
+            viewer_bookmarked = bool(await db.social_bookmarks.find_one({"post_id": post_id, "user_id": viewer_id}))
+            viewer_reposted = bool(await db.social_reposts.find_one({"post_id": post_id, "user_id": viewer_id}))
+
+    quote_post = None
+    quote_post_id = post.get("quote_post_id")
+    if quote_post_id:
+        quoted = await load_available_social_post(quote_post_id)
+        quote_post = await serialize_social_post_preview(quoted) if quoted else {"id": quote_post_id, "unavailable": True}
+
+    feed_repost = post.get("_feed_repost") or None
+    reposted_by = None
+    if feed_repost:
+        repost_author = await load_social_author(feed_repost.get("user_id"))
+        reposted_by = serialize_social_author(repost_author, feed_repost)
 
     comments = []
     if include_comments:
@@ -35502,15 +36035,48 @@ async def serialize_social_post(post: dict, viewer: Optional[dict] = None, *, in
         ).sort("approved_at", 1).to_list(100)
         for comment in comment_docs:
             comment_author = await load_social_author(comment.get("author_user_id"))
+            if not include_internal and comment_author and get_active_ban_status(comment_author).get("active"):
+                continue
+            comment_fields = comment if include_internal else {
+                key: comment.get(key)
+                for key in {"id", "post_id", "body", "review_status", "visibility", "created_at", "updated_at", "approved_at"}
+                if key in comment
+            }
             comments.append({
-                **comment,
+                **comment_fields,
                 "author": serialize_social_author(comment_author, comment),
             })
 
+    public_post_fields = {
+        "id", "author_user_id", "artist_id", "artist_name", "release_id", "post_type", "quote_post_id",
+        "body", "media_url", "link_url", "is_sponsored", "sponsor_name", "review_status", "visibility",
+        "comments_locked", "created_at", "updated_at", "approved_at",
+    }
+    serialized_base = (
+        {key: value for key, value in post.items() if key not in {"_id", "_feed_repost", "_bookmarked_at"}}
+        if include_internal
+        else {key: post.get(key) for key in public_post_fields if key in post}
+    )
+    if not include_internal:
+        if "media_url" in serialized_base:
+            serialized_base["media_url"] = get_safe_social_url(serialized_base.get("media_url"), allow_social_upload=True)
+        if "link_url" in serialized_base:
+            serialized_base["link_url"] = get_safe_social_url(serialized_base.get("link_url"))
+    serialized_artist = serialize_artist_profile(artist) if artist else None
+    public_artist = {
+        "id": serialized_artist.get("id"),
+        "name": serialized_artist.get("name"),
+        "public_slug": serialized_artist.get("public_slug"),
+        "headline": serialized_artist.get("headline"),
+        "profile_image_url": serialized_artist.get("profile_image_url") or serialized_artist.get("image_url") or serialized_artist.get("photo_url"),
+        "verified": bool(serialized_artist.get("verified")),
+        "verification_type": serialized_artist.get("verification_type"),
+    } if serialized_artist else None
+
     return _json_safe_value({
-        **{key: value for key, value in post.items() if key != "_id"},
+        **serialized_base,
         "author": serialize_social_author(author, post),
-        "artist": serialize_artist_profile(artist) if artist else None,
+        "artist": serialized_artist if include_internal else public_artist,
         "release": {
             "id": release.get("id"),
             "title": release.get("title"),
@@ -35520,9 +36086,38 @@ async def serialize_social_post(post: dict, viewer: Optional[dict] = None, *, in
         } if release else None,
         "like_count": int(like_count or 0),
         "comment_count": int(comment_count or 0),
+        "repost_count": int(repost_count or 0),
+        "bookmark_count": int(bookmark_count or 0),
         "viewer_liked": viewer_liked,
+        "viewer_bookmarked": viewer_bookmarked,
+        "viewer_reposted": viewer_reposted,
+        "quote_post": quote_post,
+        "feed_item_id": f"repost:{feed_repost.get('id')}" if feed_repost else str(post_id or ""),
+        "feed_item_type": "repost" if feed_repost else ("quote" if quote_post_id else "post"),
+        "repost_of": post_id if feed_repost else None,
+        "reposted_by": reposted_by,
+        "reposted_at": feed_repost.get("created_at") if feed_repost else None,
+        "bookmarked_at": post.get("_bookmarked_at"),
         "comments": comments,
     })
+
+
+async def serialize_social_post_list(posts: List[dict], viewer: Optional[dict] = None) -> List[dict]:
+    viewer_state = None
+    if viewer and posts:
+        viewer_id = str(viewer.get("_id") or viewer.get("id") or "")
+        post_ids = list({post.get("id") for post in posts if post.get("id")})
+        likes, bookmarks, reposts = await asyncio.gather(
+            db.social_likes.find({"user_id": viewer_id, "post_id": {"$in": post_ids}}, {"_id": 0, "post_id": 1}).to_list(len(post_ids)),
+            db.social_bookmarks.find({"user_id": viewer_id, "post_id": {"$in": post_ids}}, {"_id": 0, "post_id": 1}).to_list(len(post_ids)),
+            db.social_reposts.find({"user_id": viewer_id, "post_id": {"$in": post_ids}}, {"_id": 0, "post_id": 1}).to_list(len(post_ids)),
+        )
+        viewer_state = {
+            "liked": {item.get("post_id") for item in likes},
+            "bookmarked": {item.get("post_id") for item in bookmarks},
+            "reposted": {item.get("post_id") for item in reposts},
+        }
+    return [await serialize_social_post(post, viewer, viewer_state=viewer_state) for post in posts]
 
 
 async def get_owned_artist_for_social(user: dict, artist_id: Optional[str]) -> Optional[dict]:
@@ -35578,6 +36173,7 @@ async def get_or_create_my_artist_profile(user: dict) -> dict:
     key = normalize_artist_library_key(artist_name)
     public_slug = await ensure_unique_artist_slug(build_artist_profile_slug(artist_name, key))
     now = datetime.now(timezone.utc).isoformat()
+    account_blue_verified = user_is_verified(user) and get_verification_type(user) == "blue"
     artist_doc = {
         "id": str(uuid.uuid4()),
         "owner_user_id": resolved_user_id,
@@ -35602,9 +36198,10 @@ async def get_or_create_my_artist_profile(user: dict) -> dict:
         "is_new_artist": False,
         "claimed_status": "claimed",
         "monthly_listener_count": 0,
-        "verified_by_trb": user_is_verified(user),
-        "verification_status": user.get("verification_status") or ("verified" if user_is_verified(user) else "unverified"),
-        "verification_source": "account" if user_is_verified(user) else None,
+        "verified_by_trb": account_blue_verified,
+        "verification_status": "verified" if account_blue_verified else "unverified",
+        "verification_type": "blue" if account_blue_verified else None,
+        "verification_source": "account" if account_blue_verified else None,
         "created_at": now,
         "updated_at": now,
     }
@@ -35619,6 +36216,7 @@ async def serialize_my_artist_profile(artist: dict, user: dict) -> dict:
         {"_id": 0},
         sort=[("created_at", -1)],
     )
+    artist_verified = bool(artist.get("verified_by_trb")) or (artist.get("verification_status") or "").lower() == "verified"
     return _json_safe_value({
         **serialize_artist_profile(artist),
         "bio": artist.get("bio") or artist.get("biography") or artist.get("about") or artist.get("notes") or "",
@@ -35627,10 +36225,11 @@ async def serialize_my_artist_profile(artist: dict, user: dict) -> dict:
         "profile_image_url": artist.get("profile_image_url") or artist.get("image_url") or artist.get("photo_url") or "",
         "banner_image_url": artist.get("banner_image_url") or artist.get("cover_image_url") or "",
         "verification": {
-            "verified": bool(artist.get("verified_by_trb")) or (artist.get("verification_status") or "").lower() == "verified" or user_is_verified(user),
-            "status": artist.get("verification_status") or user.get("verification_status") or "unverified",
+            "verified": artist_verified,
+            "status": artist.get("verification_status") or "unverified",
+            "verification_type": get_verification_type(artist, verified=artist_verified),
             "eligible": user_has_paid_verification_eligibility(user),
-            "latest_application": latest_application,
+            "latest_application": serialize_verification_application(latest_application),
         },
     })
 
@@ -35711,6 +36310,11 @@ async def request_my_artist_profile_verification(payload: ArtistProfileVerificat
     artist = await get_or_create_my_artist_profile(user)
     if not user_has_paid_verification_eligibility(user):
         raise HTTPException(status_code=403, detail="Verification requests are available to paid plans unless an admin enables eligibility.")
+    if payload.verification_type == "gold" and not user_can_request_gold_verification(user):
+        raise HTTPException(status_code=403, detail="Gold verification applications are limited to label or organization accounts")
+    if payload.verification_type == "gold":
+        raise HTTPException(status_code=400, detail="Artist profiles use blue verification; gold verification applies to label or organization accounts")
+    evidence_url = normalize_social_url(payload.evidence_url, label="Verification evidence link")
     if (artist.get("verification_status") or "").lower() == "verified" or bool(artist.get("verified_by_trb")):
         return {"message": "Artist profile is already verified.", "profile": await serialize_my_artist_profile(artist, user)}
     existing = await db.verification_applications.find_one({
@@ -35729,8 +36333,9 @@ async def request_my_artist_profile_verification(payload: ArtistProfileVerificat
         "display_name": artist.get("name"),
         "artist_id": artist.get("id"),
         "artist_name": artist.get("name"),
-        "evidence_url": (payload.evidence_url or "").strip() or None,
+        "evidence_url": evidence_url,
         "evidence_summary": payload.evidence_summary.strip()[:2500],
+        "verification_type": payload.verification_type,
         "status": "pending",
         "created_at": now,
         "updated_at": now,
@@ -35746,28 +36351,96 @@ async def request_my_artist_profile_verification(payload: ArtistProfileVerificat
 
 
 @api_router.get("/social/feed")
-async def get_social_feed(limit: int = Query(25, ge=1, le=100), artist_id: Optional[str] = Query(None)):
+async def get_social_feed(
+    request: Request,
+    limit: int = Query(25, ge=1, le=100),
+    artist_id: Optional[str] = Query(None),
+    mode: Literal["for_you", "following"] = Query("for_you"),
+):
+    viewer = await get_current_user_optional(request)
     query = {"review_status": "approved", "visibility": "public", "post_type": {"$nin": ["instant", "story"]}}
     if artist_id:
         query["artist_id"] = artist_id
+    repost_docs = []
+    if mode == "following":
+        if not viewer:
+            return {"items": [], "mode": mode}
+        viewer_id = str(viewer.get("_id") or viewer.get("id") or "")
+        artist_follows = await db.social_follows.find({"user_id": viewer_id}, {"_id": 0}).to_list(5000)
+        user_follows = await db.social_user_follows.find({"user_id": viewer_id}, {"_id": 0}).to_list(5000)
+        followed_user_ids = {str(item.get("followed_user_id")) for item in user_follows if item.get("followed_user_id")}
+        followed_artist_ids = {str(item.get("artist_id")) for item in artist_follows if item.get("artist_id")}
+        repost_author_ids = set(followed_user_ids)
+        if followed_artist_ids:
+            artists = await db.artist_profiles.find(
+                {"id": {"$in": list(followed_artist_ids)}},
+                {"_id": 0, "owner_user_id": 1, "claimed_by_user_id": 1},
+            ).to_list(len(followed_artist_ids))
+            for artist in artists:
+                for owner_id in (artist.get("owner_user_id"), artist.get("claimed_by_user_id")):
+                    if owner_id:
+                        repost_author_ids.add(str(owner_id))
+
+        followed_clauses = []
+        if followed_user_ids:
+            followed_clauses.append({"author_user_id": {"$in": list(followed_user_ids)}})
+        if followed_artist_ids:
+            followed_clauses.append({"artist_id": {"$in": list(followed_artist_ids)}})
+        if not followed_clauses and not repost_author_ids:
+            return {"items": [], "mode": mode}
+        query["$or"] = followed_clauses or [{"id": {"$in": []}}]
+        if repost_author_ids:
+            repost_docs = await db.social_reposts.find(
+                {"user_id": {"$in": list(repost_author_ids)}},
+                {"_id": 0},
+            ).sort("created_at", -1).to_list(limit)
+    else:
+        repost_docs = await db.social_reposts.find({}, {"_id": 0}).sort("created_at", -1).to_list(limit)
+
     posts = await db.social_posts.find(query, {"_id": 0}).sort("approved_at", -1).to_list(limit)
-    return {"items": [await serialize_social_post(post) for post in posts]}
+    feed_posts = list(posts)
+    if repost_docs:
+        repost_post_ids = [item.get("post_id") for item in repost_docs if item.get("post_id")]
+        reposted_posts = await db.social_posts.find(
+            {
+                "id": {"$in": repost_post_ids},
+                "review_status": "approved",
+                "visibility": "public",
+                "post_type": {"$nin": ["instant", "story"]},
+            },
+            {"_id": 0},
+        ).to_list(len(repost_post_ids))
+        reposted_post_map = {item.get("id"): item for item in reposted_posts}
+        for repost in repost_docs:
+            original = reposted_post_map.get(repost.get("post_id"))
+            if original and (not artist_id or original.get("artist_id") == artist_id):
+                feed_posts.append({**original, "_feed_repost": repost})
+
+    feed_posts = await filter_social_posts_from_active_bans(feed_posts)
+    feed_posts.sort(
+        key=lambda item: (item.get("_feed_repost") or {}).get("created_at") or item.get("approved_at") or item.get("created_at") or "",
+        reverse=True,
+    )
+    return {"items": await serialize_social_post_list(feed_posts[:limit], viewer), "mode": mode}
 
 
 @api_router.get("/social/instants")
-async def get_social_instants(limit: int = Query(25, ge=1, le=100)):
+async def get_social_instants(request: Request, limit: int = Query(25, ge=1, le=100)):
+    viewer = await get_current_user_optional(request)
     posts = await db.social_posts.find(
         {"review_status": "approved", "visibility": "public", "post_type": "instant", "media_url": {"$exists": True, "$ne": None}},
         {"_id": 0},
     ).sort("approved_at", -1).to_list(limit)
-    return {"items": [await serialize_social_post(post) for post in posts]}
+    posts = await filter_social_posts_from_active_bans(posts)
+    return {"items": await serialize_social_post_list(posts, viewer)}
 
 
 @api_router.get("/social/search")
-async def search_social(q: str = Query("", min_length=0, max_length=120), limit: int = Query(20, ge=1, le=50)):
+async def search_social(request: Request, q: str = Query("", min_length=0, max_length=120), limit: int = Query(20, ge=1, le=50)):
+    viewer = await get_current_user_optional(request)
     term = (q or "").strip()
     if len(term) < 2:
-        return {"artists": [], "posts": []}
+        return {"artists": [], "users": [], "posts": []}
 
     regex = {"$regex": re.escape(term), "$options": "i"}
     artists = await db.artist_profiles.find(
@@ -35778,23 +36451,47 @@ async def search_social(q: str = Query("", min_length=0, max_length=120), limit:
         {"review_status": "approved", "visibility": "public", "post_type": {"$nin": ["instant", "story"]}, "$or": [{"body": regex}, {"artist_name": regex}, {"sponsor_name": regex}]},
         {"_id": 0},
     ).sort("approved_at", -1).to_list(limit)
+    posts = await filter_social_posts_from_active_bans(posts)
+    users = await db.users.find(
+        {
+            "$or": [
+                {"social_handle": regex},
+                {"social_display_name": regex},
+                {"name": regex},
+                {"artist_name": regex},
+                {"label_name": regex},
+            ],
+        },
+        {"password_hash": 0},
+    ).sort("updated_at", -1).to_list(min((limit * 3) + 1, 200))
 
     artist_results = []
     for artist in artists:
         post_count = await db.social_posts.count_documents({"artist_id": artist.get("id"), "review_status": "approved", "visibility": "public", "post_type": {"$nin": ["instant", "story"]}})
+        serialized_search_artist = serialize_artist_profile(artist)
+        artist_verified = bool(serialized_search_artist.get("verified"))
         artist_results.append({
             "id": artist.get("id"),
             "name": artist.get("name"),
             "public_slug": artist.get("public_slug"),
             "headline": artist.get("headline") or artist.get("notes"),
             "hometown": artist.get("hometown"),
-            "verified": user_is_verified({"verification_status": artist.get("verification_status")}) or bool(artist.get("verified")),
+            "profile_image_url": artist.get("profile_image_url") or artist.get("image_url") or artist.get("photo_url"),
+            "verified": artist_verified,
+            "verification_type": serialized_search_artist.get("verification_type"),
             "post_count": post_count,
         })
 
+    viewer_id = str((viewer or {}).get("_id") or (viewer or {}).get("id") or "")
+    user_results = [
+        user for user in users
+        if str(user.get("_id") or user.get("id") or "") != viewer_id
+        and not get_active_ban_status(user).get("active")
+    ][:limit]
     return {
         "artists": _json_safe_value(artist_results),
-        "posts": [await serialize_social_post(post) for post in posts],
+        "users": [await serialize_public_social_user(user, viewer) for user in user_results],
+        "posts": await serialize_social_post_list(posts, viewer),
     }
 
 
@@ -35807,11 +36504,12 @@ async def get_social_report_reasons():
 
 
 @api_router.get("/social/suggestions")
-async def get_social_suggestions(limit: int = Query(8, ge=1, le=25)):
+async def get_social_suggestions(request: Request, limit: int = Query(8, ge=1, le=25)):
+    viewer = await get_current_user_optional(request)
     query = {
         "email": {"$exists": True, "$ne": None},
-        "banned_at": {"$exists": False},
         "$or": [
+            {"social_handle": {"$exists": True, "$nin": [None, ""]}},
             {"social_display_name": {"$exists": True, "$nin": [None, ""]}},
             {"artist_name": {"$exists": True, "$nin": [None, ""]}},
             {"label_name": {"$exists": True, "$nin": [None, ""]}},
@@ -35819,8 +36517,14 @@ async def get_social_suggestions(limit: int = Query(8, ge=1, le=25)):
             {"verification_status": "verified"},
         ],
     }
-    users = await db.users.find(query, {"password_hash": 0}).sort("updated_at", -1).to_list(limit)
-    return {"items": [await serialize_public_social_user(user) for user in users]}
+    users = await db.users.find(query, {"password_hash": 0}).sort("updated_at", -1).to_list(min((limit * 3) + 1, 100))
+    viewer_id = str((viewer or {}).get("_id") or (viewer or {}).get("id") or "")
+    suggestions = [
+        user for user in users
+        if str(user.get("_id") or user.get("id") or "") != viewer_id
+        and not get_active_ban_status(user).get("active")
+    ][:limit]
+    return {"items": [await serialize_public_social_user(user, viewer) for user in suggestions]}
 
 
 @api_router.get("/social/me/profile")
@@ -35832,8 +36536,7 @@ async def get_my_social_profile(request: Request):
 @api_router.patch("/social/me/profile")
 async def update_my_social_profile(payload: SocialProfileUpdate, request: Request):
     user = await get_current_user(request)
-    require_not_manual_review(user, "update social profile")
-    require_social_not_suspended(user, "update your social profile")
+    require_social_engagement_allowed(user, "update your social profile")
 
     field_map = {
         "display_name": "social_display_name",
@@ -35846,20 +36549,60 @@ async def update_my_social_profile(payload: SocialProfileUpdate, request: Reques
         "youtube": "social_youtube",
     }
     update_data = {}
+    unset_data = {}
     for payload_key, user_key in field_map.items():
         value = getattr(payload, payload_key)
         if value is not None:
             update_data[user_key] = value.strip() or None
+    if "social_website" in update_data:
+        update_data["social_website"] = normalize_social_url(update_data["social_website"], label="Website")
+    if "social_profile_image_url" in update_data:
+        update_data["social_profile_image_url"] = normalize_social_url(
+            update_data["social_profile_image_url"],
+            label="Profile image",
+            allow_social_upload=True,
+        )
+    if "social_banner_image_url" in update_data:
+        update_data["social_banner_image_url"] = normalize_social_url(
+            update_data["social_banner_image_url"],
+            label="Banner image",
+            allow_social_upload=True,
+        )
+    if payload.social_handle is not None:
+        social_handle = payload.social_handle.strip().lower()
+        if not social_handle:
+            unset_data["social_handle"] = ""
+        else:
+            if not re.fullmatch(r"[a-z0-9_]{3,20}", social_handle):
+                raise HTTPException(status_code=422, detail="Handle must be 3 to 20 lowercase letters, numbers, or underscores")
+            if social_handle in RESERVED_SOCIAL_HANDLES and user.get("role") not in {"owner", "admin"}:
+                raise HTTPException(status_code=403, detail="That handle is reserved for an official TRB account")
+            existing_handle = await db.users.find_one({
+                "social_handle": social_handle,
+                "_id": {"$ne": resolve_user_record_id(user["_id"])},
+            }, {"_id": 1})
+            if existing_handle:
+                raise HTTPException(status_code=409, detail="That handle is already taken")
+            update_data["social_handle"] = social_handle
 
-    if not update_data:
+    if not update_data and not unset_data:
         raise HTTPException(status_code=400, detail="No social profile fields provided")
 
     update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
-    await db.users.update_one({"_id": resolve_user_record_id(user["_id"])}, {"$set": update_data})
+    update_operation = {"$set": update_data}
+    if unset_data:
+        update_operation["$unset"] = unset_data
+    try:
+        await db.users.update_one({"_id": resolve_user_record_id(user["_id"])}, update_operation)
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail="That handle is already taken")
     updated_user = await db.users.find_one({"_id": resolve_user_record_id(user["_id"])}, {"password_hash": 0})
     if updated_user:
         updated_user["_id"] = str(updated_user["_id"])
-    return serialize_social_profile(updated_user or {**user, **update_data})
+    fallback_user = {**user, **update_data}
+    for key in unset_data:
+        fallback_user.pop(key, None)
+    return serialize_social_profile(updated_user or fallback_user)
 
 
 @api_router.post("/social/me/upload-image")
@@ -35869,8 +36612,7 @@ async def upload_my_social_image(
     file: UploadFile = File(...),
 ):
     user = await get_current_user(request)
-    require_not_manual_review(user, "upload social profile images")
-    require_social_not_suspended(user, "upload social profile images")
+    require_social_engagement_allowed(user, "upload social profile images")
 
     upload = await upload_image_file(
         file,
@@ -36007,8 +36749,17 @@ async def get_my_social_status(request: Request):
         {"_id": 0},
         sort=[("created_at", -1)],
     )
+    follower_count = await db.social_user_follows.count_documents({"followed_user_id": user_id})
+    following_count = await db.social_user_follows.count_documents({"user_id": user_id})
+    published_posts = [
+        post for post in posts
+        if post.get("review_status") == "approved"
+        and post.get("visibility") == "public"
+        and post.get("post_type") not in {"instant", "story"}
+    ]
     return _json_safe_value({
         "posts": posts,
+        "published_posts": await serialize_social_post_list(published_posts, user),
         "comments": comments,
         "appeals": appeals,
         "profile": serialize_social_profile(user),
@@ -36016,8 +36767,11 @@ async def get_my_social_status(request: Request):
         "verification": {
             "verified": user_is_verified(user),
             "status": user.get("verification_status") or "unverified",
+            "verification_type": get_verification_type(user),
+            "follower_count": int(follower_count or 0),
+            "following_count": int(following_count or 0),
             "eligible": user_has_paid_verification_eligibility(user),
-            "latest_application": latest_verification,
+            "latest_application": serialize_verification_application(latest_verification),
         },
     })
 
@@ -36030,7 +36784,10 @@ async def export_my_social_data(request: Request):
         "posts": await db.social_posts.find({"author_user_id": user_id}, {"_id": 0}).to_list(1000),
         "comments": await db.social_comments.find({"author_user_id": user_id}, {"_id": 0}).to_list(1000),
         "likes": await db.social_likes.find({"user_id": user_id}, {"_id": 0}).to_list(1000),
+        "bookmarks": await db.social_bookmarks.find({"user_id": user_id}, {"_id": 0}).to_list(1000),
+        "reposts": await db.social_reposts.find({"user_id": user_id}, {"_id": 0}).to_list(1000),
         "follows": await db.social_follows.find({"user_id": user_id}, {"_id": 0}).to_list(1000),
+        "user_follows": await db.social_user_follows.find({"user_id": user_id}, {"_id": 0}).to_list(1000),
         "reports": await db.social_reports.find({"reporter_user_id": user_id}, {"_id": 0}).to_list(1000),
         "appeals": await db.social_appeals.find({"user_id": user_id}, {"_id": 0}).to_list(1000),
         "dmca_notices": await db.social_dmca_notices.find({"claimant_user_id": user_id}, {"_id": 0}).to_list(1000),
@@ -36048,6 +36805,13 @@ async def create_social_post(payload: SocialPostCreate, request: Request):
         raise HTTPException(status_code=403, detail="Social features are available to users 13 and older")
 
     body = payload.body.strip()
+    if not body:
+        raise HTTPException(status_code=422, detail="Post body is required")
+    link_url = normalize_social_url(payload.link_url, label="Post link")
+    media_url = normalize_social_url(payload.media_url, label="Post media", allow_social_upload=True)
+    quote_post = await load_available_social_post(payload.quote_post_id) if payload.quote_post_id else None
+    if payload.quote_post_id and not quote_post:
+        raise HTTPException(status_code=404, detail="Quoted post is unavailable")
     artist = await get_owned_artist_for_social(user, payload.artist_id)
     release = await get_release_for_social_attachment(user, payload.release_id)
     if not artist and release:
@@ -36059,53 +36823,81 @@ async def create_social_post(payload: SocialPostCreate, request: Request):
             )
 
     now = datetime.now(timezone.utc).isoformat()
+    moderation_decision = await evaluate_social_auto_moderation(body, "post")
+    moderation_fields = build_social_publish_moderation_fields(moderation_decision, "post", now)
     post_doc = {
         "id": str(uuid.uuid4()),
         "author_user_id": str(user.get("_id") or ""),
         "author_email": user.get("email"),
         "author_name": get_social_display_name(user),
+        "author_handle": user.get("social_handle"),
         "author_role": user.get("role"),
         "author_verified": user_is_verified(user),
+        "author_verification_type": get_verification_type(user),
         "author_profile_image_url": user.get("social_profile_image_url"),
         "author_banner_image_url": user.get("social_banner_image_url"),
         "author_bio": user.get("social_bio"),
         "artist_id": artist.get("id") if artist else None,
         "artist_name": artist.get("name") if artist else (release.get("assigned_artist_name") if release else None),
         "release_id": release.get("id") if release else None,
-        "post_type": (payload.post_type or "update").strip().lower()[:40] or "update",
-        "body": body[:2500],
-        "media_url": (payload.media_url or "").strip() or None,
-        "link_url": (payload.link_url or "").strip() or None,
+        "post_type": "quote" if quote_post else ((payload.post_type or "update").strip().lower()[:40] or "update"),
+        "quote_post_id": quote_post.get("id") if quote_post else None,
+        "body": body[:280],
+        "media_url": media_url,
+        "link_url": link_url,
         "is_sponsored": bool(payload.is_sponsored),
         "sponsor_name": (payload.sponsor_name or "").strip() or None,
-        "sponsored_review_flag": post_needs_sponsored_review(body, payload.link_url, bool(payload.is_sponsored), payload.sponsor_name),
-        "review_status": "pending_review",
-        "visibility": "pending",
-        "moderation_status": "pending",
+        "sponsored_review_flag": post_needs_sponsored_review(body, link_url, bool(payload.is_sponsored), payload.sponsor_name),
         "like_count": 0,
         "comment_count": 0,
+        "repost_count": 0,
+        "bookmark_count": 0,
         "comments_locked": False,
-        "action_history": [],
         "created_at": now,
         "updated_at": now,
+        **moderation_fields,
     }
     await db.social_posts.insert_one(post_doc)
+    await record_social_auto_moderation_event(
+        target_type="post",
+        target=post_doc,
+        user=user,
+        decision=moderation_decision,
+        now=now,
+    )
+    auto_removed = bool(moderation_decision.get("matched"))
     await log_activity_event(
-        action="social_post_submitted",
-        message=f'{get_social_display_name(user)} submitted a social post for review.',
+        action="social_post_auto_removed" if auto_removed else "social_post_published",
+        message=(
+            f'{get_social_display_name(user)} had a social post removed by automatic moderation.'
+            if auto_removed
+            else f'{get_social_display_name(user)} published a social post.'
+        ),
         actor=user,
         release=release,
-        metadata={"post_id": post_doc["id"], "artist_id": post_doc.get("artist_id")},
+        metadata={
+            "post_id": post_doc["id"],
+            "artist_id": post_doc.get("artist_id"),
+            "auto_removed": auto_removed,
+            "moderation_category": moderation_decision.get("category") if auto_removed else None,
+        },
     )
-    return {"message": "Post submitted for review", "post": await serialize_social_post(post_doc, user)}
+    return {
+        "message": "Post removed by automatic moderation" if auto_removed else "Post published",
+        "published": not auto_removed,
+        "auto_removed": auto_removed,
+        "moderation_reason": moderation_fields.get("review_note") if auto_removed else None,
+        "post": await serialize_social_post(post_doc, user),
+    }
 
 
 @api_router.get("/social/posts/{post_id}")
-async def get_social_post(post_id: str):
-    post = await db.social_posts.find_one({"id": post_id, "review_status": "approved", "visibility": "public"}, {"_id": 0})
+async def get_social_post(post_id: str, request: Request):
+    viewer = await get_current_user_optional(request)
+    post = await load_available_social_post(post_id, include_ephemeral=True)
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
-    return await serialize_social_post(post, include_comments=True)
+    return await serialize_social_post(post, viewer, include_comments=True)
 
 
 @api_router.post("/social/posts/{post_id}/comments")
@@ -36115,41 +36907,61 @@ async def create_social_comment(post_id: str, payload: SocialCommentCreate, requ
     require_social_not_suspended(user, "comment on social posts")
     if not social_user_age_allowed(user):
         raise HTTPException(status_code=403, detail="Social features are available to users 13 and older")
-    post = await db.social_posts.find_one({"id": post_id, "review_status": "approved", "visibility": "public"}, {"_id": 0})
+    post = await load_available_social_post(post_id, include_ephemeral=True)
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
     if post.get("comments_locked"):
         raise HTTPException(status_code=403, detail="Comments are locked for this post")
+    body = payload.body.strip()
+    if not body:
+        raise HTTPException(status_code=422, detail="Comment body is required")
 
     now = datetime.now(timezone.utc).isoformat()
+    moderation_decision = await evaluate_social_auto_moderation(body, "comment")
+    moderation_fields = build_social_publish_moderation_fields(moderation_decision, "comment", now)
     comment_doc = {
         "id": str(uuid.uuid4()),
         "post_id": post_id,
         "author_user_id": str(user.get("_id") or ""),
         "author_email": user.get("email"),
         "author_name": get_social_display_name(user),
+        "author_handle": user.get("social_handle"),
         "author_role": user.get("role"),
         "author_verified": user_is_verified(user),
+        "author_verification_type": get_verification_type(user),
         "author_profile_image_url": user.get("social_profile_image_url"),
         "author_banner_image_url": user.get("social_banner_image_url"),
         "author_bio": user.get("social_bio"),
-        "body": payload.body.strip()[:1000],
-        "review_status": "pending_review",
-        "visibility": "pending",
-        "moderation_status": "pending",
-        "action_history": [],
+        "body": body[:280],
         "created_at": now,
         "updated_at": now,
+        **moderation_fields,
     }
     await db.social_comments.insert_one(comment_doc)
-    return {"message": "Comment submitted for review", "comment": _json_safe_value(comment_doc)}
+    await record_social_auto_moderation_event(
+        target_type="comment",
+        target=comment_doc,
+        user=user,
+        decision=moderation_decision,
+        now=now,
+    )
+    auto_removed = bool(moderation_decision.get("matched"))
+    if not auto_removed:
+        await db.social_posts.update_one({"id": post_id}, {"$inc": {"comment_count": 1}})
+    return {
+        "message": "Reply removed by automatic moderation" if auto_removed else "Reply published",
+        "published": not auto_removed,
+        "auto_removed": auto_removed,
+        "moderation_reason": moderation_fields.get("review_note") if auto_removed else None,
+        "comment": _json_safe_value(comment_doc),
+    }
 
 
 @api_router.post("/social/posts/{post_id}/like")
 async def like_social_post(post_id: str, request: Request):
     user = await get_current_user(request)
-    require_social_not_suspended(user, "like social posts")
-    post = await db.social_posts.find_one({"id": post_id, "review_status": "approved", "visibility": "public"}, {"_id": 0})
+    require_social_engagement_allowed(user, "like social posts")
+    post = await load_available_social_post(post_id, include_ephemeral=True)
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
     now = datetime.now(timezone.utc).isoformat()
@@ -36170,6 +36982,111 @@ async def unlike_social_post(post_id: str, request: Request):
     if result.deleted_count:
         await db.social_posts.update_one({"id": post_id, "like_count": {"$gt": 0}}, {"$inc": {"like_count": -1}})
     return {"message": "Unliked", "liked": False}
+
+
+@api_router.get("/social/bookmarks")
+async def get_social_bookmarks(request: Request, limit: int = Query(100, ge=1, le=250)):
+    user = await get_current_user(request)
+    user_id = str(user.get("_id") or user.get("id") or "")
+    bookmarks = await db.social_bookmarks.find({"user_id": user_id}, {"_id": 0}).sort("created_at", -1).to_list(limit)
+    post_ids = [item.get("post_id") for item in bookmarks if item.get("post_id")]
+    if not post_ids:
+        return {"items": [], "count": 0}
+    posts = await db.social_posts.find(
+        {"id": {"$in": post_ids}, "review_status": "approved", "visibility": "public"},
+        {"_id": 0},
+    ).to_list(len(post_ids))
+    posts = await filter_social_posts_from_active_bans(posts)
+    post_map = {post.get("id"): post for post in posts}
+    bookmarked_posts = []
+    for bookmark in bookmarks:
+        post = post_map.get(bookmark.get("post_id"))
+        if post:
+            bookmarked_posts.append({**post, "_bookmarked_at": bookmark.get("created_at")})
+    items = await serialize_social_post_list(bookmarked_posts, user)
+    return {"items": items, "count": len(items)}
+
+
+@api_router.post("/social/posts/{post_id}/bookmark")
+async def bookmark_social_post(post_id: str, request: Request):
+    user = await get_current_user(request)
+    require_social_engagement_allowed(user, "bookmark social posts")
+    post = await load_available_social_post(post_id, include_ephemeral=True)
+    if not post:
+        raise HTTPException(status_code=404, detail="Post not found")
+    user_id = str(user.get("_id") or user.get("id") or "")
+    now = datetime.now(timezone.utc).isoformat()
+    result = await db.social_bookmarks.update_one(
+        {"post_id": post_id, "user_id": user_id},
+        {"$setOnInsert": {"id": str(uuid.uuid4()), "post_id": post_id, "user_id": user_id, "created_at": now}},
+        upsert=True,
+    )
+    created = bool(getattr(result, "upserted_id", None))
+    if created:
+        await db.social_posts.update_one({"id": post_id}, {"$inc": {"bookmark_count": 1}})
+    return {"message": "Bookmarked", "bookmarked": True, "already_bookmarked": not created}
+
+
+@api_router.delete("/social/posts/{post_id}/bookmark")
+async def unbookmark_social_post(post_id: str, request: Request):
+    user = await get_current_user(request)
+    user_id = str(user.get("_id") or user.get("id") or "")
+    result = await db.social_bookmarks.delete_one({"post_id": post_id, "user_id": user_id})
+    if result.deleted_count:
+        await db.social_posts.update_one({"id": post_id, "bookmark_count": {"$gt": 0}}, {"$inc": {"bookmark_count": -1}})
+    return {"message": "Bookmark removed", "bookmarked": False}
+
+
+@api_router.post("/social/posts/{post_id}/repost")
+async def repost_social_post(post_id: str, request: Request):
+    user = await get_current_user(request)
+    require_social_engagement_allowed(user, "repost social posts")
+    post = await load_available_social_post(post_id)
+    if not post:
+        raise HTTPException(status_code=404, detail="Post is unavailable")
+    user_id = str(user.get("_id") or user.get("id") or "")
+    now = datetime.now(timezone.utc).isoformat()
+    repost_record_id = f"social-repost:{hashlib.sha256(f'{post_id}:{user_id}'.encode('utf-8')).hexdigest()}"
+    repost_doc = {
+        "_id": repost_record_id,
+        "id": str(uuid.uuid4()),
+        "post_id": post_id,
+        "user_id": user_id,
+        "author_name": get_social_display_name(user),
+        "author_handle": user.get("social_handle"),
+        "author_verified": user_is_verified(user),
+        "author_verification_type": get_verification_type(user),
+        "author_profile_image_url": user.get("social_profile_image_url"),
+        "created_at": now,
+    }
+    try:
+        result = await db.social_reposts.update_one(
+            {"_id": repost_record_id},
+            {"$setOnInsert": repost_doc},
+            upsert=True,
+        )
+        created = bool(getattr(result, "upserted_id", None))
+    except DuplicateKeyError:
+        created = False
+    if created:
+        await db.social_posts.update_one({"id": post_id}, {"$inc": {"repost_count": 1}})
+    stored_repost = await db.social_reposts.find_one({"post_id": post_id, "user_id": user_id}, {"_id": 0}) or repost_doc
+    return {
+        "message": "Reposted",
+        "reposted": True,
+        "already_reposted": not created,
+        "post": await serialize_social_post({**post, "_feed_repost": stored_repost}, user),
+    }
+
+
+@api_router.delete("/social/posts/{post_id}/repost")
+async def unrepost_social_post(post_id: str, request: Request):
+    user = await get_current_user(request)
+    user_id = str(user.get("_id") or user.get("id") or "")
+    result = await db.social_reposts.delete_one({"post_id": post_id, "user_id": user_id})
+    if result.deleted_count:
+        await db.social_posts.update_one({"id": post_id, "repost_count": {"$gt": 0}}, {"$inc": {"repost_count": -1}})
+    return {"message": "Repost removed", "reposted": False}
 
 
 @api_router.post("/social/posts/{post_id}/report")
@@ -36306,7 +37223,7 @@ async def create_social_dmca_notice(payload: SocialDmcaNoticeCreate, request: Re
 @api_router.post("/social/artists/{artist_id}/follow")
 async def follow_social_artist(artist_id: str, request: Request):
     user = await get_current_user(request)
-    require_social_not_suspended(user, "follow artists")
+    require_social_engagement_allowed(user, "follow artists")
     artist = await db.artist_profiles.find_one({"id": artist_id}, {"_id": 0})
     if not artist:
         raise HTTPException(status_code=404, detail="Artist not found")
@@ -36326,6 +37243,68 @@ async def unfollow_social_artist(artist_id: str, request: Request):
     return {"message": "Unfollowed", "following": False}
 
 
+@api_router.get("/social/users/{user_id}")
+async def get_public_social_user_profile(user_id: str, request: Request, limit: int = Query(50, ge=1, le=100)):
+    viewer = await get_current_user_optional(request)
+    target = await db.users.find_one({"_id": resolve_user_record_id(user_id)}, {"password_hash": 0})
+    handle = user_id.strip().lower().removeprefix("@")
+    if not target and re.fullmatch(r"[a-z0-9_]{3,20}", handle):
+        target = await db.users.find_one({"social_handle": handle}, {"password_hash": 0})
+    if not target or get_active_ban_status(target).get("active"):
+        raise HTTPException(status_code=404, detail="Account not found")
+    target_id = str(target.get("_id") or target.get("id") or "")
+    posts = await db.social_posts.find(
+        {
+            "author_user_id": target_id,
+            "review_status": "approved",
+            "visibility": "public",
+            "post_type": {"$nin": ["instant", "story"]},
+        },
+        {"_id": 0},
+    ).sort("approved_at", -1).to_list(limit)
+    posts = await filter_social_posts_from_active_bans(posts)
+    return {
+        "profile": await serialize_public_social_user(target, viewer),
+        "posts": await serialize_social_post_list(posts, viewer),
+    }
+
+
+@api_router.post("/social/users/{user_id}/follow")
+async def follow_social_user(user_id: str, request: Request):
+    user = await get_current_user(request)
+    require_social_engagement_allowed(user, "follow accounts")
+    target = await db.users.find_one({"_id": resolve_user_record_id(user_id)}, {"password_hash": 0})
+    if not target:
+        raise HTTPException(status_code=404, detail="Account not found")
+    viewer_id = str(user.get("_id") or user.get("id") or "")
+    target_id = str(target.get("_id") or target.get("id") or "")
+    if not target_id or target_id == viewer_id:
+        raise HTTPException(status_code=400, detail="You cannot follow your own account")
+    if get_active_ban_status(target).get("active"):
+        raise HTTPException(status_code=404, detail="Account not found")
+    now = datetime.now(timezone.utc).isoformat()
+    await db.social_user_follows.update_one(
+        {"followed_user_id": target_id, "user_id": viewer_id},
+        {"$setOnInsert": {
+            "id": str(uuid.uuid4()),
+            "followed_user_id": target_id,
+            "user_id": viewer_id,
+            "created_at": now,
+        }},
+        upsert=True,
+    )
+    return {"message": "Following", "following": True, "user_id": target_id}
+
+
+@api_router.delete("/social/users/{user_id}/follow")
+async def unfollow_social_user(user_id: str, request: Request):
+    user = await get_current_user(request)
+    viewer_id = str(user.get("_id") or user.get("id") or "")
+    target_id = str(resolve_user_record_id(user_id) or "")
+    await db.social_user_follows.delete_one({"followed_user_id": target_id, "user_id": viewer_id})
+    return {"message": "Unfollowed", "following": False, "user_id": target_id}
+
+
 @api_router.get("/verification/me")
 async def get_my_verification_status(request: Request):
     user = await get_current_user(request)
@@ -36334,12 +37313,19 @@ async def get_my_verification_status(request: Request):
         {"_id": 0},
         sort=[("created_at", -1)],
     )
+    user_id = str(user.get("_id") or user.get("id") or "")
+    follower_count = await db.social_user_follows.count_documents({"followed_user_id": user_id})
+    following_count = await db.social_user_follows.count_documents({"user_id": user_id})
     return {
         "verified": user_is_verified(user),
         "verification_status": user.get("verification_status") or "unverified",
+        "verification_type": get_verification_type(user),
+        "can_request_gold": user_can_request_gold_verification(user),
+        "follower_count": int(follower_count or 0),
+        "following_count": int(following_count or 0),
         "eligible": user_has_paid_verification_eligibility(user),
         "eligible_override": bool(user.get("verification_eligible_override")),
-        "latest_application": latest,
+        "latest_application": serialize_verification_application(latest),
     }
 
 
@@ -36349,7 +37335,12 @@ async def apply_for_verification(payload: VerificationApplicationCreate, request
     require_not_manual_review(user, "apply for verification")
     require_social_not_suspended(user, "apply for verification")
     if not user_has_paid_verification_eligibility(user):
-        raise HTTPException(status_code=403, detail="Blue badge verification is available to paid plans unless an admin enables eligibility.")
+        raise HTTPException(status_code=403, detail="Verification applications are available to paid plans unless an admin enables eligibility.")
+    if payload.verification_type == "gold" and not user_can_request_gold_verification(user):
+        raise HTTPException(status_code=403, detail="Gold verification applications are limited to label or organization accounts")
+    if payload.verification_type == "gold" and payload.artist_id:
+        raise HTTPException(status_code=400, detail="Gold verification applies to the label or organization account and cannot be attached to an artist profile")
+    evidence_url = normalize_social_url(payload.evidence_url, label="Verification evidence link")
 
     latest = await db.verification_applications.find_one(
         {"user_id": str(user.get("_id") or "")},
@@ -36377,8 +37368,9 @@ async def apply_for_verification(payload: VerificationApplicationCreate, request
         "display_name": (payload.display_name or "").strip() or get_social_display_name(user),
         "artist_id": artist.get("id") if artist else None,
         "artist_name": artist.get("name") if artist else None,
-        "evidence_url": (payload.evidence_url or "").strip() or None,
+        "evidence_url": evidence_url,
         "evidence_summary": payload.evidence_summary.strip()[:2500],
+        "verification_type": payload.verification_type,
         "status": "pending",
         "reapply_allowed": True,
         "created_at": now,
@@ -36386,6 +37378,206 @@ async def apply_for_verification(payload: VerificationApplicationCreate, request
     }
     await db.verification_applications.insert_one(application)
     return {"message": "Verification application submitted", "application": _json_safe_value(application)}
+
+
+async def build_admin_social_auto_moderation_payload() -> dict:
+    settings = await load_social_auto_moderation_settings()
+    rules = await db.social_blocked_keywords.find({"archived_at": None}, {"_id": 0}).sort("created_at", 1).to_list(1000)
+    active_rules = [rule for rule in rules if rule.get("enabled", True)]
+    now = datetime.now(timezone.utc)
+    since_24h = (now - timedelta(hours=24)).isoformat()
+    since_7d = (now - timedelta(days=7)).isoformat()
+    matches_24h, matches_7d, total_matches = await asyncio.gather(
+        db.social_auto_moderation_events.count_documents({"created_at": {"$gte": since_24h}}),
+        db.social_auto_moderation_events.count_documents({"created_at": {"$gte": since_7d}}),
+        db.social_auto_moderation_events.count_documents({}),
+    )
+    public_settings = _json_safe_value({key: value for key, value in settings.items() if key != "_id"})
+    serialized_rules = [serialize_social_blocked_keyword(rule) for rule in rules]
+    summary = {
+        "active_rules": len(active_rules),
+        "total_rules": len(rules),
+        "matches_24h": int(matches_24h or 0),
+        "matches_7d": int(matches_7d or 0),
+        "total_matches": int(total_matches or 0),
+    }
+    return {
+        "settings": public_settings,
+        "enabled": public_settings["enabled"],
+        "publish_mode": "publish_first",
+        "matched_action": "reject",
+        "rules": serialized_rules,
+        "keywords": serialized_rules,
+        "summary": summary,
+    }
+
+
+@api_router.get("/admin/social/auto-moderation/settings")
+async def get_admin_social_auto_moderation_settings(request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    return await build_admin_social_auto_moderation_payload()
+
+
+@api_router.patch("/admin/social/auto-moderation/settings")
+async def update_admin_social_auto_moderation_settings(payload: SocialAutoModerationSettingsUpdate, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    await ensure_social_default_blocked_keywords()
+    now = datetime.now(timezone.utc).isoformat()
+    await db.site_settings.update_one(
+        {"key": SOCIAL_AUTO_MODERATION_SETTINGS_KEY},
+        {"$set": {
+            "enabled": bool(payload.enabled),
+            "publish_mode": "publish_first",
+            "matched_action": "reject",
+            "updated_at": now,
+            "updated_by": str(admin.get("_id") or admin.get("id") or ""),
+        }},
+        upsert=True,
+    )
+    note = "Automatic keyword enforcement enabled." if payload.enabled else "Automatic keyword enforcement disabled; posts still publish immediately."
+    await log_audit_event(actor_user=admin, action="social_auto_moderation_settings_updated", subject="social", note=note)
+    return await build_admin_social_auto_moderation_payload()
+
+
+@api_router.get("/admin/social/auto-moderation/events")
+async def get_admin_social_auto_moderation_events(
+    request: Request,
+    target_type: Optional[Literal["post", "comment"]] = Query(None),
+    category: Optional[str] = Query(None, max_length=80),
+    rule_id: Optional[str] = Query(None, max_length=120),
+    limit: int = Query(100, ge=1, le=500),
+    skip: int = Query(0, ge=0, le=10000),
+):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    query = {}
+    if target_type:
+        query["target_type"] = target_type
+    if category:
+        normalized_category = category.strip().lower()
+        if normalized_category not in SOCIAL_AUTO_MODERATION_CATEGORIES:
+            raise HTTPException(status_code=400, detail="Invalid automatic moderation category")
+        query["category"] = normalized_category
+    if rule_id:
+        query["rule_id"] = rule_id.strip()
+    total = await db.social_auto_moderation_events.count_documents(query)
+    events = await db.social_auto_moderation_events.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).to_list(limit)
+    return {"items": events, "events": events, "count": len(events), "total": int(total or 0), "skip": skip, "limit": limit}
+
+
+@api_router.get("/admin/social/blocked-keywords")
+async def get_admin_social_blocked_keywords(request: Request, include_archived: bool = Query(False)):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    await ensure_social_default_blocked_keywords()
+    query = {} if include_archived else {"archived_at": None}
+    rules = await db.social_blocked_keywords.find(query, {"_id": 0}).sort("created_at", 1).to_list(1000)
+    return {"items": [serialize_social_blocked_keyword(rule) for rule in rules], "count": len(rules)}
+
+
+@api_router.post("/admin/social/blocked-keywords")
+async def create_admin_social_blocked_keyword(payload: SocialBlockedKeywordCreate, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    await ensure_social_default_blocked_keywords()
+    keyword = payload.keyword.strip()
+    normalized_keyword = normalize_social_blocked_keyword(keyword)
+    duplicate = await db.social_blocked_keywords.find_one({
+        "normalized_keyword": normalized_keyword,
+        "scope": payload.scope,
+        "archived_at": None,
+    }, {"_id": 0})
+    if duplicate:
+        raise HTTPException(status_code=409, detail="That blocked word or phrase already exists for this scope")
+    now = datetime.now(timezone.utc).isoformat()
+    rule = {
+        "id": str(uuid.uuid4()),
+        "keyword": keyword,
+        "normalized_keyword": normalized_keyword,
+        "category": payload.category,
+        "scope": payload.scope,
+        "enabled": bool(payload.enabled),
+        "note": (payload.note or "").strip() or None,
+        "system_default": False,
+        "match_count": 0,
+        "last_matched_at": None,
+        "archived_at": None,
+        "created_by": str(admin.get("_id") or admin.get("id") or ""),
+        "created_by_email": admin.get("email"),
+        "action_history": [social_action_history_entry(admin, "blocked_keyword_created", payload.note)],
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.social_blocked_keywords.insert_one(rule)
+    rule.pop("_id", None)
+    await log_audit_event(actor_user=admin, action="social_blocked_keyword_created", subject=rule["id"], note=rule.get("note"))
+    return {"message": "Blocked word or phrase created", "rule": serialize_social_blocked_keyword(rule), "keyword": serialize_social_blocked_keyword(rule)}
+
+
+@api_router.patch("/admin/social/blocked-keywords/{rule_id}")
+async def update_admin_social_blocked_keyword(rule_id: str, payload: SocialBlockedKeywordUpdate, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    rule = await db.social_blocked_keywords.find_one({"id": rule_id, "archived_at": None}, {"_id": 0})
+    if not rule:
+        raise HTTPException(status_code=404, detail="Blocked word or phrase not found")
+    fields_set = getattr(payload, "model_fields_set", getattr(payload, "__fields_set__", set()))
+    update = {}
+    if "keyword" in fields_set and payload.keyword is not None:
+        update["keyword"] = payload.keyword.strip()
+        update["normalized_keyword"] = normalize_social_blocked_keyword(payload.keyword)
+    if "category" in fields_set and payload.category is not None:
+        update["category"] = payload.category
+    if "scope" in fields_set and payload.scope is not None:
+        update["scope"] = payload.scope
+    if "enabled" in fields_set and payload.enabled is not None:
+        update["enabled"] = bool(payload.enabled)
+    if "note" in fields_set:
+        update["note"] = (payload.note or "").strip() or None
+    if not update:
+        return {"message": "No changes supplied", "rule": serialize_social_blocked_keyword(rule), "keyword": serialize_social_blocked_keyword(rule)}
+    normalized_keyword = update.get("normalized_keyword", rule.get("normalized_keyword"))
+    scope = update.get("scope", rule.get("scope") or "all")
+    duplicate = await db.social_blocked_keywords.find_one({
+        "id": {"$ne": rule_id},
+        "normalized_keyword": normalized_keyword,
+        "scope": scope,
+        "archived_at": None,
+    }, {"_id": 0})
+    if duplicate:
+        raise HTTPException(status_code=409, detail="That blocked word or phrase already exists for this scope")
+    now = datetime.now(timezone.utc).isoformat()
+    update.update({"updated_at": now, "updated_by": str(admin.get("_id") or admin.get("id") or "")})
+    history = social_action_history_entry(admin, "blocked_keyword_updated", payload.note, {"changed_fields": sorted(update.keys())})
+    await db.social_blocked_keywords.update_one({"id": rule_id}, {"$set": update, "$push": {"action_history": history}})
+    updated = await db.social_blocked_keywords.find_one({"id": rule_id}, {"_id": 0}) or {**rule, **update}
+    await log_audit_event(actor_user=admin, action="social_blocked_keyword_updated", subject=rule_id, note=update.get("note"))
+    return {"message": "Blocked word or phrase updated", "rule": serialize_social_blocked_keyword(updated), "keyword": serialize_social_blocked_keyword(updated)}
+
+
+@api_router.delete("/admin/social/blocked-keywords/{rule_id}")
+async def delete_admin_social_blocked_keyword(rule_id: str, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    rule = await db.social_blocked_keywords.find_one({"id": rule_id, "archived_at": None}, {"_id": 0})
+    if not rule:
+        raise HTTPException(status_code=404, detail="Blocked word or phrase not found")
+    now = datetime.now(timezone.utc).isoformat()
+    archived = {
+        "enabled": False,
+        "archived_at": now,
+        "archived_by": str(admin.get("_id") or admin.get("id") or ""),
+        "updated_at": now,
+    }
+    await db.social_blocked_keywords.update_one(
+        {"id": rule_id},
+        {"$set": archived, "$push": {"action_history": social_action_history_entry(admin, "blocked_keyword_archived")}},
+    )
+    updated = {**rule, **archived}
+    await log_audit_event(actor_user=admin, action="social_blocked_keyword_archived", subject=rule_id)
+    return {"message": "Blocked word or phrase removed", "rule": serialize_social_blocked_keyword(updated), "keyword": serialize_social_blocked_keyword(updated)}
 
 
 @api_router.get("/admin/social/moderation-queue")
@@ -36405,16 +37597,21 @@ async def get_admin_social_moderation_queue(
     if sponsored_flag is not None:
         post_query["sponsored_review_flag"] = bool(sponsored_flag)
     if reason:
-        normalized_reason = normalize_social_report_reason(reason)
-        reported_ids = await db.social_reports.find({"reason": normalized_reason}, {"_id": 0, "target_id": 1, "target_type": 1}).to_list(1000)
-        post_ids = [item.get("target_id") for item in reported_ids if item.get("target_type") == "post"]
-        comment_ids = [item.get("target_id") for item in reported_ids if item.get("target_type") == "comment"]
-        post_query["id"] = {"$in": post_ids}
-        comment_query["id"] = {"$in": comment_ids}
+        normalized_reason = reason.strip().lower().replace("-", "_").replace(" ", "_")
+        if normalized_reason in SOCIAL_AUTO_MODERATION_CATEGORIES:
+            post_query["auto_moderation_category"] = normalized_reason
+            comment_query["auto_moderation_category"] = normalized_reason
+        else:
+            normalized_reason = normalize_social_report_reason(reason)
+            reported_ids = await db.social_reports.find({"reason": normalized_reason}, {"_id": 0, "target_id": 1, "target_type": 1}).to_list(1000)
+            post_ids = [item.get("target_id") for item in reported_ids if item.get("target_type") == "post"]
+            comment_ids = [item.get("target_id") for item in reported_ids if item.get("target_type") == "comment"]
+            post_query["id"] = {"$in": post_ids}
+            comment_query["id"] = {"$in": comment_ids}
     posts = await db.social_posts.find(post_query, {"_id": 0}).sort("created_at", -1).to_list(200)
     comments = await db.social_comments.find(comment_query, {"_id": 0}).sort("created_at", -1).to_list(200)
     return {
-        "posts": [await serialize_social_post(post) for post in posts],
+        "posts": [await serialize_social_post(post, include_internal=True) for post in posts],
         "comments": [
             {**comment, "author": serialize_social_author(await load_social_author(comment.get("author_user_id")), comment)}
             for comment in comments
@@ -36451,7 +37648,7 @@ async def get_admin_social_posts(
 
     posts = await db.social_posts.find(query, {"_id": 0}).sort("created_at", -1).to_list(limit)
     return {
-        "items": [await serialize_social_post(post) for post in posts],
+        "items": [await serialize_social_post(post, include_internal=True) for post in posts],
         "status": normalized,
         "count": len(posts),
     }
@@ -36474,7 +37671,7 @@ async def review_admin_social_post(post_id: str, payload: SocialReviewUpdate, re
     update = {
         "review_status": status,
         "visibility": "public" if status == "approved" else ("hidden" if status == "hidden" else "private"),
-        "moderation_status": "actioned" if status in {"approved", "rejected", "hidden"} else "pending",
+        "moderation_status": "cleared" if status == "approved" else ("actioned" if status in {"rejected", "hidden"} else "pending"),
         "reviewed_at": now,
         "reviewed_by": str(admin.get("_id") or ""),
         "review_note": note,
@@ -36488,7 +37685,7 @@ async def review_admin_social_post(post_id: str, payload: SocialReviewUpdate, re
     await db.social_posts.update_one({"id": post_id}, {"$set": update, "$push": {"action_history": history_entry}})
     updated = await db.social_posts.find_one({"id": post_id}, {"_id": 0})
     await log_audit_event(actor_user=admin, action=f"social_post_{status}", subject=post_id, note=note)
-    return {"message": f"Post {status}", "post": await serialize_social_post(updated or {**post, **update})}
+    return {"message": f"Post {status}", "post": await serialize_social_post(updated or {**post, **update}, include_internal=True)}
 
 
 @api_router.patch("/admin/social/comments/{comment_id}/review")
@@ -36510,7 +37707,7 @@ async def review_admin_social_comment(comment_id: str, payload: SocialReviewUpda
     update = {
         "review_status": status,
         "visibility": "public" if status == "approved" else ("hidden" if status == "hidden" else "private"),
-        "moderation_status": "actioned" if status in {"approved", "rejected", "hidden"} else "pending",
+        "moderation_status": "cleared" if status == "approved" else ("actioned" if status in {"rejected", "hidden"} else "pending"),
         "reviewed_at": now,
         "reviewed_by": str(admin.get("_id") or ""),
         "review_note": note,
@@ -36586,19 +37783,98 @@ async def update_admin_social_appeal(appeal_id: str, payload: SocialAppealReview
     if status not in SOCIAL_APPEAL_STATUSES:
         raise HTTPException(status_code=400, detail="Invalid appeal status")
     note = note_required_for_action(payload.note, f"mark this appeal {status}")
+    appeal = await db.social_appeals.find_one({"id": appeal_id}, {"_id": 0})
+    if not appeal:
+        raise HTTPException(status_code=404, detail="Appeal not found")
+
     now = datetime.now(timezone.utc).isoformat()
     moderation_status = "closed" if status in {"approved", "rejected", "closed"} else status
+    restored = False
+    restoration_status = None
+    target_type = (appeal.get("target_type") or "").strip().lower()
+    target_id = appeal.get("target_id")
+
+    if status == "approved" and target_type in {"post", "comment"} and target_id:
+        target_collection = db.social_posts if target_type == "post" else db.social_comments
+        target = await target_collection.find_one({"id": target_id}, {"_id": 0})
+        if target:
+            target_update = {
+                "review_status": "approved",
+                "visibility": "public",
+                "moderation_status": "cleared",
+                "approved_at": target.get("approved_at") or now,
+                "reviewed_at": now,
+                "reviewed_by": str(admin.get("_id") or admin.get("id") or ""),
+                "review_note": note,
+                "auto_removed": False,
+                "appeal_restored_at": now,
+                "appeal_restored_by": str(admin.get("_id") or admin.get("id") or ""),
+                "appeal_restored_from_id": appeal_id,
+                "updated_at": now,
+            }
+            previous_target = await target_collection.find_one_and_update(
+                {"id": target_id},
+                {
+                    "$set": target_update,
+                    "$push": {"action_history": social_action_history_entry(
+                        admin,
+                        f"{target_type}_appeal_restored",
+                        note,
+                        {"appeal_id": appeal_id},
+                    )},
+                },
+                return_document=ReturnDocument.BEFORE,
+            )
+            restored = bool(previous_target)
+            restoration_status = "restored" if restored else "target_missing"
+            if (
+                restored
+                and target_type == "comment"
+                and previous_target.get("review_status") != "approved"
+                and previous_target.get("post_id")
+            ):
+                await db.social_posts.update_one(
+                    {"id": previous_target.get("post_id")},
+                    {"$inc": {"comment_count": 1}},
+                )
+        else:
+            restoration_status = "target_missing"
+    elif status == "approved":
+        restoration_status = "not_applicable"
+
+    appeal_update = {
+        "status": status,
+        "moderation_status": moderation_status,
+        "review_note": note,
+        "reviewed_by": str(admin.get("_id") or admin.get("id") or ""),
+        "updated_at": now,
+    }
+    if status == "approved":
+        appeal_update.update({
+            "restored": restored,
+            "restoration_status": restoration_status,
+            "restored_at": now if restored else None,
+            "restored_by": str(admin.get("_id") or admin.get("id") or "") if restored else None,
+        })
     result = await db.social_appeals.update_one(
         {"id": appeal_id},
         {
-            "$set": {"status": status, "moderation_status": moderation_status, "review_note": note, "reviewed_by": str(admin.get("_id") or ""), "updated_at": now},
-            "$push": {"action_history": social_action_history_entry(admin, f"appeal_{status}", note)},
+            "$set": appeal_update,
+            "$push": {"action_history": social_action_history_entry(
+                admin,
+                f"appeal_{status}",
+                note,
+                {"restored": restored, "restoration_status": restoration_status} if status == "approved" else None,
+            )},
         },
     )
     if not result.matched_count:
         raise HTTPException(status_code=404, detail="Appeal not found")
     await log_audit_event(actor_user=admin, action=f"social_appeal_{status}", subject=appeal_id, note=note)
-    return {"message": "Appeal updated"}
+    message = "Appeal updated"
+    if status == "approved" and restoration_status == "target_missing":
+        message = "Appeal approved, but the referenced content no longer exists"
+    return {"message": message, "restored": restored, "restoration_status": restoration_status}
 
 
 @api_router.get("/admin/social/dmca-notices")
@@ -36762,7 +38038,7 @@ async def get_admin_verification_applications(request: Request, status: str = Qu
     normalized = (status or "pending").strip().lower()
     query = {} if normalized == "all" else {"status": normalized}
     applications = await db.verification_applications.find(query, {"_id": 0}).sort("created_at", -1).to_list(200)
-    return {"items": applications}
+    return {"items": [serialize_verification_application(application) for application in applications]}
 
 
 @api_router.patch("/admin/verification/applications/{application_id}")
@@ -36775,6 +38051,13 @@ async def review_admin_verification_application(application_id: str, payload: Ve
     application = await db.verification_applications.find_one({"id": application_id}, {"_id": 0})
     if not application:
         raise HTTPException(status_code=404, detail="Verification application not found")
+    target_id = application.get("user_id")
+    target = await db.users.find_one({"_id": resolve_user_record_id(target_id)}, {"password_hash": 0}) if target_id else None
+    verification_type = payload.verification_type or serialize_verification_application(application).get("verification_type") or "blue"
+    if application.get("artist_id") and verification_type != "blue":
+        raise HTTPException(status_code=400, detail="Artist profile applications can only receive blue verification")
+    if verification_type == "gray" and (not target or target.get("role") not in INTERNAL_ROLES):
+        raise HTTPException(status_code=400, detail="Gray verification is reserved for official TRB staff accounts")
     now = datetime.now(timezone.utc).isoformat()
     decision_reason = (payload.reason or "").strip() or None
     if status in {"rejected", "revoked"} and not payload.reopen:
@@ -36784,21 +38067,39 @@ async def review_admin_verification_application(application_id: str, payload: Ve
         "decision_reason": decision_reason,
         "decided_at": now,
         "decided_by": str(admin.get("_id") or ""),
+        "verification_type": verification_type,
         "updated_at": now,
     }
     if payload.reopen:
         update.update({"status": "pending", "decision_reason": None, "decided_at": None})
         status = "pending"
     await db.verification_applications.update_one({"id": application_id}, {"$set": update})
-    target_id = application.get("user_id")
     if target_id and status in {"approved", "rejected", "revoked"}:
         user_update = {
             "verification_status": "verified" if status == "approved" else ("revoked" if status == "revoked" else "rejected"),
+            "verification_type": verification_type if status == "approved" else None,
             "verification_decided_at": now,
             "verification_decided_by": str(admin.get("_id") or ""),
             "verification_reason": decision_reason,
         }
         await db.users.update_one({"_id": resolve_user_record_id(target_id)}, {"$set": user_update})
+        if application.get("artist_id") and (status != "approved" or verification_type == "blue"):
+            await db.artist_profiles.update_one(
+                {"id": application.get("artist_id")},
+                {"$set": {
+                    "verification_status": user_update["verification_status"],
+                    "verification_type": verification_type if status == "approved" else None,
+                    "verified_by_trb": status == "approved",
+                    "verified_by_trb_at": now if status == "approved" else None,
+                    "verification_source": "verification_application" if status == "approved" else None,
+                    "verification_decided_at": now,
+                    "updated_at": now,
+                }},
+            )
+            await db.store_releases.update_many(
+                {"artist_id": application.get("artist_id")},
+                {"$set": {"verified_by_trb": status == "approved", "updated_at": now}},
+            )
     await log_audit_event(actor_user=admin, action=f"verification_application_{status}", subject=application_id, note=decision_reason)
     return {"message": f"Verification {status}"}
 
@@ -36830,6 +38131,12 @@ async def update_admin_user_verification_status(user_id: str, payload: Verificat
     status = (payload.status or "").strip().lower()
     if status not in {"verified", "unverified", "revoked", "rejected"}:
         raise HTTPException(status_code=400, detail="Invalid verification status")
+    target = await db.users.find_one({"_id": resolve_user_record_id(user_id)}, {"password_hash": 0})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    verification_type = payload.verification_type or (target.get("verification_type") if status == "verified" else None) or ("blue" if status == "verified" else None)
+    if verification_type == "gray" and target.get("role") not in INTERNAL_ROLES:
+        raise HTTPException(status_code=400, detail="Gray verification is reserved for official TRB staff accounts")
     reason = (payload.reason or "").strip() or None
     if status in {"revoked", "rejected"}:
         reason = note_required_for_action(payload.reason, f"set verification {status}")
@@ -36838,6 +38145,7 @@ async def update_admin_user_verification_status(user_id: str, payload: Verificat
         {"_id": resolve_user_record_id(user_id)},
         {"$set": {
             "verification_status": status,
+            "verification_type": verification_type if status == "verified" else None,
             "verification_reason": reason,
             "verification_decided_by": str(admin.get("_id") or ""),
             "verification_decided_at": now,
@@ -36846,8 +38154,14 @@ async def update_admin_user_verification_status(user_id: str, payload: Verificat
     )
     if not result.matched_count:
         raise HTTPException(status_code=404, detail="User not found")
+    await sync_account_verification_to_artist_profiles(
+        user_id,
+        status=status,
+        verification_type=verification_type if status == "verified" else None,
+        now=now,
+    )
     await log_audit_event(actor_user=admin, action=f"verification_status_{status}", subject=user_id, note=reason)
-    return {"message": "Verification status updated", "verification_status": status}
+    return {"message": "Verification status updated", "verification_status": status, "verification_type": verification_type if status == "verified" else None}
 
 
 @api_router.get("/enterprise/artists")
@@ -51284,6 +52598,7 @@ async def admin_store_update_artist_badge(artist_id: str, payload: AdminStoreArt
     update_fields = {
         "verified_by_trb": verified,
         "verification_status": "verified" if verified else "unverified",
+        "verification_type": "blue" if verified else None,
         "verification_source": "admin_store_manual",
         "verification_reason": reason,
         "verification_decided_by": str(user.get("_id") or ""),
@@ -51302,18 +52617,6 @@ async def admin_store_update_artist_badge(artist_id: str, payload: AdminStoreArt
             "updated_at": now,
         }},
     )
-    owner_id = artist.get("claimed_by_user_id") or artist.get("owner_user_id")
-    if owner_id:
-        await db.users.update_one(
-            {"_id": resolve_user_record_id(owner_id)},
-            {"$set": {
-                "verification_status": "verified" if verified else "unverified",
-                "verification_reason": reason,
-                "verification_decided_by": str(user.get("_id") or ""),
-                "verification_decided_at": now,
-                "updated_at": now,
-            }},
-        )
     await log_audit_event(
         actor_user=user,
         action="trb_store_artist_badge_granted" if verified else "trb_store_artist_badge_removed",
@@ -51332,6 +52635,12 @@ async def admin_store_update_account_verification(user_id: str, payload: Verific
     status = (payload.status or "").strip().lower()
     if status not in {"verified", "unverified", "revoked", "rejected"}:
         raise HTTPException(status_code=400, detail="Invalid verification status")
+    target = await db.users.find_one({"_id": resolve_user_record_id(user_id)}, {"password_hash": 0})
+    if not target:
+        raise HTTPException(status_code=404, detail="Account not found")
+    verification_type = payload.verification_type or (target.get("verification_type") if status == "verified" else None) or ("blue" if status == "verified" else None)
+    if verification_type == "gray" and target.get("role") not in INTERNAL_ROLES:
+        raise HTTPException(status_code=400, detail="Gray verification is reserved for official TRB staff accounts")
     reason = (payload.reason or "").strip() or None
     if status in {"revoked", "rejected"}:
         reason = note_required_for_action(payload.reason, f"set store account verification {status}")
@@ -51340,6 +52649,7 @@ async def admin_store_update_account_verification(user_id: str, payload: Verific
         {"_id": resolve_user_record_id(user_id)},
         {"$set": {
             "verification_status": status,
+            "verification_type": verification_type if status == "verified" else None,
             "verification_reason": reason,
             "verification_decided_by": str(user.get("_id") or ""),
             "verification_decided_at": now,
@@ -51348,13 +52658,23 @@ async def admin_store_update_account_verification(user_id: str, payload: Verific
     )
     if not result.matched_count:
         raise HTTPException(status_code=404, detail="Account not found")
+    await sync_account_verification_to_artist_profiles(
+        user_id,
+        status=status,
+        verification_type=verification_type if status == "verified" else None,
+        now=now,
+    )
     await log_audit_event(
         actor_user=user,
         action=f"trb_store_account_verification_{status}",
         subject=user_id,
         note=reason,
     )
-    return {"message": "Account verification updated", "verification_status": status}
+    return {
+        "message": "Account verification updated",
+        "verification_status": status,
+        "verification_type": verification_type if status == "verified" else None,
+    }
 
 
 @api_router.get("/admin/store/releases/{store_release_id}")
@@ -58568,6 +59888,7 @@ async def startup():
     _first_release_award_scan_stop.clear()
     ensure_upload_dirs()
     await ensure_startup_indexes()
+    await ensure_social_default_blocked_keywords()
     await db.career_applications.update_many(
         {"$or": [
             {"status": "new"},

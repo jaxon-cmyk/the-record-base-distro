@@ -6,7 +6,7 @@ const defaultPage = {
   eyebrow: 'Copyright Policy',
   title: 'How we handle copyright concerns',
   subtitle: null,
-  last_updated: 'Last updated: April 12, 2026',
+  last_updated: 'Last updated: July 23, 2026',
   intro: 'This copyright policy is a draft and should be reviewed by legal counsel before use.',
   badge_text: null,
   callout_title: null,
@@ -19,7 +19,7 @@ const defaultPage = {
     },
     {
       title: 'Review process',
-      body: 'We review takedown requests and may contact the uploader for additional information before removing or restricting content. Social posts and comments can also be reported from the feed and routed to the admin moderation queue for review.',
+      body: 'We review takedown requests and may contact the uploader for additional information before removing or restricting content. Social posts and comments can be reported from the timeline and routed to the Social admin panel. Automated keyword removal does not replace the formal DMCA review process.',
     },
     {
       title: 'False claims',

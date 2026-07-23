@@ -8,7 +8,7 @@ const defaultPage = {
   eyebrow: 'Privacy Policy',
   title: 'How we handle your information',
   subtitle: null,
-  last_updated: 'Last updated: May 20, 2026',
+  last_updated: 'Last updated: July 23, 2026',
   intro: 'This page is a draft privacy policy for The Record Base and should be reviewed by counsel before publication.',
   badge_text: null,
   callout_title: null,
@@ -29,7 +29,7 @@ const defaultPage = {
     },
     {
       title: 'Social feed and verification data',
-      body: 'If you use TRB Feed, we process posts, comments, likes, follows, reports, appeals, DMCA notices, moderation decisions, verification applications, badge status, sponsor disclosures, and related audit notes to run social features, protect users, review public content, and enforce platform policies. Public approved posts, comments, artist names, release links, and verified badge status may be visible to visitors.',
+      body: 'If you use TRB Social, we process posts, comments, likes, follows, reports, appeals, DMCA notices, automated keyword matches, moderation decisions, verification applications, badge status, sponsor disclosures, and related audit notes to run social features, protect users, and enforce platform policies. Posts and comments normally become public immediately. Content matched by an automated rule is kept private as a moderation record so it can be audited and appealed.',
     },
     {
       title: 'Sharing',

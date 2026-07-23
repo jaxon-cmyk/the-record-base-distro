@@ -1,187 +1,353 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import SocialPostCard from '../components/SocialPostCard';
 import VerifiedBadge from '../components/VerifiedBadge';
 import { socialAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
 import { Textarea } from '../components/ui/textarea';
-import { ArrowLeft, Home, Loader2, Send, Sparkles } from 'lucide-react';
+import { ArrowLeft, Loader2, MessageCircle, Send, ShieldCheck, X } from 'lucide-react';
+
+const PUBLISHED_STATUSES = new Set(['approved', 'published', 'live']);
+const REMOVED_STATUSES = new Set(['rejected', 'hidden', 'removed', 'auto_removed', 'deleted']);
+
+function apiError(err, fallback) {
+  const detail = err?.response?.data?.detail;
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) return detail.map((item) => item?.msg || '').filter(Boolean).join(' ') || fallback;
+  return fallback;
+}
+
+function isPublished(item) {
+  return PUBLISHED_STATUSES.has(String(item?.review_status || '').toLowerCase()) && item?.visibility === 'public';
+}
+
+function isRemoved(item) {
+  if (isPublished(item)) return false;
+  return REMOVED_STATUSES.has(String(item?.review_status || '').toLowerCase()) || item?.moderation_status === 'actioned';
+}
+
+function submissionMessage(item, noun) {
+  if (isRemoved(item)) return `${noun} automatically removed because it matched a blocked keyword. You can appeal from your Social profile.`;
+  if (isPublished(item)) return `${noun} published — it is live now.`;
+  return `${noun} received. It should appear shortly.`;
+}
+
+function formatTimestamp(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+function handleFor(author = {}) {
+  if (author.handle) return `@${String(author.handle).replace(/^@/, '')}`;
+  return '';
+}
+
+function ReplyAvatar({ author }) {
+  const name = author?.name || 'Record Base user';
+  return (
+    <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#17202a] text-sm font-bold ring-1 ring-white/10">
+      {author?.profile_image_url ? <img src={author.profile_image_url} alt="" className="h-full w-full object-cover" /> : name.slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
 
 export default function SocialPost() {
   const { postId } = useParams();
+  const location = useLocation();
   const { user } = useAuth();
+  const viewerId = String(user?.id || user?._id || 'guest');
   const [post, setPost] = useState(null);
+  const [myProfile, setMyProfile] = useState(null);
   const [comment, setComment] = useState('');
+  const [quote, setQuote] = useState('');
+  const [showQuote, setShowQuote] = useState(false);
   const [reportReasons, setReportReasons] = useState([]);
   const [reportDraft, setReportDraft] = useState({ target_type: 'post', target_id: '', reason: '', details: '' });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [submittingReport, setSubmittingReport] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const actionLocks = useRef(new Set());
+  const initialActionHandled = useRef(false);
+  const loadRequestId = useRef(0);
+  const viewerIdRef = useRef(viewerId);
+  const postIdRef = useRef(postId);
+  viewerIdRef.current = viewerId;
+  postIdRef.current = postId;
+
+  const isCurrentActionContext = (actionViewerId, actionPostId) => (
+    viewerIdRef.current === actionViewerId && postIdRef.current === actionPostId
+  );
+
+  const runActionOnce = async (key, action) => {
+    if (actionLocks.current.has(key)) return false;
+    actionLocks.current.add(key);
+    try {
+      await action();
+      return true;
+    } finally {
+      actionLocks.current.delete(key);
+    }
+  };
 
   const load = useCallback(async () => {
+    const requestId = ++loadRequestId.current;
+    initialActionHandled.current = false;
+    actionLocks.current.clear();
     setLoading(true);
+    setPost(null);
+    setComment('');
+    setQuote('');
+    setShowQuote(false);
+    setSaving(false);
+    setSubmittingReport(false);
+    setReportDraft({ target_type: 'post', target_id: '', reason: '', details: '' });
     try {
-      const [{ data }, reasonsRes] = await Promise.all([
+      const [postRes, reasonsRes, profileRes] = await Promise.all([
         socialAPI.getPost(postId),
         socialAPI.getReportReasons().catch(() => ({ data: { items: [] } })),
+        user ? socialAPI.getMyProfile().catch(() => ({ data: null })) : Promise.resolve({ data: null }),
       ]);
-      setPost(data);
+      if (requestId !== loadRequestId.current) return;
+      setPost(postRes.data);
       setReportReasons(reasonsRes.data?.items || []);
+      setMyProfile(profileRes.data || null);
       setError('');
     } catch (err) {
-      setError(err.response?.data?.detail || 'Could not load post.');
+      if (requestId !== loadRequestId.current) return;
+      setPost(null);
+      setError(apiError(err, 'Could not load post.'));
     } finally {
-      setLoading(false);
+      if (requestId === loadRequestId.current) setLoading(false);
     }
-  }, [postId]);
+  }, [postId, user]);
 
   useEffect(() => {
     load();
   }, [load]);
 
+  useEffect(() => {
+    if (!post || initialActionHandled.current || !location.state?.socialAction) return;
+    initialActionHandled.current = true;
+    if (!user) {
+      setError('Log in to interact with posts.');
+      return;
+    }
+    if (location.state.socialAction === 'quote') setShowQuote(true);
+    if (location.state.socialAction === 'report') {
+      setReportDraft({ target_type: 'post', target_id: post.id, reason: reportReasons[0]?.id || 'other', details: '' });
+    }
+  }, [location.state, post, reportReasons, user]);
+
+  useEffect(() => {
+    if (!showQuote && !reportDraft.target_id) return undefined;
+    const closeOnEscape = (event) => {
+      if (event.key !== 'Escape') return;
+      setShowQuote(false);
+      setReportDraft({ target_type: 'post', target_id: '', reason: '', details: '' });
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [reportDraft.target_id, showQuote]);
+
   const submitComment = async (event) => {
     event.preventDefault();
     if (!comment.trim()) return;
+    const actionViewerId = viewerId;
+    const actionPostId = postId;
     setSaving(true);
     setMessage('');
     setError('');
     try {
-      await socialAPI.createComment(postId, { body: comment.trim() });
+      const { data } = await socialAPI.createComment(postId, { body: comment.trim() });
+      if (!isCurrentActionContext(actionViewerId, actionPostId)) return;
       setComment('');
-      setMessage('Comment submitted to the moderation queue.');
+      const createdComment = data?.comment;
+      if (isPublished(createdComment)) {
+        const author = {
+          id: String(user?.id || user?._id || ''),
+          name: myProfile?.display_name || user?.artist_name || user?.label_name || user?.name || 'Record Base user',
+          handle: myProfile?.handle || user?.social_handle,
+          profile_image_url: myProfile?.profile_image_url,
+          verified: Boolean(myProfile?.verified || user?.verified),
+          verification_type: myProfile?.verification_type || user?.verification_type,
+        };
+        setPost((current) => current ? {
+          ...current,
+          comments: [...(current.comments || []), { ...createdComment, author }],
+          comment_count: Number(current.comment_count || 0) + 1,
+        } : current);
+      }
+      setMessage(submissionMessage(createdComment, 'Reply'));
     } catch (err) {
-      setError(err.response?.data?.detail || 'Could not submit comment.');
+      if (isCurrentActionContext(actionViewerId, actionPostId)) setError(apiError(err, 'Could not submit reply.'));
     } finally {
-      setSaving(false);
+      if (isCurrentActionContext(actionViewerId, actionPostId)) setSaving(false);
     }
   };
 
-  const likePost = async () => {
-    if (!user) {
-      setError('Log in to like posts.');
-      return;
+  const likePost = async (item) => {
+    if (!user) return setError('Log in to like posts.');
+    const actionViewerId = viewerId;
+    const actionPostId = postId;
+    const liked = Boolean(item.viewer_liked);
+    try {
+      const changed = await runActionOnce(`${actionViewerId}:like:${item.id}`, async () => {
+        if (liked) await socialAPI.unlikePost(item.id);
+        else await socialAPI.likePost(item.id);
+      });
+      if (!changed || !isCurrentActionContext(actionViewerId, actionPostId)) return;
+      setPost((current) => current?.id === item.id ? { ...current, viewer_liked: !liked, like_count: Math.max(0, Number(current.like_count || 0) + (liked ? -1 : 1)) } : current);
+    } catch (err) {
+      if (isCurrentActionContext(actionViewerId, actionPostId)) setError(apiError(err, 'Could not update this like.'));
     }
-    await socialAPI.likePost(postId);
-    setPost((current) => current ? { ...current, like_count: (current.like_count || 0) + 1 } : current);
+  };
+
+  const bookmarkPost = async (item) => {
+    if (!user) return setError('Log in to bookmark posts.');
+    const actionViewerId = viewerId;
+    const actionPostId = postId;
+    const bookmarked = Boolean(item.viewer_bookmarked);
+    try {
+      const changed = await runActionOnce(`${actionViewerId}:bookmark:${item.id}`, async () => {
+        if (bookmarked) await socialAPI.unbookmarkPost(item.id);
+        else await socialAPI.bookmarkPost(item.id);
+      });
+      if (!changed || !isCurrentActionContext(actionViewerId, actionPostId)) return;
+      setPost((current) => current?.id === item.id ? { ...current, viewer_bookmarked: !bookmarked } : current);
+    } catch (err) {
+      if (isCurrentActionContext(actionViewerId, actionPostId)) setError(apiError(err, 'Could not update this bookmark.'));
+    }
+  };
+
+  const repostPost = async (item) => {
+    if (!user) return setError('Log in to repost.');
+    const actionViewerId = viewerId;
+    const actionPostId = postId;
+    const reposted = Boolean(item.viewer_reposted);
+    try {
+      const changed = await runActionOnce(`${actionViewerId}:repost:${item.id}`, async () => {
+        if (reposted) await socialAPI.unrepostPost(item.id);
+        else await socialAPI.repostPost(item.id);
+      });
+      if (!changed || !isCurrentActionContext(actionViewerId, actionPostId)) return;
+      setPost((current) => current?.id === item.id ? { ...current, viewer_reposted: !reposted, repost_count: Math.max(0, Number(current.repost_count || 0) + (reposted ? -1 : 1)) } : current);
+    } catch (err) {
+      if (isCurrentActionContext(actionViewerId, actionPostId)) setError(apiError(err, 'Could not update this repost.'));
+    }
+  };
+
+  const submitQuote = async (event) => {
+    event.preventDefault();
+    if (!quote.trim()) return;
+    const actionViewerId = viewerId;
+    const actionPostId = postId;
+    setSaving(true);
+    try {
+      const { data } = await socialAPI.createPost({ body: quote.trim(), post_type: 'quote', quote_post_id: postId });
+      if (!isCurrentActionContext(actionViewerId, actionPostId)) return;
+      setQuote('');
+      setShowQuote(false);
+      setMessage(submissionMessage(data?.post, 'Quote post'));
+    } catch (err) {
+      if (isCurrentActionContext(actionViewerId, actionPostId)) setError(apiError(err, 'Could not submit quote post.'));
+    } finally {
+      if (isCurrentActionContext(actionViewerId, actionPostId)) setSaving(false);
+    }
   };
 
   const openReport = (targetType, targetId) => {
-    if (!user) {
-      setError('Log in to report content.');
-      return;
-    }
+    if (!user) return setError('Log in to report content.');
     setReportDraft({ target_type: targetType, target_id: targetId, reason: reportReasons[0]?.id || 'other', details: '' });
   };
 
   const submitReport = async (event) => {
     event.preventDefault();
-    setMessage('');
-    setError('');
+    if (submittingReport || !reportDraft.target_id) return;
+    const actionViewerId = viewerId;
+    const actionPostId = postId;
+    setSubmittingReport(true);
     try {
       await socialAPI.reportPost(postId, reportDraft);
+      if (!isCurrentActionContext(actionViewerId, actionPostId)) return;
       setReportDraft({ target_type: 'post', target_id: '', reason: '', details: '' });
       setMessage('Report sent to the moderation team.');
     } catch (err) {
-      setError(err.response?.data?.detail || 'Could not submit report.');
+      if (isCurrentActionContext(actionViewerId, actionPostId)) setError(apiError(err, 'Could not submit report.'));
+    } finally {
+      if (isCurrentActionContext(actionViewerId, actionPostId)) setSubmittingReport(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-[#050505] text-white">
-      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#050505]/95 backdrop-blur">
-        <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-4 py-4 sm:px-6 lg:px-8">
-          <Link to="/social" className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#0070f3]">
-              <Sparkles className="h-5 w-5 text-white" />
-            </div>
-            <span className="font-unbounded text-lg text-white">TRB Social</span>
-          </Link>
-          <Link to="/dashboard">
-            <Button type="button" variant="ghost" className="text-gray-300 hover:text-white">
-              <Home className="mr-2 h-4 w-4" />
-              <span className="hidden sm:inline">Dashboard</span>
-            </Button>
-          </Link>
-        </div>
-      </header>
-      <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
-        <Link to="/social" className="mb-6 inline-flex items-center text-sm text-[#66a8ff] hover:text-white">
-          <ArrowLeft className="mr-2 h-4 w-4" />
-          Back to Social
-        </Link>
+    <div className="min-h-screen bg-black text-[#e7e9ea] selection:bg-[#1d9bf0]/40">
+      <main className="mx-auto min-h-screen max-w-[600px] border-x border-[#2f3336]">
+        <header className="sticky top-0 z-30 flex h-14 items-center gap-5 border-b border-[#2f3336] bg-black/90 px-4 backdrop-blur-xl">
+          <Link to="/social" className="rounded-full p-2 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1d9bf0]" aria-label="Back to home"><ArrowLeft className="h-5 w-5" /></Link>
+          <h1 className="text-xl font-bold">Post</h1>
+        </header>
 
-        {(message || error) && (
-          <div className={`mb-6 rounded-xl border px-4 py-3 text-sm ${error ? 'border-red-500/30 bg-red-500/10 text-red-300' : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'}`}>
-            {error || message}
-          </div>
-        )}
+        {(message || error) ? <div role={error ? 'alert' : 'status'} aria-live={error ? 'assertive' : 'polite'} className={`border-b px-4 py-3 text-sm ${error ? 'border-red-500/20 bg-red-500/10 text-red-300' : 'border-[#1d9bf0]/20 bg-[#1d9bf0]/10 text-[#8fd2ff]'}`}>{error || message}</div> : null}
 
-        {loading ? (
-          <div className="flex items-center justify-center py-24">
-            <Loader2 className="h-8 w-8 animate-spin text-[#0070f3]" />
-          </div>
-        ) : post ? (
-          <div className="space-y-6">
-            <SocialPostCard post={post} onLike={likePost} onReport={(item) => openReport('post', item.id)} />
+        {loading ? <div role="status" className="animate-pulse px-4 py-6"><div className="flex gap-3"><div className="h-11 w-11 rounded-full bg-white/10" /><div className="flex-1"><div className="h-3 w-40 rounded bg-white/10" /><div className="mt-4 h-3 w-full rounded bg-white/[0.07]" /><div className="mt-2 h-3 w-4/5 rounded bg-white/[0.07]" /><div className="mt-5 h-64 rounded-2xl bg-white/[0.06]" /></div></div><span className="sr-only">Loading post…</span></div> : post ? (
+          <>
+            <SocialPostCard post={post} onLike={likePost} onBookmark={bookmarkPost} onRepost={repostPost} onQuote={() => user ? setShowQuote(true) : setError('Log in to quote posts.')} onReport={(item) => openReport('post', item.id)} />
 
-            <section className="rounded-xl border border-white/10 bg-surface p-5">
-              <h2 className="font-unbounded text-lg text-white">Comments</h2>
-              <p className="mt-1 text-sm text-gray-400">New comments appear after admin approval.</p>
-              {user ? (
-                <form onSubmit={submitComment} className="mt-4 space-y-3">
-                  <Textarea value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Add a comment for review..." className="min-h-[100px] bg-surface-elevated border-white/10 text-white" />
-                  <Button type="submit" disabled={saving} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
-                    {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
-                    Submit Comment
-                  </Button>
-                </form>
-              ) : (
-                <Link to="/login">
-                  <Button className="mt-4 bg-[#0070f3] text-white hover:bg-[#328bf6]">Log in to comment</Button>
-                </Link>
-              )}
+            {user ? (
+              <form onSubmit={submitComment} className="flex gap-3 border-b border-[#2f3336] px-4 py-3">
+                <ReplyAvatar author={{ name: myProfile?.display_name || user.artist_name || user.label_name || user.name || 'Record Base user', profile_image_url: myProfile?.profile_image_url }} />
+                <div className="min-w-0 flex-1">
+                  <Textarea aria-label="Reply text" value={comment} onChange={(event) => setComment(event.target.value)} maxLength={280} placeholder="Post your reply" className="min-h-20 resize-none border-0 bg-transparent px-0 text-lg text-white shadow-none placeholder:text-gray-500 focus-visible:ring-0" />
+                  <div className="mb-2 flex items-center gap-1.5 text-xs text-gray-500"><ShieldCheck className="h-3.5 w-3.5" />Replies publish instantly; blocked keywords are removed.</div>
+                  <div className="flex items-center justify-between"><span aria-live="polite" className="text-xs tabular-nums text-gray-600">{280 - comment.length}</span><Button type="submit" disabled={saving || !comment.trim()} className="h-9 rounded-full bg-[#eff3f4] px-5 font-bold text-black hover:bg-white">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Reply'}</Button></div>
+                </div>
+              </form>
+            ) : <div className="border-b border-white/10 p-4 text-center"><Link to="/login"><Button className="rounded-full bg-white font-bold text-black hover:bg-gray-200">Log in to reply</Button></Link></div>}
 
-              <div className="mt-6 space-y-3">
-                {(post.comments || []).map((item) => (
-                  <div key={item.id} className="rounded-lg border border-white/10 bg-black/20 p-4">
-                    <div className="mb-2 flex items-center gap-2">
-                      <p className="font-medium text-white">{item.author?.name || item.author_name}</p>
-                      {item.author?.verified && <VerifiedBadge />}
-                    </div>
-                    <p className="whitespace-pre-wrap text-sm text-gray-300">{item.body}</p>
-                    {user && (
-                      <Button type="button" variant="ghost" onClick={() => openReport('comment', item.id)} className="mt-2 px-0 text-xs text-gray-500 hover:text-white">
-                        Report comment
-                      </Button>
-                    )}
+            <section>
+              {(post.comments || []).map((item) => (
+                <article key={item.id} className="flex gap-3 border-b border-[#2f3336] px-4 py-3 transition-colors hover:bg-white/[0.025]">
+                  {item.author?.id ? <Link to={`/social/users/${item.author.id}`}><ReplyAvatar author={item.author} /></Link> : <ReplyAvatar author={item.author} />}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 text-sm">{item.author?.id ? <Link to={`/social/users/${item.author.id}`} className="truncate font-bold hover:underline">{item.author?.name || item.author_name}</Link> : <span className="truncate font-bold">{item.author?.name || item.author_name}</span>}{item.author?.verified ? <VerifiedBadge type={item.author.verification_type} size="sm" /> : null}{handleFor(item.author) ? <span className="truncate text-gray-500">{handleFor(item.author)}</span> : null}{formatTimestamp(item.approved_at || item.created_at) ? <><span className="text-gray-600">·</span><time className="text-gray-500" dateTime={item.approved_at || item.created_at}>{formatTimestamp(item.approved_at || item.created_at)}</time></> : null}</div>
+                    <p className="mt-1 whitespace-pre-wrap break-words text-[15px] leading-5 text-gray-100">{item.body}</p>
+                    {user ? <button type="button" onClick={() => openReport('comment', item.id)} className="mt-2 text-xs text-gray-600 hover:text-red-400">Report</button> : null}
                   </div>
-                ))}
-                {!post.comments?.length && <p className="text-sm text-gray-500">No approved comments yet.</p>}
-              </div>
+                </article>
+              ))}
+              {!post.comments?.length ? <div className="px-8 py-16 text-center"><MessageCircle className="mx-auto h-10 w-10 text-gray-700" /><h2 className="mt-4 text-2xl font-extrabold">No replies yet</h2><p className="mt-2 text-sm text-gray-500">Start the conversation. Clean replies appear immediately.</p></div> : null}
             </section>
-          </div>
-        ) : null}
+          </>
+        ) : <div className="mx-auto max-w-sm px-8 py-24 text-center"><MessageCircle className="mx-auto h-10 w-10 text-gray-700" /><h2 className="mt-4 text-2xl font-extrabold">Post unavailable</h2><p className="mt-2 text-sm leading-6 text-gray-500">This post may have been removed or the link may no longer be valid.</p><Link to="/social"><Button className="mt-5 rounded-full bg-white px-5 font-bold text-black hover:bg-gray-200">Return to Social</Button></Link></div>}
+      </main>
 
-        {reportDraft.target_id && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4">
-            <form onSubmit={submitReport} className="w-full max-w-lg rounded-xl border border-white/10 bg-surface p-5 shadow-2xl">
-              <h2 className="font-unbounded text-xl text-white">Report {reportDraft.target_type}</h2>
-              <p className="mt-2 text-sm text-gray-400">Choose a reason so moderation can route this correctly. Copyright reports may also use the <Link to="/dmca-notice" className="text-[#66a8ff] hover:text-white">copyright notice form</Link>.</p>
-              <select value={reportDraft.reason} onChange={(e) => setReportDraft((current) => ({ ...current, reason: e.target.value }))} className="mt-4 w-full rounded-md border border-white/10 bg-surface-elevated px-3 py-2 text-sm text-white">
-                {reportReasons.map((reason) => <option key={reason.id} value={reason.id}>{reason.label}</option>)}
-                {!reportReasons.length && <option value="other">Other policy concern</option>}
-              </select>
-              <Textarea value={reportDraft.details} onChange={(e) => setReportDraft((current) => ({ ...current, details: e.target.value }))} placeholder="Optional details for moderation" className="mt-3 min-h-[110px] bg-surface-elevated border-white/10 text-white" />
-              <div className="mt-4 flex justify-end gap-2">
-                <Button type="button" variant="ghost" onClick={() => setReportDraft({ target_type: 'post', target_id: '', reason: '', details: '' })} className="text-gray-300 hover:text-white">Cancel</Button>
-                <Button type="submit" className="bg-[#0070f3] text-white hover:bg-[#328bf6]">Submit Report</Button>
-              </div>
-            </form>
-          </div>
-        )}
-      </div>
+      {showQuote ? (
+        <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/75 p-3 pt-[7vh] backdrop-blur-sm sm:p-4 sm:pt-[10vh]" onMouseDown={(event) => event.target === event.currentTarget && setShowQuote(false)}>
+          <form role="dialog" aria-modal="true" aria-labelledby="quote-post-title" aria-describedby="quote-post-description" onSubmit={submitQuote} className="w-full max-w-xl rounded-2xl border border-[#2f3336] bg-black p-4 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between gap-3"><div className="flex items-center gap-2"><button type="button" aria-label="Close quote post dialog" onClick={() => setShowQuote(false)} className="rounded-full p-2 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1d9bf0]"><X className="h-5 w-5" /></button><h2 id="quote-post-title" className="font-bold">Quote post</h2></div><Button type="submit" disabled={saving || !quote.trim()} className="h-9 rounded-full bg-white px-5 font-bold text-black hover:bg-gray-200">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Post'}</Button></div>
+            <p id="quote-post-description" className="mb-1 flex items-center gap-1.5 text-xs text-gray-500"><ShieldCheck className="h-3.5 w-3.5" />Publishes instantly; blocked keywords are removed automatically.</p>
+            <Textarea autoFocus aria-label="Quote post text" value={quote} onChange={(event) => setQuote(event.target.value)} maxLength={280} placeholder="Add a comment" className="min-h-28 resize-none border-0 bg-transparent text-xl text-white shadow-none focus-visible:ring-0" />
+            <div className="mb-2 text-right text-xs tabular-nums text-gray-600">{280 - quote.length}</div>
+            <div className="rounded-2xl border border-[#2f3336] p-3"><div className="flex min-w-0 items-center gap-1 text-sm"><b className="truncate">{post?.author?.name}</b>{post?.author?.verified ? <VerifiedBadge type={post.author.verification_type} size="sm" /> : null}{handleFor(post?.author) ? <span className="truncate text-gray-500">{handleFor(post?.author)}</span> : null}</div><p className="mt-1 line-clamp-4 whitespace-pre-wrap text-sm text-gray-300">{post?.body}</p></div>
+          </form>
+        </div>
+      ) : null}
+
+      {reportDraft.target_id ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm" onMouseDown={(event) => event.target === event.currentTarget && setReportDraft({ target_type: 'post', target_id: '', reason: '', details: '' })}>
+          <form role="dialog" aria-modal="true" aria-labelledby="detail-report-title" aria-describedby="detail-report-description" onSubmit={submitReport} className="w-full max-w-lg rounded-2xl border border-[#2f3336] bg-black p-5 shadow-2xl">
+            <div className="flex items-center justify-between"><h2 id="detail-report-title" className="text-xl font-bold">Report {reportDraft.target_type}</h2><button type="button" aria-label="Close report dialog" onClick={() => setReportDraft({ target_type: 'post', target_id: '', reason: '', details: '' })} className="rounded-full p-2 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1d9bf0]"><X className="h-5 w-5" /></button></div>
+            <p id="detail-report-description" className="mt-2 text-sm leading-5 text-gray-500">The social operations team will review this against the Community Guidelines. For a formal copyright claim, use the <Link to="/dmca-notice" className="text-[#1d9bf0] hover:underline">DMCA notice form</Link>.</p>
+            <label className="mt-4 block text-sm font-semibold text-gray-300">Reason<select autoFocus value={reportDraft.reason} onChange={(event) => setReportDraft((current) => ({ ...current, reason: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-[#2f3336] bg-black px-3 py-3 text-white">{reportReasons.map((reason) => <option key={reason.id} value={reason.id}>{reason.label}</option>)}{!reportReasons.length ? <option value="other">Other policy concern</option> : null}</select></label>
+            <label className="mt-3 block text-sm font-semibold text-gray-300">Additional details<Textarea value={reportDraft.details} onChange={(event) => setReportDraft((current) => ({ ...current, details: event.target.value }))} placeholder="Optional details" className="mt-1.5 min-h-28 border-[#2f3336] bg-transparent text-white" /></label>
+            <Button type="submit" disabled={submittingReport} className="mt-4 w-full rounded-full bg-white font-bold text-black hover:bg-gray-200">{submittingReport ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}Submit report</Button>
+          </form>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -6,7 +6,7 @@ const defaultPage = {
   eyebrow: 'Community Guidelines',
   title: 'TRB Feed Community Guidelines',
   subtitle: null,
-  last_updated: 'Last updated: June 2, 2026',
+  last_updated: 'Last updated: July 23, 2026',
   intro: 'These guidelines explain what is and is not allowed in TRB Feed.',
   badge_text: null,
   callout_title: '13+ social access',
@@ -15,7 +15,7 @@ const defaultPage = {
   sections: [
     {
       title: 'Allowed use',
-      body: 'Artists, labels, and fans may share music updates, release links, comments, follows, and likes. Public posts and comments remain pending until approved by moderation.',
+      body: 'Artists, labels, and fans may share music updates, release links, comments, follows, and likes. Posts and comments normally publish immediately. Automated keyword rules can remove prohibited content as it is submitted, and the moderation team can review or remove live content later.',
     },
     {
       title: 'Prohibited content',
@@ -23,11 +23,11 @@ const defaultPage = {
     },
     {
       title: 'Reports and moderation',
-      body: 'Users can report copyright, impersonation, harassment, illegal content, minor safety, spam or scam, sponsored-content, and other policy concerns. We may reject, hide, disable, lock comments, restore, escalate, restrict, or close reports with an audit note.',
+      body: 'Users can report copyright, impersonation, harassment, illegal content, minor safety, spam or scam, sponsored-content, and other policy concerns. Automated matches and staff actions are logged. We may remove, hide, disable, lock comments, restore, escalate, restrict, or close reports with an audit note.',
     },
     {
       title: 'Appeals',
-      body: 'Users may appeal rejected or hidden social content, verification decisions, and account restrictions. Appeal decisions may uphold, reverse, or close the original action.',
+      body: 'Users may appeal automatically removed, rejected, or hidden social content, verification decisions, and account restrictions. Appeal decisions may uphold, reverse, or close the original action.',
     },
   ],
 };

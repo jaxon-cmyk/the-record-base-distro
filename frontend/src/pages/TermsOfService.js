@@ -101,7 +101,7 @@ const defaultPage = {
     },
     {
       title: 'TRB Feed, Comments, and Community Rules',
-      body: 'TRB Feed is a music-focused social feature for artist updates, release posts, fan comments, follows, and likes. Public posts and comments may require moderation approval before publication. You may not post harassment, hate, threats, explicit sexual content, illegal content, scams, spam, impersonation, artificial streaming promotion, unsafe minor-directed behavior, or content that infringes another party\'s rights. We may reject, hide, remove, lock comments, restrict accounts, or escalate accounts to the Risk Queue or ban flow when content violates these rules.',
+      body: 'TRB Social is a music-focused social feature for artist updates, release posts, fan replies, follows, likes, reposts, quotes, and bookmarks. Posts and replies publish immediately after automatic keyword screening. Content that matches an active blocked word or phrase is removed from public view and retained privately for moderation records and appeals. You may not post harassment, hate, threats, explicit sexual content, illegal content, scams, spam, impersonation, artificial streaming promotion, unsafe minor-directed behavior, or content that infringes another party\'s rights. We may reject, hide, remove, lock replies, restrict accounts, or escalate accounts to the Risk Queue or ban flow when content violates these rules.',
     },
     {
       title: 'Paid or Sponsored Posts',

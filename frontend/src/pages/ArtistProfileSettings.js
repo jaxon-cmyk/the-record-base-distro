@@ -41,6 +41,7 @@ export default function ArtistProfileSettings() {
   const verification = profile?.verification || {};
   const isVerified = Boolean(verification.verified || profile?.verified);
   const verificationStatus = verification.status || 'unverified';
+  const verificationType = verification.verification_type || profile?.verification_type || 'blue';
 
   const completion = useMemo(() => {
     const fields = ['name', 'headline', 'bio', 'profile_image_url', 'banner_image_url'];
@@ -170,7 +171,7 @@ export default function ArtistProfileSettings() {
             </Link>
           )}
           <Badge className={isVerified ? 'border-[#1ed760]/30 bg-[#1ed760]/10 text-[#8ff0b2]' : 'border-white/10 bg-white/5 text-gray-300'}>
-            {isVerified ? <VerifiedBadge className="mr-2" /> : <ShieldCheck className="mr-2 h-4 w-4" />}
+            {isVerified ? <VerifiedBadge type={verificationType} className="mr-2" /> : <ShieldCheck className="mr-2 h-4 w-4" />}
             {isVerified ? 'Verified' : verificationStatus.replace(/_/g, ' ')}
           </Badge>
         </div>

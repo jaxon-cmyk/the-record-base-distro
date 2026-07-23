@@ -53,7 +53,7 @@ function ArtistBadgeName({ artist, className = '' }) {
   return (
     <span className={`inline-flex min-w-0 items-center gap-1 ${className}`}>
       <span className="truncate">{artist?.name || 'Unknown Artist'}</span>
-      {artist?.verified && <VerifiedBadge />}
+      {artist?.verified && <VerifiedBadge type={artist.verification_type || 'blue'} />}
     </span>
   );
 }
@@ -273,7 +273,7 @@ export default function PublicArtistProfilePage() {
                 <div className="absolute inset-0 bg-gradient-to-t from-[#121212] via-black/35 to-black/15" />
                 <div className="relative flex min-h-[390px] flex-col justify-end px-5 pb-8 sm:px-8">
                   <div className="mb-3 flex items-center gap-2 text-sm font-semibold">
-                    {artist.verified && <VerifiedBadge />}
+                    {artist.verified && <VerifiedBadge type={artist.verification_type || 'blue'} />}
                     <span>{artist.claimed_artist ? 'Claimed artist' : 'Artist'}</span>
                   </div>
                   <h1 className="max-w-full break-words font-unbounded text-5xl leading-none sm:text-7xl lg:text-8xl">
@@ -514,7 +514,7 @@ export default function PublicArtistProfilePage() {
               )}
               <div className="flex min-w-0 items-center gap-2">
                 <h3 className="truncate font-unbounded text-2xl">{artist.name}</h3>
-                {artist.verified && <VerifiedBadge />}
+                {artist.verified && <VerifiedBadge type={artist.verification_type || 'blue'} />}
               </div>
               <p className="mt-4 text-sm leading-6 text-gray-300">{artistBio}</p>
               {artist.hometown && (

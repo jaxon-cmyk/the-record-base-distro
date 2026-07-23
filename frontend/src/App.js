@@ -34,6 +34,7 @@ import PublicArtistProfilePage from "./pages/PublicArtistProfile";
 import PublicAlbumPage from "./pages/PublicAlbumPage";
 import SocialFeed from "./pages/SocialFeed";
 import SocialPost from "./pages/SocialPost";
+import SocialUserProfile from "./pages/SocialUserProfile";
 import AwardDisplay from "./pages/AwardDisplay";
 import AwardWall from "./pages/AwardWall";
 const Careers = lazy(() => import("./pages/Careers"));
@@ -424,6 +425,7 @@ function HostGate({ children }) {
     ]);
     const allowedPrefixes = [
       '/music/',
+      '/social/',
       '/support/articles/',
       '/support/tickets/',
       '/verification/',
@@ -681,6 +683,7 @@ function CoreApp() {
           <Route path="/social" element={<SocialFeed />} />
           <Route path="/feed" element={<Navigate to="/social" replace />} />
           <Route path="/social/posts/:postId" element={<SocialPost />} />
+          <Route path="/social/users/:userId" element={<SocialUserProfile />} />
           <Route path="/artist/:artistRef" element={<PublicArtistProfilePage />} />
           <Route path="/album/:releaseId" element={<PublicAlbumPage />} />
           <Route path="/release/:releaseId" element={<PublicAlbumPage />} />
