@@ -28163,13 +28163,22 @@ async def csrf_protection_middleware(request: Request, call_next):
     return await call_next(request)
 
 
-@app.middleware("http")
-async def maintenance_mode_middleware(request: Request, call_next):
-    allowed_during_maintenance = {
+MAINTENANCE_ALLOWED_API_PATHS = frozenset(
+    {
+        "/api/public/freelance/inquiries",
         "/api/public/site-status",
         "/api/public/music-note-badge-check",
     }
-    if MAINTENANCE_MODE and request.url.path.startswith("/api/") and request.url.path not in allowed_during_maintenance:
+)
+
+
+@app.middleware("http")
+async def maintenance_mode_middleware(request: Request, call_next):
+    if (
+        MAINTENANCE_MODE
+        and request.url.path.startswith("/api/")
+        and request.url.path not in MAINTENANCE_ALLOWED_API_PATHS
+    ):
         return JSONResponse(
             status_code=503,
             content={

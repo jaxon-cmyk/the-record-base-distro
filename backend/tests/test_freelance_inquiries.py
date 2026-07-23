@@ -30,6 +30,10 @@ class FakeFreelanceInquiries:
         return SimpleNamespace(inserted_id="mongo-id")
 
 
+def test_freelance_inquiry_is_available_during_site_maintenance():
+    assert "/api/public/freelance/inquiries" in server.MAINTENANCE_ALLOWED_API_PATHS
+
+
 def build_payload(**overrides):
     data = {
         "name": "Artist Name",

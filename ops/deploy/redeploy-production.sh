@@ -139,8 +139,16 @@ curl -fsS --connect-timeout 5 --max-time 20 -D "$PUBLIC_HEADERS" -o "$PUBLIC_BOD
 grep -Eiq '^content-type:.*text/html' "$PUBLIC_HEADERS"
 grep -Fq '<div id="root">' "$PUBLIC_BODY"
 
+curl -fsS --connect-timeout 5 --max-time 20 -D "$PUBLIC_HEADERS" -o "$PUBLIC_BODY" https://therecordbase.com/freelance/
+grep -Eiq '^content-type:.*text/html' "$PUBLIC_HEADERS"
+grep -Fq '<div id="root">' "$PUBLIC_BODY"
+if grep -Fq 'Maintenance mode' "$PUBLIC_BODY"; then
+  echo "Freelance SPA health check returned the maintenance page." >&2
+  exit 1
+fi
+
 DEPLOY_SUCCESS=1
 trap - EXIT
 sudo rm -rf "$NGINX_BACKUP_DIR" || true
 rm -f "$PUBLIC_HEADERS" "$PUBLIC_BODY" || true
-echo "Deployed $DEPLOY_VERSION; backend JSON and public SPA health checks passed."
+echo "Deployed $DEPLOY_VERSION; backend JSON, awards, and freelance SPA health checks passed."
