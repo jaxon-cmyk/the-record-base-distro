@@ -36,6 +36,7 @@ import { getBackendBaseUrl } from '../lib/backendUrl';
 import { getCurrentHostname, isPortalSubdomain, shouldLookupWhiteLabelPortalByHost } from '../lib/portalHost';
 import { toast } from './ui/sonner';
 import { SUPPORT_CENTER_URL } from '../lib/support';
+import { SOCIAL_PRODUCT_NAME } from './SocialBrand';
 
 const adminNavItems = [
   { path: '/admin/boardroom', label: 'Overview', roles: adminPanelRoles.boardroom, icon: Building2, group: 'Overview' },
@@ -58,7 +59,7 @@ const adminNavItems = [
   { path: '/admin/developer', label: 'Developer Keys', roles: adminPanelRoles.developer, icon: FileText, group: 'Publishing' },
   { path: '/admin/careers', label: 'Careers', roles: adminPanelRoles.careers, group: 'Publishing' },
   { path: '/admin/news', label: 'News', roles: adminPanelRoles.news, icon: Newspaper, group: 'Publishing' },
-  { path: '/admin/social', label: 'Social', roles: adminPanelRoles.social, icon: MessageSquare, group: 'Publishing' },
+  { path: '/admin/social', label: SOCIAL_PRODUCT_NAME, roles: adminPanelRoles.social, icon: MessageSquare, group: 'Publishing' },
   { path: '/admin/added-updates', label: 'Added Updates', roles: adminPanelRoles.news, icon: RefreshCw, group: 'Publishing' },
   { path: '/admin/roadmap', label: 'Roadmap', roles: adminPanelRoles.roadmap, icon: Rocket, group: 'Publishing' },
   { path: '/admin/marketing', label: 'Marketing', roles: adminPanelRoles.marketing, icon: Mail, group: 'Publishing' },
@@ -469,7 +470,7 @@ export function Layout({ children }) {
       { path: '/music', label: 'Music', icon: Music },
       { path: '/content-id', label: 'Content ID', icon: Youtube },
       { path: '/bank', label: 'Bank', icon: Wallet, requiresBank: true },
-      { path: '/social', label: 'Social', icon: MessageSquare },
+      { path: '/social', label: SOCIAL_PRODUCT_NAME, icon: MessageSquare },
       { path: '/artist-profile', label: 'Artist Profile', icon: BadgeCheck },
       { path: '/fans', label: 'Fans', icon: Radio },
       { path: '/awards', label: 'Awards', icon: Award },

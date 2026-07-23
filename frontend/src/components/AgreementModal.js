@@ -3,6 +3,7 @@ import { Shield, Loader2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { userAPI } from '../lib/api';
 import { Button } from './ui/button';
+import { SOCIAL_PRODUCT_NAME } from './SocialBrand';
 import { PLAN_CATALOG } from '../lib/entitlements';
 
 const CURRENT_AGREEMENT_VERSION = 7;
@@ -25,7 +26,7 @@ const agreementSections = [
   },
   {
     title: '2. SERVICE, DEFINITIONS, AND DISTRIBUTION LICENSE',
-    body: 'a. The Service: The Record Base provides music distribution, release management, royalty tools, artist and label workflows, API/developer tools, Content ID-related workflows, TRB Feed/community features, verification tools, smart links, and related services.\n\nb. Definitions: "Recordings" include audio, video, artwork, metadata, titles, lyrics, credits, names, likenesses, label information, files, and related materials you submit. "Compositions" means the underlying musical compositions and lyrics. "DSPs" means digital stores, streaming services, social platforms, UGC services, video services, rights-management platforms, and delivery partners.\n\nc. Grant of License: You grant us a non-exclusive, worldwide, sublicensable license to reproduce, encode, format, host, transmit, distribute, publicly perform, publicly display, make available, monetize, create previews, deliver, generate identifiers, create fingerprints/reference files, use metadata, and otherwise use your submitted materials as needed to provide the Service.\n\nd. Retention of Rights: JW SYSTEMS LLC DOES NOT TAKE COPYRIGHT OWNERSHIP. You retain the master and publishing rights you own. We act as your service provider and distributor.',
+    body: `a. The Service: The Record Base provides music distribution, release management, royalty tools, artist and label workflows, API/developer tools, Content ID-related workflows, ${SOCIAL_PRODUCT_NAME} community features, verification tools, smart links, and related services.\n\nb. Definitions: "Recordings" include audio, video, artwork, metadata, titles, lyrics, credits, names, likenesses, label information, files, and related materials you submit. "Compositions" means the underlying musical compositions and lyrics. "DSPs" means digital stores, streaming services, social platforms, UGC services, video services, rights-management platforms, and delivery partners.\n\nc. Grant of License: You grant us a non-exclusive, worldwide, sublicensable license to reproduce, encode, format, host, transmit, distribute, publicly perform, publicly display, make available, monetize, create previews, deliver, generate identifiers, create fingerprints/reference files, use metadata, and otherwise use your submitted materials as needed to provide the Service.\n\nd. Retention of Rights: JW SYSTEMS LLC DOES NOT TAKE COPYRIGHT OWNERSHIP. You retain the master and publishing rights you own. We act as your service provider and distributor.`,
   },
   {
     title: '3. TIERS AND COMPENSATION',
@@ -57,7 +58,7 @@ const agreementSections = [
   },
   {
     title: '10. ACCOUNT, COMMUNITY, API, AND VERIFICATION RULES',
-    body: 'You are responsible for all activity through your account, including uploads, metadata, collaborators, store selections, payouts, API keys, team permissions, takedown requests, comments, posts, and billing actions. TRB Feed and comments may be moderated, sponsored posts must be clearly disclosed, and blue badge verification is an identity signal only. API keys are confidential and may be rate-limited, rotated, suspended, or revoked for security risk, abuse, unpaid fees, excessive load, or policy violations.',
+    body: `You are responsible for all activity through your account, including uploads, metadata, collaborators, store selections, payouts, API keys, team permissions, takedown requests, comments, posts, and billing actions. ${SOCIAL_PRODUCT_NAME} posts and comments may be moderated, sponsored posts must be clearly disclosed, and blue, gold, or gray badges are identity or account-category signals only. API keys are confidential and may be rate-limited, rotated, suspended, or revoked for security risk, abuse, unpaid fees, excessive load, or policy violations.`,
   },
   {
     title: '11. TERM, WARRANTY DISCLAIMER, LIABILITY, AND UTAH LAW',

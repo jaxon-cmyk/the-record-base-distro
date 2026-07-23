@@ -412,8 +412,9 @@ def test_social_and_verification_routes_are_exposed_in_openapi():
 
 def test_social_post_and_verification_models_enforce_public_contracts():
     assert server.SocialPostCreate(body="x" * 280).body == "x" * 280
+    assert server.SocialPostCreate(body="x" * 1000).body == "x" * 1000
     with pytest.raises(ValidationError):
-        server.SocialPostCreate(body="x" * 281)
+        server.SocialPostCreate(body="x" * 1001)
     assert server.SocialCommentCreate(body="x" * 280).body == "x" * 280
     with pytest.raises(ValidationError):
         server.SocialCommentCreate(body="x" * 281)

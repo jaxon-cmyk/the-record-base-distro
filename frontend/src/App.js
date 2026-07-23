@@ -35,6 +35,7 @@ import PublicAlbumPage from "./pages/PublicAlbumPage";
 import SocialFeed from "./pages/SocialFeed";
 import SocialPost from "./pages/SocialPost";
 import SocialUserProfile from "./pages/SocialUserProfile";
+import SocialVerification from "./pages/SocialVerification";
 import AwardDisplay from "./pages/AwardDisplay";
 import AwardWall from "./pages/AwardWall";
 const Careers = lazy(() => import("./pages/Careers"));
@@ -682,6 +683,11 @@ function CoreApp() {
           <Route path="/pre-save/:releaseId" element={<PreSavePage />} />
           <Route path="/social" element={<SocialFeed />} />
           <Route path="/feed" element={<Navigate to="/social" replace />} />
+          <Route path="/social/verification" element={
+            <ProtectedRoute>
+              <SocialVerification />
+            </ProtectedRoute>
+          } />
           <Route path="/social/posts/:postId" element={<SocialPost />} />
           <Route path="/social/users/:userId" element={<SocialUserProfile />} />
           <Route path="/artist/:artistRef" element={<PublicArtistProfilePage />} />

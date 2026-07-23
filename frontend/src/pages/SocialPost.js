@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import SocialPostCard from '../components/SocialPostCard';
 import VerifiedBadge from '../components/VerifiedBadge';
-import { socialAPI } from '../lib/api';
+import { SOCIAL_PRODUCT_NAME } from '../components/SocialBrand';
+import { SocialRouteShell } from './SocialFeed';
+import { socialAPI, verificationAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
 import { Textarea } from '../components/ui/textarea';
@@ -45,10 +47,15 @@ function handleFor(author = {}) {
   return '';
 }
 
+function normalizePostCharacterLimit(value) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? Math.max(280, parsed) : 280;
+}
+
 function ReplyAvatar({ author }) {
   const name = author?.name || 'Record Base user';
   return (
-    <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#17202a] text-sm font-bold ring-1 ring-white/10">
+    <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[38%] bg-gradient-to-br from-[#16345a] to-[#09192d] text-sm font-bold ring-1 ring-[#66a8ff]/25">
       {author?.profile_image_url ? <img src={author.profile_image_url} alt="" className="h-full w-full object-cover" /> : name.slice(0, 1).toUpperCase()}
     </span>
   );
@@ -63,6 +70,7 @@ export default function SocialPost() {
   const [myProfile, setMyProfile] = useState(null);
   const [comment, setComment] = useState('');
   const [quote, setQuote] = useState('');
+  const [postCharacterLimit, setPostCharacterLimit] = useState(280);
   const [showQuote, setShowQuote] = useState(false);
   const [reportReasons, setReportReasons] = useState([]);
   const [reportDraft, setReportDraft] = useState({ target_type: 'post', target_id: '', reason: '', details: '' });
@@ -107,15 +115,17 @@ export default function SocialPost() {
     setSubmittingReport(false);
     setReportDraft({ target_type: 'post', target_id: '', reason: '', details: '' });
     try {
-      const [postRes, reasonsRes, profileRes] = await Promise.all([
+      const [postRes, reasonsRes, profileRes, verificationRes] = await Promise.all([
         socialAPI.getPost(postId),
         socialAPI.getReportReasons().catch(() => ({ data: { items: [] } })),
         user ? socialAPI.getMyProfile().catch(() => ({ data: null })) : Promise.resolve({ data: null }),
+        user ? verificationAPI.getMine().catch(() => ({ data: null })) : Promise.resolve({ data: null }),
       ]);
       if (requestId !== loadRequestId.current) return;
       setPost(postRes.data);
       setReportReasons(reasonsRes.data?.items || []);
       setMyProfile(profileRes.data || null);
+      setPostCharacterLimit(normalizePostCharacterLimit(verificationRes.data?.post_character_limit));
       setError('');
     } catch (err) {
       if (requestId !== loadRequestId.current) return;
@@ -243,7 +253,7 @@ export default function SocialPost() {
 
   const submitQuote = async (event) => {
     event.preventDefault();
-    if (!quote.trim()) return;
+    if (!quote.trim() || quote.trim().length > postCharacterLimit) return;
     const actionViewerId = viewerId;
     const actionPostId = postId;
     setSaving(true);
@@ -284,33 +294,33 @@ export default function SocialPost() {
   };
 
   return (
-    <div className="min-h-screen bg-black text-[#e7e9ea] selection:bg-[#1d9bf0]/40">
-      <main className="mx-auto min-h-screen max-w-[600px] border-x border-[#2f3336]">
-        <header className="sticky top-0 z-30 flex h-14 items-center gap-5 border-b border-[#2f3336] bg-black/90 px-4 backdrop-blur-xl">
-          <Link to="/social" className="rounded-full p-2 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1d9bf0]" aria-label="Back to home"><ArrowLeft className="h-5 w-5" /></Link>
-          <h1 className="text-xl font-bold">Post</h1>
+    <SocialRouteShell user={user} activeKey="home">
+        <header className="sticky top-0 z-30 flex h-[58px] items-center gap-4 border-b border-[#1a2b46] bg-[#07101f]/90 px-4 backdrop-blur-xl">
+          <Link to="/social" className="-ml-2 rounded-xl p-2 transition-colors hover:bg-[#10213a] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#66a8ff]" aria-label="Back to timeline"><ArrowLeft className="h-5 w-5" /></Link>
+          <div><h1 className="font-unbounded text-lg font-bold">Conversation</h1><p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#7790b0]">On {SOCIAL_PRODUCT_NAME}</p></div>
         </header>
 
         {(message || error) ? <div role={error ? 'alert' : 'status'} aria-live={error ? 'assertive' : 'polite'} className={`border-b px-4 py-3 text-sm ${error ? 'border-red-500/20 bg-red-500/10 text-red-300' : 'border-[#1d9bf0]/20 bg-[#1d9bf0]/10 text-[#8fd2ff]'}`}>{error || message}</div> : null}
 
         {loading ? <div role="status" className="animate-pulse px-4 py-6"><div className="flex gap-3"><div className="h-11 w-11 rounded-full bg-white/10" /><div className="flex-1"><div className="h-3 w-40 rounded bg-white/10" /><div className="mt-4 h-3 w-full rounded bg-white/[0.07]" /><div className="mt-2 h-3 w-4/5 rounded bg-white/[0.07]" /><div className="mt-5 h-64 rounded-2xl bg-white/[0.06]" /></div></div><span className="sr-only">Loading post…</span></div> : post ? (
           <>
-            <SocialPostCard post={post} onLike={likePost} onBookmark={bookmarkPost} onRepost={repostPost} onQuote={() => user ? setShowQuote(true) : setError('Log in to quote posts.')} onReport={(item) => openReport('post', item.id)} />
+            <SocialPostCard detail post={post} onLike={likePost} onBookmark={bookmarkPost} onRepost={repostPost} onQuote={() => user ? setShowQuote(true) : setError('Log in to quote posts.')} onReport={(item) => openReport('post', item.id)} />
 
             {user ? (
-              <form onSubmit={submitComment} className="flex gap-3 border-b border-[#2f3336] px-4 py-3">
+              <form onSubmit={submitComment} className="flex gap-3 border-b border-[#1a2b46] bg-[#091526]/45 px-4 py-4 transition-colors focus-within:bg-[#0b192c]">
                 <ReplyAvatar author={{ name: myProfile?.display_name || user.artist_name || user.label_name || user.name || 'Record Base user', profile_image_url: myProfile?.profile_image_url }} />
                 <div className="min-w-0 flex-1">
-                  <Textarea aria-label="Reply text" value={comment} onChange={(event) => setComment(event.target.value)} maxLength={280} placeholder="Post your reply" className="min-h-20 resize-none border-0 bg-transparent px-0 text-lg text-white shadow-none placeholder:text-gray-500 focus-visible:ring-0" />
-                  <div className="mb-2 flex items-center gap-1.5 text-xs text-gray-500"><ShieldCheck className="h-3.5 w-3.5" />Replies publish instantly; blocked keywords are removed.</div>
-                  <div className="flex items-center justify-between"><span aria-live="polite" className="text-xs tabular-nums text-gray-600">{280 - comment.length}</span><Button type="submit" disabled={saving || !comment.trim()} className="h-9 rounded-full bg-[#eff3f4] px-5 font-bold text-black hover:bg-white">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Reply'}</Button></div>
+                  {handleFor(post.author) ? <p className="pb-1 pt-0.5 text-sm text-[#7790b0]">Replying to <span className="text-[#66a8ff]">{handleFor(post.author)}</span></p> : null}
+                  <Textarea aria-label="Reply text" value={comment} onChange={(event) => setComment(event.target.value)} maxLength={280} placeholder="Add to the conversation" className="min-h-20 resize-none border-0 bg-transparent px-0 py-2 text-xl leading-7 text-white shadow-none placeholder:text-[#607897] focus-visible:ring-0" />
+                  <div className="mb-2 flex items-center gap-2 text-xs text-[#7790b0]"><span className="inline-flex items-center gap-1.5" title="Replies matching blocked keywords are removed automatically."><ShieldCheck className="h-3.5 w-3.5" />Publishes instantly</span><Link to="/community-guidelines" className="underline-offset-2 hover:text-[#66a8ff] hover:underline">Rules</Link></div>
+                  <div className="flex items-center justify-between"><span aria-live="polite" className={`text-xs tabular-nums ${comment.length > 260 ? 'text-amber-300' : 'text-[#607897]'}`}>{280 - comment.length}</span><Button type="submit" disabled={saving || !comment.trim()} className="h-9 rounded-xl bg-gradient-to-r from-[#0070f3] to-[#328bf6] px-5 font-bold text-white hover:from-[#328bf6] hover:to-[#66a8ff] disabled:opacity-50">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Reply'}</Button></div>
                 </div>
               </form>
-            ) : <div className="border-b border-white/10 p-4 text-center"><Link to="/login"><Button className="rounded-full bg-white font-bold text-black hover:bg-gray-200">Log in to reply</Button></Link></div>}
+            ) : <div className="border-b border-[#1a2b46] bg-gradient-to-r from-[#0070f3]/10 to-transparent p-5 text-center"><p className="mb-3 text-sm text-[#8ba5c9]">Join this conversation on {SOCIAL_PRODUCT_NAME}.</p><Link to="/login"><Button className="rounded-xl bg-gradient-to-r from-[#0070f3] to-[#328bf6] font-bold text-white hover:from-[#328bf6] hover:to-[#66a8ff]">Log in to reply</Button></Link></div>}
 
             <section>
               {(post.comments || []).map((item) => (
-                <article key={item.id} className="flex gap-3 border-b border-[#2f3336] px-4 py-3 transition-colors hover:bg-white/[0.025]">
+                <article key={item.id} className="flex gap-3 border-b border-[#1a2b46] px-4 py-3.5 transition-colors hover:bg-[#0a1628] focus-within:bg-[#0a1628]">
                   {item.author?.id ? <Link to={`/social/users/${item.author.id}`}><ReplyAvatar author={item.author} /></Link> : <ReplyAvatar author={item.author} />}
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 text-sm">{item.author?.id ? <Link to={`/social/users/${item.author.id}`} className="truncate font-bold hover:underline">{item.author?.name || item.author_name}</Link> : <span className="truncate font-bold">{item.author?.name || item.author_name}</span>}{item.author?.verified ? <VerifiedBadge type={item.author.verification_type} size="sm" /> : null}{handleFor(item.author) ? <span className="truncate text-gray-500">{handleFor(item.author)}</span> : null}{formatTimestamp(item.approved_at || item.created_at) ? <><span className="text-gray-600">·</span><time className="text-gray-500" dateTime={item.approved_at || item.created_at}>{formatTimestamp(item.approved_at || item.created_at)}</time></> : null}</div>
@@ -322,24 +332,22 @@ export default function SocialPost() {
               {!post.comments?.length ? <div className="px-8 py-16 text-center"><MessageCircle className="mx-auto h-10 w-10 text-gray-700" /><h2 className="mt-4 text-2xl font-extrabold">No replies yet</h2><p className="mt-2 text-sm text-gray-500">Start the conversation. Clean replies appear immediately.</p></div> : null}
             </section>
           </>
-        ) : <div className="mx-auto max-w-sm px-8 py-24 text-center"><MessageCircle className="mx-auto h-10 w-10 text-gray-700" /><h2 className="mt-4 text-2xl font-extrabold">Post unavailable</h2><p className="mt-2 text-sm leading-6 text-gray-500">This post may have been removed or the link may no longer be valid.</p><Link to="/social"><Button className="mt-5 rounded-full bg-white px-5 font-bold text-black hover:bg-gray-200">Return to Social</Button></Link></div>}
-      </main>
-
+        ) : <div className="mx-auto max-w-sm px-8 py-24 text-center"><MessageCircle className="mx-auto h-10 w-10 text-gray-700" /><h2 className="mt-4 text-2xl font-extrabold">Post unavailable</h2><p className="mt-2 text-sm leading-6 text-gray-500">This post may have been removed or the link may no longer be valid.</p><Link to="/social"><Button className="mt-5 rounded-full bg-white px-5 font-bold text-black hover:bg-gray-200">Return to {SOCIAL_PRODUCT_NAME}</Button></Link></div>}
       {showQuote ? (
-        <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/75 p-3 pt-[7vh] backdrop-blur-sm sm:p-4 sm:pt-[10vh]" onMouseDown={(event) => event.target === event.currentTarget && setShowQuote(false)}>
-          <form role="dialog" aria-modal="true" aria-labelledby="quote-post-title" aria-describedby="quote-post-description" onSubmit={submitQuote} className="w-full max-w-xl rounded-2xl border border-[#2f3336] bg-black p-4 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/75 p-0 backdrop-blur-sm sm:p-4 sm:pt-[10vh]" onMouseDown={(event) => event.target === event.currentTarget && setShowQuote(false)}>
+          <form role="dialog" aria-modal="true" aria-labelledby="quote-post-title" aria-describedby="quote-post-description" onSubmit={submitQuote} className="min-h-[100dvh] w-full border-[#1a2b46] bg-[#07101f] p-4 shadow-[0_24px_80px_rgba(0,0,0,0.5)] sm:min-h-0 sm:max-w-xl sm:rounded-2xl sm:border">
             <div className="mb-3 flex items-center justify-between gap-3"><div className="flex items-center gap-2"><button type="button" aria-label="Close quote post dialog" onClick={() => setShowQuote(false)} className="rounded-full p-2 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1d9bf0]"><X className="h-5 w-5" /></button><h2 id="quote-post-title" className="font-bold">Quote post</h2></div><Button type="submit" disabled={saving || !quote.trim()} className="h-9 rounded-full bg-white px-5 font-bold text-black hover:bg-gray-200">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Post'}</Button></div>
-            <p id="quote-post-description" className="mb-1 flex items-center gap-1.5 text-xs text-gray-500"><ShieldCheck className="h-3.5 w-3.5" />Publishes instantly; blocked keywords are removed automatically.</p>
-            <Textarea autoFocus aria-label="Quote post text" value={quote} onChange={(event) => setQuote(event.target.value)} maxLength={280} placeholder="Add a comment" className="min-h-28 resize-none border-0 bg-transparent text-xl text-white shadow-none focus-visible:ring-0" />
-            <div className="mb-2 text-right text-xs tabular-nums text-gray-600">{280 - quote.length}</div>
+            <p id="quote-post-description" className="mb-1 flex items-center gap-2 text-xs text-gray-500"><span className="inline-flex items-center gap-1.5" title="Posts matching blocked keywords are removed automatically."><ShieldCheck className="h-3.5 w-3.5" />Publishes instantly</span><Link to="/community-guidelines" className="underline-offset-2 hover:text-[#1d9bf0] hover:underline">Rules</Link></p>
+            <Textarea autoFocus aria-label="Quote post text" value={quote} onChange={(event) => setQuote(event.target.value)} maxLength={postCharacterLimit} placeholder="Add a comment" className="min-h-28 resize-none border-0 bg-transparent text-xl text-white shadow-none focus-visible:ring-0" />
+            <div className={`mb-2 text-right text-xs tabular-nums ${postCharacterLimit - quote.length < 20 ? 'text-amber-300' : 'text-gray-600'}`}>{postCharacterLimit - quote.length}</div>
             <div className="rounded-2xl border border-[#2f3336] p-3"><div className="flex min-w-0 items-center gap-1 text-sm"><b className="truncate">{post?.author?.name}</b>{post?.author?.verified ? <VerifiedBadge type={post.author.verification_type} size="sm" /> : null}{handleFor(post?.author) ? <span className="truncate text-gray-500">{handleFor(post?.author)}</span> : null}</div><p className="mt-1 line-clamp-4 whitespace-pre-wrap text-sm text-gray-300">{post?.body}</p></div>
           </form>
         </div>
       ) : null}
 
       {reportDraft.target_id ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm" onMouseDown={(event) => event.target === event.currentTarget && setReportDraft({ target_type: 'post', target_id: '', reason: '', details: '' })}>
-          <form role="dialog" aria-modal="true" aria-labelledby="detail-report-title" aria-describedby="detail-report-description" onSubmit={submitReport} className="w-full max-w-lg rounded-2xl border border-[#2f3336] bg-black p-5 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 backdrop-blur-sm sm:items-center sm:p-4" onMouseDown={(event) => event.target === event.currentTarget && setReportDraft({ target_type: 'post', target_id: '', reason: '', details: '' })}>
+          <form role="dialog" aria-modal="true" aria-labelledby="detail-report-title" aria-describedby="detail-report-description" onSubmit={submitReport} className="w-full max-w-lg rounded-t-2xl border border-[#1a2b46] bg-[#07101f] p-5 shadow-[0_24px_80px_rgba(0,0,0,0.5)] sm:rounded-2xl">
             <div className="flex items-center justify-between"><h2 id="detail-report-title" className="text-xl font-bold">Report {reportDraft.target_type}</h2><button type="button" aria-label="Close report dialog" onClick={() => setReportDraft({ target_type: 'post', target_id: '', reason: '', details: '' })} className="rounded-full p-2 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1d9bf0]"><X className="h-5 w-5" /></button></div>
             <p id="detail-report-description" className="mt-2 text-sm leading-5 text-gray-500">The social operations team will review this against the Community Guidelines. For a formal copyright claim, use the <Link to="/dmca-notice" className="text-[#1d9bf0] hover:underline">DMCA notice form</Link>.</p>
             <label className="mt-4 block text-sm font-semibold text-gray-300">Reason<select autoFocus value={reportDraft.reason} onChange={(event) => setReportDraft((current) => ({ ...current, reason: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-[#2f3336] bg-black px-3 py-3 text-white">{reportReasons.map((reason) => <option key={reason.id} value={reason.id}>{reason.label}</option>)}{!reportReasons.length ? <option value="other">Other policy concern</option> : null}</select></label>
@@ -348,6 +356,6 @@ export default function SocialPost() {
           </form>
         </div>
       ) : null}
-    </div>
+    </SocialRouteShell>
   );
 }

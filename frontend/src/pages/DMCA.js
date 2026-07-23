@@ -1,5 +1,6 @@
 import { FileWarning } from 'lucide-react';
 import { LegalPage } from '../components/LegalPage';
+import { SOCIAL_PRODUCT_NAME } from '../components/SocialBrand';
 
 const defaultPage = {
   slug: 'dmca',
@@ -30,8 +31,8 @@ const defaultPage = {
       body: 'In accordance with the DMCA and other applicable law, The Record Base has adopted a policy of terminating, in appropriate circumstances and at our sole discretion, users who are deemed to be repeat infringers. We may also, at our sole discretion, limit access to the Service and/or terminate the accounts of any users who infringe any intellectual property rights of others, whether or not there is any repeat infringement.',
     },
     {
-      title: '5. TRB Feed Copyright Notices',
-      body: 'Copyright concerns involving TRB Feed posts, comments, or artist pages may be submitted from the feed report flow or through this DMCA policy. Admins can disable access to allegedly infringing social content while review, counter-notice, and repeat-infringer tracking continue.',
+      title: `5. ${SOCIAL_PRODUCT_NAME} Copyright Notices`,
+      body: `Copyright concerns involving ${SOCIAL_PRODUCT_NAME} posts, comments, or artist pages may be submitted from the feed report flow or through this DMCA policy. Admins can disable access to allegedly infringing social content while review, counter-notice, and repeat-infringer tracking continue.`,
     },
   ],
 };

@@ -345,6 +345,55 @@ PODCASTING_ADDON_CONFIG = {
     "display_name": (os.environ.get("STRIPE_PODCASTING_DISPLAY_NAME") or "Podcasting Add-on").strip() or "Podcasting Add-on",
 }
 
+# Social memberships are deliberately separate from the distribution-plan
+# catalog. Badge-bearing tiers first collect a reusable payment method and only
+# create a paid Stripe subscription after an administrator approves the
+# application. Keeping the Stripe Price IDs configurable lets production use
+# stable Dashboard products while tests and the Basic checkout can use the
+# amount snapshots below.
+VERIFICATION_SUBSCRIPTION_CATALOG = {
+    "basic": {
+        "display_name": "Basic",
+        "monthly_amount_cents": 149,
+        "yearly_amount_cents": 1499,
+        "monthly_price_id": (os.environ.get("STRIPE_TRB_SOCIAL_BASIC_MONTHLY_PRICE_ID") or "").strip() or None,
+        "yearly_price_id": (os.environ.get("STRIPE_TRB_SOCIAL_BASIC_YEARLY_PRICE_ID") or "").strip() or None,
+        "badge_types": [],
+        "requires_manual_review": False,
+    },
+    "verified": {
+        "display_name": "Verified",
+        "monthly_amount_cents": 299,
+        "yearly_amount_cents": 2999,
+        "monthly_price_id": (os.environ.get("STRIPE_TRB_SOCIAL_VERIFIED_MONTHLY_PRICE_ID") or "").strip() or None,
+        "yearly_price_id": (os.environ.get("STRIPE_TRB_SOCIAL_VERIFIED_YEARLY_PRICE_ID") or "").strip() or None,
+        "badge_types": ["blue"],
+        "requires_manual_review": True,
+    },
+    "verified_plus": {
+        "display_name": "Verified+",
+        "monthly_amount_cents": 599,
+        "yearly_amount_cents": 5999,
+        "monthly_price_id": (os.environ.get("STRIPE_TRB_SOCIAL_VERIFIED_PLUS_MONTHLY_PRICE_ID") or "").strip() or None,
+        "yearly_price_id": (os.environ.get("STRIPE_TRB_SOCIAL_VERIFIED_PLUS_YEARLY_PRICE_ID") or "").strip() or None,
+        "badge_types": ["blue", "gold"],
+        "requires_manual_review": True,
+    },
+}
+VERIFICATION_SUBSCRIPTION_INTERVALS = {"month", "year"}
+VERIFICATION_BADGE_PLAN_TIERS = {"verified", "verified_plus"}
+SOCIAL_POST_DEFAULT_CHARACTER_LIMIT = 280
+SOCIAL_POST_MEMBER_CHARACTER_LIMIT = 1000
+VERIFICATION_EVIDENCE_TYPES = {
+    "official_website",
+    "controlled_social_profile",
+    "trb_catalog_ownership",
+    "trb_account_history",
+    "industry_article",
+    "written_explanation",
+    "other",
+}
+
 RSS_COM_API_BASE_URL = (os.environ.get("RSS_COM_API_BASE_URL") or "https://api.rss.com/v4").rstrip("/")
 RSS_COM_API_KEY = (os.environ.get("RSS_COM_API_KEY") or "").strip()
 RSS_COM_PODCAST_ID = (os.environ.get("RSS_COM_PODCAST_ID") or "").strip()
@@ -6146,7 +6195,7 @@ LEGAL_PAGE_DEFAULTS = {
             },
             {
                 "title": "Social feed and verification data",
-                "body": "If you use TRB Feed, we process posts, comments, likes, follows, reports, automated keyword-screening decisions, verification applications, badge status, sponsor disclosures, appeals, and related audit notes to run the social features, protect users, review public content, and enforce platform policies. Posts and comments normally publish immediately. Content matching an enabled blocked word or phrase is withheld automatically and retained privately for audit and appeal. Public posts, comments, artist names, release links, and verified badge status may be visible to visitors.",
+                "body": "If you use BASEWIRE, we process posts, comments, likes, follows, reports, automated keyword-screening decisions, verification applications, badge status, sponsor disclosures, appeals, and related audit notes to run the social features, protect users, review public content, and enforce platform policies. Posts and comments normally publish immediately. Content matching an enabled blocked word or phrase is withheld automatically and retained privately for audit and appeal. Public posts, comments, artist names, release links, and verified badge status may be visible to visitors.",
             },
             {
                 "title": "Sharing",
@@ -6165,7 +6214,7 @@ LEGAL_PAGE_DEFAULTS = {
         "title": "Master Digital Distribution and Terms of Service Agreement",
         "subtitle": None,
         "last_updated": CURRENT_AGREEMENT_LAST_UPDATED,
-        "intro": "JW Systems LLC (\"The Record Base,\" \"TRB,\" \"we,\" \"us,\" or \"our\") is the distributor, technology platform, and service provider for The Record Base. This Agreement governs your account, releases, uploaded content, royalty participation, TRB Feed use, distribution, Content ID, API, video, artist, label, and enterprise tools.",
+        "intro": "JW Systems LLC (\"The Record Base,\" \"TRB,\" \"we,\" \"us,\" or \"our\") is the distributor, technology platform, and service provider for The Record Base. This Agreement governs your account, releases, uploaded content, royalty participation, BASEWIRE use, distribution, Content ID, API, video, artist, label, and enterprise tools.",
         "badge_text": None,
         "callout_title": "Important Notice",
         "callout_body": "PLEASE READ CAREFULLY. THIS AGREEMENT CONTAINS INDEMNIFICATION PROVISIONS AND LIMITATIONS OF LIABILITY.",
@@ -6181,7 +6230,7 @@ LEGAL_PAGE_DEFAULTS = {
             },
             {
                 "title": "The Service and Your Rights",
-                "body": "TRB provides music distribution, release management, royalty tools, artist and label workflows, API/developer tools, Content ID-related workflows, TRB Feed/community features, verification tools, smart links, and related services. JW Systems LLC does not take copyright ownership of your masters or publishing rights. You keep ownership of rights you already own, subject to the limited licenses and permissions needed for TRB to operate the Service.",
+                "body": "TRB provides music distribution, release management, royalty tools, artist and label workflows, API/developer tools, Content ID-related workflows, BASEWIRE community features, verification tools, smart links, and related services. JW Systems LLC does not take copyright ownership of your masters or publishing rights. You keep ownership of rights you already own, subject to the limited licenses and permissions needed for TRB to operate the Service.",
             },
             {
                 "title": "Distribution License",
@@ -6244,8 +6293,8 @@ LEGAL_PAGE_DEFAULTS = {
                 "body": "You are responsible for activity through your account, including uploads, metadata, collaborators, store selections, payouts, API keys, team permissions, takedown requests, comments, posts, and billing actions. You must keep login credentials, API keys, tax information, and payment information accurate and secure.",
             },
             {
-                "title": "TRB Feed, Comments, and Community Rules",
-                "body": "TRB Feed is a music-focused social feature for artist updates, release posts, fan comments, follows, and likes. Posts and comments normally publish immediately after automatic keyword screening. Content matching an enabled blocked word or phrase is withheld from public view, recorded with its rule category and audit history, and may be appealed. You may not post harassment, hate, threats, explicit sexual content, illegal content, scams, spam, impersonation, artificial streaming promotion, unsafe minor-directed behavior, or content that infringes another party's rights. We may reject, hide, remove, lock comments, restrict accounts, or escalate accounts to the Risk Queue or ban flow when content violates these rules.",
+                "title": "BASEWIRE Posts, Comments, and Community Rules",
+                "body": "BASEWIRE is a music-focused social feature for artist updates, release posts, fan comments, follows, and likes. Posts and comments normally publish immediately after automatic keyword screening. Content matching an enabled blocked word or phrase is withheld from public view, recorded with its rule category and audit history, and may be appealed. You may not post harassment, hate, threats, explicit sexual content, illegal content, scams, spam, impersonation, artificial streaming promotion, unsafe minor-directed behavior, or content that infringes another party's rights. We may reject, hide, remove, lock comments, restrict accounts, or escalate accounts to the Risk Queue or ban flow when content violates these rules.",
             },
             {
                 "title": "Paid or Sponsored Posts",
@@ -6253,7 +6302,7 @@ LEGAL_PAGE_DEFAULTS = {
             },
             {
                 "title": "Verification Badges",
-                "body": "A verification badge means The Record Base has reviewed the account identity according to our internal process. Blue identifies a verified artist or creator, gold a verified label or organization, and gray an official TRB staff account. A badge is not an endorsement, ranking, rights guarantee, copyright guarantee, or promise of platform treatment. Verification is generally available to paid plans, and free-plan accounts may apply only if an admin enables eligibility. We may approve, reject, revoke, or re-open verification at any time for impersonation, fraud, policy abuse, copyright or risk violations, account changes, or plan changes.",
+                "body": "A verification badge means The Record Base has manually reviewed the account according to our internal process. Blue identifies a verified artist or creator, gold a verified label or organization, and gray an Official Record Base account designated only by the owner. A badge is not an endorsement, ranking, rights guarantee, copyright guarantee, or promise of platform treatment. Government ID verification is not required. Payment never guarantees approval: badge plans save a payment method first, enter manual review, and are charged and activated only after approval. We may approve, reject, revoke, or re-open verification at any time for impersonation, fraud, policy abuse, copyright or risk violations, account changes, or plan changes.",
             },
             {
                 "title": "API and Developer Terms",
@@ -6382,13 +6431,13 @@ LEGAL_PAGE_DEFAULTS = {
         "slug": "community",
         "key": "legal_page_community",
         "eyebrow": "Community Guidelines",
-        "title": "TRB Feed Community Guidelines",
+        "title": "BASEWIRE Community Guidelines",
         "subtitle": None,
         "last_updated": "Last updated: July 23, 2026",
-        "intro": "These guidelines explain what is and is not allowed in TRB Feed. They are operational defaults and should be reviewed before public launch.",
+        "intro": "These guidelines explain what is and is not allowed in BASEWIRE. They are operational defaults and should be reviewed before public launch.",
         "badge_text": None,
         "callout_title": "13+ social access",
-        "callout_body": "TRB Feed is for users 13 and older. Teen accounts use conservative defaults, no DMs, no targeted ads, and no public birthdate, email, guardian information, or location display.",
+        "callout_body": "BASEWIRE is for users 13 and older. Teen accounts use conservative defaults, no DMs, no targeted ads, and no public birthdate, email, guardian information, or location display.",
         "callout_tone": "info",
         "sections": [
             {
@@ -6416,7 +6465,7 @@ LEGAL_PAGE_DEFAULTS = {
         "title": "Verification Badge Policy",
         "subtitle": None,
         "last_updated": "Last updated: July 23, 2026",
-        "intro": "TRB verification badges identify reviewed artists and creators (blue), labels and organizations (gold), or official TRB staff accounts (gray). They are not endorsements, rankings, copyright guarantees, or promises of special treatment.",
+        "intro": "TRB verification badges identify reviewed artists and creators (blue), labels and organizations (gold), or Official Record Base accounts designated by the owner (gray). They are not endorsements, rankings, copyright guarantees, or promises of special treatment.",
         "badge_text": None,
         "callout_title": None,
         "callout_body": None,
@@ -6424,11 +6473,11 @@ LEGAL_PAGE_DEFAULTS = {
         "sections": [
             {
                 "title": "Eligibility",
-                "body": "Eligible paid-plan users may apply for blue artist or creator verification. Label and organization accounts may request gold verification. Gray verification is assigned only by an admin to official TRB staff accounts. Free-plan users are ineligible unless an admin explicitly enables verification eligibility for that account.",
+                "body": "Verified members may apply for blue artist or creator verification. Eligible label and organization accounts may request gold verification on Verified+. Gray verification cannot be purchased or requested and is assigned only by the owner to an account officially representing The Record Base, regardless of its email domain or account role. Existing included eligibility and automatic store-artist badges remain supported.",
             },
             {
                 "title": "Review",
-                "body": "Admins may approve, reject with a reason, revoke, or re-open applications. Rejected users may reapply after the cooldown unless reapplication is disabled.",
+                "body": "Government ID verification is not required. Applicants may provide an official website, controlled social profile, TRB catalog ownership, TRB account history, industry articles, and a written explanation. Badge applicants save a payment method without being charged, then enter manual review. Approval creates and charges the selected membership; rejection does not charge. Admins may approve, reject with a reason, revoke, or re-open applications. Rejected users may reapply after the cooldown unless reapplication is disabled.",
             },
             {
                 "title": "Revocation",
@@ -6443,7 +6492,7 @@ LEGAL_PAGE_DEFAULTS = {
         "title": "Sponsored Content and Endorsement Policy",
         "subtitle": None,
         "last_updated": "Last updated: June 2, 2026",
-        "intro": "TRB Feed does not run platform ads in v1. Users and artists may post sponsored content only when it is clearly disclosed.",
+        "intro": "BASEWIRE does not run platform ads in v1. Users and artists may post sponsored content only when it is clearly disclosed.",
         "badge_text": None,
         "callout_title": "Disclose material connections",
         "callout_body": "If you were paid, sponsored, gifted, partnered, affiliated, or otherwise materially connected to a promotion, mark the post as sponsored and say so clearly in the post text.",
@@ -17034,6 +17083,10 @@ def get_payment_receipt_item_label(transaction: dict) -> str:
         if labels:
             return " + ".join(labels)
         return "Release Add-Ons"
+    if purpose == "verification_subscription":
+        verification_plan = VERIFICATION_SUBSCRIPTION_CATALOG.get(plan)
+        if verification_plan:
+            return f'BASEWIRE {verification_plan["display_name"]} Membership'
     plan_config = PAID_PLAN_CONFIG.get(plan)
     if plan_config:
         return f'{plan_config["display_name"]} Plan Subscription'
@@ -19827,6 +19880,9 @@ async def serialize_auth_user(user: dict) -> dict:
         "subscription_expires_at": subscription.get("expires_at") if subscription else user.get("subscription_expires_at"),
         "verification_status": user.get("verification_status") or "unverified",
         "verification_type": get_verification_type(user),
+        "verification_subscription_plan_tier": (user.get("verification_subscription_plan_tier") or "").strip().lower() or None,
+        "verification_subscription": get_verification_subscription_summary(user),
+        "can_request_gold": user_can_request_gold_verification(user),
         "verification_eligible_override": bool(user.get("verification_eligible_override")),
         "verified": (user.get("verification_status") or "").strip().lower() == "verified",
         "social_handle": user.get("social_handle"),
@@ -21539,6 +21595,15 @@ async def sync_user_subscription_from_stripe_event(event: dict) -> Optional[dict
                 {"_id": 0},
                 sort=[("created_at", -1)],
             )
+    if not txn and isinstance(metadata, dict) and (metadata.get("application_id") or "").strip():
+        txn = await db.payment_transactions.find_one(
+            {
+                "application_id": (metadata.get("application_id") or "").strip(),
+                "purpose": {"$in": ["verification_subscription_setup", "verification_subscription"]},
+            },
+            {"_id": 0},
+            sort=[("created_at", -1)],
+        )
     if not txn:
         return None
 
@@ -21577,11 +21642,13 @@ async def sync_user_subscription_from_stripe_event(event: dict) -> Optional[dict
     elif event_type == "payment_intent.payment_failed":
         payment_status = "failed"
         invoice_status = "past_due"
-    elif event_type == "checkout.session.completed":
+    elif event_type in {"checkout.session.completed", "checkout.session.async_payment_succeeded"}:
         if (data_object.get("mode") or "").strip().lower() == "subscription" or subscription_id:
-            invoice_status = "active"
-            payment_status = "paid"
-            if status in {"completed", "paid"}:
+            checkout_payment_status = (data_object.get("payment_status") or "").strip().lower()
+            if event_type == "checkout.session.async_payment_succeeded" or checkout_payment_status in {"paid", "no_payment_required"}:
+                invoice_status = "active"
+                payment_status = "paid"
+            if invoice_status == "active" and status in {"completed", "complete", "paid"}:
                 status = "active"
     elif event_type == "checkout.session.async_payment_failed":
         invoice_status = "incomplete"
@@ -21617,6 +21684,42 @@ async def sync_user_subscription_from_stripe_event(event: dict) -> Optional[dict
                 payment_method_id=extract_stripe_object_id(payment_method) or txn.get("payment_method"),
             )
         return txn
+
+    if (txn.get("purpose") or "").strip().lower() == "verification_subscription_setup":
+        if event_type == "checkout.session.completed":
+            setup_intent = data_object.get("setup_intent")
+            payment_method = data_object.get("payment_method")
+            if session_id and STRIPE_API_KEY:
+                try:
+                    checkout_session = await asyncio.to_thread(
+                        stripe.checkout.Session.retrieve,
+                        session_id,
+                        expand=["setup_intent"],
+                    )
+                    setup_intent = get_stripe_object_field(checkout_session, "setup_intent") or setup_intent
+                    payment_method = get_stripe_object_field(setup_intent, "payment_method") or payment_method
+                except Exception as exc:
+                    logger.warning("Unable to expand verification SetupIntent for %s: %s", session_id, exc)
+            await apply_verification_setup_checkout(
+                {
+                    **txn,
+                    "setup_intent": extract_stripe_object_id(setup_intent) or txn.get("setup_intent"),
+                    "payment_method": extract_stripe_object_id(payment_method) or txn.get("payment_method"),
+                },
+                session_id=session_id or txn.get("session_id"),
+                setup_intent_id=extract_stripe_object_id(setup_intent) or txn.get("setup_intent"),
+                payment_method_id=extract_stripe_object_id(payment_method) or txn.get("payment_method"),
+            )
+        return txn
+
+    if (txn.get("purpose") or "").strip().lower() == "verification_subscription":
+        return await sync_verification_subscription_from_stripe_event(
+            txn,
+            event_type=event_type,
+            data_object=data_object,
+            stripe_event_id=(event.get("id") or "").strip() or None,
+            stripe_event_created=event.get("created"),
+        )
 
     if event_type == "customer.subscription.deleted" or status == "canceled":
         await update_billing_state_from_stripe_status(
@@ -25302,7 +25405,9 @@ class RightsAppealCreate(BaseModel):
 
 
 class SocialPostCreate(BaseModel):
-    body: str = Field(min_length=1, max_length=280)
+    # The request model accepts the largest supported tier. The create route
+    # enforces the viewer's actual membership limit before persistence.
+    body: str = Field(min_length=1, max_length=SOCIAL_POST_MEMBER_CHARACTER_LIMIT)
     post_type: str = Field(default="update", max_length=40)
     artist_id: Optional[str] = Field(default=None, max_length=120)
     release_id: Optional[str] = Field(default=None, max_length=120)
@@ -25424,11 +25529,41 @@ class SocialUserRestrictionUpdate(BaseModel):
     reason: Optional[str] = Field(default=None, max_length=1500)
 
 
+class VerificationEvidenceItem(BaseModel):
+    type: Literal[
+        "official_website",
+        "controlled_social_profile",
+        "trb_catalog_ownership",
+        "trb_account_history",
+        "industry_article",
+        "written_explanation",
+        "other",
+    ]
+    url: Optional[str] = Field(default=None, max_length=1000)
+    description: Optional[str] = Field(default=None, max_length=1500)
+
+
+class VerificationSubscriptionCreate(BaseModel):
+    plan_tier: Optional[Literal["basic", "verified", "verified_plus"]] = None
+    plan: Optional[Literal["basic", "verified", "verified_plus"]] = None
+    billing_interval: Literal["month", "year"] = "month"
+    origin_url: str = Field(min_length=1, max_length=1000)
+
+
+class VerificationPaymentSetupResume(BaseModel):
+    origin_url: str = Field(min_length=1, max_length=1000)
+
+
 class VerificationApplicationCreate(BaseModel):
     display_name: Optional[str] = Field(default=None, max_length=160)
     artist_id: Optional[str] = Field(default=None, max_length=120)
     evidence_url: Optional[str] = Field(default=None, max_length=1000)
     evidence_summary: str = Field(min_length=10, max_length=2500)
+    evidence_items: List[VerificationEvidenceItem] = Field(default_factory=list, max_length=12)
+    plan_tier: Optional[Literal["verified", "verified_plus"]] = None
+    plan: Optional[Literal["verified", "verified_plus"]] = None
+    billing_interval: Literal["month", "year"] = "month"
+    origin_url: Optional[str] = Field(default=None, max_length=1000)
     verification_type: Literal["blue", "gold"] = "blue"
 
 
@@ -25448,6 +25583,10 @@ class VerificationStatusUpdate(BaseModel):
     status: str = Field(max_length=40)
     reason: Optional[str] = Field(default=None, max_length=1500)
     verification_type: Optional[Literal["blue", "gold", "gray"]] = None
+
+
+class VerificationSubscriptionCancel(BaseModel):
+    reason: Optional[str] = Field(default=None, max_length=1500)
 
 
 class AdminStoreArtistBadgeUpdate(BaseModel):
@@ -30322,6 +30461,25 @@ async def check_payment_status(session_id: str, request: Request):
         raise HTTPException(status_code=404, detail="Checkout session not found")
     if txn and str(txn.get("user_id")) != str(user["_id"]):
         raise HTTPException(status_code=403, detail="This checkout session does not belong to the current account")
+    purpose = (txn.get("purpose") or "").strip().lower() if txn else ""
+    if txn and status == "complete" and purpose == "verification_subscription_setup":
+        await apply_verification_setup_checkout(
+            {
+                **txn,
+                "setup_intent": setup_intent_id,
+                "payment_method": payment_method_id,
+            },
+            session_id=session_id,
+            setup_intent_id=setup_intent_id,
+            payment_method_id=payment_method_id,
+        )
+        txn = await db.payment_transactions.find_one({"session_id": session_id}) or txn
+    elif txn and status == "complete" and purpose == "verification_subscription":
+        txn = await sync_verification_subscription_from_stripe_event(
+            {**txn, "subscription_id": subscription_id or txn.get("subscription_id")},
+            event_type="checkout.session.completed",
+            data_object=session,
+        )
     
     return {
         "status": status,
@@ -30334,6 +30492,11 @@ async def check_payment_status(session_id: str, request: Request):
         "subscription_id": subscription_id,
         "plan": txn.get("plan") if txn else None,
         "purpose": txn.get("purpose") if txn else None,
+        "application_id": txn.get("application_id") if txn else None,
+        "plan_tier": (txn.get("plan_tier") or txn.get("plan")) if txn else None,
+        "billing_interval": txn.get("billing_interval") if txn else None,
+        "billing_status": txn.get("subscription_status") if txn else None,
+        "verification_payment_method_status": txn.get("verification_payment_method_status") if txn else None,
         "refund_status": txn.get("refund_status") if txn else None,
         "card_check_status": txn.get("signup_card_check_status") if txn else None,
         "transaction_status": txn.get("status") if txn else None,
@@ -31006,12 +31169,20 @@ async def stripe_webhook(request: Request, background_tasks: BackgroundTasks):
         webhook_url = f"{host_url}api/webhook/stripe"
         stripe_checkout = StripeCheckout(api_key=STRIPE_API_KEY, webhook_url=webhook_url)
         webhook_response = await stripe_checkout.handle_webhook(body, signature)
+        try:
+            stripe_event = json.loads(body.decode("utf-8") if isinstance(body, (bytes, bytearray)) else body)
+        except Exception:
+            stripe_event = {}
+        raw_event_type = (stripe_event.get("type") or "").strip().lower() if isinstance(stripe_event, dict) else ""
+        is_checkout_session_event = raw_event_type.startswith("checkout.session.")
         metadata = webhook_response.metadata or {}
         normalized_webhook_promo = (metadata.get("promo_code") or metadata.get("giveaway_code") or "").strip().upper()
         giveaway_plan = normalize_giveaway_plan(metadata.get("giveaway_plan") or metadata.get("plan"))
         is_giveaway_completion = normalized_webhook_promo == GIVEAWAY_PROMO_CODE and bool(giveaway_plan)
 
-        if webhook_response.payment_status == "paid" or is_giveaway_completion:
+        if (webhook_response.payment_status == "paid" or is_giveaway_completion) and (
+            is_checkout_session_event or not raw_event_type
+        ):
             user_id = metadata.get("user_id")
             plan = (metadata.get("plan") or "label").strip().lower()
             purpose = (metadata.get("purpose") or "plan_subscription").strip().lower()
@@ -31024,25 +31195,27 @@ async def stripe_webhook(request: Request, background_tasks: BackgroundTasks):
             payment_intent_id = extract_stripe_object_id(getattr(checkout_session, "payment_intent", None))
             subscription_id = extract_stripe_object_id(getattr(checkout_session, "subscription", None))
             
-            # Update transaction
-            await db.payment_transactions.update_one(
-                {"session_id": webhook_response.session_id},
-                {"$set": {
-                    "payment_status": "paid",
-                    "event_type": webhook_response.event_type,
-                    "amount_total": getattr(webhook_response, "amount_total", None),
-                    "currency": getattr(webhook_response, "currency", None),
-                    "payment_intent": payment_intent_id,
-                    "subscription_id": subscription_id,
-                    "promo_code": (metadata.get("promo_code") or "").strip().upper() or None,
-                    "promo_code_lookup": metadata.get("promo_code_lookup"),
-                    "campaign": metadata.get("campaign"),
-                    "giveaway_code": metadata.get("giveaway_code"),
-                    "giveaway_plan": metadata.get("giveaway_plan"),
-                    **({"fulfillment_status": "processing"} if purpose == "release_addons" else {}),
-                    "updated_at": now
-                }}
-            )
+            # BASEWIRE is updated once from the ordered raw Stripe event below;
+            # an old paid Checkout must not overwrite a newer failed renewal.
+            if purpose != "verification_subscription":
+                await db.payment_transactions.update_one(
+                    {"session_id": webhook_response.session_id},
+                    {"$set": {
+                        "payment_status": "paid",
+                        "event_type": webhook_response.event_type,
+                        "amount_total": getattr(webhook_response, "amount_total", None),
+                        "currency": getattr(webhook_response, "currency", None),
+                        "payment_intent": payment_intent_id,
+                        "subscription_id": subscription_id,
+                        "promo_code": (metadata.get("promo_code") or "").strip().upper() or None,
+                        "promo_code_lookup": metadata.get("promo_code_lookup"),
+                        "campaign": metadata.get("campaign"),
+                        "giveaway_code": metadata.get("giveaway_code"),
+                        "giveaway_plan": metadata.get("giveaway_plan"),
+                        **({"fulfillment_status": "processing"} if purpose == "release_addons" else {}),
+                        "updated_at": now
+                    }}
+                )
 
             giveaway_plan = normalize_giveaway_plan(giveaway_plan or plan)
             if purpose == "plan_subscription" and normalized_webhook_promo == GIVEAWAY_PROMO_CODE and giveaway_plan:
@@ -31208,6 +31381,10 @@ async def stripe_webhook(request: Request, background_tasks: BackgroundTasks):
                         setup_intent_id=checkout_setup_intent,
                         payment_method_id=checkout_payment_method,
                     )
+            elif purpose == "verification_subscription":
+                # BASEWIRE state is reconciled once below from the signed raw
+                # Stripe event so event id/created ordering is never bypassed.
+                pass
             elif purpose == "podcasting_addon":
                 await db.payment_transactions.update_one(
                     {"session_id": webhook_response.session_id},
@@ -31243,12 +31420,7 @@ async def stripe_webhook(request: Request, background_tasks: BackgroundTasks):
                 if (paid_transaction.get("purpose") or "").strip().lower() != "signup_card_check":
                     await send_payment_receipt_email_for_transaction(paid_transaction)
 
-        try:
-            stripe_event = json.loads(body.decode("utf-8") if isinstance(body, (bytes, bytearray)) else body)
-        except Exception:
-            stripe_event = {}
         if isinstance(stripe_event, dict):
-            raw_event_type = (stripe_event.get("type") or "").strip().lower()
             if raw_event_type.startswith("customer.subscription") or raw_event_type in {
                 "invoice.paid",
                 "invoice.payment_failed",
@@ -31256,6 +31428,7 @@ async def stripe_webhook(request: Request, background_tasks: BackgroundTasks):
                 "payment_intent.succeeded",
                 "payment_intent.payment_failed",
                 "checkout.session.completed",
+                "checkout.session.async_payment_succeeded",
                 "checkout.session.async_payment_failed",
                 "checkout.session.expired",
             }:
@@ -35319,9 +35492,40 @@ SOCIAL_APPEAL_STATUSES = {"pending", "reviewing", "approved", "rejected", "close
 SOCIAL_DMCA_TARGET_TYPES = {"post", "comment", "artist"}
 SOCIAL_DMCA_STATUSES = {"open", "disabled", "counter_notice_received", "resolved", "dismissed"}
 SOCIAL_MODERATION_SLA_STATUSES = {"pending", "reviewing", "actioned", "appealed", "closed"}
-VERIFICATION_APPLICATION_STATUSES = {"pending", "approved", "rejected", "revoked"}
+VERIFICATION_APPLICATION_STATUSES = {
+    "awaiting_payment_method",
+    "pending",
+    "approval_processing",
+    "approved_pending_activation",
+    "approved",
+    "rejected",
+    "revocation_processing",
+    "revocation_pending_cancellation",
+    "revoked",
+}
 VERIFICATION_TYPES = {"blue", "gold", "gray"}
 VERIFICATION_REAPPLY_COOLDOWN_DAYS = 14
+VERIFICATION_FLOW_RESERVATION_MINUTES = 30
+VERIFICATION_OWNER_ACTION_LEASE_MINUTES = 5
+VERIFICATION_SUBSCRIPTION_BLOCKING_STATUSES = {
+    "checkout_pending",
+    "payment_pending",
+    "awaiting_payment_method",
+    "pending_review",
+    "approved_pending_activation",
+    "activation_processing",
+    "activation_failed",
+    "reconciliation_failed",
+    "active",
+    "trialing",
+    "canceling",
+    "past_due",
+    "unpaid",
+    "incomplete",
+    "cancellation_failed",
+    "revocation_processing",
+    "revocation_pending_cancellation",
+}
 SPONSORED_REVIEW_TERMS = {"sponsored", "paid", "ad", "advertisement", "partner", "affiliate", "gifted", "promo", "promotion"}
 SOCIAL_AUTO_MODERATION_SETTINGS_KEY = "social_auto_moderation"
 SOCIAL_AUTO_MODERATION_CATEGORIES = {
@@ -35378,6 +35582,222 @@ RESERVED_SOCIAL_HANDLES = {
 }
 
 
+def get_verification_subscription_plan_config(plan_tier: Optional[str]) -> dict:
+    normalized = (plan_tier or "").strip().lower()
+    config = VERIFICATION_SUBSCRIPTION_CATALOG.get(normalized)
+    if not config:
+        raise HTTPException(status_code=400, detail="Invalid verification membership tier")
+    return {"id": normalized, **config}
+
+
+async def acquire_verification_flow_reservation(user: dict, flow: str) -> str:
+    user_id = resolve_user_record_id(user.get("_id") or user.get("id"))
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Account not found")
+    now = datetime.now(timezone.utc)
+    existing = await db.users.find_one({"_id": user_id}, {"password_hash": 0})
+    existing_reservation_id = (existing or {}).get("verification_flow_reservation_id")
+    existing_expires_at = parse_iso_datetime((existing or {}).get("verification_flow_reservation_expires_at"))
+    reuse_expired_reservation = bool(
+        existing_reservation_id
+        and existing_expires_at
+        and existing_expires_at <= now
+    )
+    if existing_reservation_id and not reuse_expired_reservation:
+        raise HTTPException(
+            status_code=409,
+            detail="Another BASEWIRE membership or verification request is already being created for this account",
+        )
+    reservation_id = str(existing_reservation_id or uuid.uuid4())
+    reservation_filter = {"_id": user_id}
+    if reuse_expired_reservation:
+        reservation_filter.update({
+            "verification_flow_reservation_id": reservation_id,
+            "verification_flow_reservation_expires_at": {"$lte": now.isoformat()},
+        })
+    else:
+        reservation_filter["$or"] = [
+            {"verification_flow_reservation_id": {"$exists": False}},
+            {"verification_flow_reservation_id": None},
+        ]
+    result = await db.users.update_one(
+        reservation_filter,
+        {"$set": {
+            "verification_flow_reservation_id": reservation_id,
+            "verification_flow_reservation_kind": flow,
+            "verification_flow_reservation_started_at": now.isoformat(),
+            "verification_flow_reservation_expires_at": (
+                now + timedelta(minutes=VERIFICATION_FLOW_RESERVATION_MINUTES)
+            ).isoformat(),
+            "updated_at": now.isoformat(),
+        }},
+    )
+    if not result.matched_count:
+        raise HTTPException(
+            status_code=409,
+            detail="Another BASEWIRE membership or verification request is already being created for this account",
+        )
+    return reservation_id
+
+
+async def release_verification_flow_reservation(user: dict, reservation_id: str) -> None:
+    if not reservation_id:
+        return
+    await db.users.update_one(
+        {
+            "_id": resolve_user_record_id(user.get("_id") or user.get("id")),
+            "verification_flow_reservation_id": reservation_id,
+        },
+        {"$set": {
+            "verification_flow_reservation_id": None,
+            "verification_flow_reservation_kind": None,
+            "verification_flow_reservation_started_at": None,
+            "verification_flow_reservation_expires_at": None,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }},
+    )
+
+
+async def defer_verification_flow_reservation_for_retry(user: dict, reservation_id: str) -> None:
+    if not reservation_id:
+        return
+    await db.users.update_one(
+        {
+            "_id": resolve_user_record_id(user.get("_id") or user.get("id")),
+            "verification_flow_reservation_id": reservation_id,
+        },
+        {"$set": {
+            "verification_flow_reservation_expires_at": datetime.now(timezone.utc).isoformat(),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }},
+    )
+
+
+def get_verification_subscription_price_snapshot(plan_tier: str, billing_interval: str) -> dict:
+    config = get_verification_subscription_plan_config(plan_tier)
+    interval = (billing_interval or "").strip().lower()
+    if interval not in VERIFICATION_SUBSCRIPTION_INTERVALS:
+        raise HTTPException(status_code=400, detail="Invalid verification membership billing interval")
+    prefix = "monthly" if interval == "month" else "yearly"
+    return {
+        **config,
+        "billing_interval": interval,
+        "amount_cents": int(config[f"{prefix}_amount_cents"]),
+        "price_id": config.get(f"{prefix}_price_id"),
+    }
+
+
+def get_social_post_character_limit(user: Optional[dict]) -> int:
+    user = user or {}
+    plan_tier = (user.get("verification_subscription_plan_tier") or "").strip().lower()
+    if plan_tier in VERIFICATION_SUBSCRIPTION_CATALOG and verification_subscription_benefits_active(user):
+        return SOCIAL_POST_MEMBER_CHARACTER_LIMIT
+    return SOCIAL_POST_DEFAULT_CHARACTER_LIMIT
+
+
+def verification_subscription_benefits_active(user: Optional[dict]) -> bool:
+    user = user or {}
+    status = (user.get("verification_subscription_status") or "").strip().lower()
+    if status in {"active", "trialing"}:
+        return True
+    if status != "canceling":
+        return False
+    period_end = parse_iso_datetime(user.get("verification_subscription_current_period_end"))
+    return bool(period_end and period_end > datetime.now(timezone.utc))
+
+
+def serialize_verification_subscription_plan(plan_tier: str) -> dict:
+    config = get_verification_subscription_plan_config(plan_tier)
+    return {
+        "id": plan_tier,
+        "plan_tier": plan_tier,
+        "display_name": config["display_name"],
+        "monthly_amount_cents": config["monthly_amount_cents"],
+        "yearly_amount_cents": config["yearly_amount_cents"],
+        "badge_types": list(config.get("badge_types") or []),
+        "requires_manual_review": bool(config.get("requires_manual_review")),
+        "id_verification_required": False,
+        "post_character_limit": SOCIAL_POST_MEMBER_CHARACTER_LIMIT,
+        "features": [
+            {
+                "id": "longer_posts",
+                "label": "Posts up to 1,000 characters",
+                "post_character_limit": SOCIAL_POST_MEMBER_CHARACTER_LIMIT,
+            },
+        ],
+        "activation_configured": {
+            "month": bool(config.get("monthly_price_id")) or plan_tier == "basic",
+            "year": bool(config.get("yearly_price_id")) or plan_tier == "basic",
+        },
+    }
+
+
+def build_verification_subscription_catalog_payload() -> dict:
+    return {
+        "plans": [serialize_verification_subscription_plan(plan) for plan in ("basic", "verified", "verified_plus")],
+        "billing_intervals": ["month", "year"],
+        "currency": "usd",
+        "manual_review_required_for_badges": True,
+        "id_verification_required": False,
+        "member_post_character_limit": SOCIAL_POST_MEMBER_CHARACTER_LIMIT,
+        "default_post_character_limit": SOCIAL_POST_DEFAULT_CHARACTER_LIMIT,
+    }
+
+
+def build_verification_subscription_line_item(plan_tier: str, billing_interval: str) -> dict:
+    snapshot = get_verification_subscription_price_snapshot(plan_tier, billing_interval)
+    if snapshot.get("price_id"):
+        return {"price": snapshot["price_id"], "quantity": 1}
+    return {
+        "price_data": {
+            "currency": "usd",
+            "unit_amount": snapshot["amount_cents"],
+            "product_data": {
+                "name": f'BASEWIRE {snapshot["display_name"]}',
+            },
+            "recurring": {"interval": snapshot["billing_interval"]},
+        },
+        "quantity": 1,
+    }
+
+
+def get_verification_subscription_summary(user: Optional[dict]) -> dict:
+    user = user or {}
+    plan_tier = (user.get("verification_subscription_plan_tier") or "").strip().lower() or None
+    status = (user.get("verification_subscription_status") or "").strip().lower() or "none"
+    interval = (user.get("verification_subscription_billing_interval") or "").strip().lower() or None
+    return {
+        "plan_tier": plan_tier,
+        "plan": plan_tier,
+        "billing_interval": interval,
+        "billing_status": status,
+        "status": status,
+        "active": verification_subscription_benefits_active(user),
+        "current_period_end": user.get("verification_subscription_current_period_end"),
+        "cancel_at_period_end": bool(user.get("verification_subscription_cancel_at_period_end")),
+        "application_id": user.get("verification_subscription_application_id"),
+        "post_character_limit": get_social_post_character_limit(user),
+    }
+
+
+def normalize_verification_evidence_items(items: Iterable[VerificationEvidenceItem]) -> List[dict]:
+    normalized_items: List[dict] = []
+    for item in items or []:
+        evidence_type = (item.type or "").strip().lower()
+        if evidence_type not in VERIFICATION_EVIDENCE_TYPES:
+            raise HTTPException(status_code=422, detail="Invalid verification evidence type")
+        evidence_url = normalize_social_url(item.url, label="Verification evidence link")
+        description = (item.description or "").strip() or None
+        if not evidence_url and not description:
+            raise HTTPException(status_code=422, detail="Each verification evidence item needs a link or description")
+        normalized_items.append({
+            "type": evidence_type,
+            "url": evidence_url,
+            "description": description,
+        })
+    return normalized_items
+
+
 def social_user_age_allowed(user: dict) -> bool:
     age = calculate_age(user.get("dob"))
     return age is None or age >= 13
@@ -35396,8 +35816,27 @@ def get_social_display_name(user: Optional[dict]) -> str:
     )
 
 
+def get_public_social_account_kind(user: Optional[dict]) -> str:
+    user = user or {}
+    role = (user.get("role") or "").strip().lower()
+    plan = (user.get("active_paid_plan") or user.get("plan") or "").strip().lower()
+    if user.get("label_name") or role in {"label_owner", "label_manager"} or plan in {"label", "api_portal", "enterprise", "manager", "partner"}:
+        return "label"
+    return "artist"
+
+
+def get_social_artist_account_verification(artist: dict, owner_lookup: dict) -> tuple[bool, Optional[str]]:
+    owner_id = artist.get("claimed_by_user_id") or artist.get("owner_user_id")
+    owner = owner_lookup.get(str(resolve_user_record_id(owner_id) or "")) if owner_id else None
+    return user_is_verified(owner), get_verification_type(owner)
+
+
 def user_has_paid_verification_eligibility(user: dict) -> bool:
     if user.get("verification_eligible_override"):
+        return True
+    verification_plan = (user.get("verification_subscription_plan_tier") or "").strip().lower()
+    verification_status = (user.get("verification_subscription_status") or "").strip().lower()
+    if verification_plan in VERIFICATION_BADGE_PLAN_TIERS and verification_subscription_benefits_active(user):
         return True
     plan = (user.get("active_paid_plan") or user.get("plan") or "").strip().lower()
     if user.get("has_paid_subscription") and plan:
@@ -35416,7 +35855,11 @@ def user_can_request_gold_verification(user: dict) -> bool:
 
 
 def user_is_verified(user: Optional[dict]) -> bool:
-    return bool(user and (user.get("verification_status") or "").strip().lower() == "verified")
+    if not user or (user.get("verification_status") or "").strip().lower() != "verified":
+        return False
+    if (user.get("verification_source") or "").strip().lower() != "verification_subscription":
+        return True
+    return verification_subscription_benefits_active(user)
 
 
 def get_verification_type(subject: Optional[dict], *, verified: Optional[bool] = None) -> Optional[str]:
@@ -35433,8 +35876,20 @@ def serialize_verification_application(application: Optional[dict]) -> Optional[
     if not application:
         return None
     verification_type = (application.get("verification_type") or "").strip().lower()
+    plan_tier = (application.get("plan_tier") or application.get("plan") or "legacy_entitled").strip().lower()
+    billing_status = (application.get("billing_status") or "").strip().lower() or (
+        "included" if plan_tier == "legacy_entitled" else "pending_review"
+    )
     return _json_safe_value({
         **application,
+        "plan_tier": plan_tier,
+        "plan": plan_tier,
+        "billing_status": billing_status,
+        "payment_setup_resume_available": (
+            (application.get("status") or "").strip().lower() == "awaiting_payment_method"
+            and plan_tier in VERIFICATION_BADGE_PLAN_TIERS
+        ),
+        "evidence_items": list(application.get("evidence_items") or []),
         "verification_type": verification_type if verification_type in VERIFICATION_TYPES else "blue",
     })
 
@@ -35455,8 +35910,1524 @@ def normalize_social_url(value: Optional[str], *, label: str, allow_social_uploa
     safe_url = get_safe_social_url(normalized, allow_social_upload=allow_social_upload)
     if safe_url or not normalized:
         return safe_url
-    allowed = "an http or https URL, or an uploaded TRB social-media path" if allow_social_upload else "an http or https URL"
+    allowed = "an http or https URL, or an uploaded BASEWIRE media path" if allow_social_upload else "an http or https URL"
     raise HTTPException(status_code=422, detail=f"{label} must be {allowed}")
+
+
+async def create_basic_verification_subscription_checkout(
+    user: dict,
+    *,
+    billing_interval: str,
+    origin_url: str,
+) -> dict:
+    if not STRIPE_API_KEY:
+        raise HTTPException(status_code=500, detail="Stripe not configured")
+    stored_user = await db.users.find_one(
+        {"_id": resolve_user_record_id(user.get("_id") or user.get("id"))},
+        {"password_hash": 0},
+    )
+    if stored_user:
+        user = {**user, **stored_user}
+    snapshot = get_verification_subscription_price_snapshot("basic", billing_interval)
+    current = get_verification_subscription_summary(user)
+    if current["billing_status"] == "checkout_pending":
+        existing_session_id = (user.get("verification_subscription_session_id") or "").strip()
+        existing_transaction = await db.payment_transactions.find_one(
+            {"session_id": existing_session_id, "purpose": "verification_subscription"},
+            {"_id": 0},
+        ) if existing_session_id else None
+        if existing_session_id and existing_transaction:
+            try:
+                existing_session = await asyncio.to_thread(
+                    stripe.checkout.Session.retrieve,
+                    existing_session_id,
+                    expand=["subscription.latest_invoice.payment_intent"],
+                )
+            except Exception as exc:
+                logger.warning("Unable to resume Basic BASEWIRE checkout %s: %s", existing_session_id, exc)
+                raise HTTPException(status_code=502, detail="Unable to resume the existing Stripe checkout") from exc
+            existing_status = str(get_stripe_object_field(existing_session, "status") or "").strip().lower()
+            existing_url = str(get_stripe_object_field(existing_session, "url") or "").strip()
+            if existing_status == "open" and existing_url:
+                return {
+                    "url": existing_url,
+                    "session_id": existing_session_id,
+                    "plan_tier": "basic",
+                    "plan": "basic",
+                    "billing_interval": current.get("billing_interval") or snapshot["billing_interval"],
+                    "billing_status": "checkout_pending",
+                    "subscription_status": "checkout_pending",
+                    "resumed": True,
+                }
+            if existing_status == "complete":
+                await sync_verification_subscription_from_stripe_event(
+                    existing_transaction,
+                    event_type="checkout.session.completed",
+                    data_object=existing_session,
+                )
+                raise HTTPException(status_code=400, detail="The existing Basic membership checkout is already complete")
+            now = datetime.now(timezone.utc).isoformat()
+            await db.payment_transactions.update_one(
+                {"id": existing_transaction.get("id")},
+                {"$set": {
+                    "payment_status": "expired",
+                    "subscription_status": "expired",
+                    "updated_at": now,
+                }},
+            )
+            await db.users.update_one(
+                {
+                    "_id": resolve_user_record_id(user.get("_id") or user.get("id")),
+                    "verification_subscription_session_id": existing_session_id,
+                },
+                {"$set": {
+                    "verification_subscription_status": "expired",
+                    "verification_subscription_session_id": None,
+                    "verification_subscription_updated_at": now,
+                    "updated_at": now,
+                }},
+            )
+            user = {
+                **user,
+                "verification_subscription_status": "expired",
+                "verification_subscription_session_id": None,
+            }
+            current = get_verification_subscription_summary(user)
+    if current["billing_status"] in VERIFICATION_SUBSCRIPTION_BLOCKING_STATUSES:
+        raise HTTPException(status_code=400, detail="This account already has a verification membership or checkout in progress")
+
+    reservation_id = await acquire_verification_flow_reservation(user, "basic_checkout")
+    stripe_attempt_started = False
+    session_persisted = False
+    try:
+        fresh_user = await db.users.find_one(
+            {"_id": resolve_user_record_id(user.get("_id") or user.get("id"))},
+            {"password_hash": 0},
+        )
+        if fresh_user:
+            user = {**user, **fresh_user}
+        fresh_status = get_verification_subscription_summary(user)["billing_status"]
+        if fresh_status in VERIFICATION_SUBSCRIPTION_BLOCKING_STATUSES:
+            raise HTTPException(status_code=409, detail="This account already has a BASEWIRE membership or request in progress")
+
+        customer_id = await ensure_stripe_customer_for_user(user)
+        metadata = build_stripe_metadata({
+            "user_id": str(user.get("_id") or ""),
+            "user_email": user.get("email"),
+            "purpose": "verification_subscription",
+            "plan_tier": "basic",
+            "plan": "basic",
+            "billing_interval": snapshot["billing_interval"],
+        })
+        session_kwargs = {
+            "mode": "subscription",
+            "success_url": f"{origin_url}/payment/success?session_id={{CHECKOUT_SESSION_ID}}&flow=basewire_basic",
+            "cancel_url": f"{origin_url}/social/verification",
+            "client_reference_id": str(user.get("_id") or ""),
+            "line_items": [build_verification_subscription_line_item("basic", snapshot["billing_interval"])],
+            "metadata": metadata,
+            "subscription_data": {"metadata": metadata},
+            "idempotency_key": f"trb-basewire-basic-{user.get('_id')}-{reservation_id}",
+        }
+        if customer_id:
+            session_kwargs["customer"] = customer_id
+        else:
+            session_kwargs["customer_email"] = user.get("email")
+        try:
+            stripe_attempt_started = True
+            session = await asyncio.to_thread(stripe.checkout.Session.create, **session_kwargs)
+        except Exception as exc:
+            logger.exception("Stripe Basic social membership checkout failed for %s", user.get("email"))
+            raise HTTPException(status_code=502, detail=f"Stripe checkout failed: {exc}") from exc
+
+        now = datetime.now(timezone.utc).isoformat()
+        transaction = {
+            "id": str(uuid.uuid4()),
+            "session_id": session.id,
+            "user_id": str(user.get("_id") or ""),
+            "user_email": user.get("email"),
+            "purpose": "verification_subscription",
+            "plan": "basic",
+            "plan_tier": "basic",
+            "billing_interval": snapshot["billing_interval"],
+            "checkout_interval": snapshot["billing_interval"],
+            "checkout_amount_cents": snapshot["amount_cents"],
+            "price_id": snapshot.get("price_id"),
+            "stripe_customer_id": customer_id,
+            "amount": snapshot["amount_cents"] / 100,
+            "amount_total": None,
+            "currency": "usd",
+            "payment_status": "pending",
+            "subscription_status": "checkout_pending",
+            "created_at": now,
+            "updated_at": now,
+        }
+        existing_persisted_transaction = await db.payment_transactions.find_one(
+            {"session_id": session.id, "purpose": "verification_subscription"},
+            {"_id": 0},
+        )
+        if not existing_persisted_transaction:
+            await db.payment_transactions.insert_one(transaction)
+        checkout_state_result = await db.users.update_one(
+            {
+                "_id": resolve_user_record_id(user.get("_id")),
+                "verification_flow_reservation_id": reservation_id,
+            },
+            {"$set": {
+                "verification_subscription_plan_tier": "basic",
+                "verification_subscription_billing_interval": snapshot["billing_interval"],
+                "verification_subscription_status": "checkout_pending",
+                "verification_subscription_session_id": session.id,
+                "verification_subscription_customer_id": customer_id,
+                "verification_subscription_updated_at": now,
+                "updated_at": now,
+            }},
+        )
+        if not checkout_state_result.matched_count:
+            raise HTTPException(status_code=409, detail="BASEWIRE checkout state changed before it could be saved")
+        session_persisted = True
+        return {
+            "url": session.url,
+            "session_id": session.id,
+            "plan_tier": "basic",
+            "plan": "basic",
+            "billing_interval": snapshot["billing_interval"],
+            "billing_status": "checkout_pending",
+            "subscription_status": "checkout_pending",
+        }
+    finally:
+        if stripe_attempt_started and not session_persisted:
+            await defer_verification_flow_reservation_for_retry(user, reservation_id)
+        else:
+            await release_verification_flow_reservation(user, reservation_id)
+
+
+async def create_verification_application_setup_checkout(
+    user: dict,
+    *,
+    application_id: str,
+    plan_tier: str,
+    billing_interval: str,
+    origin_url: str,
+    allow_resume: bool = False,
+) -> dict:
+    if not STRIPE_API_KEY:
+        raise HTTPException(status_code=500, detail="Stripe not configured")
+    snapshot = get_verification_subscription_price_snapshot(plan_tier, billing_interval)
+    existing_setup_transaction = await db.payment_transactions.find_one(
+        {
+            "purpose": "verification_subscription_setup",
+            "application_id": application_id,
+        },
+        {"_id": 0},
+        sort=[("created_at", -1)],
+    )
+    idempotency_attempt = "initial"
+    if existing_setup_transaction and existing_setup_transaction.get("session_id"):
+        existing_session_id = str(existing_setup_transaction.get("session_id") or "").strip()
+        try:
+            existing_session = await asyncio.to_thread(
+                stripe.checkout.Session.retrieve,
+                existing_session_id,
+                expand=["setup_intent"],
+            )
+        except Exception as exc:
+            logger.warning("Unable to resume verification Setup Checkout %s: %s", existing_session_id, exc)
+            raise HTTPException(status_code=502, detail="Unable to resume the existing verification payment setup") from exc
+        existing_status = str(get_stripe_object_field(existing_session, "status") or "").strip().lower()
+        existing_url = str(get_stripe_object_field(existing_session, "url") or "").strip()
+        if existing_status == "open":
+            return {
+                "url": existing_url,
+                "session_id": existing_session_id,
+                "stripe_customer_id": existing_setup_transaction.get("stripe_customer_id"),
+                "plan_tier": plan_tier,
+                "plan": plan_tier,
+                "billing_interval": snapshot["billing_interval"],
+                "billing_status": "awaiting_payment_method",
+                "resumed": True,
+            }
+        if existing_status == "complete":
+            setup_intent = get_stripe_object_field(existing_session, "setup_intent")
+            setup_intent_id = extract_stripe_object_id(setup_intent)
+            payment_method_id = extract_stripe_object_id(get_stripe_object_field(setup_intent, "payment_method"))
+            reconciled = await apply_verification_setup_checkout(
+                {
+                    **existing_setup_transaction,
+                    "setup_intent": setup_intent_id,
+                    "payment_method": payment_method_id,
+                },
+                session_id=existing_session_id,
+                setup_intent_id=setup_intent_id,
+                payment_method_id=payment_method_id,
+            )
+            if reconciled.get("ready"):
+                return {
+                    "url": None,
+                    "session_id": existing_session_id,
+                    "stripe_customer_id": existing_setup_transaction.get("stripe_customer_id"),
+                    "plan_tier": plan_tier,
+                    "plan": plan_tier,
+                    "billing_interval": snapshot["billing_interval"],
+                    "billing_status": "pending_review",
+                    "payment_method_status": "ready",
+                    "resumed": True,
+                    "reconciled": True,
+                }
+            raise HTTPException(status_code=409, detail="The completed Stripe setup did not contain a reusable payment method")
+        idempotency_attempt = existing_session_id
+        await db.payment_transactions.update_one(
+            {"id": existing_setup_transaction.get("id")},
+            {"$set": {
+                "payment_status": "expired",
+                "subscription_status": "expired",
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }},
+        )
+    current = get_verification_subscription_summary(user)
+    blocked_statuses = set(VERIFICATION_SUBSCRIPTION_BLOCKING_STATUSES)
+    if allow_resume:
+        blocked_statuses.discard("awaiting_payment_method")
+    if current["billing_status"] in blocked_statuses:
+        raise HTTPException(status_code=400, detail="This account already has a verification membership or checkout in progress")
+
+    customer_id = await ensure_stripe_customer_for_user(user)
+    if not customer_id:
+        raise HTTPException(status_code=502, detail="Unable to prepare a Stripe customer for verification")
+    metadata = build_stripe_metadata({
+        "user_id": str(user.get("_id") or ""),
+        "user_email": user.get("email"),
+        "purpose": "verification_subscription_setup",
+        "application_id": application_id,
+        "plan_tier": plan_tier,
+        "plan": plan_tier,
+        "billing_interval": snapshot["billing_interval"],
+    })
+    session_kwargs = {
+        "mode": "setup",
+        "currency": "usd",
+        "success_url": (
+            f"{origin_url}/social/verification?verification_setup=complete"
+            f"&session_id={{CHECKOUT_SESSION_ID}}&application_id={quote_plus(application_id)}"
+        ),
+        "cancel_url": f"{origin_url}/social/verification",
+        "client_reference_id": str(user.get("_id") or ""),
+        "customer": customer_id,
+        "metadata": metadata,
+        "setup_intent_data": {"metadata": metadata},
+        "idempotency_key": f"trb-verification-setup-{application_id}-{idempotency_attempt}",
+    }
+    try:
+        session = await asyncio.to_thread(stripe.checkout.Session.create, **session_kwargs)
+    except Exception as exc:
+        logger.exception("Stripe verification payment-method setup failed for %s", user.get("email"))
+        raise HTTPException(status_code=502, detail=f"Stripe checkout failed: {exc}") from exc
+
+    now = datetime.now(timezone.utc).isoformat()
+    transaction = {
+        "id": str(uuid.uuid4()),
+        "session_id": session.id,
+        "user_id": str(user.get("_id") or ""),
+        "user_email": user.get("email"),
+        "purpose": "verification_subscription_setup",
+        "application_id": application_id,
+        "plan": plan_tier,
+        "plan_tier": plan_tier,
+        "billing_interval": snapshot["billing_interval"],
+        "checkout_interval": snapshot["billing_interval"],
+        "checkout_amount_cents": snapshot["amount_cents"],
+        "price_id": snapshot.get("price_id"),
+        "stripe_customer_id": customer_id,
+        "amount": 0,
+        "amount_total": 0,
+        "currency": "usd",
+        "payment_status": "pending",
+        "verification_payment_method_status": "pending",
+        "subscription_status": "awaiting_payment_method",
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.payment_transactions.insert_one(transaction)
+    await db.users.update_one(
+        {"_id": resolve_user_record_id(user.get("_id"))},
+        {"$set": {
+            "verification_subscription_plan_tier": plan_tier,
+            "verification_subscription_billing_interval": snapshot["billing_interval"],
+            "verification_subscription_status": "awaiting_payment_method",
+            "verification_subscription_application_id": application_id,
+            "verification_subscription_session_id": session.id,
+            "verification_subscription_customer_id": customer_id,
+            "verification_subscription_updated_at": now,
+            "updated_at": now,
+        }},
+    )
+    return {
+        "url": session.url,
+        "session_id": session.id,
+        "stripe_customer_id": customer_id,
+        "plan_tier": plan_tier,
+        "plan": plan_tier,
+        "billing_interval": snapshot["billing_interval"],
+        "billing_status": "awaiting_payment_method",
+    }
+
+
+async def apply_verification_setup_checkout(
+    transaction: dict,
+    *,
+    session_id: Optional[str] = None,
+    setup_intent_id: Optional[str] = None,
+    payment_method_id: Optional[str] = None,
+) -> dict:
+    application_id = (transaction.get("application_id") or "").strip()
+    user_id = (transaction.get("user_id") or "").strip()
+    checkout_session_id = (session_id or transaction.get("session_id") or "").strip()
+    setup_intent_id = (setup_intent_id or transaction.get("setup_intent") or "").strip() or None
+    payment_method_id = (payment_method_id or transaction.get("payment_method") or "").strip() or None
+    now = datetime.now(timezone.utc).isoformat()
+    if not application_id:
+        raise HTTPException(status_code=400, detail="Verification application is missing from checkout")
+    application = await db.verification_applications.find_one({"id": application_id}, {"_id": 0})
+    application_status = (application.get("status") or "").strip().lower() if application else "missing"
+    if (
+        not application
+        or str(application.get("user_id") or "") != user_id
+        or application_status not in {"awaiting_payment_method", "pending"}
+    ):
+        return {
+            "ready": False,
+            "ignored": True,
+            "application_id": application_id,
+            "application_status": application_status,
+        }
+    if application_status == "pending" and application.get("payment_method_status") == "ready":
+        return {
+            "ready": True,
+            "ignored": False,
+            "application_id": application_id,
+            "payment_method_status": "ready",
+        }
+    if not payment_method_id:
+        await db.verification_applications.update_one(
+            {"id": application_id},
+            {"$set": {
+                "payment_method_status": "missing",
+                "billing_status": "awaiting_payment_method",
+                "updated_at": now,
+            }},
+        )
+        return {"ready": False, "application_id": application_id}
+
+    application_update_result = await db.verification_applications.update_one(
+        {"id": application_id, "status": "awaiting_payment_method"},
+        {"$set": {
+            "status": "pending",
+            "billing_status": "pending_review",
+            "payment_method_status": "ready",
+            "stripe_customer_id": transaction.get("stripe_customer_id"),
+            "stripe_setup_session_id": checkout_session_id or None,
+            "stripe_setup_intent_id": setup_intent_id,
+            "stripe_payment_method_id": payment_method_id,
+            "payment_method_saved_at": now,
+            "updated_at": now,
+        }},
+    )
+    if not application_update_result.matched_count:
+        latest_application = await db.verification_applications.find_one({"id": application_id}, {"_id": 0})
+        return {
+            "ready": False,
+            "ignored": True,
+            "application_id": application_id,
+            "application_status": (latest_application or {}).get("status") or "missing",
+        }
+    await db.payment_transactions.update_one(
+        {"id": transaction.get("id")},
+        {"$set": {
+            "payment_status": "verified",
+            "status": "complete",
+            "verification_payment_method_status": "ready",
+            "subscription_status": "pending_review",
+            "setup_intent": setup_intent_id,
+            "payment_method": payment_method_id,
+            "updated_at": now,
+        }},
+    )
+    if user_id:
+        await db.users.update_one(
+            {"_id": resolve_user_record_id(user_id)},
+            {"$set": {
+                "verification_subscription_status": "pending_review",
+                "verification_subscription_application_id": application_id,
+                "verification_subscription_customer_id": transaction.get("stripe_customer_id"),
+                "verification_subscription_payment_method_id": payment_method_id,
+                "verification_subscription_setup_intent_id": setup_intent_id,
+                "verification_subscription_updated_at": now,
+                "updated_at": now,
+            }},
+        )
+    return {"ready": True, "application_id": application_id, "payment_method_status": "ready"}
+
+
+def get_verification_subscription_period_end(value: Any) -> Optional[str]:
+    parsed = parse_stripe_timestamp(value)
+    return parsed.isoformat() if parsed else None
+
+
+async def activate_approved_verification_subscription(
+    application: dict,
+    target: dict,
+    *,
+    verification_type: str,
+    admin: dict,
+) -> dict:
+    application_id = (application.get("id") or "").strip()
+    target_id = str(target.get("_id") or application.get("user_id") or "").strip()
+    plan_tier = (application.get("plan_tier") or application.get("plan") or "").strip().lower()
+    billing_interval = (application.get("billing_interval") or "month").strip().lower()
+    snapshot = get_verification_subscription_price_snapshot(plan_tier, billing_interval)
+    now = datetime.now(timezone.utc).isoformat()
+
+    existing_transaction = await db.payment_transactions.find_one({
+        "purpose": "verification_subscription",
+        "application_id": application_id,
+    }, {"_id": 0})
+    customer_id = (
+        application.get("stripe_customer_id")
+        or target.get("verification_subscription_customer_id")
+        or target.get("stripe_customer_id")
+        or (existing_transaction or {}).get("stripe_customer_id")
+        or ""
+    ).strip()
+    payment_method_id = (
+        application.get("stripe_payment_method_id")
+        or target.get("verification_subscription_payment_method_id")
+        or (existing_transaction or {}).get("payment_method")
+        or ""
+    ).strip()
+    existing_subscription_id = (
+        (existing_transaction or {}).get("subscription_id")
+        or application.get("stripe_subscription_id")
+        or target.get("verification_subscription_id")
+        or ""
+    ).strip()
+    subscription = None
+    if existing_transaction:
+        if not existing_subscription_id:
+            if not STRIPE_API_KEY:
+                return {
+                    "activated": False,
+                    "activation_status": "stripe_not_configured",
+                    "configuration_required": True,
+                }
+            if not customer_id:
+                return {
+                    "activated": False,
+                    "activation_status": "subscription_reconciliation_required",
+                }
+            try:
+                customer_subscriptions = await asyncio.to_thread(
+                    stripe.Subscription.list,
+                    customer=customer_id,
+                    status="all",
+                    limit=100,
+                    expand=["data.latest_invoice.payment_intent"],
+                )
+                for candidate in get_stripe_object_field(customer_subscriptions, "data") or []:
+                    candidate_metadata = get_stripe_object_field(candidate, "metadata") or {}
+                    if str(get_stripe_object_field(candidate_metadata, "application_id") or "").strip() == application_id:
+                        subscription = candidate
+                        existing_subscription_id = extract_stripe_object_id(candidate) or ""
+                        break
+            except Exception as exc:
+                logger.warning(
+                    "Unable to search Stripe for verification application %s: %s",
+                    application_id,
+                    exc,
+                )
+                await db.verification_applications.update_one(
+                    {"id": application_id},
+                    {"$set": {
+                        "status": "approved_pending_activation",
+                        "billing_status": "approved_pending_activation",
+                        "activation_status": "subscription_reconciliation_failed",
+                        "activation_error": str(exc)[:1000],
+                        "updated_at": now,
+                    }},
+                )
+                return {
+                    "activated": False,
+                    "activation_status": "subscription_reconciliation_failed",
+                }
+            if subscription is not None and existing_subscription_id:
+                await db.payment_transactions.update_one(
+                    {"id": existing_transaction.get("id")},
+                    {"$set": {
+                        "subscription_id": existing_subscription_id,
+                        "activation_error": None,
+                        "updated_at": now,
+                    }},
+                )
+        if not STRIPE_API_KEY:
+            return {
+                "activated": False,
+                "activation_status": "stripe_not_configured",
+                "configuration_required": True,
+            }
+        try:
+            if subscription is None and existing_subscription_id:
+                subscription = await asyncio.to_thread(
+                    stripe.Subscription.retrieve,
+                    existing_subscription_id,
+                    expand=["latest_invoice.payment_intent"],
+                )
+        except Exception as exc:
+            logger.warning(
+                "Unable to reconcile existing verification subscription %s for application %s: %s",
+                existing_subscription_id,
+                application_id,
+                exc,
+            )
+            await db.payment_transactions.update_one(
+                {"id": existing_transaction.get("id")},
+                {"$set": {
+                    "activation_error": str(exc)[:1000],
+                    "subscription_status": "reconciliation_failed",
+                    "updated_at": now,
+                }},
+            )
+            await db.verification_applications.update_one(
+                {"id": application_id},
+                {"$set": {
+                    "status": "approved_pending_activation",
+                    "billing_status": "approved_pending_activation",
+                    "activation_status": "subscription_reconciliation_failed",
+                    "activation_error": str(exc)[:1000],
+                    "updated_at": now,
+                }},
+            )
+            return {
+                "activated": False,
+                "activation_status": "subscription_reconciliation_failed",
+                "subscription_id": existing_subscription_id,
+            }
+
+    activation_failure = None
+    if subscription is None:
+        if not STRIPE_API_KEY:
+            activation_failure = "stripe_not_configured"
+        elif not snapshot.get("price_id"):
+            activation_failure = "price_not_configured"
+        elif not customer_id or not payment_method_id:
+            activation_failure = "payment_method_not_ready"
+    if activation_failure:
+        await db.verification_applications.update_one(
+            {"id": application_id},
+            {"$set": {
+                "status": "approved_pending_activation",
+                "billing_status": "approved_pending_activation",
+                "activation_status": activation_failure,
+                "activation_error": None,
+                "updated_at": now,
+            }},
+        )
+        return {
+            "activated": False,
+            "activation_status": activation_failure,
+            "configuration_required": activation_failure in {"stripe_not_configured", "price_not_configured"},
+        }
+
+    transaction = existing_transaction or {
+        "id": str(uuid.uuid4()),
+        "session_id": application.get("stripe_setup_session_id"),
+        "user_id": target_id,
+        "user_email": target.get("email") or application.get("user_email"),
+        "purpose": "verification_subscription",
+        "application_id": application_id,
+        "plan": plan_tier,
+        "plan_tier": plan_tier,
+        "billing_interval": billing_interval,
+        "checkout_interval": billing_interval,
+        "checkout_amount_cents": snapshot["amount_cents"],
+        "price_id": snapshot["price_id"],
+        "stripe_customer_id": customer_id,
+        "payment_method": payment_method_id,
+        "amount": snapshot["amount_cents"] / 100,
+        "amount_total": None,
+        "currency": "usd",
+        "payment_status": "pending",
+        "subscription_status": "activation_processing",
+        "created_at": now,
+        "updated_at": now,
+    }
+    if not existing_transaction:
+        await db.payment_transactions.insert_one(transaction)
+    elif subscription is None:
+        await db.payment_transactions.update_one(
+            {"id": existing_transaction.get("id")},
+            {"$set": {
+                "payment_status": "pending",
+                "subscription_status": "activation_processing",
+                "activation_error": None,
+                "updated_at": now,
+            }},
+        )
+
+    if subscription is None:
+        metadata = build_stripe_metadata({
+            "user_id": target_id,
+            "user_email": target.get("email") or application.get("user_email"),
+            "purpose": "verification_subscription",
+            "application_id": application_id,
+            "plan_tier": plan_tier,
+            "plan": plan_tier,
+            "billing_interval": billing_interval,
+            "verification_type": verification_type,
+            "approved_by": str(admin.get("_id") or ""),
+        })
+        try:
+            subscription = await asyncio.to_thread(
+                stripe.Subscription.create,
+                customer=customer_id,
+                items=[{"price": snapshot["price_id"], "quantity": 1}],
+                default_payment_method=payment_method_id,
+                payment_behavior="default_incomplete",
+                payment_settings={"save_default_payment_method": "on_subscription"},
+                metadata=metadata,
+                expand=["latest_invoice.payment_intent"],
+                idempotency_key=f"trb-verification-{application_id}",
+            )
+        except Exception as exc:
+            logger.warning("Verification subscription activation failed for application %s: %s", application_id, exc)
+            await db.payment_transactions.update_one(
+                {"id": transaction.get("id")},
+                {"$set": {
+                    "payment_status": "failed",
+                    "subscription_status": "activation_failed",
+                    "activation_error": str(exc)[:1000],
+                    "updated_at": now,
+                }},
+            )
+            await db.verification_applications.update_one(
+                {"id": application_id},
+                {"$set": {
+                    "status": "approved_pending_activation",
+                    "billing_status": "approved_pending_activation",
+                    "activation_status": "payment_failed",
+                    "activation_error": str(exc)[:1000],
+                    "updated_at": now,
+                }},
+            )
+            return {"activated": False, "activation_status": "payment_failed"}
+
+    subscription_id = extract_stripe_object_id(subscription)
+    subscription_status = str(get_stripe_object_field(subscription, "status") or "").strip().lower()
+    latest_invoice = get_stripe_object_field(subscription, "latest_invoice")
+    activation_payment_url = get_safe_social_url(get_stripe_object_field(latest_invoice, "hosted_invoice_url")) if latest_invoice else None
+    if subscription_status not in {"active", "trialing"}:
+        await db.payment_transactions.update_one(
+            {"id": transaction.get("id")},
+            {"$set": {
+                "subscription_id": subscription_id,
+                "payment_status": "pending",
+                "subscription_status": subscription_status or "activation_pending",
+                "activation_payment_url": activation_payment_url,
+                "updated_at": now,
+            }},
+        )
+        await db.verification_applications.update_one(
+            {"id": application_id},
+            {"$set": {
+                "status": "approved_pending_activation",
+                "billing_status": "approved_pending_activation",
+                "activation_status": subscription_status or "activation_pending",
+                "activation_payment_url": activation_payment_url,
+                "stripe_subscription_id": subscription_id,
+                "updated_at": now,
+            }},
+        )
+        await db.users.update_one(
+            {"_id": resolve_user_record_id(target_id)},
+            {"$set": {
+                "verification_subscription_plan_tier": plan_tier,
+                "verification_subscription_billing_interval": billing_interval,
+                "verification_subscription_status": subscription_status or "activation_pending",
+                "verification_subscription_id": subscription_id,
+                "verification_subscription_customer_id": customer_id,
+                "verification_subscription_payment_method_id": payment_method_id,
+                "verification_subscription_application_id": application_id,
+                "verification_subscription_activation_payment_url": activation_payment_url,
+                "verification_subscription_updated_at": now,
+                "updated_at": now,
+            }},
+        )
+        return {
+            "activated": False,
+            "activation_status": subscription_status or "activation_pending",
+            "subscription_id": subscription_id,
+            "activation_payment_url": activation_payment_url,
+        }
+
+    current_period_end = get_verification_subscription_period_end(get_stripe_object_field(subscription, "current_period_end"))
+    payment_intent_id = extract_stripe_object_id(get_stripe_object_field(latest_invoice, "payment_intent")) if latest_invoice else None
+    await db.payment_transactions.update_one(
+        {"id": transaction.get("id")},
+        {"$set": {
+            "subscription_id": subscription_id,
+            "payment_intent": payment_intent_id,
+            "payment_status": "paid",
+            "subscription_status": subscription_status,
+            "subscription_current_period_end": current_period_end,
+            "activated_at": now,
+            "updated_at": now,
+        }},
+    )
+    activation_claim = await db.verification_applications.update_one(
+        {
+            "id": application_id,
+            "status": {"$in": ["approval_processing", "approved_pending_activation"]},
+        },
+        {"$set": {
+            "status": "approval_processing",
+            "billing_status": "active",
+            "activation_status": "active",
+            "activation_error": None,
+            "activation_payment_url": None,
+            "stripe_subscription_id": subscription_id,
+            "subscription_current_period_end": current_period_end,
+            "activated_at": now,
+            "updated_at": now,
+        }},
+    )
+    if not activation_claim.matched_count:
+        raise HTTPException(status_code=409, detail="This verification application is being changed by another owner action")
+    await db.users.update_one(
+        {"_id": resolve_user_record_id(target_id)},
+        {"$set": {
+            "verification_subscription_plan_tier": plan_tier,
+            "verification_subscription_billing_interval": billing_interval,
+            "verification_subscription_status": subscription_status,
+            "verification_subscription_id": subscription_id,
+            "verification_subscription_customer_id": customer_id,
+            "verification_subscription_payment_method_id": payment_method_id,
+            "verification_subscription_current_period_end": current_period_end,
+            "verification_subscription_cancel_at_period_end": False,
+            "verification_subscription_activation_payment_url": None,
+            "verification_subscription_application_id": application_id,
+            "verification_subscription_updated_at": now,
+            "verification_status": "verified",
+            "verification_type": verification_type,
+            "verification_source": "verification_subscription",
+            "verification_decided_at": now,
+            "verification_decided_by": str(admin.get("_id") or ""),
+            "updated_at": now,
+        }},
+    )
+    await sync_account_verification_to_artist_profiles(
+        target_id,
+        status="verified",
+        verification_type=verification_type,
+        now=now,
+    )
+    activation_finish = await db.verification_applications.update_one(
+        {"id": application_id, "status": "approval_processing"},
+        {"$set": {
+            "status": "approved",
+            "approval_processing_expires_at": None,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }},
+    )
+    if not activation_finish.matched_count:
+        raise HTTPException(status_code=409, detail="This verification application changed before activation finished")
+    return {
+        "activated": True,
+        "activation_status": "active",
+        "subscription_id": subscription_id,
+        "subscription_status": subscription_status,
+        "current_period_end": current_period_end,
+    }
+
+
+async def sync_verification_application_artist_badge(
+    application: Optional[dict],
+    *,
+    verified: bool,
+    now: str,
+) -> None:
+    """Keep an application-linked artist badge aligned with paid eligibility."""
+    application = application or {}
+    application_id = str(application.get("id") or "").strip()
+    artist_id = str(application.get("artist_id") or "").strip()
+    if not artist_id:
+        return
+
+    profile_query: dict = {"id": artist_id}
+    application_decided_at = application.get("decided_at")
+    same_application_queries = []
+    if application_id:
+        same_application_queries.append({"verification_application_id": application_id})
+    if application_decided_at:
+        # Older rows predate verification_application_id. The approval route
+        # wrote the same decision timestamp to the app and artist, which gives
+        # us a safe ownership bridge without claiming a newer legacy row.
+        same_application_queries.append({"$and": [
+            {"verification_source": "verification_application"},
+            {"verification_decided_at": application_decided_at},
+            {"$or": [
+                {"verification_application_id": {"$exists": False}},
+                {"verification_application_id": None},
+            ]},
+        ]})
+    if verified:
+        # Restoration may reclaim this app's own profile or a currently
+        # unverified/unowned profile, but never a manual or newer-app badge.
+        same_application_queries.append({"$and": [
+            {"verification_status": {"$ne": "verified"}},
+            {"$or": [
+                {"verification_source": {"$exists": False}},
+                {"verification_source": None},
+            ]},
+        ]})
+    elif not same_application_queries:
+        same_application_queries.append({"verification_source": "verification_application"})
+    profile_query["$or"] = same_application_queries
+    profile_result = await db.artist_profiles.update_one(
+        profile_query,
+        {"$set": {
+            "verification_status": "verified" if verified else "unverified",
+            "verification_type": "blue" if verified else None,
+            "verified_by_trb": verified,
+            "verified_by_trb_at": now if verified else None,
+            "verification_source": "verification_application" if verified else None,
+            "verification_application_id": application_id if verified and application_id else None,
+            "verification_decided_at": now,
+            "updated_at": now,
+        }},
+    )
+    if profile_result.matched_count:
+        await db.store_releases.update_many(
+            {"artist_id": artist_id},
+            {"$set": {"verified_by_trb": verified, "updated_at": now}},
+        )
+
+
+async def sync_verification_subscription_from_stripe_event(
+    transaction: dict,
+    *,
+    event_type: str,
+    data_object: Any,
+    stripe_event_id: Optional[str] = None,
+    stripe_event_created: Optional[int] = None,
+) -> dict:
+    """Serialize BASEWIRE billing updates across webhooks and status polling.
+
+    Stripe can deliver events concurrently, while the payment-status endpoint can
+    independently reconcile the same Checkout Session.  Hold a short database
+    lease through the transaction, account, application, and artist updates so a
+    stale Checkout read cannot become the last writer after a renewal failure.
+    """
+    transaction_id = str(transaction.get("id") or "").strip()
+    if not transaction_id:
+        raise HTTPException(status_code=409, detail="The BASEWIRE payment transaction is missing its identifier")
+
+    lock_id = str(uuid.uuid4())
+    lock_now = datetime.now(timezone.utc)
+    lock_expires_at = (lock_now + timedelta(minutes=2)).isoformat()
+    lock_result = await db.payment_transactions.update_one(
+        {
+            "id": transaction_id,
+            "$or": [
+                {"verification_sync_lock_id": {"$exists": False}},
+                {"verification_sync_lock_id": None},
+                {"verification_sync_lock_expires_at": {"$lte": lock_now.isoformat()}},
+            ],
+        },
+        {"$set": {
+            "verification_sync_lock_id": lock_id,
+            "verification_sync_lock_expires_at": lock_expires_at,
+        }},
+    )
+    if not lock_result.matched_count:
+        latest = await db.payment_transactions.find_one({"id": transaction_id}, {"_id": 0})
+        if stripe_event_id and latest and latest.get("stripe_last_event_id") == stripe_event_id:
+            return {
+                **latest,
+                "stripe_ignored_event_type": (event_type or "").strip().lower(),
+                "stripe_ignored_event_id": stripe_event_id,
+            }
+        # A signed webhook must fail so Stripe retries it after the current
+        # writer releases the lease. Status polling can likewise retry safely.
+        raise HTTPException(status_code=409, detail="BASEWIRE billing is already being reconciled; please retry")
+
+    try:
+        latest_transaction = await db.payment_transactions.find_one({"id": transaction_id}, {"_id": 0})
+        return await _sync_verification_subscription_from_stripe_event_locked(
+            latest_transaction or transaction,
+            event_type=event_type,
+            data_object=data_object,
+            stripe_event_id=stripe_event_id,
+            stripe_event_created=stripe_event_created,
+        )
+    finally:
+        await db.payment_transactions.update_one(
+            {"id": transaction_id, "verification_sync_lock_id": lock_id},
+            {"$set": {
+                "verification_sync_lock_id": None,
+                "verification_sync_lock_expires_at": None,
+            }},
+        )
+
+
+def verification_transaction_owns_user_generation(
+    user: Optional[dict],
+    transaction: dict,
+    *,
+    subscription_id: Optional[str],
+    application_id: Optional[str],
+) -> bool:
+    """Return whether this transaction is still the user's current flow.
+
+    Session is the strongest generation marker because a new Checkout/Setup
+    flow can intentionally retain the canceled subscription ID until Stripe
+    creates its replacement. Application is next, then subscription for older
+    rows that predate the newer flow markers.
+    """
+    if not user:
+        return True
+    current_session_id = str(user.get("verification_subscription_session_id") or "").strip()
+    transaction_session_id = str(transaction.get("session_id") or "").strip()
+    if current_session_id:
+        return bool(transaction_session_id and transaction_session_id == current_session_id)
+
+    current_application_id = str(user.get("verification_subscription_application_id") or "").strip()
+    transaction_application_id = str(application_id or transaction.get("application_id") or "").strip()
+    if current_application_id:
+        return bool(transaction_application_id and transaction_application_id == current_application_id)
+
+    current_subscription_id = str(user.get("verification_subscription_id") or "").strip()
+    transaction_subscription_id = str(subscription_id or transaction.get("subscription_id") or "").strip()
+    if current_subscription_id:
+        return bool(transaction_subscription_id and transaction_subscription_id == current_subscription_id)
+    return True
+
+
+async def _sync_verification_subscription_from_stripe_event_locked(
+    transaction: dict,
+    *,
+    event_type: str,
+    data_object: Any,
+    stripe_event_id: Optional[str] = None,
+    stripe_event_created: Optional[int] = None,
+) -> dict:
+    normalized_event_type = (event_type or "").strip().lower()
+    plan_tier = (transaction.get("plan_tier") or transaction.get("plan") or "basic").strip().lower()
+    billing_interval = (transaction.get("billing_interval") or transaction.get("checkout_interval") or "month").strip().lower()
+    user_id = str(transaction.get("user_id") or "").strip()
+    application_id = (transaction.get("application_id") or "").strip() or None
+    now = datetime.now(timezone.utc).isoformat()
+    previous_event_id = str(transaction.get("stripe_last_event_id") or "").strip() or None
+    try:
+        previous_event_created = int(transaction.get("stripe_last_event_created"))
+    except (TypeError, ValueError):
+        previous_event_created = None
+    try:
+        incoming_event_created = int(stripe_event_created) if stripe_event_created is not None else None
+    except (TypeError, ValueError):
+        incoming_event_created = None
+    if (
+        (stripe_event_id and previous_event_id == stripe_event_id)
+        or (
+            incoming_event_created is not None
+            and previous_event_created is not None
+            and incoming_event_created < previous_event_created
+        )
+    ):
+        return {
+            **transaction,
+            "stripe_ignored_event_type": normalized_event_type,
+            "stripe_ignored_event_id": stripe_event_id,
+            "stripe_ignored_event_created": incoming_event_created,
+        }
+
+    subscription_value = get_stripe_object_field(data_object, "subscription")
+    subscription_id = extract_stripe_object_id(subscription_value) or (
+        extract_stripe_object_id(data_object) if normalized_event_type.startswith("customer.subscription") else None
+    ) or transaction.get("subscription_id")
+    stored_subscription_id = (transaction.get("subscription_id") or "").strip() or None
+    stored_subscription_status = (transaction.get("subscription_status") or "").strip().lower()
+    if (
+        normalized_event_type in {"checkout.session.completed", "checkout.session.async_payment_succeeded"}
+        and stored_subscription_status
+        and stored_subscription_status not in {"pending", "checkout_pending", "payment_pending"}
+    ):
+        return {
+            **transaction,
+            "stripe_ignored_event_type": normalized_event_type,
+            "stripe_ignored_reason": "historical_checkout_state",
+        }
+    reconciled_current_subscription = None
+    if (
+        STRIPE_API_KEY
+        and subscription_id
+        and normalized_event_type != "customer.subscription.deleted"
+        and (
+            normalized_event_type in {"checkout.session.completed", "checkout.session.async_payment_succeeded"}
+            or (
+                stripe_event_id
+                and (
+                    normalized_event_type.startswith("invoice.")
+                    or normalized_event_type.startswith("payment_intent.")
+                    or normalized_event_type.startswith("customer.subscription.")
+                )
+            )
+        )
+    ):
+        try:
+            reconciled_current_subscription = await asyncio.to_thread(
+                stripe.Subscription.retrieve,
+                subscription_id,
+                expand=["latest_invoice.payment_intent"],
+            )
+        except Exception as exc:
+            logger.warning("Unable to reconcile current BASEWIRE subscription %s: %s", subscription_id, exc)
+            raise HTTPException(status_code=502, detail="Unable to reconcile the current Stripe membership state") from exc
+    if (
+        stored_subscription_status == "canceled"
+        and normalized_event_type != "customer.subscription.deleted"
+        and (not stored_subscription_id or not subscription_id or stored_subscription_id == subscription_id)
+    ):
+        # A Stripe subscription cannot return from its terminal canceled state.
+        # Ignore every later non-deletion event for that same subscription so
+        # delayed paid or failed invoices cannot regress its terminal state.
+        await db.payment_transactions.update_one(
+            {"id": transaction.get("id")},
+            {"$set": {
+                "stripe_ignored_event_type": normalized_event_type,
+                "stripe_ignored_event_at": now,
+                "updated_at": now,
+            }},
+        )
+        return {
+            **transaction,
+            "stripe_ignored_event_type": normalized_event_type,
+            "stripe_ignored_event_at": now,
+        }
+    subscription_object = reconciled_current_subscription or (
+        subscription_value if subscription_value and not isinstance(subscription_value, str) else data_object
+    )
+    status = str(get_stripe_object_field(subscription_object, "status") or get_stripe_object_field(data_object, "status") or "").strip().lower()
+    current_period_end = get_verification_subscription_period_end(get_stripe_object_field(subscription_object, "current_period_end"))
+    cancel_at_period_end = bool(
+        get_stripe_object_field(subscription_object, "cancel_at_period_end")
+        or transaction.get("subscription_cancel_at_period_end")
+    )
+
+    if not current_period_end and normalized_event_type.startswith("invoice"):
+        invoice_lines = get_stripe_object_field(data_object, "lines")
+        for line in get_stripe_object_field(invoice_lines, "data") or []:
+            period = get_stripe_object_field(line, "period")
+            current_period_end = get_verification_subscription_period_end(get_stripe_object_field(period, "end"))
+            if current_period_end:
+                break
+    if normalized_event_type == "checkout.session.completed" and reconciled_current_subscription is None:
+        checkout_payment_status = str(get_stripe_object_field(data_object, "payment_status") or "").strip().lower()
+        if checkout_payment_status in {"paid", "no_payment_required"}:
+            status = "active"
+        else:
+            status = "payment_pending"
+    elif normalized_event_type == "checkout.session.async_payment_succeeded" and reconciled_current_subscription is None:
+        status = "active"
+    elif normalized_event_type == "invoice.paid" and reconciled_current_subscription is None:
+        status = "active"
+    elif (
+        normalized_event_type in {"invoice.payment_failed", "invoice.payment_action_required", "payment_intent.payment_failed"}
+        and reconciled_current_subscription is None
+    ):
+        status = "past_due"
+    elif normalized_event_type == "customer.subscription.deleted" or status == "canceled":
+        status = "canceled"
+        cancel_at_period_end = False
+        current_period_end = None
+    if cancel_at_period_end and status in {"active", "trialing"}:
+        status = "canceling"
+    if not status:
+        status = (transaction.get("subscription_status") or "pending").strip().lower()
+
+    payment_status = transaction.get("payment_status")
+    if status in {"active", "trialing", "canceling"}:
+        payment_status = "paid"
+    elif status in {"past_due", "unpaid", "incomplete", "incomplete_expired"}:
+        payment_status = "failed"
+    transaction_update = {
+        "subscription_id": subscription_id,
+        "subscription_status": status,
+        "subscription_current_period_end": current_period_end,
+        "subscription_cancel_at_period_end": cancel_at_period_end,
+        "payment_status": payment_status,
+        "stripe_event_type": normalized_event_type,
+        "stripe_last_event_at": now,
+        **({"stripe_last_event_id": stripe_event_id} if stripe_event_id else {}),
+        **({"stripe_last_event_created": incoming_event_created} if incoming_event_created is not None else {}),
+        "updated_at": now,
+    }
+
+    user_update = {
+        "verification_subscription_plan_tier": plan_tier,
+        "verification_subscription_billing_interval": billing_interval,
+        "verification_subscription_status": status,
+        "verification_subscription_id": subscription_id,
+        "verification_subscription_session_id": transaction.get("session_id"),
+        "verification_subscription_current_period_end": current_period_end,
+        "verification_subscription_cancel_at_period_end": cancel_at_period_end,
+        "verification_subscription_application_id": application_id,
+        "verification_subscription_updated_at": now,
+        "updated_at": now,
+    }
+    application = None
+    if application_id:
+        application = await db.verification_applications.find_one({"id": application_id}, {"_id": 0})
+    current_user = await db.users.find_one(
+        {"_id": resolve_user_record_id(user_id)},
+        {"password_hash": 0},
+    ) if user_id else None
+    owns_user_generation = verification_transaction_owns_user_generation(
+        current_user,
+        transaction,
+        subscription_id=subscription_id,
+        application_id=application_id,
+    )
+    transaction_update["user_membership_update_skipped"] = not owns_user_generation
+    protected_existing_badge = bool(
+        current_user
+        and (current_user.get("verification_status") or "").strip().lower() == "verified"
+        and (current_user.get("verification_source") or "").strip().lower() not in {"", "verification_subscription"}
+    )
+
+    paid_application_entitled = bool(
+        plan_tier in VERIFICATION_BADGE_PLAN_TIERS
+        and status in {"active", "trialing", "canceling"}
+        and application
+        and (application.get("status") or "").strip().lower() in {"approved", "approved_pending_activation"}
+        and application.get("decided_at")
+    )
+    grant_paid_badge = bool(paid_application_entitled and owns_user_generation and not protected_existing_badge)
+    verification_type = (application.get("verification_type") or "blue").strip().lower() if application else None
+    if paid_application_entitled:
+        await db.verification_applications.update_one(
+            {"id": application_id},
+            {"$set": {
+                "status": "approved",
+                "billing_status": status,
+                "activation_status": "active" if status in {"active", "trialing"} else status,
+                "stripe_subscription_id": subscription_id,
+                "subscription_current_period_end": current_period_end,
+                "updated_at": now,
+            }},
+        )
+    elif application_id:
+        await db.verification_applications.update_one(
+            {"id": application_id},
+            {"$set": {
+                "billing_status": status,
+                "stripe_subscription_id": subscription_id,
+                "subscription_current_period_end": current_period_end,
+                "updated_at": now,
+            }},
+        )
+    if grant_paid_badge:
+        user_update.update({
+            "verification_status": "verified",
+            "verification_type": verification_type,
+            "verification_source": "verification_subscription",
+        })
+
+    remove_paid_badge = False
+    if status == "canceled" and user_id and owns_user_generation:
+        remove_paid_badge = bool(
+            current_user
+            and (current_user.get("verification_source") or "").strip().lower() == "verification_subscription"
+        )
+        if remove_paid_badge:
+            user_update.update({
+                "verification_status": "unverified",
+                "verification_type": None,
+                "verification_source": None,
+                "verification_expired_at": now,
+            })
+    if user_id and owns_user_generation:
+        await db.users.update_one({"_id": resolve_user_record_id(user_id)}, {"$set": user_update})
+    if grant_paid_badge:
+        await sync_account_verification_to_artist_profiles(
+            user_id,
+            status="verified",
+            verification_type=verification_type,
+            now=now,
+        )
+    elif remove_paid_badge:
+        await sync_account_verification_to_artist_profiles(
+            user_id,
+            status="unverified",
+            verification_type=None,
+            now=now,
+        )
+    if application and application.get("artist_id"):
+        await sync_verification_application_artist_badge(
+            application,
+            verified=paid_application_entitled,
+            now=now,
+        )
+    # Commit the event marker last. If account/application/profile persistence
+    # fails, Stripe can retry the same event and finish the idempotent writes.
+    await db.payment_transactions.update_one({"id": transaction.get("id")}, {"$set": transaction_update})
+    return {
+        **transaction,
+        **transaction_update,
+        "plan_tier": plan_tier,
+        "billing_interval": billing_interval,
+    }
+
+
+async def revoke_verification_application_and_billing(
+    application: dict,
+    target: dict,
+    *,
+    actor: dict,
+    reason: str,
+) -> dict:
+    application_id = (application.get("id") or "").strip()
+    target_id = str(target.get("_id") or application.get("user_id") or "").strip()
+    now = datetime.now(timezone.utc).isoformat()
+    transaction = await db.payment_transactions.find_one(
+        {"purpose": "verification_subscription", "application_id": application_id},
+        {"_id": 0},
+        sort=[("created_at", -1)],
+    )
+    subscription_id = (
+        application.get("stripe_subscription_id")
+        or target.get("verification_subscription_id")
+        or (transaction or {}).get("subscription_id")
+        or ""
+    ).strip()
+    current_billing_status = (
+        application.get("billing_status_before_revocation")
+        or (
+            (transaction or {}).get("subscription_status")
+            if (target.get("verification_subscription_status") or "").strip().lower() == "cancellation_failed"
+            else None
+        )
+        or target.get("verification_subscription_status")
+        or application.get("billing_status")
+        or (transaction or {}).get("subscription_status")
+        or ""
+    ).strip().lower()
+    requested_cancellation_mode = (
+        application.get("cancellation_mode_requested")
+        or ("period_end" if current_billing_status in {"active", "trialing", "canceling"} else "immediate")
+    )
+    revocation_lease_expires_at = (
+        datetime.now(timezone.utc) + timedelta(minutes=VERIFICATION_OWNER_ACTION_LEASE_MINUTES)
+    ).isoformat()
+
+    # Close the badge path before touching Stripe so an invoice webhook racing
+    # with revocation cannot re-grant an application that is no longer approved.
+    revocation_claim = await db.verification_applications.update_one(
+        {
+            "id": application_id,
+            "$or": [
+                {"status": {"$in": ["approved", "approved_pending_activation", "revocation_pending_cancellation"]}},
+                {
+                    "status": "revocation_processing",
+                    "revocation_processing_expires_at": {"$lte": now},
+                },
+            ],
+        },
+        {"$set": {
+            "status": "revocation_processing",
+            "revocation_processing_expires_at": revocation_lease_expires_at,
+            "activation_status": "revocation_processing",
+            "activation_payment_url": None,
+            "decision_reason": reason,
+            "decided_at": now,
+            "decided_by": str(actor.get("_id") or ""),
+            "billing_status_before_revocation": current_billing_status,
+            "cancellation_mode_requested": requested_cancellation_mode,
+            "updated_at": now,
+        }},
+    )
+    if not revocation_claim.matched_count:
+        raise HTTPException(status_code=409, detail="This verification application is being changed by another owner action")
+    await db.users.update_one(
+        {"_id": resolve_user_record_id(target_id)},
+        {"$set": {
+            "verification_status": "revoked",
+            "verification_type": None,
+            "verification_source": None,
+            "verification_reason": reason,
+            "verification_decided_at": now,
+            "verification_decided_by": str(actor.get("_id") or ""),
+            "verification_subscription_activation_payment_url": None,
+            "updated_at": now,
+        }},
+    )
+    await sync_account_verification_to_artist_profiles(
+        target_id,
+        status="revoked",
+        verification_type=None,
+        now=now,
+    )
+
+    billing_status = "not_activated"
+    cancel_at_period_end = False
+    current_period_end = application.get("subscription_current_period_end") or target.get("verification_subscription_current_period_end")
+    cancellation_mode = "none"
+    if subscription_id:
+        if not STRIPE_API_KEY:
+            await db.verification_applications.update_one(
+                {"id": application_id},
+                {"$set": {
+                    "status": "revocation_pending_cancellation",
+                    "revocation_processing_expires_at": None,
+                    "billing_status": "cancellation_failed",
+                    "activation_status": "revoked",
+                    "cancellation_error": "Stripe is not configured",
+                    "updated_at": now,
+                }},
+            )
+            raise HTTPException(status_code=500, detail="Stripe is required to stop this verification subscription")
+        try:
+            reconciled_subscription = None
+            subscription_confirmed_missing = False
+            if (application.get("status") or "").strip().lower() in {
+                "revocation_processing",
+                "revocation_pending_cancellation",
+            }:
+                try:
+                    reconciled_subscription = await asyncio.to_thread(
+                        stripe.Subscription.retrieve,
+                        subscription_id,
+                    )
+                except Exception as reconcile_exc:
+                    reconcile_message = str(reconcile_exc).lower()
+                    if "no such subscription" in reconcile_message or "resource_missing" in reconcile_message:
+                        subscription_confirmed_missing = True
+                    else:
+                        raise
+            reconciled_status = str(get_stripe_object_field(reconciled_subscription, "status") or "").strip().lower()
+            if subscription_confirmed_missing or reconciled_status == "canceled":
+                billing_status = "canceled"
+                current_period_end = None
+                cancellation_mode = "immediate"
+            elif (
+                requested_cancellation_mode == "period_end"
+                and reconciled_subscription is not None
+                and bool(get_stripe_object_field(reconciled_subscription, "cancel_at_period_end"))
+            ):
+                billing_status = "canceling"
+                cancel_at_period_end = True
+                cancellation_mode = "period_end"
+                current_period_end = (
+                    get_verification_subscription_period_end(
+                        get_stripe_object_field(reconciled_subscription, "current_period_end")
+                    )
+                    or current_period_end
+                )
+            elif requested_cancellation_mode == "period_end":
+                stripe_subscription = await asyncio.to_thread(
+                    stripe.Subscription.modify,
+                    subscription_id,
+                    cancel_at_period_end=True,
+                )
+                billing_status = "canceling"
+                cancel_at_period_end = True
+                cancellation_mode = "period_end"
+                current_period_end = (
+                    get_verification_subscription_period_end(get_stripe_object_field(stripe_subscription, "current_period_end"))
+                    or current_period_end
+                )
+            else:
+                await asyncio.to_thread(stripe.Subscription.cancel, subscription_id)
+                billing_status = "canceled"
+                current_period_end = None
+                cancellation_mode = "immediate"
+        except Exception as exc:
+            logger.exception("Unable to stop verification subscription %s during revocation", subscription_id)
+            await db.verification_applications.update_one(
+                {"id": application_id},
+                {"$set": {
+                    "status": "revocation_pending_cancellation",
+                    "revocation_processing_expires_at": None,
+                    "billing_status": "cancellation_failed",
+                    "activation_status": "revoked",
+                    "cancellation_error": str(exc)[:1000],
+                    "updated_at": now,
+                }},
+            )
+            await db.users.update_one(
+                {"_id": resolve_user_record_id(target_id)},
+                {"$set": {
+                    "verification_subscription_status": "cancellation_failed",
+                    "verification_subscription_cancellation_error": str(exc)[:1000],
+                    "verification_subscription_updated_at": now,
+                    "updated_at": now,
+                }},
+            )
+            raise HTTPException(status_code=502, detail="Badge revoked, but Stripe cancellation failed; retry is required") from exc
+
+    application_update = {
+        "status": "revoked",
+        "revocation_processing_expires_at": None,
+        "billing_status": billing_status,
+        "activation_status": "revoked",
+        "activation_payment_url": None,
+        "cancellation_mode": cancellation_mode,
+        "subscription_cancel_at_period_end": cancel_at_period_end,
+        "subscription_current_period_end": current_period_end,
+        "cancellation_error": None,
+        "revoked_at": now,
+        "updated_at": now,
+    }
+    revocation_finish = await db.verification_applications.update_one(
+        {"id": application_id, "status": "revocation_processing"},
+        {"$set": application_update},
+    )
+    if not revocation_finish.matched_count:
+        raise HTTPException(status_code=409, detail="This verification application changed before revocation finished")
+    user_update = {
+        "verification_subscription_status": billing_status,
+        "verification_subscription_cancel_at_period_end": cancel_at_period_end,
+        "verification_subscription_current_period_end": current_period_end,
+        "verification_subscription_cancellation_requested_at": now if subscription_id else None,
+        "verification_subscription_cancellation_reason": reason,
+        "verification_subscription_cancellation_error": None,
+        "verification_subscription_updated_at": now,
+        "updated_at": now,
+    }
+    await db.users.update_one({"_id": resolve_user_record_id(target_id)}, {"$set": user_update})
+    if transaction:
+        await db.payment_transactions.update_one(
+            {"id": transaction.get("id")},
+            {"$set": {
+                "subscription_status": billing_status,
+                "subscription_cancel_at_period_end": cancel_at_period_end,
+                "subscription_current_period_end": current_period_end,
+                "subscription_cancellation_requested_at": now,
+                "subscription_cancellation_reason": reason,
+                "updated_at": now,
+            }},
+        )
+    if application.get("artist_id"):
+        await sync_verification_application_artist_badge(
+            application,
+            verified=False,
+            now=now,
+        )
+    return {
+        "revoked": True,
+        "subscription_id": subscription_id or None,
+        "billing_status": billing_status,
+        "cancel_at_period_end": cancel_at_period_end,
+        "current_period_end": current_period_end,
+        "cancellation_mode": cancellation_mode,
+    }
 
 
 async def sync_account_verification_to_artist_profiles(
@@ -35600,6 +37571,7 @@ async def serialize_public_social_user(user: dict, viewer: Optional[dict] = None
             "user_id": str(viewer.get("_id") or viewer.get("id") or ""),
             "followed_user_id": user_id,
         }))
+    account_kind = get_public_social_account_kind(user)
     return _json_safe_value({
         "id": user_id,
         "handle": user.get("social_handle") or "",
@@ -35612,6 +37584,8 @@ async def serialize_public_social_user(user: dict, viewer: Optional[dict] = None
         "verified": user_is_verified(user),
         "verification_status": "verified" if user_is_verified(user) else "unverified",
         "verification_type": get_verification_type(user),
+        "account_kind": account_kind,
+        "is_label": account_kind == "label",
         "viewer_following": viewer_following,
         "follower_count": int(follower_count or 0),
         "following_count": int(following_count or 0),
@@ -35641,6 +37615,9 @@ async def serialize_admin_social_user(user: dict) -> dict:
         "social_profile": serialize_social_profile(user),
         "verification_status": user.get("verification_status") or "unverified",
         "verification_type": get_verification_type(user),
+        "verification_subscription_plan_tier": (user.get("verification_subscription_plan_tier") or "").strip().lower() or None,
+        "verification_subscription": get_verification_subscription_summary(user),
+        "can_request_gold": user_can_request_gold_verification(user),
         "verification_eligible_override": bool(user.get("verification_eligible_override")),
         "verified": user_is_verified(user),
         "social_suspension": get_active_social_suspension(user),
@@ -36307,6 +38284,8 @@ async def upload_my_artist_profile_image(
 @api_router.post("/artist-profile/me/request-verification")
 async def request_my_artist_profile_verification(payload: ArtistProfileVerificationRequest, request: Request):
     user = await get_current_user(request)
+    if user_is_verified(user):
+        raise HTTPException(status_code=409, detail="This account already has a verification badge")
     artist = await get_or_create_my_artist_profile(user)
     if not user_has_paid_verification_eligibility(user):
         raise HTTPException(status_code=403, detail="Verification requests are available to paid plans unless an admin enables eligibility.")
@@ -36465,11 +38444,29 @@ async def search_social(request: Request, q: str = Query("", min_length=0, max_l
         {"password_hash": 0},
     ).sort("updated_at", -1).to_list(min((limit * 3) + 1, 200))
 
+    artist_owner_record_ids = list(dict.fromkeys(
+        resolved
+        for owner_id in [
+            artist.get("claimed_by_user_id") or artist.get("owner_user_id")
+            for artist in artists
+        ]
+        if owner_id and (resolved := resolve_user_record_id(owner_id))
+    ))
+    artist_owner_lookup = {}
+    if artist_owner_record_ids:
+        artist_owner_docs = await db.users.find(
+            {"_id": {"$in": artist_owner_record_ids}},
+            {"password_hash": 0},
+        ).to_list(len(artist_owner_record_ids))
+        artist_owner_lookup = {
+            str(owner.get("_id") or owner.get("id") or ""): owner
+            for owner in artist_owner_docs
+        }
+
     artist_results = []
     for artist in artists:
         post_count = await db.social_posts.count_documents({"artist_id": artist.get("id"), "review_status": "approved", "visibility": "public", "post_type": {"$nin": ["instant", "story"]}})
-        serialized_search_artist = serialize_artist_profile(artist)
-        artist_verified = bool(serialized_search_artist.get("verified"))
+        artist_verified, artist_verification_type = get_social_artist_account_verification(artist, artist_owner_lookup)
         artist_results.append({
             "id": artist.get("id"),
             "name": artist.get("name"),
@@ -36478,7 +38475,7 @@ async def search_social(request: Request, q: str = Query("", min_length=0, max_l
             "hometown": artist.get("hometown"),
             "profile_image_url": artist.get("profile_image_url") or artist.get("image_url") or artist.get("photo_url"),
             "verified": artist_verified,
-            "verification_type": serialized_search_artist.get("verification_type"),
+            "verification_type": artist_verification_type,
             "post_count": post_count,
         })
 
@@ -36807,6 +38804,12 @@ async def create_social_post(payload: SocialPostCreate, request: Request):
     body = payload.body.strip()
     if not body:
         raise HTTPException(status_code=422, detail="Post body is required")
+    post_character_limit = get_social_post_character_limit(user)
+    if len(body) > post_character_limit:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Post body exceeds the {post_character_limit}-character limit for this account",
+        )
     link_url = normalize_social_url(payload.link_url, label="Post link")
     media_url = normalize_social_url(payload.media_url, label="Post media", allow_social_upload=True)
     quote_post = await load_available_social_post(payload.quote_post_id) if payload.quote_post_id else None
@@ -36842,7 +38845,7 @@ async def create_social_post(payload: SocialPostCreate, request: Request):
         "release_id": release.get("id") if release else None,
         "post_type": "quote" if quote_post else ((payload.post_type or "update").strip().lower()[:40] or "update"),
         "quote_post_id": quote_post.get("id") if quote_post else None,
-        "body": body[:280],
+        "body": body[:post_character_limit],
         "media_url": media_url,
         "link_url": link_url,
         "is_sponsored": bool(payload.is_sponsored),
@@ -37305,6 +39308,29 @@ async def unfollow_social_user(user_id: str, request: Request):
     return {"message": "Unfollowed", "following": False, "user_id": target_id}
 
 
+@api_router.get("/verification/plans")
+async def get_verification_subscription_plans():
+    return build_verification_subscription_catalog_payload()
+
+
+@api_router.post("/verification/subscribe")
+async def subscribe_to_verification_membership(payload: VerificationSubscriptionCreate, request: Request):
+    user = await get_current_user(request)
+    require_not_manual_review(user, "start a BASEWIRE membership")
+    require_social_not_suspended(user, "start a BASEWIRE membership")
+    if payload.plan and payload.plan_tier and payload.plan != payload.plan_tier:
+        raise HTTPException(status_code=400, detail="plan and plan_tier must match")
+    plan_tier = payload.plan_tier or payload.plan or "basic"
+    if plan_tier != "basic":
+        raise HTTPException(status_code=400, detail="Verified and Verified+ must be submitted through the verification application")
+    origin_url = resolve_checkout_origin(payload.origin_url)
+    return await create_basic_verification_subscription_checkout(
+        user,
+        billing_interval=payload.billing_interval,
+        origin_url=origin_url,
+    )
+
+
 @api_router.get("/verification/me")
 async def get_my_verification_status(request: Request):
     user = await get_current_user(request)
@@ -37316,6 +39342,7 @@ async def get_my_verification_status(request: Request):
     user_id = str(user.get("_id") or user.get("id") or "")
     follower_count = await db.social_user_follows.count_documents({"followed_user_id": user_id})
     following_count = await db.social_user_follows.count_documents({"user_id": user_id})
+    catalog = build_verification_subscription_catalog_payload()
     return {
         "verified": user_is_verified(user),
         "verification_status": user.get("verification_status") or "unverified",
@@ -37326,6 +39353,12 @@ async def get_my_verification_status(request: Request):
         "eligible": user_has_paid_verification_eligibility(user),
         "eligible_override": bool(user.get("verification_eligible_override")),
         "latest_application": serialize_verification_application(latest),
+        "subscription": get_verification_subscription_summary(user),
+        "plans": catalog["plans"],
+        "billing_intervals": catalog["billing_intervals"],
+        "manual_review_required_for_badges": True,
+        "id_verification_required": False,
+        "post_character_limit": get_social_post_character_limit(user),
     }
 
 
@@ -37334,21 +39367,40 @@ async def apply_for_verification(payload: VerificationApplicationCreate, request
     user = await get_current_user(request)
     require_not_manual_review(user, "apply for verification")
     require_social_not_suspended(user, "apply for verification")
-    if not user_has_paid_verification_eligibility(user):
-        raise HTTPException(status_code=403, detail="Verification applications are available to paid plans unless an admin enables eligibility.")
+    if user_is_verified(user):
+        raise HTTPException(status_code=409, detail="This account already has a verification badge")
+    if payload.plan and payload.plan_tier and payload.plan != payload.plan_tier:
+        raise HTTPException(status_code=400, detail="plan and plan_tier must match")
+    requested_plan_tier = payload.plan_tier or payload.plan
+    legacy_entitled = not requested_plan_tier
+    if legacy_entitled and not user_has_paid_verification_eligibility(user):
+        raise HTTPException(status_code=403, detail="Choose a Verified membership before applying, or ask an admin to enable included eligibility.")
+    plan_tier = requested_plan_tier or "legacy_entitled"
+    if requested_plan_tier not in VERIFICATION_BADGE_PLAN_TIERS and not legacy_entitled:
+        raise HTTPException(status_code=400, detail="Verification applications require Verified or Verified+")
+    if payload.verification_type == "gold" and plan_tier != "verified_plus":
+        raise HTTPException(status_code=403, detail="Gold organization verification requires Verified+")
     if payload.verification_type == "gold" and not user_can_request_gold_verification(user):
-        raise HTTPException(status_code=403, detail="Gold verification applications are limited to label or organization accounts")
+        raise HTTPException(status_code=403, detail="Gold verification applications are limited to eligible label or organization accounts")
     if payload.verification_type == "gold" and payload.artist_id:
         raise HTTPException(status_code=400, detail="Gold verification applies to the label or organization account and cannot be attached to an artist profile")
     evidence_url = normalize_social_url(payload.evidence_url, label="Verification evidence link")
+    evidence_items = normalize_verification_evidence_items(payload.evidence_items)
 
     latest = await db.verification_applications.find_one(
         {"user_id": str(user.get("_id") or "")},
         {"_id": 0},
         sort=[("created_at", -1)],
     )
-    if latest and latest.get("status") == "pending":
-        raise HTTPException(status_code=400, detail="You already have a pending verification application")
+    if latest and latest.get("status") in {
+        "awaiting_payment_method",
+        "pending",
+        "approval_processing",
+        "approved_pending_activation",
+        "revocation_processing",
+        "revocation_pending_cancellation",
+    }:
+        raise HTTPException(status_code=400, detail="You already have a verification application in progress")
     if latest and latest.get("status") == "rejected" and not latest.get("reapply_allowed", True):
         raise HTTPException(status_code=403, detail="Verification reapplication is disabled for this account")
     if latest and latest.get("status") == "rejected" and latest.get("decided_at"):
@@ -37358,26 +39410,303 @@ async def apply_for_verification(payload: VerificationApplicationCreate, request
                 raise HTTPException(status_code=429, detail="Please wait before reapplying for verification")
         except ValueError:
             pass
+    if not legacy_entitled and not payload.origin_url:
+        raise HTTPException(status_code=422, detail="origin_url is required for the no-charge payment-method setup")
 
     artist = await get_owned_artist_for_social(user, payload.artist_id) if payload.artist_id else None
+    reservation_id = await acquire_verification_flow_reservation(user, "badge_application")
+    try:
+        latest_after_reservation = await db.verification_applications.find_one(
+            {"user_id": str(user.get("_id") or "")},
+            {"_id": 0},
+            sort=[("created_at", -1)],
+        )
+        if latest_after_reservation and latest_after_reservation.get("status") in {
+            "awaiting_payment_method",
+            "pending",
+            "approval_processing",
+            "approved_pending_activation",
+            "revocation_processing",
+            "revocation_pending_cancellation",
+        }:
+            raise HTTPException(status_code=409, detail="You already have a verification application in progress")
+
+        now = datetime.now(timezone.utc).isoformat()
+        application_id = reservation_id
+        setup_checkout = None
+        application = {
+            "id": application_id,
+            "user_id": str(user.get("_id") or ""),
+            "user_email": user.get("email"),
+            "display_name": (payload.display_name or "").strip() or get_social_display_name(user),
+            "artist_id": artist.get("id") if artist else None,
+            "artist_name": artist.get("name") if artist else None,
+            "evidence_url": evidence_url,
+            "evidence_summary": payload.evidence_summary.strip()[:2500],
+            "evidence_items": evidence_items,
+            "plan_tier": plan_tier,
+            "plan": plan_tier,
+            "billing_interval": payload.billing_interval if not legacy_entitled else None,
+            "billing_status": "included" if legacy_entitled else "awaiting_payment_method",
+            "payment_method_status": "included" if legacy_entitled else "pending",
+            "stripe_customer_id": None,
+            "stripe_setup_session_id": None,
+            "id_verification_required": False,
+            "verification_type": payload.verification_type,
+            "status": "pending" if legacy_entitled else "awaiting_payment_method",
+            "reapply_allowed": True,
+            "created_at": now,
+            "updated_at": now,
+        }
+        await db.verification_applications.insert_one(application)
+        if not legacy_entitled:
+            try:
+                setup_checkout = await create_verification_application_setup_checkout(
+                    user,
+                    application_id=application_id,
+                    plan_tier=plan_tier,
+                    billing_interval=payload.billing_interval,
+                    origin_url=resolve_checkout_origin(payload.origin_url),
+                )
+            except Exception as exc:
+                await db.verification_applications.update_one(
+                    {"id": application_id, "status": "awaiting_payment_method"},
+                    {"$set": {
+                        "billing_status": "awaiting_payment_method",
+                        "payment_method_status": "retry_required",
+                        "activation_error": str(exc)[:1000],
+                        "updated_at": datetime.now(timezone.utc).isoformat(),
+                    }},
+                )
+                raise
+            setup_update = {
+                "stripe_customer_id": setup_checkout.get("stripe_customer_id"),
+                "stripe_setup_session_id": setup_checkout.get("session_id"),
+                "activation_error": None,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+            await db.verification_applications.update_one(
+                {"id": application_id, "status": "awaiting_payment_method"},
+                {"$set": setup_update},
+            )
+            application.update(setup_update)
+    finally:
+        await release_verification_flow_reservation(user, reservation_id)
+    return {
+        "message": (
+            "Verification application submitted for manual review"
+            if legacy_entitled
+            else "Save a payment method to place this application in the manual review queue"
+        ),
+        "application": serialize_verification_application(application),
+        "url": (setup_checkout or {}).get("url"),
+        "session_id": (setup_checkout or {}).get("session_id"),
+        "plan_tier": plan_tier,
+        "plan": plan_tier,
+        "billing_interval": payload.billing_interval if not legacy_entitled else None,
+        "billing_status": application["billing_status"],
+    }
+
+
+@api_router.post("/verification/applications/{application_id}/payment-setup")
+async def resume_verification_payment_setup(
+    application_id: str,
+    payload: VerificationPaymentSetupResume,
+    request: Request,
+):
+    user = await get_current_user(request)
+    require_not_manual_review(user, "resume verification payment setup")
+    require_social_not_suspended(user, "resume verification payment setup")
+    application = await db.verification_applications.find_one({"id": application_id}, {"_id": 0})
+    if not application or str(application.get("user_id") or "") != str(user.get("_id") or ""):
+        raise HTTPException(status_code=404, detail="Verification application not found")
+    if (application.get("status") or "").strip().lower() != "awaiting_payment_method":
+        raise HTTPException(status_code=400, detail="This verification application is not waiting for payment setup")
+    plan_tier = (application.get("plan_tier") or application.get("plan") or "").strip().lower()
+    if plan_tier not in VERIFICATION_BADGE_PLAN_TIERS:
+        raise HTTPException(status_code=400, detail="This application does not use paid payment setup")
+    billing_interval = (application.get("billing_interval") or "month").strip().lower()
+    reservation_id = await acquire_verification_flow_reservation(user, "badge_payment_setup_resume")
+    try:
+        current_application = await db.verification_applications.find_one({"id": application_id}, {"_id": 0})
+        if not current_application or (current_application.get("status") or "").strip().lower() != "awaiting_payment_method":
+            raise HTTPException(status_code=409, detail="This verification application is no longer waiting for payment setup")
+        setup_checkout = await create_verification_application_setup_checkout(
+            user,
+            application_id=application_id,
+            plan_tier=plan_tier,
+            billing_interval=billing_interval,
+            origin_url=resolve_checkout_origin(payload.origin_url),
+            allow_resume=True,
+        )
+    finally:
+        await release_verification_flow_reservation(user, reservation_id)
+    if setup_checkout.get("reconciled"):
+        return {
+            "url": None,
+            "session_id": setup_checkout.get("session_id"),
+            "application_id": application_id,
+            "plan_tier": plan_tier,
+            "plan": plan_tier,
+            "billing_interval": billing_interval,
+            "billing_status": "pending_review",
+            "payment_method_status": "ready",
+            "resumed": True,
+            "reconciled": True,
+        }
     now = datetime.now(timezone.utc).isoformat()
-    application = {
-        "id": str(uuid.uuid4()),
-        "user_id": str(user.get("_id") or ""),
-        "user_email": user.get("email"),
-        "display_name": (payload.display_name or "").strip() or get_social_display_name(user),
-        "artist_id": artist.get("id") if artist else None,
-        "artist_name": artist.get("name") if artist else None,
-        "evidence_url": evidence_url,
-        "evidence_summary": payload.evidence_summary.strip()[:2500],
-        "verification_type": payload.verification_type,
-        "status": "pending",
-        "reapply_allowed": True,
-        "created_at": now,
+    await db.verification_applications.update_one(
+        {"id": application_id, "status": "awaiting_payment_method"},
+        {"$set": {
+            "stripe_customer_id": setup_checkout.get("stripe_customer_id"),
+            "stripe_setup_session_id": setup_checkout.get("session_id"),
+            "payment_method_status": "pending",
+            "billing_status": "awaiting_payment_method",
+            "payment_setup_resumed_at": now,
+            "updated_at": now,
+        }},
+    )
+    return {
+        "url": setup_checkout.get("url"),
+        "session_id": setup_checkout.get("session_id"),
+        "application_id": application_id,
+        "plan_tier": plan_tier,
+        "plan": plan_tier,
+        "billing_interval": billing_interval,
+        "billing_status": "awaiting_payment_method",
+    }
+
+
+@api_router.post("/verification/subscription/cancel")
+async def cancel_verification_subscription(payload: VerificationSubscriptionCancel, request: Request):
+    user = await get_current_user(request)
+    summary = get_verification_subscription_summary(user)
+    if summary["billing_status"] == "canceling":
+        return {
+            "message": "Your BASEWIRE membership is already scheduled to end",
+            "cancellation_mode": "period_end",
+            **summary,
+        }
+    billing_status = summary["billing_status"]
+    if billing_status not in {"active", "trialing", "past_due", "unpaid", "incomplete"}:
+        raise HTTPException(status_code=400, detail="This account does not have a cancelable BASEWIRE membership")
+    immediate_cancellation = billing_status in {"past_due", "unpaid", "incomplete"}
+    subscription_id = (user.get("verification_subscription_id") or "").strip()
+    transaction = None
+    if subscription_id:
+        transaction = await db.payment_transactions.find_one(
+            {"subscription_id": subscription_id, "purpose": "verification_subscription"},
+            {"_id": 0},
+        )
+    if not subscription_id:
+        transaction = await db.payment_transactions.find_one(
+            {**build_user_id_match_query("user_id", user.get("_id")), "purpose": "verification_subscription"},
+            {"_id": 0},
+            sort=[("created_at", -1)],
+        )
+        subscription_id = ((transaction or {}).get("subscription_id") or "").strip()
+    if not subscription_id:
+        raise HTTPException(status_code=400, detail="Unable to locate the Stripe membership to cancel")
+    if not STRIPE_API_KEY:
+        raise HTTPException(status_code=500, detail="Stripe not configured")
+    try:
+        if immediate_cancellation:
+            subscription = await asyncio.to_thread(stripe.Subscription.cancel, subscription_id)
+        else:
+            subscription = await asyncio.to_thread(
+                stripe.Subscription.modify,
+                subscription_id,
+                cancel_at_period_end=True,
+            )
+    except Exception as exc:
+        logger.exception("Unable to cancel BASEWIRE membership for %s", user.get("email"))
+        raise HTTPException(status_code=502, detail=f"Stripe cancellation failed: {exc}") from exc
+    current_period_end = None if immediate_cancellation else (
+        get_verification_subscription_period_end(get_stripe_object_field(subscription, "current_period_end"))
+        or summary.get("current_period_end")
+    )
+    now = datetime.now(timezone.utc).isoformat()
+    reason = (payload.reason or "").strip() or "Canceled by account owner"
+    resulting_status = "canceled" if immediate_cancellation else "canceling"
+    update = {
+        "verification_subscription_status": resulting_status,
+        "verification_subscription_cancel_at_period_end": not immediate_cancellation,
+        "verification_subscription_current_period_end": current_period_end,
+        "verification_subscription_cancellation_requested_at": now,
+        "verification_subscription_cancellation_reason": reason,
+        "verification_subscription_updated_at": now,
         "updated_at": now,
     }
-    await db.verification_applications.insert_one(application)
-    return {"message": "Verification application submitted", "application": _json_safe_value(application)}
+    remove_paid_badge = bool(
+        immediate_cancellation
+        and (user.get("verification_source") or "").strip().lower() == "verification_subscription"
+    )
+    if remove_paid_badge:
+        update.update({
+            "verification_status": "unverified",
+            "verification_type": None,
+            "verification_source": None,
+            "verification_expired_at": now,
+        })
+    await db.users.update_one({"_id": resolve_user_record_id(user.get("_id"))}, {"$set": update})
+    await db.payment_transactions.update_one(
+        {"subscription_id": subscription_id, "purpose": "verification_subscription"},
+        {"$set": {
+            "subscription_status": resulting_status,
+            "subscription_cancel_at_period_end": not immediate_cancellation,
+            "subscription_current_period_end": current_period_end,
+            "subscription_cancellation_requested_at": now,
+            "subscription_cancellation_reason": reason,
+            "updated_at": now,
+        }},
+    )
+    linked_application = None
+    if user.get("verification_subscription_application_id"):
+        linked_application = await db.verification_applications.find_one(
+            {"id": user.get("verification_subscription_application_id")},
+            {"_id": 0},
+        )
+        await db.verification_applications.update_one(
+            {"id": user.get("verification_subscription_application_id")},
+            {"$set": {
+                **({
+                    "status": "revoked",
+                    "activation_status": "canceled",
+                    "decision_reason": reason,
+                } if immediate_cancellation else {}),
+                "billing_status": resulting_status,
+                "subscription_current_period_end": current_period_end,
+                "updated_at": now,
+            }},
+        )
+    if remove_paid_badge:
+        await sync_account_verification_to_artist_profiles(
+            str(user.get("_id") or ""),
+            status="unverified",
+            verification_type=None,
+            now=now,
+        )
+    if immediate_cancellation and linked_application and linked_application.get("artist_id"):
+        await sync_verification_application_artist_badge(
+            linked_application,
+            verified=False,
+            now=now,
+        )
+    return {
+        "message": (
+            "Your BASEWIRE membership was canceled immediately"
+            if immediate_cancellation
+            else "Your BASEWIRE membership will end after the current paid period"
+        ),
+        "plan_tier": summary["plan_tier"],
+        "plan": summary["plan_tier"],
+        "billing_interval": summary["billing_interval"],
+        "billing_status": resulting_status,
+        "status": resulting_status,
+        "current_period_end": current_period_end,
+        "cancel_at_period_end": not immediate_cancellation,
+        "cancellation_mode": "immediate" if immediate_cancellation else "period_end",
+    }
 
 
 async def build_admin_social_auto_moderation_payload() -> dict:
@@ -38036,7 +40365,12 @@ async def get_admin_verification_applications(request: Request, status: str = Qu
     admin = await get_current_user(request)
     require_admin_panel_access(admin, "social")
     normalized = (status or "pending").strip().lower()
-    query = {} if normalized == "all" else {"status": normalized}
+    if normalized == "all":
+        query = {}
+    elif normalized == "pending":
+        query = {"status": {"$in": ["awaiting_payment_method", "pending", "approval_processing", "approved_pending_activation"]}}
+    else:
+        query = {"status": normalized}
     applications = await db.verification_applications.find(query, {"_id": 0}).sort("created_at", -1).to_list(200)
     return {"items": [serialize_verification_application(application) for application in applications]}
 
@@ -38045,69 +40379,215 @@ async def get_admin_verification_applications(request: Request, status: str = Qu
 async def review_admin_verification_application(application_id: str, payload: VerificationApplicationReviewUpdate, request: Request):
     admin = await get_current_user(request)
     require_admin_panel_access(admin, "social")
+    if get_user_role_key(admin) != "owner":
+        raise HTTPException(status_code=403, detail="Only the owner can decide verification applications")
     status = (payload.status or "").strip().lower()
-    if status not in VERIFICATION_APPLICATION_STATUSES:
+    if status not in {"pending", "approved", "rejected", "revoked"}:
         raise HTTPException(status_code=400, detail="Invalid verification status")
     application = await db.verification_applications.find_one({"id": application_id}, {"_id": 0})
     if not application:
         raise HTTPException(status_code=404, detail="Verification application not found")
+    application_status = (application.get("status") or "").strip().lower()
     target_id = application.get("user_id")
     target = await db.users.find_one({"_id": resolve_user_record_id(target_id)}, {"password_hash": 0}) if target_id else None
+    if not target:
+        raise HTTPException(status_code=404, detail="Verification account not found")
     verification_type = payload.verification_type or serialize_verification_application(application).get("verification_type") or "blue"
     if application.get("artist_id") and verification_type != "blue":
         raise HTTPException(status_code=400, detail="Artist profile applications can only receive blue verification")
-    if verification_type == "gray" and (not target or target.get("role") not in INTERNAL_ROLES):
-        raise HTTPException(status_code=400, detail="Gray verification is reserved for official TRB staff accounts")
+    if verification_type == "gray":
+        raise HTTPException(status_code=400, detail="Official Record Base badges must be assigned directly by the owner")
+    plan_tier = (application.get("plan_tier") or application.get("plan") or "legacy_entitled").strip().lower()
+    if verification_type == "gold" and plan_tier != "verified_plus":
+        raise HTTPException(status_code=400, detail="Gold organization verification requires Verified+")
+    if verification_type == "gold" and not user_can_request_gold_verification(target):
+        raise HTTPException(status_code=400, detail="Gold verification is limited to eligible label or organization accounts")
     now = datetime.now(timezone.utc).isoformat()
     decision_reason = (payload.reason or "").strip() or None
     if status in {"rejected", "revoked"} and not payload.reopen:
         decision_reason = note_required_for_action(payload.reason, f"{status} verification")
+    if status == "pending" and not payload.reopen:
+        raise HTTPException(status_code=400, detail="Use reopen to return an application to pending review")
+    if status == "rejected" and application_status not in {"awaiting_payment_method", "pending"}:
+        raise HTTPException(status_code=400, detail="Approved or activated applications must be revoked, not rejected")
+    if status == "revoked" and application_status not in {
+        "approved",
+        "approved_pending_activation",
+        "revocation_processing",
+        "revocation_pending_cancellation",
+    }:
+        raise HTTPException(status_code=400, detail="Only an approved verification application can be revoked")
+    if payload.reopen:
+        reopened_status = "pending" if application.get("payment_method_status") in {"ready", "included"} else "awaiting_payment_method"
+        reopened_billing_status = "included" if plan_tier == "legacy_entitled" else (
+            "pending_review" if reopened_status == "pending" else "awaiting_payment_method"
+        )
+        await db.verification_applications.update_one(
+            {"id": application_id},
+            {"$set": {
+                "status": reopened_status,
+                "billing_status": reopened_billing_status,
+                "decision_reason": None,
+                "decided_at": None,
+                "decided_by": None,
+                "activation_status": None,
+                "activation_error": None,
+                "updated_at": now,
+            }},
+        )
+        await log_audit_event(actor_user=admin, action="verification_application_reopened", subject=application_id, note=decision_reason)
+        updated_application = await db.verification_applications.find_one({"id": application_id}, {"_id": 0})
+        return {"message": "Verification application reopened", "application": serialize_verification_application(updated_application)}
+
+    if status == "approved":
+        if (application.get("status") or "").strip().lower() == "awaiting_payment_method":
+            raise HTTPException(status_code=400, detail="The applicant must save a payment method before approval")
+        same_application_activation = bool(
+            (target.get("verification_source") or "").strip().lower() == "verification_subscription"
+            and (target.get("verification_subscription_application_id") or "").strip() == application_id
+        )
+        if plan_tier != "legacy_entitled" and user_is_verified(target) and not same_application_activation:
+            raise HTTPException(status_code=409, detail="This account already has a verification badge; paid activation was not started")
+        approval_lease_expires_at = (
+            datetime.now(timezone.utc) + timedelta(minutes=VERIFICATION_OWNER_ACTION_LEASE_MINUTES)
+        ).isoformat()
+        decision_update = {
+            "status": "approval_processing",
+            "approval_processing_expires_at": approval_lease_expires_at,
+            "billing_status": "included" if plan_tier == "legacy_entitled" else "approved_pending_activation",
+            "activation_status": "included" if plan_tier == "legacy_entitled" else "processing",
+            "decision_reason": decision_reason,
+            "decided_at": now,
+            "decided_by": str(admin.get("_id") or ""),
+            "verification_type": verification_type,
+            "updated_at": now,
+        }
+        approval_claim = await db.verification_applications.update_one(
+            {
+                "id": application_id,
+                "$or": [
+                    {"status": {"$in": ["pending", "approved_pending_activation"]}},
+                    {
+                        "status": "approval_processing",
+                        "approval_processing_expires_at": {"$lte": now},
+                    },
+                ],
+            },
+            {"$set": decision_update},
+        )
+        if not approval_claim.matched_count:
+            raise HTTPException(status_code=409, detail="This verification application is being changed by another owner action")
+        if plan_tier == "legacy_entitled":
+            existing_badge_preserved = user_is_verified(target)
+            if not existing_badge_preserved:
+                await db.users.update_one(
+                    {"_id": resolve_user_record_id(target_id)},
+                    {"$set": {
+                        "verification_status": "verified",
+                        "verification_type": verification_type,
+                        "verification_source": "verification_application",
+                        "verification_application_id": application_id,
+                        "verification_decided_at": now,
+                        "verification_decided_by": str(admin.get("_id") or ""),
+                        "verification_reason": decision_reason,
+                        "updated_at": now,
+                    }},
+                )
+                await sync_account_verification_to_artist_profiles(
+                    target_id,
+                    status="verified",
+                    verification_type=verification_type,
+                    now=now,
+                )
+            activation = {
+                "activated": True,
+                "activation_status": "included",
+                "preserved_existing_badge": existing_badge_preserved,
+            }
+            await db.verification_applications.update_one(
+                {"id": application_id, "status": "approval_processing"},
+                {"$set": {
+                    "status": "approved",
+                    "billing_status": "included",
+                    "activation_status": "included",
+                    "approval_processing_expires_at": None,
+                    "updated_at": now,
+                }},
+            )
+        else:
+            activation = await activate_approved_verification_subscription(
+                {**application, **decision_update},
+                target,
+                verification_type=verification_type,
+                admin=admin,
+            )
+        if activation.get("activated") and application.get("artist_id"):
+            await sync_verification_application_artist_badge(
+                application,
+                verified=True,
+                now=now,
+            )
+        await log_audit_event(actor_user=admin, action="verification_application_approved", subject=application_id, note=decision_reason)
+        updated_application = await db.verification_applications.find_one({"id": application_id}, {"_id": 0})
+        return {
+            "message": "Verification approved and activated" if activation.get("activated") else "Verification approved; paid activation is still pending",
+            "application": serialize_verification_application(updated_application),
+            "activation": activation,
+        }
+
+    if status == "revoked":
+        revocation = await revoke_verification_application_and_billing(
+            application,
+            target,
+            actor=admin,
+            reason=decision_reason,
+        )
+        await log_audit_event(actor_user=admin, action="verification_application_revoked", subject=application_id, note=decision_reason)
+        updated_application = await db.verification_applications.find_one({"id": application_id}, {"_id": 0})
+        return {
+            "message": "Verification revoked and renewal stopped",
+            "application": serialize_verification_application(updated_application),
+            "revocation": revocation,
+        }
+
+    user_status = "rejected"
     update = {
         "status": status,
+        "billing_status": "not_charged" if status == "rejected" else application.get("billing_status"),
+        "activation_status": "rejected_without_charge" if status == "rejected" else "revoked",
         "decision_reason": decision_reason,
         "decided_at": now,
         "decided_by": str(admin.get("_id") or ""),
         "verification_type": verification_type,
         "updated_at": now,
     }
-    if payload.reopen:
-        update.update({"status": "pending", "decision_reason": None, "decided_at": None})
-        status = "pending"
     await db.verification_applications.update_one({"id": application_id}, {"$set": update})
-    if target_id and status in {"approved", "rejected", "revoked"}:
-        user_update = {
-            "verification_status": "verified" if status == "approved" else ("revoked" if status == "revoked" else "rejected"),
-            "verification_type": verification_type if status == "approved" else None,
-            "verification_decided_at": now,
-            "verification_decided_by": str(admin.get("_id") or ""),
-            "verification_reason": decision_reason,
-        }
-        await db.users.update_one({"_id": resolve_user_record_id(target_id)}, {"$set": user_update})
-        if application.get("artist_id") and (status != "approved" or verification_type == "blue"):
-            await db.artist_profiles.update_one(
-                {"id": application.get("artist_id")},
-                {"$set": {
-                    "verification_status": user_update["verification_status"],
-                    "verification_type": verification_type if status == "approved" else None,
-                    "verified_by_trb": status == "approved",
-                    "verified_by_trb_at": now if status == "approved" else None,
-                    "verification_source": "verification_application" if status == "approved" else None,
-                    "verification_decided_at": now,
-                    "updated_at": now,
-                }},
-            )
-            await db.store_releases.update_many(
-                {"artist_id": application.get("artist_id")},
-                {"$set": {"verified_by_trb": status == "approved", "updated_at": now}},
-            )
+    user_update = {
+        "verification_last_application_status": user_status,
+        "verification_last_application_decided_at": now,
+        "verification_last_application_decided_by": str(admin.get("_id") or ""),
+        "verification_last_application_reason": decision_reason,
+        **({
+            "verification_subscription_status": "application_rejected",
+            "verification_subscription_updated_at": now,
+        } if status == "rejected" and plan_tier != "legacy_entitled" else {}),
+        "updated_at": now,
+    }
+    await db.users.update_one(
+        {"_id": resolve_user_record_id(target_id)},
+        {"$set": user_update},
+    )
     await log_audit_event(actor_user=admin, action=f"verification_application_{status}", subject=application_id, note=decision_reason)
-    return {"message": f"Verification {status}"}
+    updated_application = await db.verification_applications.find_one({"id": application_id}, {"_id": 0})
+    return {"message": f"Verification {status}", "application": serialize_verification_application(updated_application)}
 
 
 @api_router.patch("/admin/users/{user_id}/verification-eligibility")
 async def update_admin_user_verification_eligibility(user_id: str, payload: VerificationEligibilityUpdate, request: Request):
     admin = await get_current_user(request)
     require_admin_panel_access(admin, "social")
+    if get_user_role_key(admin) != "owner":
+        raise HTTPException(status_code=403, detail="Only the owner can change included verification eligibility")
     now = datetime.now(timezone.utc).isoformat()
     result = await db.users.update_one(
         {"_id": resolve_user_record_id(user_id)},
@@ -38128,6 +40608,8 @@ async def update_admin_user_verification_eligibility(user_id: str, payload: Veri
 async def update_admin_user_verification_status(user_id: str, payload: VerificationStatusUpdate, request: Request):
     admin = await get_current_user(request)
     require_admin_panel_access(admin, "social")
+    if get_user_role_key(admin) != "owner":
+        raise HTTPException(status_code=403, detail="Only the owner can grant, revoke, or remove verification badges")
     status = (payload.status or "").strip().lower()
     if status not in {"verified", "unverified", "revoked", "rejected"}:
         raise HTTPException(status_code=400, detail="Invalid verification status")
@@ -38135,25 +40617,80 @@ async def update_admin_user_verification_status(user_id: str, payload: Verificat
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
     verification_type = payload.verification_type or (target.get("verification_type") if status == "verified" else None) or ("blue" if status == "verified" else None)
-    if verification_type == "gray" and target.get("role") not in INTERNAL_ROLES:
-        raise HTTPException(status_code=400, detail="Gray verification is reserved for official TRB staff accounts")
+    current_type = (target.get("verification_type") or "").strip().lower()
+    current_source = (target.get("verification_source") or "").strip().lower()
+    if verification_type == "gray" or current_type == "gray":
+        if get_user_role_key(admin) != "owner":
+            raise HTTPException(status_code=403, detail="Only the owner can assign or remove an Official Record Base badge")
+    if status == "verified" and verification_type == "gold":
+        target_plan = (target.get("verification_subscription_plan_tier") or "").strip().lower()
+        if target_plan != "verified_plus" or not verification_subscription_benefits_active(target):
+            raise HTTPException(status_code=400, detail="Gold organization verification requires Verified+")
+        if not user_can_request_gold_verification(target):
+            raise HTTPException(status_code=400, detail="Gold verification is limited to eligible label or organization accounts")
+    if status == "verified" and verification_type in {"blue", "gold"} and current_source != "verification_subscription":
+        raise HTTPException(
+            status_code=400,
+            detail="Blue and Gold badges must be approved from the verification application queue",
+        )
     reason = (payload.reason or "").strip() or None
-    if status in {"revoked", "rejected"}:
+    if verification_type == "gray" or current_type == "gray":
+        reason = note_required_for_action(payload.reason, "assign or remove an Official Record Base badge")
+    elif status in {"revoked", "rejected"}:
         reason = note_required_for_action(payload.reason, f"set verification {status}")
+    if status != "verified" and current_source == "verification_subscription":
+        reason = note_required_for_action(payload.reason, "revoke paid verification")
+        application_id = (target.get("verification_subscription_application_id") or "").strip()
+        application = await db.verification_applications.find_one({"id": application_id}, {"_id": 0}) if application_id else None
+        if not application:
+            raise HTTPException(status_code=409, detail="The linked verification application could not be found; paid revocation was not changed")
+        revocation = await revoke_verification_application_and_billing(
+            application,
+            target,
+            actor=admin,
+            reason=reason,
+        )
+        await log_audit_event(actor_user=admin, action="verification_status_revoked", subject=user_id, note=reason)
+        return {
+            "message": "Verification revoked and renewal stopped",
+            "verification_status": "revoked",
+            "verification_type": None,
+            "revocation": revocation,
+        }
     now = datetime.now(timezone.utc).isoformat()
+    verification_source = None
+    if status == "verified":
+        if current_source == "verification_subscription" and verification_type in {"blue", "gold"}:
+            verification_source = "verification_subscription"
+        else:
+            verification_source = "official_record_base" if verification_type == "gray" else "manual_admin"
     result = await db.users.update_one(
         {"_id": resolve_user_record_id(user_id)},
         {"$set": {
             "verification_status": status,
             "verification_type": verification_type if status == "verified" else None,
+            "verification_source": verification_source,
             "verification_reason": reason,
             "verification_decided_by": str(admin.get("_id") or ""),
             "verification_decided_at": now,
+            "official_record_base_badge_reason": reason if status == "verified" and verification_type == "gray" else None,
+            "official_record_base_badge_assigned_by": str(admin.get("_id") or "") if status == "verified" and verification_type == "gray" else None,
+            "official_record_base_badge_assigned_at": now if status == "verified" and verification_type == "gray" else None,
             "updated_at": now,
         }},
     )
     if not result.matched_count:
         raise HTTPException(status_code=404, detail="User not found")
+    if status == "verified" and verification_source == "verification_subscription":
+        linked_application_id = (target.get("verification_subscription_application_id") or "").strip()
+        if linked_application_id:
+            await db.verification_applications.update_one(
+                {"id": linked_application_id},
+                {"$set": {
+                    "verification_type": verification_type,
+                    "updated_at": now,
+                }},
+            )
     await sync_account_verification_to_artist_profiles(
         user_id,
         status=status,
@@ -52588,6 +55125,8 @@ async def admin_store_artists(request: Request):
 async def admin_store_update_artist_badge(artist_id: str, payload: AdminStoreArtistBadgeUpdate, request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "release_manager")
+    if get_user_role_key(user) != "owner":
+        raise HTTPException(status_code=403, detail="Only the owner can grant or remove public artist badges")
 
     artist = await db.artist_profiles.find_one({"id": artist_id}, {"_id": 0})
     if not artist:
@@ -52631,50 +55170,13 @@ async def admin_store_update_artist_badge(artist_id: str, payload: AdminStoreArt
 async def admin_store_update_account_verification(user_id: str, payload: VerificationStatusUpdate, request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "release_manager")
+    if get_user_role_key(user) != "owner":
+        raise HTTPException(status_code=403, detail="Only the owner can grant, revoke, or remove verification badges")
 
-    status = (payload.status or "").strip().lower()
-    if status not in {"verified", "unverified", "revoked", "rejected"}:
-        raise HTTPException(status_code=400, detail="Invalid verification status")
-    target = await db.users.find_one({"_id": resolve_user_record_id(user_id)}, {"password_hash": 0})
-    if not target:
-        raise HTTPException(status_code=404, detail="Account not found")
-    verification_type = payload.verification_type or (target.get("verification_type") if status == "verified" else None) or ("blue" if status == "verified" else None)
-    if verification_type == "gray" and target.get("role") not in INTERNAL_ROLES:
-        raise HTTPException(status_code=400, detail="Gray verification is reserved for official TRB staff accounts")
-    reason = (payload.reason or "").strip() or None
-    if status in {"revoked", "rejected"}:
-        reason = note_required_for_action(payload.reason, f"set store account verification {status}")
-    now = datetime.now(timezone.utc).isoformat()
-    result = await db.users.update_one(
-        {"_id": resolve_user_record_id(user_id)},
-        {"$set": {
-            "verification_status": status,
-            "verification_type": verification_type if status == "verified" else None,
-            "verification_reason": reason,
-            "verification_decided_by": str(user.get("_id") or ""),
-            "verification_decided_at": now,
-            "updated_at": now,
-        }},
-    )
-    if not result.matched_count:
-        raise HTTPException(status_code=404, detail="Account not found")
-    await sync_account_verification_to_artist_profiles(
-        user_id,
-        status=status,
-        verification_type=verification_type if status == "verified" else None,
-        now=now,
-    )
-    await log_audit_event(
-        actor_user=user,
-        action=f"trb_store_account_verification_{status}",
-        subject=user_id,
-        note=reason,
-    )
-    return {
-        "message": "Account verification updated",
-        "verification_status": status,
-        "verification_type": verification_type if status == "verified" else None,
-    }
+    # Keep this legacy Store surface, but route every mutation through the
+    # canonical owner-only path so Gold eligibility, Official badge auditing,
+    # and paid-subscription cancellation cannot be bypassed here.
+    return await update_admin_user_verification_status(user_id, payload, request)
 
 
 @api_router.get("/admin/store/releases/{store_release_id}")

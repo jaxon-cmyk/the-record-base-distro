@@ -1,5 +1,6 @@
 import { FileText } from 'lucide-react';
 import { LegalPage } from '../components/LegalPage';
+import { SOCIAL_PRODUCT_NAME } from '../components/SocialBrand';
 import { PLAN_CATALOG } from '../lib/entitlements';
 
 const streamingBotStrikeTermsBody = 'Streaming bots, paid artificial streaming services, farms, click manipulation, fake saves, fake playlist activity, or any other attempt to inflate activity are prohibited. The Record Base may investigate suspicious activity and log policy strikes in the Risk Queue. Strike 1 is a warning with no takedown fee. Strike 2 may result in a 3-day account ban; if paid streaming bot activity is confirmed, a $100 takedown fee may also be charged. Strike 3 and later strikes may result in a 7-day account ban; if paid streaming bot activity is confirmed, a $100 takedown fee may also be charged. We may freeze royalties, hold payouts, request evidence, remove affected releases, or take additional action if required by a DSP, payment provider, rights holder, or law.';
@@ -21,7 +22,7 @@ const defaultPage = {
   title: 'Master Digital Distribution and Terms of Service Agreement',
   subtitle: null,
   last_updated: 'Version 7.0 - Effective July 12, 2026',
-  intro: 'JW Systems LLC ("The Record Base," "TRB," "we," "us," or "our") is the distributor, technology platform, and service provider for The Record Base. This Agreement governs your use of the platform, your account, your releases, your uploaded content, your royalty participation, your use of TRB Feed, and any distribution, Content ID, API, video, artist, label, or enterprise tools made available through the Service.',
+  intro: `JW Systems LLC ("The Record Base," "TRB," "we," "us," or "our") is the distributor, technology platform, and service provider for The Record Base. This Agreement governs your use of the platform, your account, your releases, your uploaded content, your royalty participation, your use of ${SOCIAL_PRODUCT_NAME}, and any distribution, Content ID, API, video, artist, label, or enterprise tools made available through the Service.`,
   badge_text: null,
   callout_title: 'Important Notice',
   callout_body: 'PLEASE READ CAREFULLY. THIS AGREEMENT CONTAINS RIGHTS GRANTS, PAYMENT TERMS, INDEMNIFICATION OBLIGATIONS, ACCOUNT RESTRICTIONS, AND LIMITATIONS OF LIABILITY. BY CREATING AN ACCOUNT, UPLOADING CONTENT, ACCEPTING THIS AGREEMENT, OR USING THE SERVICE, YOU AGREE TO BE BOUND BY THESE TERMS.',
@@ -37,7 +38,7 @@ const defaultPage = {
     },
     {
       title: 'The Service and Your Rights',
-      body: 'TRB provides music distribution, release management, royalty tools, artist and label workflows, API/developer tools, Content ID-related workflows, TRB Feed/community features, verification tools, smart links, and related services. JW Systems LLC does not take copyright ownership of your masters or publishing rights. You keep ownership of rights you already own, subject to the limited licenses and permissions needed for TRB to operate the Service.',
+      body: `TRB provides music distribution, release management, royalty tools, artist and label workflows, API/developer tools, Content ID-related workflows, ${SOCIAL_PRODUCT_NAME} community features, verification tools, smart links, and related services. JW Systems LLC does not take copyright ownership of your masters or publishing rights. You keep ownership of rights you already own, subject to the limited licenses and permissions needed for TRB to operate the Service.`,
     },
     {
       title: 'Distribution License',
@@ -100,16 +101,16 @@ const defaultPage = {
       body: 'You are responsible for activity through your account, including uploads, metadata, collaborators, store selections, payouts, API keys, team permissions, takedown requests, comments, posts, and billing actions. You must keep login credentials, API keys, tax information, and payment information accurate and secure. We may treat actions taken through your authenticated account as authorized unless we determine otherwise.',
     },
     {
-      title: 'TRB Feed, Comments, and Community Rules',
-      body: 'TRB Social is a music-focused social feature for artist updates, release posts, fan replies, follows, likes, reposts, quotes, and bookmarks. Posts and replies publish immediately after automatic keyword screening. Content that matches an active blocked word or phrase is removed from public view and retained privately for moderation records and appeals. You may not post harassment, hate, threats, explicit sexual content, illegal content, scams, spam, impersonation, artificial streaming promotion, unsafe minor-directed behavior, or content that infringes another party\'s rights. We may reject, hide, remove, lock replies, restrict accounts, or escalate accounts to the Risk Queue or ban flow when content violates these rules.',
+      title: `${SOCIAL_PRODUCT_NAME}, Comments, and Community Rules`,
+      body: `${SOCIAL_PRODUCT_NAME} is a music-focused social feature for artist updates, release posts, fan replies, follows, likes, reposts, quotes, and bookmarks. Posts and replies publish immediately after automatic keyword screening. Content that matches an active blocked word or phrase is removed from public view and retained privately for moderation records and appeals. You may not post harassment, hate, threats, explicit sexual content, illegal content, scams, spam, impersonation, artificial streaming promotion, unsafe minor-directed behavior, or content that infringes another party's rights. We may reject, hide, remove, lock replies, restrict accounts, or escalate accounts to the Risk Queue or ban flow when content violates these rules.`,
     },
     {
       title: 'Paid or Sponsored Posts',
       body: 'If a post includes a paid endorsement, sponsored placement, brand partnership, gifted product, affiliate promotion, or other material connection, you must mark it as sponsored and include a clear disclosure in the post. Platform labels do not replace your responsibility to make truthful and clear disclosures.',
     },
     {
-      title: 'Blue Badge Verification',
-      body: 'A blue badge means The Record Base has reviewed and verified the account or artist identity according to our internal process. It is not an endorsement, ranking, rights guarantee, copyright guarantee, or promise of platform treatment. Verification is generally available to paid plans, and free-plan accounts may apply only if an admin enables eligibility. We may approve, reject, revoke, or re-open verification at any time for impersonation, fraud, policy abuse, copyright or risk violations, account changes, or plan changes.',
+      title: `${SOCIAL_PRODUCT_NAME} Badges and Memberships`,
+      body: `A ${SOCIAL_PRODUCT_NAME} badge means The Record Base manually reviewed the account category and supplied public evidence. It is not an endorsement, ranking, rights guarantee, copyright guarantee, or promise of platform treatment. Basic does not include a badge. Verified permits a blue-badge application, while Verified+ permits a blue individual or gold organization application. Badge applicants save a payment method before review, but the verification subscription is activated and first charged only after approval. Rejected applications are not activated or charged. Gray Official Record Base badges are not sold or publicly requestable and may be assigned only by the platform owner. The Verification Policy provides the current prices, evidence rules, cancellation treatment, and badge meanings.`,
     },
     {
       title: 'API and Developer Terms',

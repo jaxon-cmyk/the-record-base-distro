@@ -1,5 +1,6 @@
 import { ShieldCheck } from 'lucide-react';
 import { LegalPage } from '../components/LegalPage';
+import { SOCIAL_PRODUCT_NAME } from '../components/SocialBrand';
 
 const complianceUseBody = 'We may process release metadata, audio fingerprints, artwork, uploaded license documents, account history, fraud signals, streaming activity signals, risk queue notes, policy strikes, ban records, support messages, and payment or fee records to operate the service, investigate rights or fraud issues, enforce our Terms, comply with DSP or legal obligations, and notify you when our policies or your account status changes.';
 
@@ -28,8 +29,8 @@ const defaultPage = {
       body: complianceUseBody,
     },
     {
-      title: 'Social feed and verification data',
-      body: 'If you use TRB Social, we process posts, comments, likes, follows, reports, appeals, DMCA notices, automated keyword matches, moderation decisions, verification applications, badge status, sponsor disclosures, and related audit notes to run social features, protect users, and enforce platform policies. Posts and comments normally become public immediately. Content matched by an automated rule is kept private as a moderation record so it can be audited and appealed.',
+      title: `${SOCIAL_PRODUCT_NAME} feed and verification data`,
+      body: `If you use ${SOCIAL_PRODUCT_NAME}, we process posts, comments, likes, follows, reports, appeals, DMCA notices, automated keyword matches, moderation decisions, verification applications, badge and subscription status, sponsor disclosures, and related audit notes to run social features, protect users, and enforce platform policies. Posts and comments normally become public immediately. Content matched by an automated rule is kept private as a moderation record so it can be audited and appealed.`,
     },
     {
       title: 'Sharing',

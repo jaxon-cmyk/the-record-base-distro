@@ -1,5 +1,6 @@
 import { Megaphone } from 'lucide-react';
 import { LegalPage } from '../components/LegalPage';
+import { SOCIAL_PRODUCT_NAME } from '../components/SocialBrand';
 
 const defaultPage = {
   slug: 'sponsored-content',
@@ -7,7 +8,7 @@ const defaultPage = {
   title: 'Sponsored Content and Endorsement Policy',
   subtitle: null,
   last_updated: 'Last updated: June 2, 2026',
-  intro: 'TRB Feed does not run platform ads in v1. Users and artists may post sponsored content only when it is clearly disclosed.',
+  intro: `${SOCIAL_PRODUCT_NAME} does not run platform ads in v1. Users and artists may post sponsored content only when it is clearly disclosed.`,
   badge_text: null,
   callout_title: 'Disclose material connections',
   callout_body: 'If you were paid, sponsored, gifted, partnered, affiliated, or otherwise materially connected to a promotion, mark the post as sponsored and say so clearly in the post text.',

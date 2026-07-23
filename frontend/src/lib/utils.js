@@ -5,6 +5,18 @@ export function cn(...inputs) {
   return twMerge(clsx(inputs));
 }
 
+export function getSafeExternalHttpUrl(value) {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed) return '';
+
+  try {
+    const parsed = new URL(trimmed);
+    return ['http:', 'https:'].includes(parsed.protocol) ? parsed.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
 function hasProtocol(value) {
   return /^[a-z][a-z\d+\-.]*:\/\//i.test(value);
 }

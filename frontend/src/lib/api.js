@@ -263,8 +263,12 @@ export const socialAPI = {
 };
 
 export const verificationAPI = {
+  getPlans: () => api.get('/verification/plans'),
   getMine: () => api.get('/verification/me'),
   apply: (data) => api.post('/verification/apply', data),
+  resumePaymentSetup: (applicationId, data) => api.post(`/verification/applications/${applicationId}/payment-setup`, data),
+  subscribe: (data) => api.post('/verification/subscribe', data),
+  cancelSubscription: (data = {}) => api.post('/verification/subscription/cancel', data),
 };
 
 export const artistProfileAPI = {

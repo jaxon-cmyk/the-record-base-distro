@@ -276,7 +276,7 @@ export default function ArtistProfileSettings() {
               <BadgeCheck className="h-5 w-5 text-[#1ed760]" />
               <h2 className="font-unbounded text-xl text-white">Request verification</h2>
             </div>
-            <p className="mt-3 text-sm leading-6 text-gray-400">Submit proof that this artist profile belongs to you. The team reviews the request before the green badge is granted.</p>
+            <p className="mt-3 text-sm leading-6 text-gray-400">Submit proof that this artist profile belongs to you. The team reviews the request before a blue artist badge is granted.</p>
             {verification.latest_application && (
               <div className="mt-4 rounded-lg border border-white/10 bg-black/25 p-3 text-sm text-gray-300">
                 Latest request: <span className="font-semibold capitalize text-white">{verification.latest_application.status}</span>

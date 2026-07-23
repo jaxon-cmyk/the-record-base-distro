@@ -1,16 +1,17 @@
 import { ShieldCheck } from 'lucide-react';
 import { LegalPage } from '../components/LegalPage';
+import { SOCIAL_PRODUCT_NAME } from '../components/SocialBrand';
 
 const defaultPage = {
   slug: 'community',
   eyebrow: 'Community Guidelines',
-  title: 'TRB Feed Community Guidelines',
+  title: `${SOCIAL_PRODUCT_NAME} Community Guidelines`,
   subtitle: null,
   last_updated: 'Last updated: July 23, 2026',
-  intro: 'These guidelines explain what is and is not allowed in TRB Feed.',
+  intro: `These guidelines explain what is and is not allowed on ${SOCIAL_PRODUCT_NAME}.`,
   badge_text: null,
   callout_title: '13+ social access',
-  callout_body: 'TRB Feed is for users 13 and older. Teen accounts use conservative defaults, no DMs, no targeted ads, and no public birthdate, email, guardian information, or location display.',
+  callout_body: `${SOCIAL_PRODUCT_NAME} is for users 13 and older. Teen accounts use conservative defaults, no DMs, no targeted ads, and no public birthdate, email, guardian information, or location display.`,
   callout_tone: 'info',
   sections: [
     {

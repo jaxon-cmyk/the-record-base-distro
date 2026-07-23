@@ -1,18 +1,24 @@
-import { BadgeCheck } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
+
+const OFFICIAL_BADGE_STYLE = {
+  title: 'Official Record Base account',
+  className: 'fill-[#aebdce] text-[#07101f] drop-shadow-[0_2px_5px_rgba(174,189,206,0.24)]',
+  labelClassName: 'border-slate-300/25 bg-slate-300/10 text-slate-100',
+};
 
 const BADGE_STYLES = {
   blue: {
-    title: 'Verified artist or creator',
-    className: 'fill-[#1d9bf0] text-white',
+    title: 'Record Base Verified artist or creator',
+    className: 'fill-[#0070f3] text-white drop-shadow-[0_2px_5px_rgba(0,112,243,0.35)]',
+    labelClassName: 'border-[#0070f3]/30 bg-[#0070f3]/10 text-[#b9d8ff]',
   },
   gold: {
-    title: 'Verified label or organization',
-    className: 'fill-[#f4c430] text-black',
+    title: 'Record Base Verified label or organization',
+    className: 'fill-[#f6c453] text-[#241700] drop-shadow-[0_2px_5px_rgba(246,196,83,0.3)]',
+    labelClassName: 'border-amber-300/30 bg-amber-300/10 text-amber-100',
   },
-  gray: {
-    title: 'Official Record Base team account',
-    className: 'fill-[#aab4be] text-black',
-  },
+  gray: OFFICIAL_BADGE_STYLE,
+  official: OFFICIAL_BADGE_STYLE,
 };
 
 export default function VerifiedBadge({ type = 'blue', className = '', size = 'md', showLabel = false }) {
@@ -24,9 +30,9 @@ export default function VerifiedBadge({ type = 'blue', className = '', size = 'm
       title={badge.title}
       role="img"
       aria-label={badge.title}
-      className={`inline-flex shrink-0 items-center gap-1 align-middle ${showLabel ? 'rounded-full border border-white/10 bg-white/5 px-2 py-1 text-xs text-gray-200' : ''} ${className}`}
+      className={`inline-flex shrink-0 items-center gap-1 align-middle ${showLabel ? `rounded-lg border px-2 py-1 text-xs font-semibold ${badge.labelClassName}` : ''} ${className}`}
     >
-      <BadgeCheck aria-hidden="true" className={`${iconSize} ${badge.className}`} />
+      <ShieldCheck aria-hidden="true" className={`${iconSize} ${badge.className}`} strokeWidth={2.25} />
       {showLabel ? badge.title : null}
     </span>
   );

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FileWarning, Loader2, Send } from 'lucide-react';
 import { Layout } from '../components/Layout';
+import { SOCIAL_PRODUCT_NAME } from '../components/SocialBrand';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
@@ -58,7 +59,7 @@ export default function DmcaNotice() {
           </div>
           <div>
             <h1 className="font-unbounded text-2xl text-white">Copyright Notice</h1>
-            <p className="text-sm text-gray-400">Submit a TRB Feed copyright concern for admin review.</p>
+            <p className="text-sm text-gray-400">Submit a {SOCIAL_PRODUCT_NAME} copyright concern for admin review.</p>
           </div>
         </div>
 

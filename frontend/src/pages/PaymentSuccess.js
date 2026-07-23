@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui/button';
+import { SOCIAL_PRODUCT_NAME } from '../components/SocialBrand';
 import { Music, CheckCircle2, Loader2, XCircle } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { paymentsAPI } from '../lib/api';
@@ -35,6 +36,8 @@ export default function PaymentSuccess() {
         const currentFlow = searchParams.get('flow') || '';
         const isSignupCardCheck = currentFlow === 'signup_card_check' || data.purpose === 'signup_card_check';
         const isReleaseAddons = currentFlow === 'release_addons' || data.purpose === 'release_addons';
+        const isBasewireBasic = currentFlow === 'basewire_basic'
+          || (data.purpose === 'verification_subscription' && data.plan === 'basic');
         const releaseAddonsFulfilled = !isReleaseAddons || data.fulfillment_status === 'processed';
         const signupCardCheckVerified = isSignupCardCheck && (data.card_check_status === 'verified' || data.payment_status === 'verified' || data.status === 'complete');
         if ((data.payment_status === 'paid' && releaseAddonsFulfilled) || signupCardCheckVerified) {
@@ -51,6 +54,17 @@ export default function PaymentSuccess() {
                 replace: true,
                 state: {
                   successMessage: 'Card check complete. No charge was created.',
+                },
+              });
+            }, 1200);
+            return;
+          }
+          if (isBasewireBasic) {
+            setTimeout(() => {
+              navigate('/social/verification?membership=active', {
+                replace: true,
+                state: {
+                  successMessage: `${SOCIAL_PRODUCT_NAME} Basic is active.`,
                 },
               });
             }, 1200);
@@ -155,7 +169,19 @@ export default function PaymentSuccess() {
             <div className="w-20 h-20 rounded-full bg-emerald-500/20 flex items-center justify-center mx-auto mb-6">
               <CheckCircle2 className="w-10 h-10 text-emerald-400" />
             </div>
-            {flow === 'video' ? (
+            {flow === 'basewire_basic' ? (
+              <>
+                <h1 className="font-unbounded text-2xl font-bold text-white mb-2">{SOCIAL_PRODUCT_NAME} Basic Is Active</h1>
+                <p className="text-gray-400 mb-8">
+                  Your membership is confirmed. We’re sending you back to your {SOCIAL_PRODUCT_NAME} membership center.
+                </p>
+                <Link to="/social/verification?membership=active">
+                  <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-basewire">
+                    Open Membership Center
+                  </Button>
+                </Link>
+              </>
+            ) : flow === 'video' ? (
               <>
                 <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Video Payment Complete</h1>
                 <p className="text-gray-400 mb-8">
@@ -300,9 +326,9 @@ export default function PaymentSuccess() {
                 ? 'Your checkout session has expired. Please try again.'
                 : 'We could not confirm your payment. If you were charged, please contact support.'}
             </p>
-            <Link to="/pricing">
+            <Link to={flow === 'basewire_basic' ? '/social/verification' : '/pricing'}>
               <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8">
-                Back to Pricing
+                {flow === 'basewire_basic' ? `Back to ${SOCIAL_PRODUCT_NAME}` : 'Back to Pricing'}
               </Button>
             </Link>
           </div>
