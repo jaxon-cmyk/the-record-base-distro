@@ -6,7 +6,7 @@ import TaxComplianceModule from '../components/TaxComplianceModule';
 import { 
   Music, TrendingUp, DollarSign, Clock, 
   Disc, Play, Loader2, ArrowUpRight, BarChart3, Building2, CheckCircle2, Users, ShieldCheck, Sparkles,
-  CalendarClock, AlertTriangle, Link2, Fingerprint, Video
+  CalendarClock, AlertTriangle, Link2, Fingerprint
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
@@ -102,7 +102,7 @@ export default function Dashboard() {
   const nextUnlocks = {
     artist: ['All-store delivery with Musician', 'Roster slots with Musician Pro', 'Custom branding with Label'],
     musician: ['Roster slots with Musician Pro', 'Custom label branding with Musician Pro', 'Unlimited artists with Label'],
-    musician_pro: ['Unlimited artists with Label', 'API ingestion with API Portal', 'Enterprise onboarding support'],
+    musician_pro: ['Unlimited artists with Label', 'API access with Label', 'Enterprise onboarding support'],
     label: ['Enterprise onboarding support', 'Priority release handling', 'Larger roster support'],
     api_portal: ['Enterprise onboarding support', 'Private portal support', 'Dedicated queue'],
   };
@@ -349,28 +349,6 @@ export default function Dashboard() {
                 <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white w-full sm:w-auto" data-testid="dashboard-upload-music-btn">
                   <Music className="w-4 h-4 mr-2" />
                   Upload Music
-                </Button>
-              </Link>
-            )}
-            {manualReviewLocked ? (
-              <Button
-                variant="outline"
-                className="w-full cursor-not-allowed border-white/10 text-gray-500 sm:w-auto hover:bg-transparent"
-                disabled
-                data-testid="dashboard-upload-video-btn"
-              >
-                <Video className="w-4 h-4 mr-2" />
-                Open TRB Video Dashboard
-              </Button>
-            ) : (
-              <Link to="/upload?mode=video">
-                <Button
-                  variant="outline"
-                  className="w-full sm:w-auto border-white/10 text-white hover:bg-white/5"
-                  data-testid="dashboard-upload-video-btn"
-                >
-                  <Video className="w-4 h-4 mr-2" />
-                  Open TRB Video Dashboard
                 </Button>
               </Link>
             )}
@@ -980,7 +958,7 @@ export default function Dashboard() {
               data-testid="quick-actions"
             >
               <h2 className="font-unbounded font-semibold text-white mb-4">Quick actions</h2>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
                 {manualReviewLocked ? (
                   <Button variant="outline" className="w-full cursor-not-allowed justify-start border-white/10 text-gray-500 hover:bg-transparent" disabled>
                     <Music className="w-4 h-4 mr-2 text-[#0070f3]" />
@@ -994,23 +972,11 @@ export default function Dashboard() {
                     </Button>
                   </Link>
                 )}
-            <Link to="/music">
-              <Button variant="outline" className="w-full border-white/10 text-white hover:bg-white/5 justify-start">
-                <Disc className="w-4 h-4 mr-2 text-[#0070f3]" />
-                My Music
-              </Button>
-            </Link>
-            <Link to="/videos">
-              <Button variant="outline" className="w-full border-white/10 text-white hover:bg-white/5 justify-start">
-                <Video className="w-4 h-4 mr-2 text-amber-300" />
-                My TRB Video Dashboard
-              </Button>
-            </Link>
-            <Link to="/tools">
-              <Button variant="outline" className="w-full border-white/10 text-white hover:bg-white/5 justify-start">
-                <TrendingUp className="w-4 h-4 mr-2 text-[#0070f3]" />
-                Tools
-              </Button>
+                <Link to="/music">
+                  <Button variant="outline" className="w-full border-white/10 text-white hover:bg-white/5 justify-start">
+                    <Disc className="w-4 h-4 mr-2 text-[#0070f3]" />
+                    My Music
+                  </Button>
                 </Link>
                 <a href={SUPPORT_CENTER_URL}>
                   <Button variant="outline" className="w-full border-white/10 text-white hover:bg-white/5 justify-start">

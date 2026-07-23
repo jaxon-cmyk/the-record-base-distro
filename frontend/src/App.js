@@ -62,6 +62,7 @@ import CMGSite from "./pages/CMGSite";
 import CMGAdmin from "./pages/CMGAdmin";
 import OurDesigns from "./pages/OurDesigns";
 const PublicDemo = lazy(() => import("./pages/PublicDemo"));
+const Freelance = lazy(() => import("./pages/Freelance"));
 import CaseStudies from "./pages/CaseStudies";
 import BookDemo from "./pages/BookDemo";
 import BookCalendar from "./pages/BookCalendar";
@@ -90,12 +91,10 @@ import OnboardingEnterprise from "./pages/onboarding/Enterprise";
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const ApiPortal = lazy(() => import("./pages/ApiPortal"));
 const Upload = lazy(() => import("./pages/Upload"));
+const CatalogMigration = lazy(() => import("./pages/CatalogMigration"));
 const Music = lazy(() => import("./pages/Music"));
-import VevoDashboard from "./pages/Videos";
-import VevoChannelDashboard from "./pages/VevoChannelDashboard";
 const Bank = lazy(() => import("./pages/Bank"));
 import Billing from "./pages/Billing";
-const Tools = lazy(() => import("./pages/Tools"));
 const AcrCloudScanner = lazy(() => import("./pages/AcrCloudScanner"));
 const ContentIDDashboard = lazy(() => import("./pages/ContentIDDashboard"));
 import LabelTeam from "./pages/LabelTeam";
@@ -482,7 +481,7 @@ function RouteLoadingFallback() {
   );
 }
 
-function App() {
+function CoreApp() {
   const [maintenanceState, setMaintenanceState] = useState({ checked: false, enabled: false, message: '' });
   const [availableUpdate, setAvailableUpdate] = useState(null);
   const isB2BHost =
@@ -729,6 +728,11 @@ function App() {
               <Upload />
             </ProtectedRoute>
           } />
+          <Route path="/catalog-migration" element={
+            <ProtectedRoute>
+              <CatalogMigration />
+            </ProtectedRoute>
+          } />
           <Route path="/enterprise/upload" element={
             <Navigate to="/upload" replace />
           } />
@@ -767,7 +771,7 @@ function App() {
             <Navigate to="/bank" replace />
           } />
           <Route path="/oac-request" element={
-            <Navigate to="/tools" replace />
+            <Navigate to="/artist-profile" replace />
           } />
           <Route path="/videos/channel/create" element={
             <ProtectedRoute>
@@ -800,11 +804,7 @@ function App() {
               <Awards />
             </ProtectedRoute>
           } />
-          <Route path="/tools" element={
-            <ProtectedRoute>
-              <Tools />
-            </ProtectedRoute>
-          } />
+          <Route path="/tools" element={<Navigate to="/music" replace />} />
           <Route path="/tools/acrcloud-scanner" element={
             <ProtectedRoute>
               <AcrCloudScanner />
@@ -1156,6 +1156,30 @@ function App() {
       </AppErrorBoundary>
     </AuthProvider>
   );
+}
+
+function App() {
+  const isFreelancePath =
+    typeof window !== 'undefined' &&
+    (window.location.pathname === '/freelance' || window.location.pathname.startsWith('/freelance/'));
+
+  if (isFreelancePath) {
+    return (
+      <AppErrorBoundary>
+        <BrowserRouter>
+          <ScrollToTop />
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <Routes>
+              <Route path="/freelance" element={<Freelance />} />
+              <Route path="/freelance/*" element={<Navigate to="/freelance" replace />} />
+            </Routes>
+          </Suspense>
+        </BrowserRouter>
+      </AppErrorBoundary>
+    );
+  }
+
+  return <CoreApp />;
 }
 
 export default App;

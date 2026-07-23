@@ -440,8 +440,8 @@ export default function Tools() {
                   <Sparkles className="w-6 h-6 text-[#66a8ff]" />
                 </div>
                 <div>
-                  <h2 className="font-unbounded font-semibold text-white">Extra Perks And Spotify Support</h2>
-                  <p className="text-sm text-gray-400">Request OAC, Spotify promo help, or playlist prioritizing support.</p>
+                  <h2 className="font-unbounded font-semibold text-white">Artist And Channel Support</h2>
+                  <p className="text-sm text-gray-400">Request YouTube OAC or Spotify artist verification support.</p>
                 </div>
               </div>
 
@@ -529,8 +529,6 @@ export default function Tools() {
                   <div className="space-y-3 text-sm text-gray-300">
                     <p>YouTube OAC requests for official artist channels.</p>
                     <p>Spotify verification support for artist profile claims.</p>
-                    <p>Spotify free campaign requests that pair with your promo link page.</p>
-                    <p>Playlist prioritizing and editorial-style pitch prep support.</p>
                   </div>
                 </div>
               </div>

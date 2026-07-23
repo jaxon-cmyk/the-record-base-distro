@@ -2446,7 +2446,7 @@ TOOLOST_ADDITIONAL_DELIVERY_KEYS = {
     "lyricfind": "lyricfind",
 }
 TOOLOST_API_DISABLED_ADDITIONAL_DELIVERY_SERVICES = {"lyricfind"}
-TOOLOST_PAYLOAD_MAPPING_VERSION = 7
+TOOLOST_PAYLOAD_MAPPING_VERSION = 9
 
 
 def _toolost_name_list(value: Any) -> list[str]:
@@ -2620,6 +2620,494 @@ def _toolost_release_artist_profiles(release: dict) -> dict[str, dict]:
     return profiles_by_name
 
 
+def _toolost_identity_variants(value: Any) -> list[Any]:
+    """Return the stored string/ObjectId variants used by older TRB records."""
+    if value in (None, ""):
+        return []
+    variants = [value]
+    string_value = str(value).strip()
+    if string_value:
+        variants.append(string_value)
+        if ObjectId.is_valid(string_value):
+            variants.append(ObjectId(string_value))
+    deduped: list[Any] = []
+    seen: set[tuple[str, str]] = set()
+    for candidate in variants:
+        marker = (type(candidate).__name__, str(candidate))
+        if marker in seen:
+            continue
+        seen.add(marker)
+        deduped.append(candidate)
+    return deduped
+
+
+def _toolost_saved_artist_scope(release: dict, *, profiles: bool) -> Optional[dict]:
+    """Restrict preference reuse to the release owner and their release team."""
+    clauses: list[dict] = []
+    for owner_id in _toolost_identity_variants(release.get("user_id")):
+        clauses.append({"owner_user_id" if profiles else "user_id": owner_id})
+    for team_id in _toolost_identity_variants(release.get("team_id")):
+        clauses.append({"team_id": team_id})
+        if profiles:
+            # Label-owned roster profiles may store the team owner in either
+            # owner_user_id or team_id depending on when they were created.
+            clauses.append({"owner_user_id": team_id})
+    unique_clauses: list[dict] = []
+    seen: set[tuple[tuple[str, str], ...]] = set()
+    for clause in clauses:
+        marker = tuple(sorted((key, f"{type(value).__name__}:{value}") for key, value in clause.items()))
+        if marker in seen:
+            continue
+        seen.add(marker)
+        unique_clauses.append(clause)
+    if not unique_clauses:
+        return None
+    return unique_clauses[0] if len(unique_clauses) == 1 else {"$or": unique_clauses}
+
+
+def _toolost_release_artist_keys(release: dict) -> set[str]:
+    keys: set[str] = set()
+
+    def collect(value: Any) -> None:
+        for profile in _toolost_artist_profiles(value):
+            key = normalize_artist_library_key(profile.get("name") or "")
+            if key:
+                keys.add(key)
+
+    for field in (
+        "primary_artists", "primary_artists_full", "featured_artists", "featured_artists_full",
+        "remixers", "remixers_full",
+    ):
+        collect(release.get(field))
+    for track in release.get("tracks") or []:
+        if not isinstance(track, dict):
+            continue
+        for field in (
+            "primary_artists", "primary_artists_full", "artists", "artists_full",
+            "featured_artists", "featured_artists_full", "remixers", "remixers_full",
+        ):
+            collect(track.get(field))
+    return keys
+
+
+def _toolost_profiles_from_release_history(release: dict) -> list[dict]:
+    profiles = list(_toolost_release_artist_profiles(release).values())
+    for field in ("featured_artists_full", "remixers_full"):
+        profiles.extend(_toolost_artist_profiles(release.get(field)))
+    for track in release.get("tracks") or []:
+        if not isinstance(track, dict):
+            continue
+        for field in (
+            "primary_artists_full", "artists_full", "featured_artists_full", "remixers_full",
+        ):
+            profiles.extend(_toolost_artist_profiles(track.get(field)))
+    return profiles
+
+
+def _toolost_merge_saved_artist_preference(current: dict, saved: Optional[dict]) -> dict:
+    """Fill missing/invalid DSP links without overriding a valid submitted identity."""
+    merged = dict(current)
+    if not isinstance(saved, dict):
+        return merged
+    if merged.get("isNewArtist") is True or merged.get("is_new_artist") is True:
+        # A deliberate new-artist choice must never be reconnected to an old
+        # profile just because the display name happens to match.
+        return merged
+
+    current_spotify = next(
+        (merged.get(key) for key in ("spotifyUri", "spotify_uri", "spotifyUrl", "spotify_url") if merged.get(key)),
+        None,
+    )
+    saved_spotify = next(
+        (saved.get(key) for key in ("spotifyUri", "spotify_uri", "spotifyUrl", "spotify_url") if saved.get(key)),
+        None,
+    )
+    current_spotify_url = build_spotify_artist_url(current_spotify)
+    saved_spotify_url = build_spotify_artist_url(saved_spotify)
+    if current_spotify_url:
+        merged["spotifyUri"] = normalize_spotify_artist_uri(current_spotify)
+    elif saved_spotify_url:
+        merged["spotifyUri"] = normalize_spotify_artist_uri(saved_spotify)
+
+    current_apple = next(
+        (merged.get(key) for key in ("appleId", "apple_id", "appleUri", "apple_uri", "appleUrl", "apple_url") if merged.get(key)),
+        None,
+    )
+    saved_apple = next(
+        (saved.get(key) for key in ("appleId", "apple_id", "appleUri", "apple_uri", "appleUrl", "apple_url") if saved.get(key)),
+        None,
+    )
+    current_apple_url = build_apple_music_artist_url(current_apple)
+    saved_apple_url = build_apple_music_artist_url(saved_apple)
+    if current_apple_url:
+        merged["appleId"] = normalize_apple_artist_id(current_apple)
+    elif saved_apple_url:
+        merged["appleId"] = normalize_apple_artist_id(saved_apple)
+
+    current_toolost_id = _toolost_provider_artist_id(merged)
+    saved_toolost_id = _toolost_provider_artist_id(saved)
+    if current_toolost_id:
+        merged["toolostArtistId"] = current_toolost_id
+    elif saved_toolost_id:
+        merged["toolostArtistId"] = saved_toolost_id
+
+    if "isNewArtist" not in merged and "is_new_artist" not in merged:
+        if "isNewArtist" in saved or "is_new_artist" in saved:
+            merged["isNewArtist"] = bool(saved.get("isNewArtist") or saved.get("is_new_artist"))
+    return merged
+
+
+def apply_toolost_saved_artist_preferences(release: dict, preferences: dict[str, dict]) -> dict:
+    """Snapshot exact-name saved artist links onto release and track artist profiles."""
+    if not preferences:
+        return release
+    enriched = copy.deepcopy(release)
+
+    def merge_aliases(
+        source: dict,
+        profile_keys: tuple[str, ...],
+        name_keys: tuple[str, ...],
+        output_key: str,
+    ) -> None:
+        profiles, has_profiles = _toolost_artist_profiles_from_aliases(source, profile_keys, name_keys)
+        if not profiles and not has_profiles:
+            return
+        source[output_key] = [
+            _toolost_merge_saved_artist_preference(
+                profile,
+                preferences.get(normalize_artist_library_key(profile.get("name") or "")),
+            )
+            for profile in profiles
+        ]
+
+    merge_aliases(enriched, ("primary_artists_full",), ("primary_artists",), "primary_artists_full")
+    merge_aliases(enriched, ("featured_artists_full",), ("featured_artists",), "featured_artists_full")
+    merge_aliases(enriched, ("remixers_full",), ("remixers",), "remixers_full")
+
+    tracks = []
+    for original_track in enriched.get("tracks") or []:
+        if not isinstance(original_track, dict):
+            tracks.append(original_track)
+            continue
+        track = dict(original_track)
+        merge_aliases(
+            track,
+            ("primary_artists_full", "artists_full"),
+            ("primary_artists", "artists"),
+            "primary_artists_full",
+        )
+        merge_aliases(track, ("featured_artists_full",), ("featured_artists",), "featured_artists_full")
+        merge_aliases(track, ("remixers_full",), ("remixers",), "remixers_full")
+        tracks.append(track)
+    if "tracks" in enriched:
+        enriched["tracks"] = tracks
+    return enriched
+
+
+async def load_toolost_saved_artist_preferences(release: dict) -> dict[str, dict]:
+    """Load reusable DSP identities from this owner's roster and prior releases."""
+    wanted_keys = _toolost_release_artist_keys(release)
+    if not wanted_keys:
+        return {}
+    preferences: dict[str, dict] = {}
+
+    def merge(profile: dict) -> None:
+        name = str(profile.get("name") or profile.get("artist_name") or "").strip()
+        key = normalize_artist_library_key(name)
+        if not key or key not in wanted_keys:
+            return
+        existing = preferences.setdefault(key, {"name": name})
+        enriched = _toolost_merge_saved_artist_preference(existing, profile)
+        if profile.get("is_new_artist") is True and not (
+            build_spotify_artist_url(enriched.get("spotifyUri"))
+            or build_apple_music_artist_url(enriched.get("appleId"))
+        ):
+            enriched["isNewArtist"] = True
+        preferences[key] = enriched
+
+    profile_scope = _toolost_saved_artist_scope(release, profiles=True)
+    profile_collection = getattr(db, "artist_profiles", None)
+    if profile_scope and profile_collection is not None:
+        try:
+            roster_profiles = await profile_collection.find(
+                profile_scope,
+                {
+                    "_id": 0, "name": 1, "spotify_uri": 1, "apple_id": 1,
+                    "toolost_artist_id": 1, "toolostArtistId": 1,
+                    "is_new_artist": 1, "updated_at": 1,
+                },
+            ).sort("updated_at", -1).to_list(500)
+            for profile in roster_profiles:
+                merge(profile)
+        except Exception as exc:
+            logger.warning("Could not load saved artist roster preferences for Too Lost export: %s", exc)
+
+    release_scope = _toolost_saved_artist_scope(release, profiles=False)
+    release_collection = getattr(db, "releases", None)
+    if release_scope and release_collection is not None:
+        try:
+            prior_releases = await release_collection.find(
+                release_scope,
+                {
+                    "_id": 0, "id": 1, "spotify_uri": 1, "apple_uri": 1,
+                    "primary_artists": 1, "primary_artists_full": 1,
+                    "featured_artists_full": 1, "remixers_full": 1, "tracks": 1,
+                    "updated_at": 1,
+                },
+            ).sort("updated_at", -1).to_list(500)
+            for prior_release in prior_releases:
+                for profile in _toolost_profiles_from_release_history(prior_release):
+                    merge(profile)
+        except Exception as exc:
+            logger.warning("Could not load prior-release artist preferences for Too Lost export: %s", exc)
+    return preferences
+
+
+async def enrich_toolost_release_with_saved_artist_preferences(release: dict) -> dict:
+    preferences = await load_toolost_saved_artist_preferences(release)
+    return apply_toolost_saved_artist_preferences(release, preferences)
+
+
+def _toolost_provider_link_value(value: Any) -> Any:
+    if not isinstance(value, dict):
+        return value
+    return value.get("url") or value.get("link") or value.get("value")
+
+
+def _toolost_provider_artist_id(value: Any) -> Optional[int]:
+    if not isinstance(value, dict):
+        return None
+    raw_value = (
+        value.get("toolostArtistId")
+        or value.get("toolost_artist_id")
+        or value.get("artistId")
+        or value.get("artist_id")
+    )
+    try:
+        artist_id = int(raw_value)
+    except (TypeError, ValueError):
+        return None
+    return artist_id if artist_id > 0 else None
+
+
+def _toolost_provider_preference_profile(value: Any) -> Optional[dict]:
+    if not isinstance(value, dict):
+        return None
+    name = str(value.get("artistName") or value.get("artist_name") or value.get("name") or "").strip()
+    if not name:
+        return None
+    platforms = value.get("platforms") if isinstance(value.get("platforms"), dict) else {}
+    stores = value.get("stores") if isinstance(value.get("stores"), dict) else {}
+    default_roles = value.get("defaultRoles") or value.get("default_roles") or []
+    if not isinstance(default_roles, list):
+        default_roles = []
+    spotify_value = (
+        _toolost_provider_link_value(platforms.get("spotify"))
+        or _toolost_provider_link_value(stores.get("spotify"))
+        or value.get("spotify_link")
+        or value.get("spotifyLink")
+        or next(
+            (
+                role.get("spotify_link") or role.get("spotifyLink")
+                for role in default_roles
+                if isinstance(role, dict) and (role.get("spotify_link") or role.get("spotifyLink"))
+            ),
+            None,
+        )
+    )
+    apple_value = (
+        _toolost_provider_link_value(platforms.get("appleMusic"))
+        or _toolost_provider_link_value(platforms.get("apple_music"))
+        or _toolost_provider_link_value(platforms.get("apple"))
+        or _toolost_provider_link_value(stores.get("appleMusic"))
+        or _toolost_provider_link_value(stores.get("apple_music"))
+        or _toolost_provider_link_value(stores.get("apple"))
+        or value.get("apple_music_link")
+        or value.get("appleMusicLink")
+        or value.get("appleId")
+        or value.get("apple_id")
+    )
+    profile = {"name": name}
+    provider_artist_id = _toolost_provider_artist_id({"artistId": value.get("id")})
+    if provider_artist_id:
+        profile["toolostArtistId"] = provider_artist_id
+    if build_spotify_artist_url(spotify_value):
+        profile["spotifyUri"] = normalize_spotify_artist_uri(spotify_value)
+    if build_apple_music_artist_url(apple_value):
+        profile["appleId"] = normalize_apple_artist_id(apple_value)
+    return profile
+
+
+def _toolost_provider_preference_candidates(response: dict) -> list[dict]:
+    body = response.get("body") if isinstance(response, dict) else None
+    data = body.get("data") if isinstance(body, dict) else None
+    candidates: list[Any] = []
+    if isinstance(data, list):
+        candidates.extend(data)
+    elif isinstance(data, dict):
+        if isinstance(data.get("artist"), dict):
+            candidates.append(data["artist"])
+        if isinstance(data.get("artists"), list):
+            candidates.extend(data["artists"])
+        if any(key in data for key in ("artistName", "artist_name", "platforms", "stores")):
+            candidates.append(data)
+    return [candidate for candidate in candidates if isinstance(candidate, dict)]
+
+
+def parse_toolost_provider_artist_preferences(response: dict) -> dict[str, dict]:
+    """Normalize the documented /preferences artist response variants."""
+    preferences: dict[str, dict] = {}
+    for candidate in _toolost_provider_preference_candidates(response):
+        profile = _toolost_provider_preference_profile(candidate)
+        if not profile:
+            continue
+        key = normalize_artist_library_key(profile["name"])
+        existing = preferences.setdefault(key, {"name": profile["name"]})
+        preferences[key] = _toolost_merge_saved_artist_preference(existing, profile)
+    return preferences
+
+
+def _toolost_missing_saved_artist_platforms(release: dict) -> dict[str, set[str]]:
+    wanted_keys = _toolost_release_artist_keys(release)
+    missing = {key: {"spotify", "apple", "provider"} for key in wanted_keys}
+    for profile in _toolost_profiles_from_release_history(release):
+        key = normalize_artist_library_key(profile.get("name") or "")
+        if key not in missing:
+            continue
+        if profile.get("isNewArtist") is True or profile.get("is_new_artist") is True:
+            missing.pop(key, None)
+            continue
+        connect = _toolost_artist_connect(profile) or {}
+        if connect.get("spotify"):
+            missing[key].discard("spotify")
+        if connect.get("apple"):
+            missing[key].discard("apple")
+        if _toolost_provider_artist_id(profile):
+            missing[key].discard("provider")
+        if not missing[key]:
+            missing.pop(key, None)
+    return missing
+
+
+async def load_toolost_provider_artist_preferences(release: dict) -> dict[str, dict]:
+    """Best-effort reuse of Too Lost preferences without risking the export quota."""
+    missing = _toolost_missing_saved_artist_platforms(release)
+    if not missing:
+        return {}
+    try:
+        usage = await get_toolost_usage_status()
+        # Reserve the single-artist endpoints, the label roster shown in Too
+        # Lost Preferences, and at most one label-artist detail lookup per TRB
+        # artist. Provider preference matching remains optional when quota is
+        # too tight for the actual release workflow plus this safe lookup.
+        optional_calls = 3 + min(len(missing), 25)
+        required_calls = estimate_toolost_export_calls(release) + optional_calls
+        if usage["local_remaining"] < required_calls:
+            return {}
+        remote_remaining = usage.get("remote_remaining")
+        if remote_remaining is not None:
+            remote_available = int(remote_remaining) - int(usage.get("remote_in_flight") or 0)
+            if remote_available - required_calls < TOOLOST_REMOTE_CALL_RESERVE:
+                return {}
+    except Exception as exc:
+        logger.warning("Skipping Too Lost artist preference lookup because quota status is unavailable: %s", exc)
+        return {}
+
+    preferences: dict[str, dict] = {}
+    preference_scope_unavailable = False
+
+    def merge_preferences(found: dict[str, dict]) -> None:
+        for key, profile in found.items():
+            if key not in missing:
+                continue
+            existing = preferences.setdefault(key, {"name": profile.get("name")})
+            preferences[key] = _toolost_merge_saved_artist_preference(existing, profile)
+
+    try:
+        response = await request_toolost_api("GET", "/preferences/artist")
+        merge_preferences(parse_toolost_provider_artist_preferences(response))
+    except HTTPException as exc:
+        if exc.status_code in {401, 403}:
+            preference_scope_unavailable = True
+        logger.info("Too Lost single-artist preferences were unavailable during export: %s", exc.detail)
+    except Exception as exc:
+        logger.warning("Could not load Too Lost single-artist preferences during export: %s", exc)
+
+    roster_still_needed = any(
+        (
+            "spotify" in fields
+            and not build_spotify_artist_url((preferences.get(key) or {}).get("spotifyUri"))
+        ) or (
+            "provider" in fields
+            and not _toolost_provider_artist_id(preferences.get(key) or {})
+        )
+        for key, fields in missing.items()
+    )
+    if roster_still_needed and not preference_scope_unavailable:
+        try:
+            response = await request_toolost_api("GET", "/preferences/artists")
+            merge_preferences(parse_toolost_provider_artist_preferences(response))
+        except HTTPException as exc:
+            if exc.status_code in {401, 403}:
+                preference_scope_unavailable = True
+            logger.info("Too Lost saved-artist preferences were unavailable during export: %s", exc.detail)
+        except Exception as exc:
+            logger.warning("Could not load Too Lost saved artists during export: %s", exc)
+
+    identity_still_missing = {
+        key
+        for key, fields in missing.items()
+        if (
+            "spotify" in fields
+            and not build_spotify_artist_url((preferences.get(key) or {}).get("spotifyUri"))
+        ) or (
+            "apple" in fields
+            and not build_apple_music_artist_url((preferences.get(key) or {}).get("appleId"))
+        ) or (
+            "provider" in fields
+            and not _toolost_provider_artist_id(preferences.get(key) or {})
+        )
+    }
+    if identity_still_missing and not preference_scope_unavailable:
+        try:
+            # This is the label-level roster displayed on Too Lost's
+            # Preferences page. Fetch the largest documented page once and
+            # still require an exact normalized artist-name match.
+            response = await request_toolost_api("GET", "/preferences/label?perPage=100&page=1")
+            label_candidates = _toolost_provider_preference_candidates(response)
+            merge_preferences(parse_toolost_provider_artist_preferences(response))
+
+            candidate_by_key = {
+                normalize_artist_library_key(
+                    candidate.get("artistName") or candidate.get("artist_name") or candidate.get("name") or ""
+                ): candidate
+                for candidate in label_candidates
+            }
+            for key in sorted(identity_still_missing)[:25]:
+                candidate = candidate_by_key.get(key)
+                artist_id = candidate.get("id") if isinstance(candidate, dict) else None
+                profile = preferences.get(key) or {}
+                needs_detail = (
+                    ("spotify" in missing[key] and not build_spotify_artist_url(profile.get("spotifyUri")))
+                    or ("apple" in missing[key] and not build_apple_music_artist_url(profile.get("appleId")))
+                    or ("provider" in missing[key] and not _toolost_provider_artist_id(profile))
+                )
+                if not artist_id or not needs_detail:
+                    continue
+                detail_response = await request_toolost_api("GET", f"/preferences/label/artist/{artist_id}")
+                merge_preferences(parse_toolost_provider_artist_preferences(detail_response))
+        except HTTPException as exc:
+            logger.info("Too Lost label preferences were unavailable during export: %s", exc.detail)
+        except Exception as exc:
+            logger.warning("Could not load Too Lost label preferences during export: %s", exc)
+    return preferences
+
+
+async def enrich_toolost_release_with_provider_artist_preferences(release: dict) -> dict:
+    preferences = await load_toolost_provider_artist_preferences(release)
+    return apply_toolost_saved_artist_preferences(release, preferences)
+
+
 def _toolost_add_artist(
     contributors: dict[str, dict],
     profile: dict,
@@ -2769,8 +3257,15 @@ def build_toolost_participants(release: dict) -> list[dict]:
         )
         if name.casefold() not in featured_keys
     ]
+    release_profiles = _toolost_release_artist_profiles(release)
     for name in primary_names:
         _toolost_add_contributor(participants, name, ["primary"])
+        participant = participants.get(name.casefold())
+        provider_artist_id = _toolost_provider_artist_id(release_profiles.get(name.casefold()) or {})
+        if participant is not None and provider_artist_id:
+            # Too Lost's draft endpoint uses its preference-roster artist ID
+            # to connect the release-level primary artist to the saved profile.
+            participant["artistId"] = provider_artist_id
     return list(participants.values())
 
 
@@ -2814,7 +3309,7 @@ def build_toolost_payload_mapping_refresh_fields(completed_stages: Any) -> dict:
     reusable_stages = sorted(
         stage
         for stage in set(completed_stages or [])
-        if stage not in {"metadata", "delivery", "tracks"}
+        if stage not in {"metadata", "delivery", "tracks", "draft_ready"}
     )
     return {
         "toolost_production_completed_stages": reusable_stages,
@@ -16460,13 +16955,19 @@ def wrap_email_html(html: str) -> str:
     return f"{html}{render_email_footer()}"
 
 
-async def send_notification_email(to_email: str, subject: str, html: str, reply_to_email: Optional[str] = None):
+async def send_notification_email(
+    to_email: str,
+    subject: str,
+    html: str,
+    reply_to_email: Optional[str] = None,
+    include_standard_footer: bool = True,
+):
     smtp_host = os.environ.get("SMTP_HOST")
     smtp_port = int(os.environ.get("SMTP_PORT", "587"))
     smtp_username = os.environ.get("SMTP_USERNAME")
     smtp_password = os.environ.get("SMTP_PASSWORD")
     smtp_use_tls = os.environ.get("SMTP_USE_TLS", "true").lower() != "false"
-    full_html = wrap_email_html(html)
+    full_html = wrap_email_html(html) if include_standard_footer else html
     normalized_reply_to = (reply_to_email or "").strip()
     if "\r" in normalized_reply_to or "\n" in normalized_reply_to:
         raise ValueError("Reply-To email must not contain line breaks")
@@ -24472,6 +24973,30 @@ class ReleaseCreate(BaseModel):
     save_as_draft: Optional[bool] = False
 
 
+class CatalogMigrationTrackCreate(BaseModel):
+    title: str
+    version: Optional[str] = None
+    isrc: str
+    is_explicit: Optional[bool] = False
+    is_instrumental: Optional[bool] = False
+
+
+class CatalogMigrationCreate(BaseModel):
+    current_distributor: str
+    release_title: str
+    primary_artist: str
+    release_format: Optional[str] = None
+    genre: str
+    language: str
+    target_release_date: str
+    original_release_date: str
+    upc: str
+    label_name: Optional[str] = None
+    source_release_url: Optional[str] = None
+    notes: Optional[str] = None
+    tracks: List[CatalogMigrationTrackCreate]
+
+
 class AdminSandboxReleaseCreate(BaseModel):
     release: ReleaseCreate
     notes: Optional[str] = None
@@ -24658,6 +25183,10 @@ class ToolostProductionExportRequest(BaseModel):
     isrc: Optional[str] = None
     external_pre_save_url: Optional[str] = Field(default=None, max_length=1000)
     tracks: List[AdminReleaseCodesTrackUpdate] = []
+    # Creating and filling a Too Lost draft is intentionally the default.
+    # Submission is only allowed on a later request after that exact draft has
+    # already reached the locally checkpointed draft-ready state.
+    submit_to_provider: bool = False
 
 
 class RejectReleaseRequest(BaseModel):
@@ -27421,6 +27950,8 @@ STARTUP_INDEX_SPECS = [
     ("google_calendar_oauth_states", "expires_at", {"expireAfterSeconds": 0}),
     ("calendar_bookings", "booking_key", {"unique": True}),
     ("calendar_bookings", "created_at", {}),
+    ("freelance_inquiries", [("ip_hash", 1), ("created_at", -1)], {}),
+    ("freelance_inquiries", [("email", 1), ("created_at", -1)], {}),
     ("artist_awards", [("award_key", 1), ("user_id", 1), ("release_id", 1)], {}),
     ("artist_awards", [("award_key", 1), ("user_id", 1)], {}),
     ("artist_awards", "created_at", {}),
@@ -31769,6 +32300,133 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     return await create_release_for_user(release_data, request, user)
 
 
+@api_router.post("/catalog-migrations")
+async def create_catalog_migration(payload: CatalogMigrationCreate, request: Request):
+    """Create an editable transfer draft from customer-entered catalog metadata."""
+    user = await get_current_user(request)
+    require_signup_age_verified(user)
+    require_not_manual_review(user, "create catalog migrations")
+
+    current_distributor = (payload.current_distributor or "").strip()
+    release_title = (payload.release_title or "").strip()
+    primary_artist = (payload.primary_artist or "").strip()
+    genre = (payload.genre or "").strip()
+    language = (payload.language or "").strip()
+    label_name = (payload.label_name or "").strip() or None
+    source_release_url = (payload.source_release_url or "").strip() or None
+    notes = (payload.notes or "").strip() or None
+    upc = validate_upc_input(payload.upc)
+
+    if not current_distributor:
+        raise HTTPException(status_code=422, detail="Current distributor is required")
+    if not release_title:
+        raise HTTPException(status_code=422, detail="Release title is required")
+    if not primary_artist:
+        raise HTTPException(status_code=422, detail="Primary artist is required")
+    if not genre:
+        raise HTTPException(status_code=422, detail="Genre is required")
+    if not language:
+        raise HTTPException(status_code=422, detail="Language is required")
+    if not upc:
+        raise HTTPException(status_code=422, detail="UPC is required for a catalog migration")
+    if not payload.tracks:
+        raise HTTPException(status_code=422, detail="Add at least one track to the migration")
+
+    try:
+        target_release_date = datetime.strptime(payload.target_release_date, "%Y-%m-%d").date()
+        original_release_date = datetime.strptime(payload.original_release_date, "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="Enter valid original and target release dates")
+    if original_release_date >= target_release_date:
+        raise HTTPException(status_code=422, detail="Original release date must be before the target release date")
+
+    if source_release_url:
+        parsed_source_url = urlparse(source_release_url)
+        if parsed_source_url.scheme not in {"http", "https"} or not parsed_source_url.netloc:
+            raise HTTPException(status_code=422, detail="Existing release link must be a valid http or https URL")
+
+    normalized_tracks = []
+    seen_isrcs = set()
+    for index, track in enumerate(payload.tracks):
+        track_title = (track.title or "").strip()
+        if not track_title:
+            raise HTTPException(status_code=422, detail=f"Track {index + 1} title is required")
+        track_isrc = sanitize_export_code(track.isrc)
+        if len(track_isrc) != 12:
+            raise HTTPException(status_code=422, detail=f"Track {index + 1} ISRC must contain 12 letters and numbers")
+        if track_isrc in seen_isrcs:
+            raise HTTPException(status_code=422, detail=f"Track {index + 1} uses a duplicate ISRC")
+        seen_isrcs.add(track_isrc)
+        normalized_tracks.append({
+            "title": track_title,
+            "version": (track.version or "").strip() or None,
+            "isrc": track_isrc,
+            "is_explicit": bool(track.is_explicit),
+            "is_instrumental": bool(track.is_instrumental),
+            "primary_artists": [{"name": primary_artist, "isNewArtist": False}],
+        })
+
+    duplicate = await db.releases.find_one(
+        {
+            "$and": [
+                get_release_scope_query(user),
+                {"is_catalog_migration": True},
+                {"status": {"$ne": "deleted"}},
+                {"$or": [{"upc": upc}, {"original_upc": upc}]},
+            ]
+        },
+        {"_id": 0, "id": 1, "title": 1},
+    )
+    if duplicate:
+        raise HTTPException(
+            status_code=409,
+            detail=f'A migration draft already exists for UPC {upc}: {duplicate.get("title") or "Untitled Release"}',
+        )
+
+    now = datetime.now(timezone.utc).isoformat()
+    review_notes = f"Catalog migration from {current_distributor}."
+    if notes:
+        review_notes = f"{review_notes}\n{notes}"
+    release_data = ReleaseCreate(
+        title=release_title,
+        distribution_mode="music",
+        genre=genre,
+        language=language,
+        release_date=target_release_date.isoformat(),
+        release_format=payload.release_format,
+        primary_artists=[{"name": primary_artist, "isNewArtist": False}],
+        sublabel_name=label_name,
+        is_transfer=True,
+        original_release_date=original_release_date.isoformat(),
+        original_upc=upc,
+        original_isrc=normalized_tracks[0]["isrc"],
+        upc=upc,
+        isrc=normalized_tracks[0]["isrc"],
+        tracks=normalized_tracks,
+        import_source="catalog_migration",
+        submitter_review_notes=review_notes,
+        save_as_draft=True,
+    )
+    result = await create_release_for_user(
+        release_data,
+        request,
+        user,
+        extra_fields={
+            "is_catalog_migration": True,
+            "catalog_migration_status": "draft_needs_assets",
+            "catalog_migration_current_distributor": current_distributor,
+            "catalog_migration_source_url": source_release_url,
+            "catalog_migration_notes": notes,
+            "catalog_migration_created_at": now,
+        },
+    )
+    return {
+        **result,
+        "message": "Catalog migration draft created",
+        "catalog_migration": True,
+    }
+
+
 @api_router.post("/admin/sandbox/releases")
 async def create_admin_sandbox_release(payload: AdminSandboxReleaseCreate, request: Request):
     user = await get_current_user(request)
@@ -32001,7 +32659,7 @@ def _apply_toolost_code_overrides(release: dict, payload: ToolostProductionExpor
     return updated
 
 
-async def _ensure_toolost_export_capacity(release: dict) -> None:
+def estimate_toolost_export_calls(release: dict, *, include_submit: bool = True) -> int:
     stages = set(release.get("toolost_production_completed_stages") or [])
     file_keys = release.get("toolost_production_audio_file_keys") or {}
     tracks = release.get("tracks") or [{}]
@@ -32023,8 +32681,13 @@ async def _ensure_toolost_export_capacity(release: dict) -> None:
     required_calls += sum(1 for index, _track in enumerate(tracks, start=1) if not file_keys.get(str(index)))
     if "tracks" not in stages:
         required_calls += 1
-    if "submitted" not in stages:
+    if include_submit and "submitted" not in stages:
         required_calls += 1
+    return required_calls
+
+
+async def _ensure_toolost_export_capacity(release: dict, *, include_submit: bool = True) -> None:
+    required_calls = estimate_toolost_export_calls(release, include_submit=include_submit)
     usage = await get_toolost_usage_status()
     if usage["local_remaining"] < required_calls:
         raise HTTPException(status_code=429, detail=f"This export needs about {required_calls} Too Lost calls, but only {usage['local_remaining']} remain in TRB's monthly safety budget.")
@@ -32340,6 +33003,9 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
     current_stage = "starting"
     submission_accepted = False
     workflow_succeeded = False
+    submit_requested = bool(payload.submit_to_provider)
+    submit_this_run = False
+    draft_created_this_run = False
 
     async def assert_job_lock() -> None:
         if lock_lost.is_set():
@@ -32440,11 +33106,21 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 else None
             ),
         }
+        source_release = await enrich_toolost_release_with_saved_artist_preferences(source_release)
         validate_toolost_release_preflight(source_release)
+        # Too Lost exposes saved artist preferences under read:preferences.
+        # This lookup is optional, quota-reserved, and exact-name matched; if
+        # the credential lacks that scope, the normal new-artist path remains.
+        source_release = await enrich_toolost_release_with_provider_artist_preferences(source_release)
         source_payload_updates = {
             "upc": source_release.get("upc"),
             "isrc": source_release.get("isrc"),
             "tracks": source_release.get("tracks") or [],
+            # Snapshot the resolved owner-scoped artist identities so retries,
+            # the admin preview, and the final provider payload stay aligned.
+            "primary_artists_full": source_release.get("primary_artists_full") or [],
+            "featured_artists_full": source_release.get("featured_artists_full") or [],
+            "remixers_full": source_release.get("remixers_full") or [],
             "additional_delivery_services": source_additional_services,
             "additional_delivery_rights_confirmations": source_additional_confirmations,
             "additional_delivery_requested_at": source_release.get("additional_delivery_requested_at"),
@@ -32578,6 +33254,10 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             release.get("toolost_production_export_status") == "submitted"
             or "submitted" in completed_stages
         )
+        draft_was_ready = (
+            release.get("toolost_production_export_status") == "draft_ready"
+            and "draft_ready" in completed_stages
+        )
         has_existing_checkpoint = any(
             key.startswith("toolost_production_")
             and key not in {
@@ -32615,6 +33295,11 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 "environment": TOOLOST_ENVIRONMENT,
             }
 
+        # Never create and submit a provider release in one request. A publish
+        # request is honored only when this exact source fingerprint already
+        # has a fully prepared Too Lost draft from an earlier request.
+        submit_this_run = submit_requested and draft_was_ready
+
         claim_query = {
             "id": job_id,
             "$or": [
@@ -32647,7 +33332,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         heartbeat_task = asyncio.create_task(heartbeat_job_lock())
 
         current_stage = "capacity_check"
-        await _ensure_toolost_export_capacity(release)
+        await _ensure_toolost_export_capacity(release, include_submit=submit_this_run)
 
         platform_lookup = release.get("toolost_production_platform_lookup")
         if not isinstance(platform_lookup, dict) or not platform_lookup.get("platforms"):
@@ -32718,6 +33403,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             toolost_release_id = toolost_response_data(latest_response).get("id")
             if not toolost_release_id:
                 raise HTTPException(status_code=502, detail="Too Lost created the draft without returning a release ID")
+            draft_created_this_run = True
             await complete_stage("draft_created", {"toolost_production_release_id": str(toolost_release_id)})
 
         if "metadata" not in stages:
@@ -32799,7 +33485,10 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             await assert_job_lock()
             # Re-run the quota guard with every audio key marked missing before
             # spending the calls required to regenerate the upload URLs.
-            await _ensure_toolost_export_capacity({**release, **reset_fields})
+            await _ensure_toolost_export_capacity(
+                {**release, **reset_fields},
+                include_submit=submit_this_run,
+            )
             reset_result = await job_collection.update_one(
                 {"id": job_id, "toolost_production_export_lock_id": lock_id},
                 {"$set": reset_fields},
@@ -32834,13 +33523,16 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
 
         async def rebuild_writer_role_draft() -> str:
             nonlocal current_stage, latest_response, toolost_release_id, file_keys, stages
-            nonlocal writer_role_draft_rebuild_attempted
+            nonlocal writer_role_draft_rebuild_attempted, draft_created_this_run
             writer_role_draft_rebuild_attempted = True
             previous_release_id = str(toolost_release_id)
             current_stage = "writer_role_draft_rebuild"
             reset_fields = build_toolost_writer_role_draft_reset_fields(stages)
             await assert_job_lock()
-            await _ensure_toolost_export_capacity({**release, **reset_fields})
+            await _ensure_toolost_export_capacity(
+                {**release, **reset_fields},
+                include_submit=submit_this_run,
+            )
             reset_result = await job_collection.update_one(
                 {"id": job_id, "toolost_production_export_lock_id": lock_id},
                 {"$set": reset_fields},
@@ -32868,6 +33560,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             if not replacement_release_id:
                 raise HTTPException(status_code=502, detail="Too Lost did not return an ID for the repaired writer-role draft")
             toolost_release_id = str(replacement_release_id)
+            draft_created_this_run = True
             await complete_stage("draft_created", {
                 "toolost_production_release_id": toolost_release_id,
                 "toolost_production_replaced_writer_role_draft_id": previous_release_id,
@@ -32910,13 +33603,27 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             else:
                 await complete_stage("tracks")
 
-        if "submitted" not in stages:
+        if not submit_this_run or draft_created_this_run:
+            draft_ready_at = (
+                datetime.now(timezone.utc).isoformat()
+                if draft_created_this_run
+                else release.get("toolost_production_draft_ready_at") or datetime.now(timezone.utc).isoformat()
+            )
+            await complete_stage("draft_ready", {
+                "toolost_production_export_status": "draft_ready",
+                "toolost_production_draft_ready_at": draft_ready_at,
+                "toolost_production_export_error": None,
+                "toolost_production_last_response": latest_response,
+                "toolost_production_export_locked_at": None,
+            })
+        elif "submitted" not in stages:
             current_stage = "submit"
             delivery_data = delivery_payload.get("delivery") or {}
             confirm_youtube = bool(release.get("rights_certified")) and (
                 "YouTube Music" in (delivery_data.get("platforms") or [])
                 or bool((delivery_data.get("additional") or {}).get("youtube"))
             )
+            submit_succeeded = False
             while True:
                 submit_payload = {
                     "acceptTerms": True,
@@ -32932,6 +33639,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                         f"/releases/{toolost_release_id}/submit",
                         submit_payload,
                     )
+                    submit_succeeded = True
                     break
                 except HTTPException as exc:
                     if not expired_upload_recovery_attempted and toolost_error_indicates_expired_upload_key(exc):
@@ -32943,9 +33651,10 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                             continue
                         if not writer_role_draft_rebuild_attempted:
                             invalid_writer_role_draft_id = await rebuild_writer_role_draft()
-                            continue
+                            # The replacement is now a complete draft, but it
+                            # must be reviewed and published in another request.
+                            break
                     raise
-            submission_accepted = True
             if invalid_writer_role_draft_id and invalid_writer_role_draft_id != str(toolost_release_id):
                 try:
                     await assert_job_lock()
@@ -32957,21 +33666,31 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                         invalid_writer_role_draft_id,
                         cleanup_exc,
                     )
-            submitted_at = datetime.now(timezone.utc).isoformat()
-            submitted_fields = {
-                "toolost_production_export_status": "submitted",
-                "toolost_production_submitted_at": submitted_at,
-                "toolost_production_last_response": latest_response,
-                "toolost_production_export_locked_at": None,
-            }
-            if TOOLOST_ENVIRONMENT == "production":
-                submitted_fields.update({
-                    "status": "pending_distribution",
-                    "is_exported": True,
-                    "exported_at": submitted_at,
-                    "distributed_at": None,
+            if submit_succeeded:
+                submission_accepted = True
+                submitted_at = datetime.now(timezone.utc).isoformat()
+                submitted_fields = {
+                    "toolost_production_export_status": "submitted",
+                    "toolost_production_submitted_at": submitted_at,
+                    "toolost_production_last_response": latest_response,
+                    "toolost_production_export_locked_at": None,
+                }
+                if TOOLOST_ENVIRONMENT == "production":
+                    submitted_fields.update({
+                        "status": "pending_distribution",
+                        "is_exported": True,
+                        "exported_at": submitted_at,
+                        "distributed_at": None,
+                    })
+                await complete_stage("submitted", submitted_fields)
+            else:
+                await complete_stage("draft_ready", {
+                    "toolost_production_export_status": "draft_ready",
+                    "toolost_production_draft_ready_at": datetime.now(timezone.utc).isoformat(),
+                    "toolost_production_export_error": None,
+                    "toolost_production_last_response": latest_response,
+                    "toolost_production_export_locked_at": None,
                 })
-            await complete_stage("submitted", submitted_fields)
         workflow_succeeded = True
     except Exception as exc:
         detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
@@ -33040,22 +33759,42 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         raise HTTPException(status_code=500, detail="Too Lost export ended without a terminal state")
 
     updated_job = await job_collection.find_one({"id": job_id}, {"_id": 0}) or release
+    provider_submitted = (
+        updated_job.get("toolost_production_export_status") == "submitted"
+        or "submitted" in (updated_job.get("toolost_production_completed_stages") or [])
+    )
     if TOOLOST_ENVIRONMENT == "sandbox":
-        tested_at = updated_job.get("toolost_production_submitted_at") or datetime.now(timezone.utc).isoformat()
-        sandbox_result_fields = {
-            "toolost_sandbox_test_passed": True,
-            "toolost_sandbox_tested_at": tested_at,
-            "toolost_sandbox_test_fingerprint": source_fingerprint,
-            "toolost_sandbox_release_id": updated_job.get("toolost_production_release_id"),
-        }
+        if provider_submitted:
+            tested_at = updated_job.get("toolost_production_submitted_at") or datetime.now(timezone.utc).isoformat()
+            sandbox_result_fields = {
+                "toolost_sandbox_test_passed": True,
+                "toolost_sandbox_tested_at": tested_at,
+                "toolost_sandbox_test_fingerprint": source_fingerprint,
+                "toolost_sandbox_draft_ready": False,
+                "toolost_sandbox_draft_ready_at": None,
+                "toolost_sandbox_draft_fingerprint": None,
+                "toolost_sandbox_release_id": updated_job.get("toolost_production_release_id"),
+            }
+        else:
+            sandbox_result_fields = {
+                "toolost_sandbox_test_passed": False,
+                "toolost_sandbox_tested_at": None,
+                "toolost_sandbox_test_fingerprint": None,
+                "toolost_sandbox_draft_ready": True,
+                "toolost_sandbox_draft_ready_at": updated_job.get("toolost_production_draft_ready_at"),
+                "toolost_sandbox_draft_fingerprint": source_fingerprint,
+                "toolost_sandbox_release_id": updated_job.get("toolost_production_release_id"),
+            }
         try:
             await db.releases.update_one({"id": source_release_id}, {"$set": sandbox_result_fields})
             response_release = await db.releases.find_one({"id": source_release_id}, {"_id": 0}) or {**source_release, **sandbox_result_fields}
         except Exception as exc:
-            logger.warning("Too Lost accepted sandbox release %s but TRB could not save its sandbox marker: %s", source_release_id, exc)
+            logger.warning("Too Lost finished sandbox draft work for %s but TRB could not save its marker: %s", source_release_id, exc)
             response_release = {**source_release, **sandbox_result_fields}
     else:
         response_release = await db.releases.find_one({"id": source_release_id}, {"_id": 0}) or updated_job
+
+    if provider_submitted and TOOLOST_ENVIRONMENT == "production":
         try:
             await ensure_release_in_store(response_release, source="toolost_api_submitted", actor=user)
         except Exception as exc:
@@ -33083,18 +33822,33 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         except Exception as exc:
             logger.warning("Failed first-release award after Too Lost submission for %s: %s", source_release_id, exc)
 
+    success_stage = "submitted" if provider_submitted else "draft_ready"
     try:
-        await create_toolost_export_log(release=updated_job, actor=user, status="succeeded", stage="submitted", response=latest_response)
+        await create_toolost_export_log(release=updated_job, actor=user, status="succeeded", stage=success_stage, response=latest_response)
     except Exception as exc:
         logger.warning("Failed Too Lost success log for %s: %s", source_release_id, exc)
     try:
+        activity_action = (
+            "release_tested_in_toolost_sandbox"
+            if provider_submitted and TOOLOST_ENVIRONMENT == "sandbox"
+            else "release_sent_to_toolost"
+            if provider_submitted
+            else "release_draft_prepared_in_toolost_sandbox"
+            if TOOLOST_ENVIRONMENT == "sandbox"
+            else "release_draft_prepared_in_toolost"
+        )
+        activity_message = (
+            f'Tested "{response_release.get("title", "Untitled Release")}" in the Too Lost sandbox.'
+            if provider_submitted and TOOLOST_ENVIRONMENT == "sandbox"
+            else f'Sent "{response_release.get("title", "Untitled Release")}" to Too Lost.'
+            if provider_submitted
+            else f'Prepared "{response_release.get("title", "Untitled Release")}" as an unpublished Too Lost sandbox draft.'
+            if TOOLOST_ENVIRONMENT == "sandbox"
+            else f'Prepared "{response_release.get("title", "Untitled Release")}" as an unpublished Too Lost draft.'
+        )
         await log_activity_event(
-            action="release_tested_in_toolost_sandbox" if TOOLOST_ENVIRONMENT == "sandbox" else "release_sent_to_toolost",
-            message=(
-                f'Tested "{response_release.get("title", "Untitled Release")}" in the Too Lost sandbox.'
-                if TOOLOST_ENVIRONMENT == "sandbox"
-                else f'Sent "{response_release.get("title", "Untitled Release")}" to Too Lost.'
-            ),
+            action=activity_action,
+            message=activity_message,
             actor=user,
             release=response_release,
             metadata={
@@ -33109,13 +33863,19 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
     return {
         "message": (
             "Sandbox test passed; the original release remains in the export queue"
-            if TOOLOST_ENVIRONMENT == "sandbox"
+            if provider_submitted and TOOLOST_ENVIRONMENT == "sandbox"
             else "Release submitted to Too Lost and moved to pending distribution"
+            if provider_submitted
+            else "Too Lost sandbox draft prepared with metadata and audio; it has not been submitted"
+            if TOOLOST_ENVIRONMENT == "sandbox"
+            else "Too Lost draft prepared with metadata and audio; it has not been published"
         ),
         "release": serialize_release(response_release),
         "sandbox_release": serialize_release(updated_job) if TOOLOST_ENVIRONMENT == "sandbox" else None,
         "toolost_release_id": str(updated_job.get("toolost_production_release_id") or ""),
         "response": latest_response,
+        "draft_ready": not provider_submitted,
+        "provider_submitted": provider_submitted,
         "usage": await get_toolost_usage_status_best_effort(),
         "environment": TOOLOST_ENVIRONMENT,
     }
@@ -37041,6 +37801,9 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
     }
     if next_priority:
         update_fields["admin_priority"] = next_priority
+    if release.get("is_catalog_migration"):
+        update_fields["catalog_migration_status"] = "in_review"
+        update_fields["catalog_migration_submitted_at"] = now
     submit_result = await db.releases.update_one(
         toolost_release_unlocked_query(release_id),
         {"$set": update_fields}
@@ -57002,6 +57765,19 @@ class CalendarBookingCreate(BaseModel):
     notes: str = Field(default="", max_length=1000)
 
 
+class FreelanceInquiryCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    email: EmailStr
+    project_title: Optional[str] = Field(default=None, max_length=120)
+    service: str = Field(min_length=2, max_length=60)
+    target_deadline: Optional[str] = Field(default=None, max_length=10, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    demo_url: Optional[str] = Field(default=None, max_length=500)
+    budget: Optional[str] = Field(default=None, max_length=80)
+    project_notes: str = Field(min_length=10, max_length=2000)
+    rights_confirmed: bool = False
+    company_website: Optional[str] = Field(default=None, max_length=200)
+
+
 def _calendar_token_key() -> bytes:
     secret = os.environ.get("GOOGLE_CALENDAR_TOKEN_ENCRYPTION_SECRET", "").strip() or get_jwt_secret()
     return hashlib.sha256(secret.encode("utf-8")).digest()
@@ -57314,6 +58090,110 @@ async def get_public_calendar():
         "duration_minutes": settings["duration_minutes"],
         "booking_window_days": settings["booking_window_days"],
         "weekdays": settings["weekdays"],
+    }
+
+
+FREELANCE_SERVICE_LABELS = {
+    "dolby_atmos_mastering": "Dolby Atmos mastering",
+    "vocal_feature_hook": "Vocal feature or hook",
+    "stereo_mix_master": "Stereo mixing and mastering",
+    "custom": "Custom project",
+}
+
+
+@api_router.post("/public/freelance/inquiries", status_code=201)
+async def create_freelance_inquiry(payload: FreelanceInquiryCreate, request: Request):
+    # A filled honeypot is treated as a successful no-op so bots do not learn
+    # how the filter works.
+    if (payload.company_website or "").strip():
+        return {"message": "Thanks — your project request was received."}
+
+    service = payload.service.strip().lower()
+    service_label = FREELANCE_SERVICE_LABELS.get(service)
+    if not service_label:
+        raise HTTPException(status_code=400, detail="Choose a supported service")
+    if not payload.rights_confirmed:
+        raise HTTPException(status_code=400, detail="Confirm that you can share the linked audio for review")
+
+    demo_url = (payload.demo_url or "").strip() or None
+    if demo_url:
+        parsed_demo_url = urlparse(demo_url)
+        if parsed_demo_url.scheme not in {"http", "https"} or not parsed_demo_url.netloc:
+            raise HTTPException(status_code=400, detail="Demo link must be a complete http or https URL")
+
+    client_ip = request.client.host if request.client else "unknown"
+    ip_hash = hmac.new(
+        get_jwt_secret().encode("utf-8"),
+        client_ip.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    cutoff = (utc_now() - timedelta(hours=1)).isoformat()
+    recent_count = await db.freelance_inquiries.count_documents({
+        "ip_hash": ip_hash,
+        "created_at": {"$gte": cutoff},
+    })
+    if recent_count >= 5:
+        raise HTTPException(status_code=429, detail="Too many project requests. Please try again later.")
+
+    now = utc_now().isoformat()
+    inquiry_id = str(uuid.uuid4())
+    email = str(payload.email).strip().lower()
+    inquiry = {
+        "id": inquiry_id,
+        "name": payload.name.strip(),
+        "email": email,
+        "project_title": (payload.project_title or "").strip() or None,
+        "service": service,
+        "service_label": service_label,
+        "target_deadline": payload.target_deadline,
+        "demo_url": demo_url,
+        "budget": (payload.budget or "").strip() or None,
+        "project_notes": payload.project_notes.strip(),
+        "status": "new",
+        "source": "freelance_landing_page",
+        "ip_hash": ip_hash,
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.freelance_inquiries.insert_one(inquiry)
+
+    recipient = (
+        os.environ.get("FREELANCE_INQUIRY_EMAIL")
+        or os.environ.get("ADMIN_NOTIFICATION_EMAIL")
+        or SENDER_EMAIL
+    ).strip()
+
+    def safe(value: Any) -> str:
+        return escape(str(value or "Not provided"))
+
+    email_html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 620px; margin: 0 auto; background: #101114; color: #f7f2e8; padding: 32px; border-radius: 18px;">
+        <p style="margin: 0 0 8px; color: #f7a85a; font-size: 12px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase;">New project inquiry</p>
+        <h2 style="margin: 0 0 24px; font-size: 24px;">{safe(service_label)}</h2>
+        <p><strong>Name:</strong> {safe(inquiry['name'])}</p>
+        <p><strong>Email:</strong> {safe(email)}</p>
+        <p><strong>Project:</strong> {safe(inquiry['project_title'])}</p>
+        <p><strong>Target deadline:</strong> {safe(inquiry['target_deadline'])}</p>
+        <p><strong>Budget:</strong> {safe(inquiry['budget'])}</p>
+        <p><strong>Demo:</strong> {safe(demo_url)}</p>
+        <div style="margin-top: 20px; border-top: 1px solid #2b2d32; padding-top: 18px; white-space: pre-wrap; line-height: 1.6;">{safe(inquiry['project_notes'])}</div>
+    </div>
+    """
+    safe_subject_name = re.sub(r"[\r\n]+", " ", inquiry["name"])
+    try:
+        await send_notification_email(
+            recipient,
+            f"Freelance inquiry: {service_label} — {safe_subject_name}",
+            email_html,
+            reply_to_email=email,
+            include_standard_footer=False,
+        )
+    except Exception:
+        logger.exception("Freelance inquiry %s was stored, but its email alert failed", inquiry_id)
+
+    return {
+        "message": "Thanks — your project request was received.",
+        "inquiry_id": inquiry_id,
     }
 
 

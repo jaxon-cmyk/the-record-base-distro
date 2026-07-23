@@ -77,14 +77,6 @@ export function ProductSuiteMenu() {
                     Store delivery list
                     <ChevronDown className="h-4 w-4 -rotate-90" />
                   </Link>
-                  <Link
-                    to="/roadmap"
-                    onClick={() => setOpen(false)}
-                    className="inline-flex items-center gap-2 text-sm font-medium text-gray-300 transition-colors hover:text-white"
-                  >
-                    Public roadmap
-                    <ChevronDown className="h-4 w-4 -rotate-90" />
-                  </Link>
                 </div>
               </div>
             </div>
@@ -274,13 +266,6 @@ export function PublicSiteNav({
                 className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-4 text-sm text-white"
               >
                 Store Delivery
-              </Link>
-              <Link
-                to="/roadmap"
-                onClick={() => setMobileOpen(false)}
-                className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-4 text-sm text-white"
-              >
-                Roadmap
               </Link>
               {extraLinks.map((item) => (
                 <Link

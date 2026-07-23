@@ -128,6 +128,13 @@ function sanitizeDisplayUpc(value) {
   return normalizeStoredUpc(value) || 'Not Assigned';
 }
 
+function isTooLostDraftReady(release, isSandbox) {
+  if (!release) return false;
+  if (isSandbox) return release.toolost_sandbox_draft_ready === true;
+  return release.toolost_production_export_status === 'draft_ready'
+    || (release.toolost_production_completed_stages || []).includes('draft_ready');
+}
+
 function buildAdminReleaseEditUrl(releaseId) {
   const params = new URLSearchParams({
     releaseId,
@@ -968,6 +975,13 @@ export default function AdminExport() {
 
   const handleTooLostExport = async (release) => {
     if (!release?.id || actionLoading) return;
+    const publishPreparedDraft = isTooLostDraftReady(release, toolostStatus?.is_sandbox);
+    if (publishPreparedDraft) {
+      const confirmation = toolostStatus?.is_sandbox
+        ? 'Submit this prepared draft to the Too Lost sandbox now?'
+        : 'Publish this prepared Too Lost draft now? This sends it to Too Lost for distribution.';
+      if (!window.confirm(confirmation)) return;
+    }
     const form = formState[release.id] || { upc: '', isrc: '', trackIsrcs: {} };
     const tracks = (release.tracks || []).map((track, index) => {
       const trackNumber = getTrackNumber(track, index);
@@ -985,16 +999,23 @@ export default function AdminExport() {
         isrc: form.isrc || release.isrc || (tracks.length === 1 ? tracks[0].isrc : '') || '',
         external_pre_save_url: form.external_pre_save_url || release.external_pre_save_url || '',
         tracks,
+        submit_to_provider: publishPreparedDraft,
       });
       if (!data || typeof data !== 'object' || !data.environment || !data.release || !data.toolost_release_id || !data.message) {
         throw new Error('Too Lost returned an incomplete success response; the queue will be refreshed before retry is allowed.');
       }
-      setSuccessMessage(data.message || `${release.title} was submitted to Too Lost.`);
+      setSuccessMessage(data.message || (data.draft_ready
+        ? `${release.title} is ready as an unpublished Too Lost draft.`
+        : `${release.title} was submitted to Too Lost.`));
       if (data.usage) {
         setToolostStatus((current) => ({ ...(current || {}), usage: data.usage }));
       }
-      setSelectedRelease(null);
-      setSelectedIds((current) => current.filter((id) => id !== release.id));
+      if (data.provider_submitted) {
+        setSelectedRelease(null);
+        setSelectedIds((current) => current.filter((id) => id !== release.id));
+      } else if (data.release) {
+        setSelectedRelease(data.release);
+      }
       await loadPageData();
     } catch (err) {
       const detail = err.response?.data?.detail;
@@ -1392,6 +1413,11 @@ export default function AdminExport() {
                       Sandbox passed
                     </span>
                   )}
+                  {isTooLostDraftReady(release, toolostStatus?.is_sandbox) && (
+                    <span className="mt-1 ml-1 inline-flex rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-200">
+                      Too Lost draft ready
+                    </span>
+                  )}
                   {release.toolost_export_locked && (
                     <span className="mt-1 ml-1 inline-flex rounded-full border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-200">
                       API export running
@@ -1474,6 +1500,11 @@ export default function AdminExport() {
                   {selectedRelease.toolost_sandbox_test_passed && (
                     <p className="mt-2 text-xs text-sky-200">
                       This exact queued version passed the Too Lost sandbox{selectedRelease.toolost_sandbox_tested_at ? ` on ${formatDateTime(selectedRelease.toolost_sandbox_tested_at)}` : ''}.
+                    </p>
+                  )}
+                  {isTooLostDraftReady(selectedRelease, toolostStatus?.is_sandbox) && (
+                    <p className="mt-2 text-xs text-emerald-200">
+                      The complete Too Lost draft is ready with its metadata and audio. It has not been published; review it, then use the publish button below when ready.
                     </p>
                   )}
                 </div>
@@ -1720,8 +1751,16 @@ export default function AdminExport() {
                     disabled={Boolean(actionLoading) || selectedRelease.toolost_export_locked || !toolostStatus?.connected || (selectedRelease.is_cover_song && selectedRelease.cover_song_license_payment_status !== 'paid') || selectedRelease.is_exported || selectedRelease.exported_at}
                     className="bg-emerald-500 hover:bg-emerald-600 text-white"
                   >
-                    {actionLoading === `toolost-${selectedRelease.id}` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Send className="w-4 h-4 mr-2" />}
-                    {toolostStatus?.is_sandbox ? 'Test in Too Lost Sandbox' : 'Send via Too Lost API'}
+                    {actionLoading === `toolost-${selectedRelease.id}` ? (
+                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    ) : isTooLostDraftReady(selectedRelease, toolostStatus?.is_sandbox) ? (
+                      <Send className="w-4 h-4 mr-2" />
+                    ) : (
+                      <Save className="w-4 h-4 mr-2" />
+                    )}
+                    {toolostStatus?.is_sandbox
+                      ? isTooLostDraftReady(selectedRelease, true) ? 'Submit Sandbox Draft' : 'Prepare Sandbox Draft'
+                      : isTooLostDraftReady(selectedRelease, false) ? 'Publish Too Lost Draft' : 'Prepare Too Lost Draft'}
                   </Button>
                   <Button
                     type="button"
@@ -1738,7 +1777,7 @@ export default function AdminExport() {
                   <p className="text-xs text-amber-200">
                     {toolostStatus?.is_sandbox
                       ? 'You can test this pending release in the sandbox. The hidden test copy will not move the original release out of this queue.'
-                      : 'Admin override is available: send it through the Too Lost API or mark it Sent without API before moderation clears.'}
+                      : 'Admin override is available: prepare and explicitly publish it through the Too Lost API, or mark it Sent without API before moderation clears.'}
                   </p>
                 )}
               </div>

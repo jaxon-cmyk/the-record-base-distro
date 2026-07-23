@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { ArrowRight, CheckCircle2, Film, Globe2, Headphones, Music2, RadioTower, Search, Share2, Sparkles } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Globe2, Headphones, Music2, RadioTower, Search, Share2, Sparkles } from 'lucide-react';
 import { PublicPageShell } from '../components/PublicPageShell';
 import { Button } from '../components/ui/button';
 import { useDocumentMeta } from '../components/useDocumentMeta';
@@ -36,12 +36,6 @@ const storeGroups = [
     icon: RadioTower,
     stores: ['Beatport', 'Beatsource', 'Traxsource', 'Juno Download', 'Qobuz', '7digital', 'KKBOX', 'Napster'],
   },
-  {
-    title: 'Video and visual releases',
-    description: 'Surfaces for teams using TRB Video and channel-oriented rollout paths.',
-    icon: Film,
-    stores: ['YouTube', 'YouTube Music', 'Vevo workflow', 'Facebook Video', 'Instagram Reels', 'TikTok video', 'Apple Music video', 'TIDAL video'],
-  },
 ];
 
 const deliveryNotes = [
@@ -56,7 +50,7 @@ function StoresPreview() {
       <div className="flex items-center justify-between">
         <div>
           <p className="text-[11px] uppercase tracking-[0.22em] text-[#66a8ff]">Delivery network</p>
-          <h2 className="mt-2 font-unbounded text-2xl text-white">Music, social, video, and global DSPs</h2>
+          <h2 className="mt-2 font-unbounded text-2xl text-white">Music, social, and global DSPs</h2>
         </div>
         <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#0070f3]/15">
           <Music2 className="h-5 w-5 text-[#66a8ff]" />

@@ -4,7 +4,7 @@ import { Layout } from '../components/Layout';
 import ReleaseTimelineTracker from '../components/ReleaseTimelineTracker';
 import { paymentsAPI, releasesAPI, vevoAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { hasArtistRosterAccess, hasBulkUploadAccess, hasVideoDistributionAccess, isWhiteLabelArtistPortalUser } from '../lib/entitlements';
+import { hasArtistRosterAccess, hasBulkUploadAccess, isWhiteLabelArtistPortalUser } from '../lib/entitlements';
 import { getReleaseTimelineSummary } from '../lib/releaseTimeline';
 import ManualReviewNotice from '../components/ManualReviewNotice';
 import { isManualReviewActive } from '../lib/manualReview';
@@ -17,7 +17,7 @@ import {
 } from '../components/ui/select';
 import { 
   Disc, Search, Filter, Loader2, Calendar,
-  CheckCircle2, Clock, XCircle, FileText, Trash2, Info, Pencil, Link2, Video, Users
+  CheckCircle2, Clock, XCircle, FileText, Trash2, Info, Pencil, Link2, Video, Users, ArrowRightLeft
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
@@ -92,12 +92,11 @@ const canDeleteReleaseFromWebsite = (release) => {
 const coverSongNeedsCheckout = (release) => Boolean(release?.is_cover_song)
   && String(release?.cover_song_license_payment_status || '').trim().toLowerCase() !== 'paid';
 
-export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
+export default function MusicCatalog() {
   const { user, refreshUser } = useAuth();
   const isWhiteLabelPortalUser = isWhiteLabelArtistPortalUser(user);
   const isViewer = user?.role === 'viewer';
   const manualReviewLocked = isManualReviewActive(user);
-  const canAccessVideoDistribution = hasVideoDistributionAccess(user);
   const canUseArtistRoster = hasArtistRosterAccess(user);
   const location = useLocation();
   const navigate = useNavigate();
@@ -115,10 +114,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
   const [successMessage, setSuccessMessage] = useState(location.state?.successMessage || '');
   const [errorMessage, setErrorMessage] = useState('');
   const [showTakedownInfo, setShowTakedownInfo] = useState(Boolean(location.state?.showTakedownInfo));
-  const queryCatalogType = searchParams.get('type');
-  const catalogType = queryCatalogType === 'video' || queryCatalogType === 'music'
-    ? queryCatalogType
-    : defaultCatalogType;
+  const catalogType = 'music';
   const isVideoCatalog = catalogType === 'video';
   const catalogTitle = isVideoCatalog ? 'TRB Video Dashboard' : 'Music Catalog';
   const catalogSubtitle = isVideoCatalog
@@ -146,9 +142,6 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
       return (release?.vevo_channel_review_status || '').toString().trim().toLowerCase() === 'approved' && (release?.vevo_channel_payment_status || '').toString().trim().toLowerCase() === 'paid';
     }
     return false;
-  };
-  const updateCatalogType = (nextType) => {
-    navigate(nextType === 'video' ? '/videos' : '/music');
   };
   const updateVideoTab = (nextTab) => {
     navigate(nextTab === 'vevo' ? '/videos?tab=vevo' : '/videos');
@@ -429,6 +422,19 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
             </p>
           </div>
           <div className="flex flex-col sm:flex-row gap-3">
+            {!isVideoCatalog && (manualReviewLocked ? (
+              <Button variant="outline" className="cursor-not-allowed border-white/10 text-gray-500 hover:bg-transparent" disabled>
+                <ArrowRightLeft className="w-4 h-4 mr-2" />
+                Migrate Catalog
+              </Button>
+            ) : (
+              <Link to="/catalog-migration">
+                <Button variant="outline" className="border-white/10 text-white hover:bg-white/5">
+                  <ArrowRightLeft className="w-4 h-4 mr-2" />
+                  Migrate Catalog
+                </Button>
+              </Link>
+            ))}
             {bulkActionVisible && !manualReviewLocked && (
               <Link to={bulkUploadPath}>
                 <Button variant="outline" className="border-white/10 text-white hover:bg-white/5">
@@ -453,29 +459,6 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
         </div>
 
         <ManualReviewNotice user={user} compact className="mb-6" />
-
-        <div className="mb-6 flex flex-wrap gap-2 rounded-lg border border-white/10 bg-surface p-1 w-fit">
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => updateCatalogType('music')}
-            className={!isVideoCatalog ? 'bg-[#0070f3] text-white hover:bg-[#328bf6]' : 'text-gray-400 hover:text-white'}
-          >
-            <Disc className="w-4 h-4 mr-2" />
-            Music
-          </Button>
-          {canAccessVideoDistribution && (
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => updateCatalogType('video')}
-              className={isVideoCatalog ? 'bg-amber-500 text-black hover:bg-amber-400' : 'text-gray-400 hover:text-white'}
-            >
-              <Video className="w-4 h-4 mr-2" />
-              TRB Video
-            </Button>
-          )}
-        </div>
 
         {isVideoCatalog && (
           <motion.div
@@ -825,6 +808,12 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                           <StatusIcon className="w-3 h-3" />
                           {timelineSummary.label}
                         </span>
+                        {release.is_catalog_migration && (
+                          <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-blue-500/10 px-3 py-1 text-xs font-medium text-blue-300">
+                            <ArrowRightLeft className="h-3 w-3" />
+                            Migration
+                          </span>
+                        )}
                         <div className="mt-4">
                           <ReleaseTimelineTracker release={release} compact showHeader={false} />
                         </div>
@@ -901,6 +890,12 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                       {release.imported_from_catalog && (
                         <span className="px-3 py-1 rounded-full text-xs font-medium bg-amber-500/10 text-amber-300">
                           Imported
+                        </span>
+                      )}
+                      {release.is_catalog_migration && (
+                        <span className="flex items-center gap-1 rounded-full bg-blue-500/10 px-3 py-1 text-xs font-medium text-blue-300">
+                          <ArrowRightLeft className="h-3 w-3" />
+                          Migration
                         </span>
                       )}
 

@@ -6,7 +6,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call
 from cryptography.exceptions import InvalidTag
 
 from fastapi import BackgroundTasks, Response
@@ -8268,6 +8268,88 @@ def test_release_metadata_and_track_normalization_round_trip_new_upload_fields()
     assert tracks[0]["apple_digital_master_path"] is None
 
 
+def test_catalog_migration_creates_an_editable_transfer_draft_without_catalog_lookup(monkeypatch):
+    user = {"_id": "artist-1", "role": "artist", "email": "artist@example.com"}
+    find_one = AsyncMock(return_value=None)
+    create_release = AsyncMock(return_value={"id": "migration-1", "message": "Release created"})
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=SimpleNamespace(find_one=find_one)))
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value=user))
+    monkeypatch.setattr(server, "require_signup_age_verified", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "require_not_manual_review", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "create_release_for_user", create_release)
+
+    payload = server.CatalogMigrationCreate(
+        current_distributor="Current Distributor",
+        release_title="Existing Album",
+        primary_artist="Migration Artist",
+        release_format="Album",
+        genre="Rock",
+        language="English",
+        target_release_date="2026-10-01",
+        original_release_date="2024-05-10",
+        upc="123456789012",
+        source_release_url="https://example.com/existing-release",
+        tracks=[
+            server.CatalogMigrationTrackCreate(title="Track One", isrc="US-ABC-12-34567"),
+            server.CatalogMigrationTrackCreate(title="Track Two", isrc="USABC1234568", is_explicit=True),
+        ],
+    )
+
+    result = asyncio.run(server.create_catalog_migration(payload, SimpleNamespace()))
+
+    assert result == {
+        "id": "migration-1",
+        "message": "Catalog migration draft created",
+        "catalog_migration": True,
+    }
+    create_release.assert_awaited_once()
+    release_data = create_release.await_args.args[0]
+    assert release_data.save_as_draft is True
+    assert release_data.is_transfer is True
+    assert release_data.import_source == "catalog_migration"
+    assert release_data.original_upc == "123456789012"
+    assert release_data.original_isrc == "USABC1234567"
+    assert release_data.spotify_uri is None
+    assert release_data.apple_uri is None
+    assert [track["isrc"] for track in release_data.tracks] == ["USABC1234567", "USABC1234568"]
+    assert all(track["primary_artists"][0]["name"] == "Migration Artist" for track in release_data.tracks)
+    extra_fields = create_release.await_args.kwargs["extra_fields"]
+    assert extra_fields["is_catalog_migration"] is True
+    assert extra_fields["catalog_migration_status"] == "draft_needs_assets"
+    assert extra_fields["catalog_migration_source_url"] == "https://example.com/existing-release"
+
+
+def test_catalog_migration_rejects_an_existing_migration_for_the_same_upc(monkeypatch):
+    user = {"_id": "artist-1", "role": "artist", "email": "artist@example.com"}
+    monkeypatch.setattr(
+        server,
+        "db",
+        SimpleNamespace(releases=SimpleNamespace(find_one=AsyncMock(return_value={"id": "existing", "title": "Already Moving"}))),
+    )
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value=user))
+    monkeypatch.setattr(server, "require_signup_age_verified", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "require_not_manual_review", lambda *_args, **_kwargs: None)
+
+    payload = server.CatalogMigrationCreate(
+        current_distributor="Current Distributor",
+        release_title="Existing Single",
+        primary_artist="Migration Artist",
+        release_format="Single",
+        genre="Pop",
+        language="English",
+        target_release_date="2026-10-01",
+        original_release_date="2024-05-10",
+        upc="123456789012",
+        tracks=[server.CatalogMigrationTrackCreate(title="Track One", isrc="USABC1234567")],
+    )
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.create_catalog_migration(payload, SimpleNamespace()))
+
+    assert exc_info.value.status_code == 409
+    assert "already exists" in exc_info.value.detail
+
+
 def test_toolost_release_type_boundaries_match_api_contract():
     for track_count, expected_type in (
         (0, "Single"),
@@ -8407,6 +8489,338 @@ def test_toolost_artist_connections_omit_new_artists_and_invalid_apple_ids():
         "name": "Invalid Apple",
         "appleId": "not-an-apple-artist-id",
     }) is None
+
+
+def test_toolost_export_reuses_owner_saved_artist_links_from_roster_and_release_history(monkeypatch):
+    source_release = {
+        "id": "source-release",
+        "user_id": "artist-owner-1",
+        "primary_artists": ["Saved Artist"],
+        "tracks": [{
+            "title": "Connected Track",
+            "primary_artists": ["Saved Artist"],
+            "featured_artists": ["Prior Guest"],
+            "songwriter_names": ["Legal Writer"],
+        }],
+        "songwriter_names": ["Legal Writer"],
+        "language": "English",
+    }
+    artist_profiles = FakeCollection([{
+        "owner_user_id": "artist-owner-1",
+        "key": server.normalize_artist_library_key("Saved Artist"),
+        "name": "Saved Artist",
+        "spotify_uri": "spotify:artist:2CIMQHirSU0MQqyYHq0eOx",
+        "apple_id": "1452946818",
+        "is_new_artist": False,
+        "updated_at": "2026-07-21T12:00:00+00:00",
+    }, {
+        # The owner scope is part of the safety boundary. An exact name match
+        # from another customer must never be reused.
+        "owner_user_id": "different-owner",
+        "key": server.normalize_artist_library_key("Prior Guest"),
+        "name": "Prior Guest",
+        "spotify_uri": "spotify:artist:wrong-owner",
+        "apple_id": "999999999",
+        "updated_at": "2026-07-22T12:00:00+00:00",
+    }])
+    releases = FakeCollection([{
+        "id": "prior-release",
+        "user_id": "artist-owner-1",
+        "updated_at": "2026-07-20T12:00:00+00:00",
+        "tracks": [{
+            "featured_artists_full": [{
+                "name": "Prior Guest",
+                "spotifyUri": "https://open.spotify.com/artist/0TnOYISbd1XYRBk9myaseg",
+                "appleId": "id1065981054",
+            }],
+        }],
+    }])
+    monkeypatch.setattr(
+        server,
+        "db",
+        SimpleNamespace(artist_profiles=artist_profiles, releases=releases),
+    )
+
+    enriched = asyncio.run(server.enrich_toolost_release_with_saved_artist_preferences(source_release))
+    payload = server.build_toolost_track_payload(
+        enriched,
+        enriched["tracks"][0],
+        "tracks/connected.flac",
+        1,
+    )
+
+    assert enriched["primary_artists_full"] == [{
+        "name": "Saved Artist",
+        "spotifyUri": "spotify:artist:2CIMQHirSU0MQqyYHq0eOx",
+        "appleId": "1452946818",
+        "isNewArtist": False,
+    }]
+    assert payload["artists"] == [{
+        "name": "Saved Artist",
+        "role": ["primary"],
+        "connect": {
+            "apple": {"url": "https://music.apple.com/us/artist/1452946818"},
+            "spotify": {"url": "https://open.spotify.com/artist/2CIMQHirSU0MQqyYHq0eOx"},
+        },
+    }, {
+        "name": "Prior Guest",
+        "role": ["featuring"],
+        "connect": {
+            "apple": {"url": "https://music.apple.com/us/artist/1065981054"},
+            "spotify": {"url": "https://open.spotify.com/artist/0TnOYISbd1XYRBk9myaseg"},
+        },
+    }]
+
+
+def test_toolost_saved_artist_preferences_preserve_explicit_identity_and_new_artist_choice():
+    release = {
+        "primary_artists": ["Existing Choice", "Brand New"],
+        "primary_artists_full": [{
+            "name": "Existing Choice",
+            "spotifyUri": "spotify:artist:existingchoice123",
+            "appleId": "123456789",
+            "isNewArtist": False,
+        }, {
+            "name": "Brand New",
+            "isNewArtist": True,
+        }],
+    }
+    preferences = {
+        server.normalize_artist_library_key("Existing Choice"): {
+            "name": "Existing Choice",
+            "spotify_uri": "spotify:artist:savedchoice456",
+            "apple_id": "987654321",
+        },
+        server.normalize_artist_library_key("Brand New"): {
+            "name": "Brand New",
+            "spotify_uri": "spotify:artist:oldprofile789",
+            "apple_id": "456789123",
+        },
+    }
+
+    enriched = server.apply_toolost_saved_artist_preferences(release, preferences)
+
+    assert enriched["primary_artists_full"][0]["spotifyUri"] == "spotify:artist:existingchoice123"
+    assert enriched["primary_artists_full"][0]["appleId"] == "123456789"
+    assert server._toolost_artist_connect(enriched["primary_artists_full"][1]) is None
+    assert "spotifyUri" not in enriched["primary_artists_full"][1]
+    assert "appleId" not in enriched["primary_artists_full"][1]
+
+
+def test_parse_toolost_provider_artist_preferences_supports_documented_response_shapes():
+    single = server.parse_toolost_provider_artist_preferences({
+        "body": {
+            "data": {
+                "artist": {
+                    "artistName": "Provider Artist",
+                    "platforms": {
+                        "spotify": "https://open.spotify.com/artist/2CIMQHirSU0MQqyYHq0eOx",
+                        "appleMusic": "https://music.apple.com/us/artist/provider-artist/1452946818",
+                    },
+                },
+            },
+        },
+    })
+    roster = server.parse_toolost_provider_artist_preferences({
+        "body": {
+            "data": [{
+                "artist_name": "Saved Provider Artist",
+                "default_roles": [{
+                    "spotify_link": "https://open.spotify.com/artist/0TnOYISbd1XYRBk9myaseg",
+                }],
+            }],
+        },
+    })
+    label_roster = server.parse_toolost_provider_artist_preferences({
+        "body": {
+            "data": {
+                "label": {"id": 7, "name": "The Record Base"},
+                "artists": [{
+                    "id": 42,
+                    "artistName": "Label Preference Artist",
+                    "stores": {
+                        "spotify": {"url": "https://open.spotify.com/artist/4uLU6hMCjMI75M1A2tKUQC"},
+                        "appleMusic": {"url": "https://music.apple.com/us/artist/label-artist/159260351"},
+                    },
+                }],
+            },
+        },
+    })
+
+    assert single[server.normalize_artist_library_key("Provider Artist")] == {
+        "name": "Provider Artist",
+        "spotifyUri": "spotify:artist:2CIMQHirSU0MQqyYHq0eOx",
+        "appleId": "1452946818",
+    }
+    assert roster[server.normalize_artist_library_key("Saved Provider Artist")] == {
+        "name": "Saved Provider Artist",
+        "spotifyUri": "spotify:artist:0TnOYISbd1XYRBk9myaseg",
+    }
+    assert label_roster[server.normalize_artist_library_key("Label Preference Artist")] == {
+        "name": "Label Preference Artist",
+        "spotifyUri": "spotify:artist:4uLU6hMCjMI75M1A2tKUQC",
+        "appleId": "159260351",
+        "toolostArtistId": 42,
+    }
+
+
+def test_toolost_provider_artist_preference_lookup_is_exact_match_and_quota_reserved(monkeypatch):
+    release = {
+        "primary_artists": ["Exact Provider Artist"],
+        "primary_artists_full": [{"name": "Exact Provider Artist", "isNewArtist": False}],
+        "tracks": [{
+            "title": "Provider Preference Test",
+            "primary_artists": ["Exact Provider Artist"],
+        }],
+    }
+    monkeypatch.setattr(server, "get_toolost_usage_status", AsyncMock(return_value={
+        "local_remaining": 100,
+        "remote_remaining": 1000,
+        "remote_in_flight": 0,
+    }))
+    responses = {
+        "/preferences/artist": {
+            "body": {
+                "data": {
+                    "artist": {
+                        "artistName": "Different Artist",
+                        "platforms": {
+                            "spotify": "https://open.spotify.com/artist/wrongartist123",
+                        },
+                    },
+                },
+            },
+        },
+        "/preferences/artists": {
+            "body": {
+                "data": [{
+                    "artist_name": "Exact Provider Artist",
+                    "default_roles": [{
+                        "spotify_link": "https://open.spotify.com/artist/2CIMQHirSU0MQqyYHq0eOx",
+                    }],
+                }],
+            },
+        },
+        "/preferences/label?perPage=100&page=1": {
+            "body": {
+                "data": {
+                    "label": {"id": 1, "name": "The Record Base"},
+                    "artists": [{
+                        "id": 9,
+                        "artistName": "Exact Provider Artist",
+                        "stores": {
+                            "appleMusic": "https://music.apple.com/us/artist/exact-provider-artist/1452946818",
+                        },
+                    }],
+                },
+            },
+        },
+    }
+    request_api = AsyncMock(side_effect=lambda _method, path: responses[path])
+    monkeypatch.setattr(server, "request_toolost_api", request_api)
+
+    enriched = asyncio.run(server.enrich_toolost_release_with_provider_artist_preferences(release))
+
+    assert enriched["primary_artists_full"][0]["spotifyUri"] == "spotify:artist:2CIMQHirSU0MQqyYHq0eOx"
+    assert enriched["primary_artists_full"][0]["appleId"] == "1452946818"
+    assert enriched["primary_artists_full"][0]["toolostArtistId"] == 9
+    assert server.build_toolost_participants(enriched) == [{
+        "name": "Exact Provider Artist",
+        "role": ["primary"],
+        "artistId": 9,
+    }]
+    assert request_api.await_args_list == [
+        call("GET", "/preferences/artist"),
+        call("GET", "/preferences/artists"),
+        call("GET", "/preferences/label?perPage=100&page=1"),
+    ]
+
+
+def test_toolost_label_preference_lookup_uses_exact_roster_artist_detail(monkeypatch):
+    release = {
+        "primary_artists": ["Roster Artist"],
+        "primary_artists_full": [{"name": "Roster Artist", "isNewArtist": False}],
+        "tracks": [{"title": "Roster Preference Test", "primary_artists": ["Roster Artist"]}],
+    }
+    monkeypatch.setattr(server, "get_toolost_usage_status", AsyncMock(return_value={
+        "local_remaining": 100,
+        "remote_remaining": 1000,
+        "remote_in_flight": 0,
+    }))
+
+    async def request_api(_method, path):
+        if path == "/preferences/artist":
+            return {"body": {"data": {"artist": {"artistName": "Someone Else"}}}}
+        if path == "/preferences/artists":
+            return {"body": {"data": []}}
+        if path == "/preferences/label?perPage=100&page=1":
+            return {"body": {"data": {"artists": [
+                {"id": 12, "artistName": "Roster Artist", "stores": {}},
+                {"id": 13, "artistName": "Roster Artist Extra", "stores": {
+                    "spotify": "https://open.spotify.com/artist/wrongartist123",
+                }},
+            ]}}}
+        if path == "/preferences/label/artist/12":
+            return {"body": {"data": {
+                "id": 12,
+                "artistName": "Roster Artist",
+                "stores": {
+                    "spotify": {"url": "https://open.spotify.com/artist/2CIMQHirSU0MQqyYHq0eOx"},
+                    "appleMusic": {"link": "https://music.apple.com/us/artist/roster-artist/1452946818"},
+                },
+            }}}
+        raise AssertionError(path)
+
+    request_mock = AsyncMock(side_effect=request_api)
+    monkeypatch.setattr(server, "request_toolost_api", request_mock)
+
+    preferences = asyncio.run(server.load_toolost_provider_artist_preferences(release))
+
+    assert preferences[server.normalize_artist_library_key("Roster Artist")] == {
+        "name": "Roster Artist",
+        "spotifyUri": "spotify:artist:2CIMQHirSU0MQqyYHq0eOx",
+        "appleId": "1452946818",
+        "toolostArtistId": 12,
+    }
+    assert call("GET", "/preferences/label/artist/13") not in request_mock.await_args_list
+
+
+def test_toolost_provider_artist_preference_lookup_skips_calls_when_export_reserve_is_tight(monkeypatch):
+    release = {
+        "primary_artists": ["Quota Safe Artist"],
+        "tracks": [{"title": "Quota Safe", "primary_artists": ["Quota Safe Artist"]}],
+    }
+    monkeypatch.setattr(server, "get_toolost_usage_status", AsyncMock(return_value={
+        "local_remaining": 1,
+        "remote_remaining": 1,
+        "remote_in_flight": 0,
+    }))
+    request_api = AsyncMock()
+    monkeypatch.setattr(server, "request_toolost_api", request_api)
+
+    preferences = asyncio.run(server.load_toolost_provider_artist_preferences(release))
+
+    assert preferences == {}
+    request_api.assert_not_awaited()
+
+
+def test_toolost_provider_artist_preference_lookup_stops_after_missing_scope(monkeypatch):
+    release = {
+        "primary_artists": ["Scoped Artist"],
+        "tracks": [{"title": "Scoped", "primary_artists": ["Scoped Artist"]}],
+    }
+    monkeypatch.setattr(server, "get_toolost_usage_status", AsyncMock(return_value={
+        "local_remaining": 100,
+        "remote_remaining": 1000,
+        "remote_in_flight": 0,
+    }))
+    request_api = AsyncMock(side_effect=server.HTTPException(status_code=403, detail="Missing read:preferences"))
+    monkeypatch.setattr(server, "request_toolost_api", request_api)
+
+    preferences = asyncio.run(server.load_toolost_provider_artist_preferences(release))
+
+    assert preferences == {}
+    request_api.assert_awaited_once_with("GET", "/preferences/artist")
 
 
 def test_toolost_release_and_track_payloads_do_not_promote_featured_artists_to_primary():
@@ -9977,6 +10391,7 @@ def test_toolost_payload_mapping_refresh_replays_participants_delivery_and_credi
         "audio_uploaded_1",
         "audio_uploaded_12",
         "tracks",
+        "draft_ready",
     ])
 
     assert fields["toolost_production_completed_stages"] == [
@@ -9990,6 +10405,19 @@ def test_toolost_payload_mapping_refresh_replays_participants_delivery_and_credi
     assert fields["toolost_production_export_stage"] == "payload_mapping_refresh"
     assert fields["toolost_production_export_error"] is None
     assert fields["toolost_production_payload_mapping_refreshed_at"]
+
+
+def test_toolost_export_request_defaults_to_unpublished_draft_and_excludes_submit_call():
+    request = server.ToolostProductionExportRequest()
+    release = {
+        "tracks": [{"track_number": 1}],
+        "toolost_production_completed_stages": [],
+    }
+
+    assert request.submit_to_provider is False
+    assert server.estimate_toolost_export_calls(release, include_submit=True) == (
+        server.estimate_toolost_export_calls(release, include_submit=False) + 1
+    )
 
 
 def test_toolost_writer_role_draft_reset_preserves_only_lookup_checkpoints():
@@ -10076,6 +10504,111 @@ def test_expired_toolost_upload_key_reset_keeps_non_audio_checkpoints():
     assert fields["toolost_production_upload_keys_refreshed_at"]
 
 
+@pytest.mark.parametrize("submit_requested", [False, True])
+def test_toolost_export_prepares_draft_without_calling_submit(monkeypatch, submit_requested):
+    source_fingerprint = "draft-only-source-fingerprint"
+    release = {
+        "id": "draft-only-release",
+        "status": "approved",
+        "distribution_mode": "music",
+        "is_exported": False,
+        "exported_at": None,
+        "title": "Unpublished Draft",
+        "label_name": "The Record Base",
+        "genre": "Rock",
+        "language": "English",
+        "release_date": "2026-08-07",
+        "primary_artists": ["Draft Artist"],
+        "primary_artists_full": [{"name": "Draft Artist", "isNewArtist": False}],
+        "rights_certified": True,
+        "delivery_store_mode": "all_stores",
+        "tracks": [{
+            "track_number": 1,
+            "title": "Draft Track",
+            "audio_path": "uploads/draft.wav",
+            "primary_artists": ["Draft Artist"],
+            "songwriter_names": ["Legal Writer"],
+        }],
+        "toolost_production_source_fingerprint": source_fingerprint,
+        "toolost_production_release_id": "toolost-draft-1",
+        "toolost_production_platform_lookup": {"platforms": ["Spotify"]},
+        "toolost_production_genre_lookup": ["Rock"],
+        "toolost_production_completed_stages": [
+            "platform_lookup",
+            "genre_lookup",
+            "draft_created",
+            "metadata",
+            "delivery",
+            "audio_uploaded_1",
+            "tracks",
+        ],
+        "toolost_production_audio_file_keys": {"1": "current-file-key"},
+        "toolost_production_export_status": "failed",
+        "toolost_production_payload_mapping_version": server.TOOLOST_PAYLOAD_MAPPING_VERSION,
+    }
+
+    class ExportCollection:
+        def __init__(self, document):
+            self.doc = dict(document)
+
+        def apply_update(self, update):
+            self.doc.update(update.get("$set") or {})
+            for key in (update.get("$unset") or {}):
+                self.doc.pop(key, None)
+
+        async def find_one(self, _query, _projection=None):
+            return dict(self.doc)
+
+        async def find_one_and_update(self, _query, update, projection=None, return_document=None):
+            self.apply_update(update)
+            return dict(self.doc)
+
+        async def update_one(self, _query, update):
+            self.apply_update(update)
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+    releases = ExportCollection(release)
+    remote_calls = []
+
+    async def request_toolost(method, path, payload=None):
+        remote_calls.append((method, path, payload))
+        if method == "GET" and path == "/releases/toolost-draft-1":
+            return {"body": {"data": {"id": "toolost-draft-1", "status": "draft"}}}
+        raise AssertionError(f"Unexpected Too Lost request: {method} {path}")
+
+    ensure_store = AsyncMock()
+    monkeypatch.setattr(server, "TOOLOST_ENVIRONMENT", "production")
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases))
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value={"_id": "admin-1"}))
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda *_args: None)
+    monkeypatch.setattr(server, "validate_toolost_release_preflight", lambda *_args: None)
+    monkeypatch.setattr(server, "build_toolost_source_fingerprint", lambda *_args: source_fingerprint)
+    monkeypatch.setattr(server, "enrich_toolost_release_with_saved_artist_preferences", AsyncMock(side_effect=lambda value: value))
+    monkeypatch.setattr(server, "enrich_toolost_release_with_provider_artist_preferences", AsyncMock(side_effect=lambda value: value))
+    monkeypatch.setattr(server, "_ensure_toolost_export_capacity", AsyncMock())
+    monkeypatch.setattr(server, "request_toolost_api", request_toolost)
+    monkeypatch.setattr(server, "create_toolost_export_log", AsyncMock())
+    monkeypatch.setattr(server, "ensure_release_in_store", ensure_store)
+    monkeypatch.setattr(server, "log_activity_event", AsyncMock())
+    monkeypatch.setattr(server, "get_toolost_usage_status_best_effort", AsyncMock(return_value={}))
+
+    response = asyncio.run(server.export_admin_toolost_release(
+        release["id"],
+        server.ToolostProductionExportRequest(submit_to_provider=submit_requested),
+        SimpleNamespace(),
+    ))
+
+    assert response["message"] == "Too Lost draft prepared with metadata and audio; it has not been published"
+    assert response["draft_ready"] is True
+    assert response["provider_submitted"] is False
+    assert remote_calls == [("GET", "/releases/toolost-draft-1", None)]
+    assert releases.doc["toolost_production_export_status"] == "draft_ready"
+    assert "draft_ready" in releases.doc["toolost_production_completed_stages"]
+    assert releases.doc["is_exported"] is False
+    assert releases.doc["exported_at"] is None
+    ensure_store.assert_not_awaited()
+
+
 @pytest.mark.parametrize(
     "recovery_scenario",
     ["tracks", "submit", "payload_mapping", "composer_metadata", "composer_rebuild"],
@@ -10126,9 +10659,10 @@ def test_toolost_export_recovers_expired_audio_keys_and_stale_payload_mapping(mo
             "metadata",
             "delivery",
             "audio_uploaded_1",
+            "draft_ready",
         ] + (["tracks"] if recovery_scenario in {"submit", "payload_mapping", "composer_metadata", "composer_rebuild"} else []),
         "toolost_production_audio_file_keys": {"1": "expired-file-key"},
-        "toolost_production_export_status": "failed",
+        "toolost_production_export_status": "draft_ready",
     }
     if recovery_scenario != "payload_mapping":
         release["toolost_production_payload_mapping_version"] = server.TOOLOST_PAYLOAD_MAPPING_VERSION
@@ -10161,8 +10695,8 @@ def test_toolost_export_recovers_expired_audio_keys_and_stale_payload_mapping(mo
     async def request_toolost(method, path, payload=None):
         nonlocal submit_calls, track_calls
         remote_calls.append((method, path, payload))
-        if method == "GET" and path == "/releases/toolost-release-1":
-            return {"body": {"data": {"id": "toolost-release-1"}}}
+        if method == "GET" and path in {"/releases/toolost-release-1", "/releases/toolost-release-2"}:
+            return {"body": {"data": {"id": path.rsplit("/", 1)[-1]}}}
         if method == "POST" and path == "/releases":
             return {"body": {"data": {"id": "toolost-release-2"}}}
         if method == "POST" and path.endswith("/tracks/upload-url"):
@@ -10242,9 +10776,17 @@ def test_toolost_export_recovers_expired_audio_keys_and_stale_payload_mapping(mo
 
     response = asyncio.run(server.export_admin_toolost_release(
         release["id"],
-        server.ToolostProductionExportRequest(),
+        server.ToolostProductionExportRequest(submit_to_provider=True),
         SimpleNamespace(),
     ))
+    if recovery_scenario == "composer_rebuild":
+        assert response["draft_ready"] is True
+        assert response["provider_submitted"] is False
+        response = asyncio.run(server.export_admin_toolost_release(
+            release["id"],
+            server.ToolostProductionExportRequest(submit_to_provider=True),
+            SimpleNamespace(),
+        ))
 
     track_requests = [payload for method, path, payload in remote_calls if method == "PUT" and path.endswith("/tracks")]
     upload_url_requests = [call for call in remote_calls if call[0] == "POST" and call[1].endswith("/tracks/upload-url")]
@@ -10259,7 +10801,9 @@ def test_toolost_export_recovers_expired_audio_keys_and_stale_payload_mapping(mo
     assert track_requests[-1]["tracks"][0]["audioFileKey"] == expected_file_key
     assert releases.doc["toolost_production_audio_file_keys"] == {"1": expected_file_key}
     assert "submitted" in releases.doc["toolost_production_completed_stages"]
-    assert quota_check.await_count == (1 if preserves_audio else 2)
+    assert quota_check.await_count == (
+        3 if recovery_scenario == "composer_rebuild" else 1 if preserves_audio else 2
+    )
     if recovery_scenario in {"payload_mapping", "composer_metadata"}:
         metadata_requests = [payload for method, path, payload in remote_calls if method == "PATCH" and path.endswith("/metadata")]
         delivery_requests = [payload for method, path, payload in remote_calls if method == "PATCH" and path.endswith("/delivery")]

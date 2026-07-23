@@ -27,9 +27,8 @@ const platformRows = [
   ['03', 'Analytics', 'Monitor streams, sales, audience activity, and catalog movement.'],
   ['04', 'Royalties', 'Track earnings, payouts, splits, and money movement from one account.'],
   ['05', 'Team Workflow', 'Give labels, managers, and collaborators the right view of each release.'],
-  ['06', 'TRB Video', 'Run video release review, assets, and channel presentation beside the music catalog.'],
-  ['07', 'Awards', 'Display official TRB milestones and public recognition when artists qualify.'],
-  ['08', 'Developer API', 'Connect external workflows, mobile apps, and catalog tools with scoped API access.'],
+  ['06', 'Awards', 'Display official TRB milestones and public recognition when artists qualify.'],
+  ['07', 'Developer API', 'Connect external workflows, mobile apps, and catalog tools with scoped API access.'],
 ];
 
 const paths = [
@@ -39,7 +38,7 @@ const paths = [
 ];
 
 const productCards = [
-  { title: 'Catalog Suite', body: 'Music, video, smart links, pre-save, and artist surfaces in one release story.', icon: Music },
+  { title: 'Catalog Suite', body: 'Music, smart links, pre-save, and artist surfaces in one release story.', icon: Music },
   { title: 'Workflow Suite', body: 'Review, approvals, support, and team handoffs without scattering the launch.', icon: Workflow },
   { title: 'Audience Suite', body: 'Fan capture, public pages, and campaign signals that stay usable after release day.', icon: Radio },
 ];
@@ -49,7 +48,7 @@ export default function Home() {
 
   useDocumentMeta({
     title: 'The Record Base | Music Distribution for Artists and Labels',
-    description: 'Music distribution for artists, labels, and teams. Release to 450+ platforms, launch smarter campaigns, and bring music videos into TRB Video.',
+    description: 'Music distribution for artists, labels, and teams. Release to 450+ platforms, launch smarter campaigns, and manage every release in one place.',
     canonicalPath: '/',
     structuredData: [
       createOrganizationSchema(),

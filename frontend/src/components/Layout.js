@@ -4,7 +4,7 @@ import { adminAPI, authAPI, labelSiteAPI, notificationsAPI, paymentsAPI, publicA
 import { adminPanelRoles, getAdminLandingPath, getAdminHomeLabel } from './ProtectedRoute';
 import { Badge } from './ui/badge';
 import { 
-  LayoutDashboard, Music, Upload, Wallet, Wrench, Users,
+  LayoutDashboard, Music, Wallet, Users,
   HelpCircle, LogOut, Menu, X, ChevronDown, Shield, ShieldCheck, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent, FileText, Video, Youtube, Sparkles, FileSearch, Phone, CalendarDays, UserRound, ShieldAlert, Search, AlertTriangle, Rocket, MessageSquare, Award, KeyRound, RefreshCw, Store, BadgeCheck, Loader2
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -31,7 +31,7 @@ import {
 import { AnnouncementBanner } from './AnnouncementBanner';
 import TrialOfferBanner from './TrialOfferBanner';
 import { SiteFooter } from './SiteFooter';
-import { formatPlanName, getEffectivePlan, hasArtistRosterAccess as canAccessRoster, hasEnterprisePortalAccess, hasTeamAccess, isWhiteLabelArtistPortalUser } from '../lib/entitlements';
+import { formatPlanName, getEffectivePlan, hasApiPortalAccess, hasArtistRosterAccess as canAccessRoster, hasEnterprisePortalAccess, hasTeamAccess, isWhiteLabelArtistPortalUser } from '../lib/entitlements';
 import { getBackendBaseUrl } from '../lib/backendUrl';
 import { getCurrentHostname, isPortalSubdomain, shouldLookupWhiteLabelPortalByHost } from '../lib/portalHost';
 import { toast } from './ui/sonner';
@@ -464,34 +464,29 @@ export function Layout({ children }) {
   const getNavItems = () => {
     const baseItems = [
       { path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-      { path: '/api-portal', label: 'API Portal', icon: KeyRound },
-      { path: '/upload', label: 'Upload', icon: Upload },
+      ...(hasApiPortalAccess(user) ? [{ path: '/api-portal', label: 'API Portal', icon: KeyRound }] : []),
       ...(isEnterpriseAccount ? [{ path: '/enterprise/qc', label: 'QC Queue', icon: ShieldCheck }] : []),
       { path: '/music', label: 'Music', icon: Music },
-      { path: '/videos', label: 'TRB Video', icon: Video },
       { path: '/content-id', label: 'Content ID', icon: Youtube },
       { path: '/bank', label: 'Bank', icon: Wallet, requiresBank: true },
       { path: '/social', label: 'Social', icon: MessageSquare },
       { path: '/artist-profile', label: 'Artist Profile', icon: BadgeCheck },
       { path: '/fans', label: 'Fans', icon: Radio },
       { path: '/awards', label: 'Awards', icon: Award },
-      { path: '/tools', label: 'Tools', icon: Wrench },
       { path: '/team', label: 'Team', icon: Users, requiresLabel: true },
       { path: '/enterprise/artists', label: 'Artists', icon: Users, requiresRoster: true },
       { path: '/support', label: 'Support', icon: HelpCircle, externalUrl: SUPPORT_CENTER_URL },
     ];
     return isViewer
-      ? baseItems.filter((item) => ['/dashboard', '/music', '/videos', '/bank'].includes(item.path))
+      ? baseItems.filter((item) => ['/dashboard', '/music', '/bank'].includes(item.path))
       : baseItems;
   };
 
   const navItems = getNavItems();
   const primaryNavPaths = new Set([
     '/dashboard',
-    '/upload',
     ...(isEnterpriseAccount ? ['/enterprise/qc'] : []),
     '/music',
-    '/videos',
     '/bank',
     '/awards',
   ]);
