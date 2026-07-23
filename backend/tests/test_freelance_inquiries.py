@@ -114,11 +114,29 @@ def test_freelance_inquiry_honeypot_is_a_noop(monkeypatch):
     email_sender.assert_not_awaited()
 
 
+def test_freelance_inquiry_without_project_link_does_not_require_rights_confirmation(monkeypatch):
+    collection = FakeFreelanceInquiries()
+    email_sender = AsyncMock(return_value={"sent": True})
+    monkeypatch.setattr(server.db, "freelance_inquiries", collection, raising=False)
+    monkeypatch.setattr(server, "send_notification_email", email_sender)
+
+    result = asyncio.run(
+        server.create_freelance_inquiry(
+            build_payload(demo_url=None, rights_confirmed=False),
+            build_request(),
+        )
+    )
+
+    assert result["inquiry_id"]
+    assert collection.inserted[0]["demo_url"] is None
+    email_sender.assert_awaited_once()
+
+
 @pytest.mark.parametrize(
     ("overrides", "detail"),
     [
         ({"service": "unsupported"}, "Choose a supported service"),
-        ({"rights_confirmed": False}, "Confirm that you can share"),
+        ({"rights_confirmed": False}, "Confirm that you have permission"),
         ({"demo_url": "not-a-url"}, "complete http or https URL"),
     ],
 )

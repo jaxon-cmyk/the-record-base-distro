@@ -58109,7 +58109,7 @@ FREELANCE_SERVICE_LABELS = {
     "boone_feature": "Boone - Vocal feature",
     "jaxon_dolby_atmos": "Jaxon - Dolby Atmos mix and master",
     "jaxon_feature": "Jaxon - Vocal feature",
-    "jaxon_company_ad": "Jaxon - Company advertisement",
+    "jaxon_company_ad": "Jaxon - Short-form company ad audio",
     # Keep the original launch values valid for bookmarked or already-open forms.
     "dolby_atmos_mastering": "Dolby Atmos mix and master",
     "vocal_feature_hook": "Vocal feature or hook",
@@ -58129,11 +58129,10 @@ async def create_freelance_inquiry(payload: FreelanceInquiryCreate, request: Req
     service_label = FREELANCE_SERVICE_LABELS.get(service)
     if not service_label:
         raise HTTPException(status_code=400, detail="Choose a supported service")
-    if not payload.rights_confirmed:
-        raise HTTPException(status_code=400, detail="Confirm that you can share the linked audio for review")
-
     demo_url = (payload.demo_url or "").strip() or None
     if demo_url:
+        if not payload.rights_confirmed:
+            raise HTTPException(status_code=400, detail="Confirm that you have permission to share the project link")
         parsed_demo_url = urlparse(demo_url)
         if parsed_demo_url.scheme not in {"http", "https"} or not parsed_demo_url.netloc:
             raise HTTPException(status_code=400, detail="Demo link must be a complete http or https URL")
