@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CalendarDays, Link as LinkIcon, MessageCircle, Music2, ShieldOff, VolumeX } from 'lucide-react';
 import SocialPostCard from '../components/SocialPostCard';
 import VerifiedBadge from '../components/VerifiedBadge';
+import { AffiliationBadges } from '../components/AffiliationBadge';
 import { SOCIAL_PRODUCT_NAME } from '../components/SocialBrand';
 import { SocialRouteShell } from './SocialFeed';
 import { Button } from '../components/ui/button';
@@ -202,7 +203,7 @@ export default function SocialUserProfile() {
             <section className="border-b border-[#2a2a2a]">
               <div className="px-4 py-5">
                 <div className="flex items-start justify-between gap-3"><Avatar profile={profile} />{isSelf ? <Link to="/social?view=profile"><Button variant="outline" className="rounded-full border-white/25 bg-transparent font-bold text-white hover:bg-white/10">Edit profile</Button></Link> : <div className="flex flex-wrap justify-end gap-2"><Button type="button" onClick={toggleMute} variant="outline" className="rounded-full border-white/20 bg-transparent text-white hover:bg-white/10"><VolumeX className="mr-2 h-4 w-4" />{profile.viewer_muted ? 'Unmute' : 'Mute'}</Button><Button type="button" onClick={toggleBlock} variant="outline" className="rounded-full border-red-500/30 bg-transparent text-red-300 hover:bg-red-500/10"><ShieldOff className="mr-2 h-4 w-4" />{profile.viewer_blocked ? 'Unblock' : 'Block'}</Button><Button type="button" onClick={follow} aria-label={`${profile.viewer_following ? 'Unfollow' : 'Follow'} ${profile.display_name}`} className={`rounded-full px-5 font-bold ${profile.viewer_following ? 'border border-white/25 bg-transparent text-white hover:border-red-500/50 hover:bg-red-500/10 hover:text-red-300' : 'bg-[#eff3f4] text-black hover:bg-white'}`}>{profile.viewer_following ? 'Following' : 'Follow'}</Button></div>}</div>
-                <div className="mt-3 flex items-center gap-1"><h1 className="text-xl font-extrabold">{profile.display_name}</h1>{profile.verified ? <VerifiedBadge type={profile.verification_type} /> : null}</div>
+                <div className="mt-3 flex items-center gap-1"><h1 className="text-xl font-extrabold">{profile.display_name}</h1>{profile.verified ? <VerifiedBadge type={profile.verification_type} /> : null}<AffiliationBadges affiliations={profile.affiliations} /></div>
                 {profile.handle ? <p className="text-gray-500">{handleFor(profile.handle)}</p> : null}
                 {profile.bio ? <p className="mt-3 whitespace-pre-wrap text-[15px]">{profile.bio}</p> : null}
                 <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-[#8a8a8a]">{profileWebsite ? <a href={profileWebsite} target="_blank" rel="noreferrer" className="text-[#d4d4d4] hover:underline"><LinkIcon className="mr-1 inline h-4 w-4" />Website</a> : null}<span><CalendarDays className="mr-1 inline h-4 w-4" />Joined The Record Base</span></div>

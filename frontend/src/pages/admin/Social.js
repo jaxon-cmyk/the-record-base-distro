@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Layout } from '../../components/Layout';
 import SocialPostCard from '../../components/SocialPostCard';
 import VerifiedBadge from '../../components/VerifiedBadge';
+import { AffiliationBadges } from '../../components/AffiliationBadge';
 import { SOCIAL_PRODUCT_NAME, SocialBrandLockup } from '../../components/SocialBrand';
 import { adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
@@ -13,6 +14,7 @@ import {
   Activity,
   AlertTriangle,
   BadgeCheck,
+  Building2,
   Check,
   CheckCircle2,
   ChevronRight,
@@ -51,6 +53,7 @@ const NAV_ITEMS = [
   { key: 'dmca', label: 'Copyright', icon: Copyright },
   { key: 'people', label: 'People', icon: Users },
   { key: 'verification', label: 'Verification', icon: BadgeCheck },
+  { key: 'affiliations', label: 'Affiliations', icon: Building2 },
   { key: 'settings', label: 'Safety settings', icon: Settings },
 ];
 
@@ -264,6 +267,10 @@ export default function AdminSocial() {
   const [dmcaNotices, setDmcaNotices] = useState([]);
   const [applications, setApplications] = useState([]);
   const [socialUsers, setSocialUsers] = useState([]);
+  const [affiliations, setAffiliations] = useState({ organizations: [], items: [] });
+  const [affiliationUserId, setAffiliationUserId] = useState('');
+  const [affiliationOrganizationId, setAffiliationOrganizationId] = useState('');
+  const [affiliationReason, setAffiliationReason] = useState('');
   const [analytics, setAnalytics] = useState({ summary: {}, daily: [] });
   const [autoSettings, setAutoSettings] = useState(DEFAULT_AUTO_SETTINGS);
   const [autoRemovals, setAutoRemovals] = useState([]);
@@ -308,6 +315,7 @@ export default function AdminSocial() {
         adminAPI.getSocialDmcaNotices(dmcaStatus),
         adminAPI.getVerificationApplications(verificationStatus),
         adminAPI.getSocialUsers({ limit: 25 }),
+        adminAPI.getSocialAffiliations(),
         adminAPI.getSocialAnalytics({ days: 30 }).catch(() => ({ data: { summary: {}, daily: [] } })),
       ]);
       const extraCommentsPromise = Promise.all(extraCommentStatuses.map(async (status) => {
@@ -322,7 +330,7 @@ export default function AdminSocial() {
         : Promise.resolve(null);
       const [core, auto, extraCommentQueues] = await Promise.all([corePromise, autoPromise, extraCommentsPromise]);
       if (requestId !== loadRequestId.current) return;
-      const [queueRes, postsRes, publishedRes, reportsRes, appealsRes, dmcaRes, applicationsRes, usersRes, analyticsRes] = core;
+      const [queueRes, postsRes, publishedRes, reportsRes, appealsRes, dmcaRes, applicationsRes, usersRes, affiliationsRes, analyticsRes] = core;
       const commentsByStatus = {
         pending_review: queueRes.data?.comments || [],
         approved: publishedRes.data?.comments || [],
@@ -344,6 +352,7 @@ export default function AdminSocial() {
       setDmcaNotices(dmcaRes.data?.items || []);
       setApplications(applicationsRes.data?.items || []);
       setSocialUsers(usersRes.data?.items || []);
+      setAffiliations(affiliationsRes.data || { organizations: [], items: [] });
       setAnalytics(analyticsRes.data || { summary: {}, daily: [] });
       if (auto) {
         setAutoApiAvailable(true);
@@ -505,6 +514,46 @@ export default function AdminSocial() {
       `person-verification-${person.id}-${status}-${verificationType || ''}`,
       () => adminAPI.updateVerificationStatus(person.id, { status, reason, verification_type: verificationType }),
       `${displayName(person)} verification set to ${status}${verificationType ? ` (${verificationType})` : ''}.`,
+    );
+  };
+  const assignAffiliation = (event) => {
+    event?.preventDefault();
+    if (!canManageBadges) {
+      setError('Only the Record Base owner can manage organization affiliations.');
+      return;
+    }
+    if (!affiliationUserId.trim() || !affiliationOrganizationId || !affiliationReason.trim()) {
+      setError('Choose an account and organization, then add an audit reason.');
+      return;
+    }
+    return runAction(
+      `affiliation-assign-${affiliationUserId}-${affiliationOrganizationId}`,
+      () => adminAPI.updateSocialAffiliation(affiliationUserId.trim(), {
+        organization_user_id: affiliationOrganizationId,
+        action: 'assign',
+        reason: affiliationReason,
+      }),
+      'Organization affiliation assigned.',
+      { clearModeratorNote: false },
+    ).then(() => {
+      setAffiliationUserId('');
+      setAffiliationReason('');
+    });
+  };
+  const removeAffiliation = (item, affiliation) => {
+    if (!affiliationReason.trim()) {
+      setError('Add an audit reason before removing an affiliation.');
+      return;
+    }
+    return runAction(
+      `affiliation-remove-${item.user_id}-${affiliation.organization_user_id}`,
+      () => adminAPI.updateSocialAffiliation(item.user_id, {
+        organization_user_id: affiliation.organization_user_id,
+        action: 'remove',
+        reason: affiliationReason,
+      }),
+      `${affiliation.name} affiliation removed from ${item.display_name}.`,
+      { clearModeratorNote: false },
     );
   };
   const updatePersonRestriction = (person, action) => {
@@ -824,6 +873,22 @@ export default function AdminSocial() {
                     canAssignOfficialBadge={canAssignOfficialBadge}
                     canDecideVerification={canDecideVerification}
                     hasDecisionNote={Boolean(note.trim())}
+                  />
+                )}
+
+                {activeTab === 'affiliations' && (
+                  <AffiliationsPanel
+                    data={affiliations}
+                    userId={affiliationUserId}
+                    setUserId={setAffiliationUserId}
+                    organizationId={affiliationOrganizationId}
+                    setOrganizationId={setAffiliationOrganizationId}
+                    reason={affiliationReason}
+                    setReason={setAffiliationReason}
+                    actionId={actionId}
+                    onAssign={assignAffiliation}
+                    onRemove={removeAffiliation}
+                    canManage={canManageBadges}
                   />
                 )}
 
@@ -1223,6 +1288,7 @@ function PersonRow({ person, actionId, suspensionDays, onVerify, onEligibility, 
           <div className="flex flex-wrap items-center gap-2">
             <p className="truncate font-bold text-white">{name}</p>
             {person.verified && <VerifiedBadge type={person.verification_type || 'blue'} />}
+            <AffiliationBadges affiliations={person.affiliations} />
             <StatusPill label={verificationStatus} tone={person.verified ? 'green' : verificationStatus === 'revoked' ? 'red' : 'neutral'} />
             {restricted && <StatusPill label={socialBanned ? `${SOCIAL_PRODUCT_NAME} banned` : `${SOCIAL_PRODUCT_NAME} suspended`} tone="red" />}
             {person.social_warning_count > 0 && <StatusPill label={person.social_warning ? `${person.social_warning_count} warning${person.social_warning_count === 1 ? '' : 's'} · awaiting acknowledgement` : `${person.social_warning_count} warning${person.social_warning_count === 1 ? '' : 's'}`} tone={person.social_warning ? 'red' : 'neutral'} />}
@@ -1264,6 +1330,59 @@ function PersonRow({ person, actionId, suspensionDays, onVerify, onEligibility, 
         {restricted && <ActionButton disabled={Boolean(actionId) || !hasAuditReason} loading={actionId === `person-restriction-${person.id}-clear`} onClick={() => onRestriction(person, 'clear')} icon={UserCheck} label={`Restore ${SOCIAL_PRODUCT_NAME}`} positive />}
       </div>
     </article>
+  );
+}
+
+function AffiliationsPanel({ data, userId, setUserId, organizationId, setOrganizationId, reason, setReason, actionId, onAssign, onRemove, canManage }) {
+  const organizations = data?.organizations || [];
+  const items = data?.items || [];
+  const total = items.reduce((sum, item) => sum + (item.affiliations?.length || 0), 0);
+  return (
+    <div>
+      <section className="border-b border-[#2f3336] bg-[#080a0d] p-4 sm:p-5">
+        <div className="flex items-start gap-3">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/5 text-[#d4d4d4]"><Building2 className="h-5 w-5" /></span>
+          <div>
+            <h2 className="text-xl font-extrabold text-white">Organization affiliations</h2>
+            <p className="mt-1 max-w-2xl text-sm leading-6 text-[#71767b]">Display a verified organization’s small profile badge beside a person’s main verification badge. Hovering or focusing the badge shows the organization name.</p>
+          </div>
+        </div>
+        {canManage ? (
+          <form onSubmit={onAssign} className="mt-5 grid gap-3 rounded-2xl border border-[#2f3336] bg-[#0f1115] p-4 lg:grid-cols-2">
+            <label className="text-xs font-semibold text-[#8b98a5]">Account ID
+              <Input value={userId} onChange={(event) => setUserId(event.target.value)} placeholder="Paste the person’s user ID" className="mt-1 w-full border-[#2f3336] bg-black text-white" />
+            </label>
+            <label className="text-xs font-semibold text-[#8b98a5]">Verified organization
+              <Select value={organizationId} onChange={(event) => setOrganizationId(event.target.value)} className="mt-1 w-full rounded-lg">
+                <option value="">Choose an organization</option>
+                {organizations.map((organization) => <option key={organization.id} value={organization.id}>{organization.display_name}{organization.handle ? ` (@${organization.handle})` : ''} · {organization.verification_type}</option>)}
+              </Select>
+            </label>
+            <label className="text-xs font-semibold text-[#8b98a5] lg:col-span-2">Audit reason
+              <Textarea value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Why this account officially represents or belongs to the organization" className="mt-1 min-h-[80px] border-[#2f3336] bg-black text-white" />
+            </label>
+            <div className="lg:col-span-2"><Button type="submit" disabled={Boolean(actionId) || !userId.trim() || !organizationId || !reason.trim()} className="rounded-full bg-white px-5 font-bold text-black hover:bg-gray-200">{actionId?.startsWith('affiliation-assign-') ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Building2 className="mr-2 h-4 w-4" />}Assign affiliation</Button></div>
+          </form>
+        ) : <p className="mt-4 rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 text-sm text-amber-200">Only the Record Base owner can change affiliation badges.</p>}
+        {!organizations.length && <p className="mt-3 text-xs text-amber-300">Assign a gold organization badge or Official Record Base badge to an organization account before creating affiliations.</p>}
+      </section>
+
+      <section>
+        <div className="flex items-center justify-between border-b border-[#2f3336] px-4 py-3 sm:px-5"><h3 className="font-bold text-white">Current affiliations</h3><span className="text-xs text-[#71767b]">{total} assigned</span></div>
+        {items.flatMap((item) => (item.affiliations || []).map((affiliation) => (
+          <article key={`${item.user_id}-${affiliation.organization_user_id}`} className="flex flex-col gap-3 border-b border-[#2f3336] p-4 sm:flex-row sm:items-center sm:p-5">
+            <Avatar name={item.display_name} src={item.profile_image_url} size="lg" />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2"><p className="truncate font-bold text-white">{item.display_name}</p><VerifiedBadge type={item.verification_type || 'blue'} /><AffiliationBadges affiliations={[affiliation]} /></div>
+              <p className="mt-1 text-sm text-[#71767b]">Affiliated with {affiliation.name}{item.handle ? ` · @${item.handle}` : ''}</p>
+              <p className="mt-1 truncate text-xs text-[#555]">User ID {item.user_id}</p>
+            </div>
+            {canManage && <ActionButton disabled={Boolean(actionId) || !reason.trim()} loading={actionId === `affiliation-remove-${item.user_id}-${affiliation.organization_user_id}`} onClick={() => onRemove(item, affiliation)} icon={XCircle} label="Remove affiliation" danger />}
+          </article>
+        )))}
+        {!total && <EmptyState icon={Building2} title="No affiliations assigned" body="Choose a verified organization and connect its first official representative." />}
+      </section>
+    </div>
   );
 }
 

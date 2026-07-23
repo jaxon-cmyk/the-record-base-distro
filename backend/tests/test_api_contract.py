@@ -394,6 +394,8 @@ def test_social_and_verification_routes_are_exposed_in_openapi():
         "/api/admin/social/dmca-notices": {"GET"},
         "/api/admin/social/dmca-notices/{notice_id}": {"PATCH"},
         "/api/admin/social/users": {"GET"},
+        "/api/admin/social/affiliations": {"GET"},
+        "/api/admin/social/users/{user_id}/affiliations": {"PATCH"},
         "/api/admin/social/users/{user_id}/restriction": {"PATCH"},
         "/api/admin/verification/applications": {"GET"},
         "/api/admin/verification/applications/{application_id}": {"PATCH"},
@@ -568,6 +570,90 @@ def test_social_safety_engine_normalizes_common_rule_evasion():
         server.normalize_social_evasion_tokens("please b.u.y f4ke streams today"),
         server.normalize_social_evasion_tokens("buy fake streams"),
     ) is True
+
+
+def test_social_author_serializes_organization_affiliation_badges():
+    author = server.serialize_social_author({
+        "_id": "507f1f77bcf86cd799439011",
+        "name": "Artist",
+        "verification_status": "verified",
+        "verification_type": "blue",
+        "social_affiliations": [{
+            "organization_user_id": "507f1f77bcf86cd799439012",
+            "name": "The Record Base",
+            "handle": "therecordbase",
+            "profile_image_url": "/uploads/social/trb.png",
+            "verification_type": "gray",
+        }],
+    })
+
+    assert author["verified"] is True
+    assert author["verification_type"] == "blue"
+    assert author["affiliations"] == [{
+        "organization_user_id": "507f1f77bcf86cd799439012",
+        "id": "507f1f77bcf86cd799439012",
+        "name": "The Record Base",
+        "handle": "therecordbase",
+        "profile_image_url": "/uploads/social/trb.png",
+        "verification_type": "gray",
+        "assigned_at": None,
+    }]
+
+
+def test_owner_can_assign_verified_organization_affiliation(monkeypatch):
+    target_id = "507f1f77bcf86cd799439011"
+    organization_id = "507f1f77bcf86cd799439012"
+    target = {
+        "_id": target_id,
+        "email": "artist@example.com",
+        "name": "Artist",
+        "verification_status": "verified",
+        "verification_type": "blue",
+        "social_affiliations": [],
+    }
+    organization = {
+        "_id": organization_id,
+        "name": "The Record Base",
+        "social_handle": "therecordbase",
+        "social_profile_image_url": "/uploads/social/trb.png",
+        "verification_status": "verified",
+        "verification_type": "gray",
+    }
+
+    class Users:
+        def __init__(self):
+            self.docs = {target_id: dict(target), organization_id: dict(organization)}
+
+        async def find_one(self, query, *_args, **_kwargs):
+            requested = str(query.get("_id"))
+            return dict(self.docs[requested]) if requested in self.docs else None
+
+        async def update_one(self, query, update):
+            requested = str(query.get("_id"))
+            self.docs[requested].update(update.get("$set", {}))
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+    users = Users()
+    monkeypatch.setattr(server, "db", SimpleNamespace(users=users))
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value={"_id": "owner-1", "role": "owner", "email": "owner@example.com"}))
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "log_audit_event", AsyncMock(return_value=None))
+    monkeypatch.setattr(server, "create_user_notification", AsyncMock(return_value=None))
+    monkeypatch.setattr(server, "send_notification_email", AsyncMock(return_value=None))
+
+    result = asyncio.run(server.update_admin_social_user_affiliation(
+        target_id,
+        server.SocialAffiliationUpdate(
+            organization_user_id=organization_id,
+            action="assign",
+            reason="CEO officially represents The Record Base.",
+        ),
+        SimpleNamespace(),
+    ))
+
+    assert result["affiliations"][0]["name"] == "The Record Base"
+    assert users.docs[target_id]["social_affiliations"][0]["organization_user_id"] == organization_id
+    assert users.docs[target_id]["social_affiliations"][0]["assigned_by"] == "owner-1"
 
 
 def test_social_publish_moderation_fields_hold_uncertain_content_for_review():

@@ -1132,6 +1132,8 @@ export const adminAPI = {
   updateSocialBlockedKeyword: (id, data) => api.patch(`/admin/social/blocked-keywords/${id}`, data),
   deleteSocialBlockedKeyword: (id) => api.delete(`/admin/social/blocked-keywords/${id}`),
   getSocialUsers: (params = {}) => api.get('/admin/social/users', { params }),
+  getSocialAffiliations: () => api.get('/admin/social/affiliations'),
+  updateSocialAffiliation: (id, data) => api.patch(`/admin/social/users/${id}/affiliations`, data),
   getSocialAnalytics: (params = {}) => api.get('/admin/social/analytics', { params }),
   updateSocialUserRestriction: (id, data) => api.patch(`/admin/social/users/${id}/restriction`, data),
   getVerificationApplications: (status = 'pending') => api.get('/admin/verification/applications', { params: { status } }),

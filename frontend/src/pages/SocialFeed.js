@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import SocialPostCard from '../components/SocialPostCard';
 import VerifiedBadge from '../components/VerifiedBadge';
+import { AffiliationBadges } from '../components/AffiliationBadge';
 import { SOCIAL_PRODUCT_NAME, SocialBrandLockup } from '../components/SocialBrand';
 import { releasesAPI, socialAPI, verificationAPI } from '../lib/api';
 import { getSafeExternalHttpUrl } from '../lib/utils';
@@ -922,7 +923,7 @@ function ComposerQuote({ post, onRemove }) {
   return (
     <div className="relative mt-2 rounded-2xl border border-[#2f3336] p-3 pr-10">
       <button type="button" aria-label="Remove quoted post" onClick={onRemove} className="absolute right-2 top-2 rounded-full p-1 text-gray-400 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d4d4d4]"><X className="h-4 w-4" /></button>
-      <div className="flex items-center gap-2 text-sm"><span className="font-bold">{post.author?.name || post.author_name || 'Record Base Artist'}</span>{post.author?.verified ? <VerifiedBadge type={post.author.verification_type} size="sm" /> : null}{post.author?.handle ? <span className="text-gray-500">{getHandle(post.author.handle)}</span> : null}</div>
+      <div className="flex items-center gap-2 text-sm"><span className="font-bold">{post.author?.name || post.author_name || 'Record Base Artist'}</span>{post.author?.verified ? <VerifiedBadge type={post.author.verification_type} size="sm" /> : null}<AffiliationBadges affiliations={post.author?.affiliations} size="sm" />{post.author?.handle ? <span className="text-gray-500">{getHandle(post.author.handle)}</span> : null}</div>
       <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-sm text-gray-300">{post.body}</p>
     </div>
   );
@@ -981,7 +982,7 @@ function ProfileView({ user, profile, form, setForm, stats, status, verification
             <Avatar src={getProfileImage(profile, user)} name={name} className="h-24 w-24 rounded-[28%] text-2xl" />
             <Button type="button" onClick={() => setEditing((current) => !current)} variant="outline" className="rounded-full border-white/25 bg-transparent font-bold text-white hover:bg-white/10">Edit profile</Button>
           </div>
-          <div className="mt-3 flex items-center gap-1"><h1 className="text-xl font-extrabold">{name}</h1>{verification?.verified ? <VerifiedBadge type={badgeType} /> : null}</div>
+          <div className="mt-3 flex items-center gap-1"><h1 className="text-xl font-extrabold">{name}</h1>{verification?.verified ? <VerifiedBadge type={badgeType} /> : null}<AffiliationBadges affiliations={profile?.affiliations} /></div>
           <p className="text-gray-500">{getHandle(profile?.handle) || 'Set a unique handle in Edit profile.'}</p>
           {profile?.bio ? <p className="mt-3 whitespace-pre-wrap text-[15px]">{profile.bio}</p> : <p className="mt-3 text-sm text-gray-500">Add a bio so artists and fans know who is behind this account.</p>}
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-[#8a8a8a]">{profileWebsite ? <a href={profileWebsite} target="_blank" rel="noreferrer" className="max-w-full break-all text-[#d4d4d4] hover:underline"><LinkIcon className="mr-1 inline h-4 w-4" />{profile.website.replace(/^https?:\/\//, '')}</a> : null}<span><AtSign className="mr-1 inline h-4 w-4" />Joined The Record Base</span></div>
@@ -1152,7 +1153,7 @@ function RightRail({ searchTerm, setSearchTerm, runSearch, suggestedUsers, liveR
 
 function WhoToFollow({ accounts, onFollow, user, full = false }) {
   if (!accounts?.length) return <p className="px-4 py-5 text-sm text-gray-500">Profiles will appear here as the network grows.</p>;
-  return <div className={full ? 'border-b border-[#2a2a2a]' : ''}>{accounts.map((person) => <div key={person.id} className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-[#3a3a3a]/[0.07]"><Link to={`/social/users/${person.id}`} aria-label={`Open ${person.display_name || 'account'} profile`}><Avatar src={person.profile_image_url} name={person.display_name} className="h-10 w-10" /></Link><Link to={`/social/users/${person.id}`} className="min-w-0 flex-1"><div className="flex min-w-0 items-center gap-1"><p className="truncate text-sm font-bold hover:underline">{person.display_name}</p>{person.verified ? <VerifiedBadge type={person.verification_type} size="sm" /> : null}</div>{person.handle ? <p className="truncate text-sm text-[#8a8a8a]">{getHandle(person.handle)}</p> : null}{full && person.bio ? <p className="mt-1 line-clamp-2 text-sm text-[#a3a3a3]">{person.bio}</p> : null}</Link>{user && String(person.id) !== String(user.id || user._id) ? <Button type="button" onClick={() => onFollow(person)} aria-label={`${person.viewer_following ? 'Unfollow' : 'Follow'} ${person.display_name || 'account'}`} className={`h-8 rounded-lg px-4 text-xs font-bold ${person.viewer_following ? 'border border-[#3a3a3a] bg-transparent text-white hover:border-red-500/50 hover:bg-red-500/10 hover:text-red-300' : 'bg-[#f5f5f5] text-[#0a0a0a] hover:bg-white'}`}>{person.viewer_following ? 'Following' : 'Follow'}</Button> : null}</div>)}</div>;
+  return <div className={full ? 'border-b border-[#2a2a2a]' : ''}>{accounts.map((person) => <div key={person.id} className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-[#3a3a3a]/[0.07]"><Link to={`/social/users/${person.id}`} aria-label={`Open ${person.display_name || 'account'} profile`}><Avatar src={person.profile_image_url} name={person.display_name} className="h-10 w-10" /></Link><Link to={`/social/users/${person.id}`} className="min-w-0 flex-1"><div className="flex min-w-0 items-center gap-1"><p className="truncate text-sm font-bold hover:underline">{person.display_name}</p>{person.verified ? <VerifiedBadge type={person.verification_type} size="sm" /> : null}<AffiliationBadges affiliations={person.affiliations} size="sm" /></div>{person.handle ? <p className="truncate text-sm text-[#8a8a8a]">{getHandle(person.handle)}</p> : null}{full && person.bio ? <p className="mt-1 line-clamp-2 text-sm text-[#a3a3a3]">{person.bio}</p> : null}</Link>{user && String(person.id) !== String(user.id || user._id) ? <Button type="button" onClick={() => onFollow(person)} aria-label={`${person.viewer_following ? 'Unfollow' : 'Follow'} ${person.display_name || 'account'}`} className={`h-8 rounded-lg px-4 text-xs font-bold ${person.viewer_following ? 'border border-[#3a3a3a] bg-transparent text-white hover:border-red-500/50 hover:bg-red-500/10 hover:text-red-300' : 'bg-[#f5f5f5] text-[#0a0a0a] hover:bg-white'}`}>{person.viewer_following ? 'Following' : 'Follow'}</Button> : null}</div>)}</div>;
 }
 
 function MobileNavigation({ section, chooseSection, onPost }) {

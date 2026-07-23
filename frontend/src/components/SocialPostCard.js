@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { Button } from './ui/button';
 import VerifiedBadge from './VerifiedBadge';
+import { AffiliationBadges } from './AffiliationBadge';
 import { SOCIAL_PRODUCT_NAME } from './SocialBrand';
 import { getSafeExternalHttpUrl } from '../lib/utils';
 
@@ -90,6 +91,7 @@ function QuotedPost({ post }) {
           <Avatar author={author} size="sm" />
           <span className="truncate font-semibold text-white">{author.name || post.author_name || 'Record Base Artist'}</span>
           {author.verified ? <VerifiedBadge type={author.verification_type} size="sm" /> : null}
+          <AffiliationBadges affiliations={author.affiliations} size="sm" />
           {handleFor(author) ? <span className="truncate text-gray-500">{handleFor(author)}</span> : null}
           <span className="text-gray-600">·</span>
           <span className="shrink-0 text-gray-500">{formatTimestamp(post.approved_at || post.created_at)}</span>
@@ -187,6 +189,7 @@ export default function SocialPostCard({ post, onLike, onBookmark, onRepost, onQ
                 <span className="flex min-w-0 items-center gap-1.5">
                 <Link to={profilePath} className="truncate font-bold text-white hover:underline">{authorName}</Link>
                 {author.verified ? <VerifiedBadge type={badgeType} size="sm" /> : null}
+                <AffiliationBadges affiliations={author.affiliations} size="sm" />
                 </span>
                 {handleFor(author) ? <span className="truncate text-gray-500">{handleFor(author)}</span> : null}
                 {!detail && timestamp ? <span className="text-gray-600">·</span> : null}

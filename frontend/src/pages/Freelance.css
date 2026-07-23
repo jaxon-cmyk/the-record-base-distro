@@ -97,12 +97,12 @@
 .freelance-hero-actions a:last-child:hover { border-color: var(--freelance-blue-soft); }
 .freelance-hero-note { display: flex; flex-wrap: wrap; margin-top: 28px; color: rgba(245, 247, 251, 0.5); font-size: 12px; }
 .freelance-hero-note span + span::before { margin: 0 11px; content: "/"; color: var(--freelance-blue); }
-.freelance-hero-visual { display: grid; min-width: 0; grid-template-columns: 1.04fr 0.96fr; align-items: end; gap: 12px; }
+.freelance-hero-visual { display: grid; width: min(470px, 100%); min-width: 0; justify-self: end; grid-template-columns: 1fr; }
+.freelance-brand-card { display: block; overflow: hidden; border: 1px solid var(--freelance-rule); background: #fff; box-shadow: 0 28px 70px rgba(0, 0, 0, 0.34); }
+.freelance-brand-card img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: contain; }
 .freelance-portrait { position: relative; display: block; overflow: hidden; border: 1px solid var(--freelance-rule); background: var(--freelance-night); }
 .freelance-portrait-jaxon { align-self: start; }
-.freelance-portrait-boone { margin-top: 72px; }
 .freelance-portrait img { display: block; width: 100%; aspect-ratio: 4 / 5.2; object-fit: cover; filter: saturate(0.88) contrast(1.03); transition: filter 220ms ease; }
-.freelance-portrait-boone img { filter: grayscale(1) contrast(1.08); }
 .freelance-portrait:hover img { filter: none; }
 .freelance-portrait > span { position: absolute; right: 0; bottom: 0; left: 0; display: grid; gap: 4px; border-top: 1px solid var(--freelance-rule); background: rgba(5, 7, 11, 0.94); padding: 14px 15px; }
 .freelance-portrait > span strong { font-size: 13px; }
@@ -124,13 +124,12 @@
 .freelance-subpage-hero h1 { margin-top: 22px; font-size: clamp(52px, 6.4vw, 78px); line-height: 0.96; }
 .freelance-subpage-hero p { max-width: 660px; margin-top: 25px; color: var(--freelance-slate); font-size: 17px; line-height: 1.72; }
 
-.freelance-home-team { padding-top: 104px; padding-bottom: 110px; }
-.freelance-home-service-split { display: grid; margin-top: 49px; border-top: 1px solid var(--freelance-rule); border-bottom: 1px solid var(--freelance-rule); grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.freelance-home-services { padding-top: 104px; padding-bottom: 110px; }
+.freelance-home-service-split { display: grid; margin-top: 49px; border-top: 1px solid var(--freelance-rule); border-bottom: 1px solid var(--freelance-rule); grid-template-columns: 1fr; }
 .freelance-home-service-split > a { display: flex; min-height: 280px; flex-direction: column; padding: 30px 34px; transition: background-color 160ms ease; }
-.freelance-home-service-split > a:first-child { border-right: 1px solid var(--freelance-rule); }
 .freelance-home-service-split > a:hover { background: var(--freelance-paper-light); }
 .freelance-home-service-split span { color: var(--freelance-blue); font-size: 11px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; }
-.freelance-home-service-split h3 { max-width: 470px; margin-top: 42px; font-size: 29px; font-weight: 600; line-height: 1.2; }
+.freelance-home-service-split h3 { max-width: 760px; margin-top: 42px; font-size: 29px; font-weight: 600; line-height: 1.2; }
 .freelance-home-service-split small { display: inline-flex; align-items: center; gap: 7px; margin-top: auto; font-size: 11px; font-weight: 750; }
 .freelance-home-listen { padding: 96px 0 100px; background: var(--freelance-paper-deep); }
 .freelance-inline-cta { display: inline-flex; align-items: center; gap: 8px; margin-top: 24px; border-bottom: 1px solid currentColor; padding-bottom: 4px; font-size: 12px; font-weight: 750; }
@@ -192,7 +191,7 @@
 .freelance-rate-list p { color: var(--freelance-slate); font-size: 11px; line-height: 1.5; }
 .freelance-bundle-pricing { display: grid; margin-top: 44px; border: 1px solid var(--freelance-rule); background: var(--freelance-ink); padding: 35px; color: var(--freelance-white); grid-template-columns: 0.68fr 1.5fr; gap: 44px; }
 .freelance-bundle-intro h3 { max-width: 330px; margin-top: 17px; font-size: 26px; line-height: 1.18; }
-.freelance-bundle-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.freelance-bundle-list { display: grid; grid-template-columns: 1fr; }
 .freelance-bundle-list a { display: flex; min-height: 210px; flex-direction: column; border-left: 1px solid var(--freelance-rule); padding: 4px 21px; }
 .freelance-bundle-list span { color: var(--freelance-slate); font-size: 10px; font-weight: 750; text-transform: uppercase; }
 .freelance-bundle-list strong { margin-top: 13px; color: var(--freelance-blue-soft); font-family: Georgia, "Times New Roman", serif; font-size: 31px; font-weight: 400; }
@@ -216,7 +215,7 @@
 .freelance-ab-note h3 { max-width: 620px; margin-top: 6px; font-size: 17px; line-height: 1.45; }
 .freelance-ab-note > span { color: var(--freelance-slate); font-size: 12px; line-height: 1.65; }
 .freelance-ab-note > a { display: inline-flex; align-items: center; gap: 7px; border-bottom: 1px solid currentColor; padding-bottom: 4px; font-size: 11px; font-weight: 800; white-space: nowrap; }
-.freelance-audience-note { display: grid; margin-top: 45px; border-top: 1px solid var(--freelance-rule); border-bottom: 1px solid var(--freelance-rule); grid-template-columns: 1fr 1fr 1fr; }
+.freelance-audience-note { display: grid; margin-top: 45px; border-top: 1px solid var(--freelance-rule); border-bottom: 1px solid var(--freelance-rule); grid-template-columns: 1fr 1fr; }
 .freelance-audience-note > p,
 .freelance-audience-note > a { display: flex; min-height: 77px; align-items: center; padding: 0 21px; }
 .freelance-audience-note > p { padding-left: 0; color: var(--freelance-slate); font-size: 11px; font-weight: 750; letter-spacing: 0.1em; text-transform: uppercase; }
@@ -233,12 +232,8 @@
 
 .freelance-artist-hero { display: grid; min-height: 735px; padding: 139px max(24px, calc((100vw - 1180px) / 2)) 68px; color: var(--freelance-white); grid-template-columns: 0.82fr 1.18fr; align-items: center; gap: 84px; }
 .freelance-artist-hero-jaxon { background: var(--freelance-navy); }
-.freelance-artist-hero-boone { background: #080d13; }
-.freelance-artist-hero-boone .freelance-artist-hero-image { order: 2; }
-.freelance-artist-hero-boone .freelance-artist-hero-copy { order: 1; }
 .freelance-artist-hero-image { position: relative; height: 520px; overflow: hidden; border: 1px solid var(--freelance-rule); background: var(--freelance-night); }
 .freelance-artist-hero-image img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.freelance-artist-hero-boone .freelance-artist-hero-image img { filter: grayscale(1) contrast(1.08); }
 .freelance-artist-hero-image > span { position: absolute; bottom: 0; left: 0; border-top: 1px solid var(--freelance-rule); border-right: 1px solid var(--freelance-rule); background: rgba(5, 7, 11, 0.92); padding: 10px 13px; color: var(--freelance-blue-soft); font-size: 10px; font-weight: 800; }
 .freelance-artist-hero-copy h1 { margin-top: 17px; font-size: clamp(60px, 7vw, 90px); line-height: 0.92; }
 .freelance-artist-hero-copy > p { max-width: 650px; margin-top: 27px; color: var(--freelance-slate); font-size: 16px; line-height: 1.8; }
@@ -331,8 +326,6 @@
   .freelance-inquiry-intro { position: static; }
   .freelance-artist-hero { grid-template-columns: 1fr; }
   .freelance-artist-hero-image { width: min(600px, 100%); }
-  .freelance-artist-hero-boone .freelance-artist-hero-image { order: 1; }
-  .freelance-artist-hero-boone .freelance-artist-hero-copy { order: 2; }
 }
 
 @media (max-width: 720px) {
@@ -348,7 +341,6 @@
   .freelance-hero-note { display: grid; gap: 8px; }
   .freelance-hero-note span + span::before { display: none; }
   .freelance-hero-visual { gap: 8px; }
-  .freelance-portrait-boone { margin-top: 42px; }
   .freelance-portrait > span { padding: 10px; }
   .freelance-portrait > span small { display: none; }
   .freelance-section { width: calc(100% - 28px); }
@@ -356,10 +348,9 @@
   .freelance-subpage-hero { min-height: 390px; padding: 125px 18px 61px; }
   .freelance-subpage-hero h1 { font-size: 54px; }
   .freelance-subpage-hero p { font-size: 15px; }
-  .freelance-home-team { padding-top: 74px; padding-bottom: 78px; }
+  .freelance-home-services { padding-top: 74px; padding-bottom: 78px; }
   .freelance-home-service-split { grid-template-columns: 1fr; }
   .freelance-home-service-split > a { min-height: 235px; padding: 25px 2px; }
-  .freelance-home-service-split > a:first-child { border-right: 0; border-bottom: 1px solid var(--freelance-rule); }
   .freelance-home-service-split h3 { margin-top: 30px; font-size: 25px; }
   .freelance-home-listen { padding: 74px 0 78px; }
   .freelance-simple-cta { padding: 72px 18px; }

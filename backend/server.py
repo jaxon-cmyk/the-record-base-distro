@@ -25569,6 +25569,12 @@ class SocialAutoModerationSettingsUpdate(BaseModel):
     allowlist_phrases: Optional[List[str]] = Field(default=None, max_length=100)
 
 
+class SocialAffiliationUpdate(BaseModel):
+    organization_user_id: str = Field(min_length=1, max_length=120)
+    action: Literal["assign", "remove"] = "assign"
+    reason: str = Field(min_length=1, max_length=1500)
+
+
 class SocialModerationSimulationRequest(BaseModel):
     body: str = Field(min_length=1, max_length=SOCIAL_POST_MEMBER_CHARACTER_LIMIT)
     target_type: Literal["post", "comment"] = "post"
@@ -37925,6 +37931,34 @@ def require_social_engagement_allowed(user: dict, action: str) -> None:
         raise HTTPException(status_code=403, detail="Social features are available to users 13 and older")
 
 
+def serialize_social_affiliations(user: Optional[dict]) -> List[dict]:
+    affiliations = (user or {}).get("social_affiliations") or []
+    if not isinstance(affiliations, list):
+        return []
+    serialized = []
+    seen = set()
+    for affiliation in affiliations:
+        if not isinstance(affiliation, dict):
+            continue
+        organization_id = str(affiliation.get("organization_user_id") or affiliation.get("id") or "").strip()
+        if not organization_id or organization_id in seen:
+            continue
+        seen.add(organization_id)
+        serialized.append({
+            "organization_user_id": organization_id,
+            "id": organization_id,
+            "name": str(affiliation.get("name") or "Verified organization").strip()[:160],
+            "handle": str(affiliation.get("handle") or "").strip()[:20] or None,
+            "profile_image_url": get_safe_social_url(
+                affiliation.get("profile_image_url"),
+                allow_social_upload=True,
+            ),
+            "verification_type": str(affiliation.get("verification_type") or "gold").strip().lower(),
+            "assigned_at": affiliation.get("assigned_at"),
+        })
+    return serialized[:5]
+
+
 def serialize_social_author(user: Optional[dict], fallback: Optional[dict] = None) -> dict:
     source = fallback or {}
     verified = user_is_verified(user) if user else bool(source.get("author_verified"))
@@ -37944,6 +37978,7 @@ def serialize_social_author(user: Optional[dict], fallback: Optional[dict] = Non
         "verified": verified,
         "verification_status": "verified" if verified else "unverified",
         "verification_type": verification_type,
+        "affiliations": serialize_social_affiliations(user) if user else serialize_social_affiliations({"social_affiliations": source.get("author_affiliations") or []}),
         "profile_image_url": get_safe_social_url(
             (user.get("social_profile_image_url") if user else None) or source.get("author_profile_image_url"),
             allow_social_upload=True,
@@ -37972,6 +38007,7 @@ def serialize_social_profile(user: dict) -> dict:
         "verified": user_is_verified(user),
         "verification_status": "verified" if user_is_verified(user) else "unverified",
         "verification_type": get_verification_type(user),
+        "affiliations": serialize_social_affiliations(user),
     })
 
 
@@ -38009,6 +38045,7 @@ async def serialize_public_social_user(user: dict, viewer: Optional[dict] = None
         "verified": user_is_verified(user),
         "verification_status": "verified" if user_is_verified(user) else "unverified",
         "verification_type": get_verification_type(user),
+        "affiliations": serialize_social_affiliations(user),
         "account_kind": account_kind,
         "is_label": account_kind == "label",
         "viewer_following": viewer_following,
@@ -38042,6 +38079,7 @@ async def serialize_admin_social_user(user: dict) -> dict:
         "social_profile": serialize_social_profile(user),
         "verification_status": user.get("verification_status") or "unverified",
         "verification_type": get_verification_type(user),
+        "affiliations": serialize_social_affiliations(user),
         "verification_subscription_plan_tier": (user.get("verification_subscription_plan_tier") or "").strip().lower() or None,
         "verification_subscription": get_verification_subscription_summary(user),
         "can_request_gold": user_can_request_gold_verification(user),
@@ -39759,6 +39797,7 @@ async def create_social_post(payload: SocialPostCreate, request: Request):
         "author_role": user.get("role"),
         "author_verified": user_is_verified(user),
         "author_verification_type": get_verification_type(user),
+        "author_affiliations": serialize_social_affiliations(user),
         "author_profile_image_url": user.get("social_profile_image_url"),
         "author_banner_image_url": user.get("social_banner_image_url"),
         "author_bio": user.get("social_bio"),
@@ -39893,6 +39932,7 @@ async def create_social_comment(post_id: str, payload: SocialCommentCreate, requ
         "author_role": user.get("role"),
         "author_verified": user_is_verified(user),
         "author_verification_type": get_verification_type(user),
+        "author_affiliations": serialize_social_affiliations(user),
         "author_profile_image_url": user.get("social_profile_image_url"),
         "author_banner_image_url": user.get("social_banner_image_url"),
         "author_bio": user.get("social_bio"),
@@ -40067,6 +40107,7 @@ async def repost_social_post(post_id: str, request: Request):
         "author_handle": user.get("social_handle"),
         "author_verified": user_is_verified(user),
         "author_verification_type": get_verification_type(user),
+        "author_affiliations": serialize_social_affiliations(user),
         "author_profile_image_url": user.get("social_profile_image_url"),
         "created_at": now,
     }
@@ -41558,6 +41599,122 @@ async def get_admin_social_users(
 
     users = await db.users.find(query, {"password_hash": 0}).sort("updated_at", -1).to_list(limit)
     return {"items": [await serialize_admin_social_user(user) for user in users]}
+
+
+@api_router.get("/admin/social/affiliations")
+async def get_admin_social_affiliations(request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    organizations = await db.users.find(
+        {
+            "verification_status": "verified",
+            "verification_type": {"$in": ["gold", "gray", "official"]},
+        },
+        {"password_hash": 0},
+    ).sort("social_display_name", 1).to_list(200)
+    affiliated_users = await db.users.find(
+        {"social_affiliations.0": {"$exists": True}},
+        {"password_hash": 0},
+    ).sort("updated_at", -1).to_list(500)
+    return _json_safe_value({
+        "organizations": [{
+            "id": str(organization.get("_id") or organization.get("id") or ""),
+            "display_name": get_social_display_name(organization),
+            "handle": organization.get("social_handle") or "",
+            "profile_image_url": get_safe_social_url(organization.get("social_profile_image_url"), allow_social_upload=True) or "",
+            "verification_type": get_verification_type(organization),
+        } for organization in organizations],
+        "items": [{
+            "user_id": str(user.get("_id") or user.get("id") or ""),
+            "display_name": get_social_display_name(user),
+            "handle": user.get("social_handle") or "",
+            "profile_image_url": get_safe_social_url(user.get("social_profile_image_url"), allow_social_upload=True) or "",
+            "verification_type": get_verification_type(user),
+            "affiliations": serialize_social_affiliations(user),
+        } for user in affiliated_users],
+    })
+
+
+@api_router.patch("/admin/social/users/{user_id}/affiliations")
+async def update_admin_social_user_affiliation(user_id: str, payload: SocialAffiliationUpdate, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    if get_user_role_key(admin) != "owner":
+        raise HTTPException(status_code=403, detail="Only the owner can assign or remove organization affiliations")
+    reason = note_required_for_action(payload.reason, "change an organization affiliation")
+    target = await db.users.find_one({"_id": resolve_user_record_id(user_id)}, {"password_hash": 0})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    organization_id = str(payload.organization_user_id or "").strip()
+    if organization_id == str(target.get("_id") or target.get("id") or ""):
+        raise HTTPException(status_code=400, detail="An account cannot be affiliated with itself")
+
+    existing = serialize_social_affiliations(target)
+    now = datetime.now(timezone.utc).isoformat()
+    if payload.action == "remove":
+        updated_affiliations = [item for item in existing if item.get("organization_user_id") != organization_id]
+        if len(updated_affiliations) == len(existing):
+            raise HTTPException(status_code=404, detail="That organization affiliation is not assigned to this account")
+        event_title = "Organization affiliation removed"
+        event_body = "An organization affiliation badge was removed from your TRB Today account."
+        audit_action = "social_affiliation_removed"
+    else:
+        if not user_is_verified(target):
+            raise HTTPException(status_code=400, detail="Assign the account's main verification badge before adding an organization affiliation")
+        organization = await db.users.find_one({"_id": resolve_user_record_id(organization_id)}, {"password_hash": 0})
+        if not organization:
+            raise HTTPException(status_code=404, detail="Organization account not found")
+        organization_type = get_verification_type(organization)
+        if not user_is_verified(organization) or organization_type not in {"gold", "gray", "official"}:
+            raise HTTPException(status_code=400, detail="Affiliation badges can only use a verified organization or Official Record Base account")
+        affiliation = {
+            "organization_user_id": organization_id,
+            "name": get_social_display_name(organization),
+            "handle": organization.get("social_handle") or None,
+            "profile_image_url": get_safe_social_url(organization.get("social_profile_image_url"), allow_social_upload=True),
+            "verification_type": organization_type,
+            "assigned_at": now,
+            "assigned_by": str(admin.get("_id") or admin.get("id") or ""),
+        }
+        updated_affiliations = [item for item in existing if item.get("organization_user_id") != organization_id]
+        updated_affiliations.append(affiliation)
+        if len(updated_affiliations) > 5:
+            raise HTTPException(status_code=400, detail="An account can have up to five organization affiliations")
+        event_title = f"Affiliated with {affiliation['name']}"
+        event_body = f"The {affiliation['name']} affiliation badge is now displayed beside your verification badge on TRB Today."
+        audit_action = "social_affiliation_assigned"
+
+    await db.users.update_one(
+        {"_id": resolve_user_record_id(user_id)},
+        {"$set": {
+            "social_affiliations": updated_affiliations,
+            "social_affiliations_updated_at": now,
+            "social_affiliations_updated_by": str(admin.get("_id") or admin.get("id") or ""),
+            "updated_at": now,
+        }},
+    )
+    await log_audit_event(actor_user=admin, action=audit_action, subject=user_id, note=reason)
+    await create_user_notification(
+        user_id=str(target.get("_id") or target.get("id") or "") or None,
+        user_email=target.get("email"),
+        title=event_title,
+        body=event_body,
+        notification_type="social_affiliation",
+        link="/social?view=profile",
+        metadata={"organization_user_id": organization_id, "action": payload.action},
+    )
+    if target.get("email"):
+        await send_notification_email(
+            to_email=target["email"],
+            subject=f"TRB Today: {event_title}",
+            html=f'<div style="font-family:Arial,sans-serif;background:#0a0a0a;color:#fff;padding:28px;border-radius:12px;"><h2 style="margin-top:0;">{escape(event_title)}</h2><p style="color:#b3b3b3;">{escape(event_body)}</p></div>',
+        )
+    updated_target = {**target, "social_affiliations": updated_affiliations}
+    return {
+        "message": event_title,
+        "user_id": user_id,
+        "affiliations": serialize_social_affiliations(updated_target),
+    }
 
 
 @api_router.patch("/admin/social/users/{user_id}/restriction")
@@ -63261,18 +63418,13 @@ async def get_public_calendar():
 
 
 FREELANCE_SERVICE_LABELS = {
-    "boone_production": "Boone - Music production",
-    "boone_mastering": "Boone - Stereo mastering",
-    "boone_cover_art": "Boone - Cover art",
-    "boone_feature": "Boone - Vocal feature",
-    "jaxon_dolby_atmos": "Jaxon - Dolby Atmos mix and master",
-    "jaxon_feature": "Jaxon - Vocal feature",
-    "jaxon_company_ad": "Jaxon - Short-form company ad audio",
-    "jaxon_brand_deal": "Jaxon - Brand deal",
+    "jaxon_dolby_atmos": "Jaxon West Creative - Dolby Atmos mix and master",
+    "jaxon_feature": "Jaxon West Creative - Vocal feature",
+    "jaxon_company_ad": "Jaxon West Creative - Short-form company ad audio",
+    "jaxon_brand_deal": "Jaxon West Creative - Brand deal",
     # Keep the original launch values valid for bookmarked or already-open forms.
     "dolby_atmos_mastering": "Dolby Atmos mix and master",
     "vocal_feature_hook": "Vocal feature or hook",
-    "stereo_mix_master": "Stereo mixing and mastering",
     "custom": "Custom project",
 }
 

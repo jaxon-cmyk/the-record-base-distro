@@ -37,17 +37,13 @@ def test_freelance_inquiry_is_available_during_site_maintenance():
 @pytest.mark.parametrize(
     "service_key",
     [
-        "boone_production",
-        "boone_mastering",
-        "boone_cover_art",
-        "boone_feature",
         "jaxon_dolby_atmos",
         "jaxon_feature",
         "jaxon_company_ad",
         "jaxon_brand_deal",
     ],
 )
-def test_freelance_team_service_is_supported(service_key):
+def test_freelance_jaxon_service_is_supported(service_key):
     assert service_key in server.FREELANCE_SERVICE_LABELS
 
 
@@ -56,7 +52,7 @@ def build_payload(**overrides):
         "name": "Artist Name",
         "email": "Artist@Example.com",
         "project_title": "New single",
-        "service": "stereo_mix_master",
+        "service": "jaxon_dolby_atmos",
         "target_deadline": "2026-09-01",
         "demo_url": "https://example.com/private-demo",
         "budget": "$250-$500",
@@ -87,7 +83,7 @@ def test_freelance_inquiry_isolated_storage_and_email(monkeypatch):
     assert len(collection.inserted) == 1
     stored = collection.inserted[0]
     assert stored["email"] == "artist@example.com"
-    assert stored["service_label"] == "Stereo mixing and mastering"
+    assert stored["service_label"] == "Jaxon West Creative - Dolby Atmos mix and master"
     assert stored["source"] == "freelance_landing_page"
     assert "ip_address" not in stored
     assert len(stored["ip_hash"]) == 64
