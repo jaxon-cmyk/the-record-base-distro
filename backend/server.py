@@ -58110,6 +58110,7 @@ FREELANCE_SERVICE_LABELS = {
     "jaxon_dolby_atmos": "Jaxon - Dolby Atmos mix and master",
     "jaxon_feature": "Jaxon - Vocal feature",
     "jaxon_company_ad": "Jaxon - Short-form company ad audio",
+    "jaxon_brand_deal": "Jaxon - Brand deal",
     # Keep the original launch values valid for bookmarked or already-open forms.
     "dolby_atmos_mastering": "Dolby Atmos mix and master",
     "vocal_feature_hook": "Vocal feature or hook",

@@ -95,7 +95,7 @@ const SERVICES = [
     serviceKey: 'jaxon_dolby_atmos',
     title: 'Dolby Atmos mix + master',
     fit: 'Send Jaxon organized stems and he’ll create a Dolby Atmos version for supported streaming platforms.',
-    price: '$249 / song',
+    price: '$50 / song',
     priceNote: 'Up to 24 supplied stems',
     turnaround: '5–7 business days',
     revisions: '1 QC revision',
@@ -107,7 +107,7 @@ const SERVICES = [
     serviceKey: 'jaxon_feature',
     title: 'Jaxon feature',
     fit: 'If the song fits, Jaxon can write and record a hook or verse.',
-    price: '$175 hook · $250 verse + hook',
+    price: '$25 hook · $50 verse + hook',
     priceNote: 'Song approval required',
     turnaround: '5–7 business days',
     revisions: '1 performance revision',
@@ -119,11 +119,23 @@ const SERVICES = [
     serviceKey: 'jaxon_company_ad',
     title: 'Short-form company ads',
     fit: 'Jaxon can create original music, voice, or mixed audio for a social campaign.',
-    price: 'From $200 / project',
-    priceNote: 'Quoted from the brief and usage',
+    price: '$100 / ad',
+    priceNote: 'One short-form audio ad',
     turnaround: '5–7 business days',
     revisions: '1 copy or performance revision',
     deliverables: ['Music, voice, or mixed audio', 'Lengths agreed in the brief', 'Audio delivery; video editing is quoted separately'],
+  },
+  {
+    number: '08',
+    owner: 'Jaxon',
+    serviceKey: 'jaxon_brand_deal',
+    title: 'Brand deals',
+    fit: 'If the brand fits his audience, Jaxon can create an agreed social post or short piece of artist content for the campaign.',
+    price: '$150–$300 / deal',
+    priceNote: 'Final price depends on scope and usage',
+    turnaround: 'Scheduled by agreement',
+    revisions: '1 concept revision',
+    deliverables: ['One agreed post or campaign asset', 'Platform and format confirmed in writing', 'Usage and posting date agreed before work starts'],
   },
 ];
 
@@ -136,9 +148,9 @@ const PRICING_BUNDLES = [
   },
   {
     title: '5-song Atmos package',
-    price: '$1,120',
+    price: '$225',
     detail: 'Five Jaxon Atmos mix + masters delivered together with reference downmixes.',
-    savings: 'Save $125',
+    savings: 'Save $25',
   },
   {
     title: 'Master + cover art',
@@ -157,6 +169,7 @@ const SERVICE_OPTIONS = [
   { value: 'jaxon_dolby_atmos', label: 'Jaxon — Dolby Atmos mix and master' },
   { value: 'jaxon_feature', label: 'Jaxon — Vocal feature' },
   { value: 'jaxon_company_ad', label: 'Jaxon — Short-form company ad audio' },
+  { value: 'jaxon_brand_deal', label: 'Jaxon — Brand deal' },
   { value: 'custom', label: 'Something custom' },
 ];
 
@@ -557,12 +570,12 @@ function FreelanceLayout() {
 function FreelanceHome() {
   return (
     <>
-      <PageMeta title="Jaxon West + Boone McCord | Creative Services" description="Production, mastering, cover art, Dolby Atmos, artist features, and short-form ad audio from Jaxon West and Boone McCord." path="/freelance" />
+      <PageMeta title="Jaxon West + Boone McCord | Creative Services" description="Production, mastering, cover art, Dolby Atmos, artist features, short-form ad audio, and brand deals from Jaxon West and Boone McCord." path="/freelance" />
       <section className="freelance-hero">
         <div className="freelance-hero-copy">
           <SectionLabel>Jaxon West + Boone McCord</SectionLabel>
           <h1>We make music.<br />We can help with yours.</h1>
-          <p>Between us, we handle production, mastering, cover art, Dolby Atmos, features, and audio for company ads. You’ll work directly with whichever one of us takes your project.</p>
+          <p>Between us, we handle production, mastering, cover art, Dolby Atmos, features, company ads, and brand deals. You’ll work directly with whichever one of us takes your project.</p>
           <div className="freelance-hero-actions">
             <Link to="/freelance/services">See what we do <ArrowRight size={18} /></Link>
             <Link to="/freelance/work"><Play size={16} fill="currentColor" /> Hear our music</Link>
@@ -574,7 +587,7 @@ function FreelanceHome() {
           </div>
         </div>
         <div className="freelance-hero-visual">
-          <Link to="/freelance/jaxon" className="freelance-portrait freelance-portrait-jaxon"><img src="/freelance/jaxon-west.jpg" alt="Jaxon West" /><span><strong>Jaxon West</strong><small>Atmos · features · ad audio</small></span></Link>
+          <Link to="/freelance/jaxon" className="freelance-portrait freelance-portrait-jaxon"><img src="/freelance/jaxon-west.jpg" alt="Jaxon West" /><span><strong>Jaxon West</strong><small>Atmos · features · brands</small></span></Link>
           <Link to="/freelance/boone" className="freelance-portrait freelance-portrait-boone"><img src="/freelance/boone-mccord.jpg" alt="Boone McCord" /><span><strong>Boone McCord</strong><small>Production · mastering · artwork</small></span></Link>
         </div>
       </section>
@@ -586,7 +599,7 @@ function FreelanceHome() {
         </div>
         <div className="freelance-home-service-split">
           <Link to="/freelance/boone"><span>Boone</span><h3>Production, mastering, cover art, and occasional features.</h3><small>Boone’s page <ArrowRight size={15} /></small></Link>
-          <Link to="/freelance/jaxon"><span>Jaxon</span><h3>Dolby Atmos, features, and music or voice work for company ads.</h3><small>Jaxon’s page <ArrowRight size={15} /></small></Link>
+          <Link to="/freelance/jaxon"><span>Jaxon</span><h3>Dolby Atmos, features, company ads, and brand deals.</h3><small>Jaxon’s page <ArrowRight size={15} /></small></Link>
         </div>
       </section>
 
@@ -606,11 +619,11 @@ function FreelanceHome() {
 function FreelanceServices() {
   return (
     <>
-      <PageMeta title="Services | Jaxon West + Boone McCord" description="Explore production, mastering, cover art, features, Dolby Atmos, and short-form ad audio from Boone McCord and Jaxon West." path="/freelance/services" />
+      <PageMeta title="Services | Jaxon West + Boone McCord" description="Explore production, mastering, cover art, features, Dolby Atmos, short-form ad audio, and brand deals from Boone McCord and Jaxon West." path="/freelance/services" />
       <SubpageHero tone="services" label="Services" title="What we’re taking on." copy="Choose a service to see the starting price, turnaround time, and what you’ll receive." />
       {['Boone', 'Jaxon'].map((owner) => (
         <section key={owner} className="freelance-section freelance-owner-service-section">
-          <div className="freelance-owner-service-heading"><SectionLabel>{owner}</SectionLabel><h2>{owner === 'Boone' ? 'Production, mastering, cover art + features.' : 'Dolby Atmos, features + company ads.'}</h2></div>
+          <div className="freelance-owner-service-heading"><SectionLabel>{owner}</SectionLabel><h2>{owner === 'Boone' ? 'Production, mastering, cover art + features.' : 'Dolby Atmos, features, ads + brand deals.'}</h2></div>
           <div className="freelance-service-list">{SERVICES.filter((service) => service.owner === owner).map((service) => <ServiceRow key={service.serviceKey} service={service} />)}</div>
         </section>
       ))}
@@ -622,7 +635,7 @@ function FreelanceServices() {
 function FreelancePricing() {
   return (
     <>
-      <PageMeta title="Pricing | Jaxon West + Boone McCord" description="Starting prices for production, mastering, cover art, Dolby Atmos, artist features, and short-form ad audio." path="/freelance/pricing" />
+      <PageMeta title="Pricing | Jaxon West + Boone McCord" description="Starting prices for production, mastering, cover art, Dolby Atmos, artist features, short-form ad audio, and brand deals." path="/freelance/pricing" />
       <SubpageHero tone="pricing" label="Pricing" title="Starting prices." copy="These are our usual rates. Send the song or brief and we’ll confirm the total before work begins." />
       <section className="freelance-section freelance-rate-section">
         <div className="freelance-rate-list">
@@ -677,9 +690,9 @@ function ArtistPage({ artist }) {
       <PageMeta title={`${name} | Creative Services`} description={`${name}'s independent creative services and public artist work.`} path={`/freelance/${artist.toLowerCase()}`} />
       <section className={`freelance-artist-hero freelance-artist-hero-${artist.toLowerCase()}`}>
         <div className="freelance-artist-hero-image"><img src={image} alt={name} /><span>{handle}</span></div>
-        <div className="freelance-artist-hero-copy"><SectionLabel>{handle}</SectionLabel><h1>{name}</h1><p>{isJaxon ? 'I’m Jaxon West. I make my own music and take on Dolby Atmos mixes, selected features, and music or voice work for company ads. If you send me a project, you’re talking directly to me.' : 'I’m Boone McCord. I produce, master, design cover art, and take selected features. I like helping artists turn rough ideas into songs they’re ready to release.'}</p><div className="freelance-social-links">{links.map((link) => { const Icon = link.icon; return <a key={link.label} href={link.href} target="_blank" rel="noreferrer"><Icon size={16} /> {link.label}</a>; })}</div><Link className="freelance-artist-cta" to="/freelance/contact">Ask {artist} about a project <ArrowRight size={16} /></Link></div>
+        <div className="freelance-artist-hero-copy"><SectionLabel>{handle}</SectionLabel><h1>{name}</h1><p>{isJaxon ? 'I’m Jaxon West. I make my own music and take on Dolby Atmos mixes, selected features, company ads, and brand deals. If you send me a project, you’re talking directly to me.' : 'I’m Boone McCord. I produce, master, design cover art, and take selected features. I like helping artists turn rough ideas into songs they’re ready to release.'}</p><div className="freelance-social-links">{links.map((link) => { const Icon = link.icon; return <a key={link.label} href={link.href} target="_blank" rel="noreferrer"><Icon size={16} /> {link.label}</a>; })}</div><Link className="freelance-artist-cta" to="/freelance/contact">Ask {artist} about a project <ArrowRight size={16} /></Link></div>
       </section>
-      <section className="freelance-section freelance-artist-services"><div className="freelance-section-heading"><SectionLabel>Services</SectionLabel><h2>{isJaxon ? 'Dolby Atmos, features + company ads.' : 'Production, mastering, cover art + features.'}</h2><p>These are the projects I’m taking on now. Starting prices and deliverables are listed below.</p></div><div className="freelance-service-list">{services.map((service) => <ServiceRow key={service.serviceKey} service={service} />)}</div></section>
+      <section className="freelance-section freelance-artist-services"><div className="freelance-section-heading"><SectionLabel>Services</SectionLabel><h2>{isJaxon ? 'Dolby Atmos, features, ads + brand deals.' : 'Production, mastering, cover art + features.'}</h2><p>These are the projects I’m taking on now. Starting prices and deliverables are listed below.</p></div><div className="freelance-service-list">{services.map((service) => <ServiceRow key={service.serviceKey} service={service} />)}</div></section>
       <section className="freelance-artist-bottom"><div className="freelance-section"><SectionLabel>Released music</SectionLabel><h2>Listen to my releases.</h2><ShowreelPlayer initialIndex={isJaxon ? 0 : 1} locked /></div></section>
     </>
   );
