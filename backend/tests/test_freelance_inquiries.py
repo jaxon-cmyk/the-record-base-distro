@@ -75,7 +75,6 @@ def test_freelance_inquiry_isolated_storage_and_email(monkeypatch):
     email_sender = AsyncMock(return_value={"sent": True})
     monkeypatch.setattr(server.db, "freelance_inquiries", collection, raising=False)
     monkeypatch.setattr(server, "send_notification_email", email_sender)
-    monkeypatch.setenv("FREELANCE_INQUIRY_EMAIL", "projects@example.com")
 
     result = asyncio.run(server.create_freelance_inquiry(build_payload(), build_request()))
 
@@ -88,9 +87,83 @@ def test_freelance_inquiry_isolated_storage_and_email(monkeypatch):
     assert "ip_address" not in stored
     assert len(stored["ip_hash"]) == 64
     email_sender.assert_awaited_once()
-    assert email_sender.await_args.args[0] == "projects@example.com"
+    assert email_sender.await_args.args[0] == "jaxon@jaxonwestmusic.com"
     assert email_sender.await_args.kwargs["reply_to_email"] == "artist@example.com"
     assert email_sender.await_args.kwargs["include_standard_footer"] is False
+    assert email_sender.await_args.kwargs["from_email"] == "freelance@therecordbase.com"
+
+
+def test_notification_email_uses_custom_from_address_with_smtp(monkeypatch):
+    sent_messages = []
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout):
+            assert (host, port, timeout) == ("smtp.example.com", 587, 30)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def starttls(self):
+            return None
+
+        def login(self, username, password):
+            assert (username, password) == ("smtp-user", "smtp-password")
+
+        def send_message(self, message):
+            sent_messages.append(message)
+
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
+    monkeypatch.setenv("SMTP_USERNAME", "smtp-user")
+    monkeypatch.setenv("SMTP_PASSWORD", "smtp-password")
+    monkeypatch.setattr(server.smtplib, "SMTP", FakeSMTP)
+
+    result = asyncio.run(server.send_notification_email(
+        "jaxon@jaxonwestmusic.com",
+        "New inquiry",
+        "<p>Project details</p>",
+        reply_to_email="artist@example.com",
+        from_email="freelance@therecordbase.com",
+    ))
+
+    assert result == {"sent": True, "provider": "smtp"}
+    assert len(sent_messages) == 1
+    assert sent_messages[0]["From"] == "freelance@therecordbase.com"
+    assert sent_messages[0]["To"] == "jaxon@jaxonwestmusic.com"
+    assert sent_messages[0]["Reply-To"] == "artist@example.com"
+
+
+def test_notification_email_uses_custom_from_address_with_resend(monkeypatch):
+    sent_params = []
+
+    def fake_resend_send(params):
+        sent_params.append(dict(params))
+        return {"id": "email-id"}
+
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    monkeypatch.delenv("SMTP_USERNAME", raising=False)
+    monkeypatch.delenv("SMTP_PASSWORD", raising=False)
+    monkeypatch.setattr(server.resend, "api_key", "test-key")
+    monkeypatch.setattr(server.resend.Emails, "send", fake_resend_send)
+
+    result = asyncio.run(server.send_notification_email(
+        "jaxon@jaxonwestmusic.com",
+        "New inquiry",
+        "<p>Project details</p>",
+        reply_to_email="artist@example.com",
+        from_email="freelance@therecordbase.com",
+    ))
+
+    assert result == {"id": "email-id"}
+    assert sent_params == [{
+        "from": "freelance@therecordbase.com",
+        "to": ["jaxon@jaxonwestmusic.com"],
+        "subject": "New inquiry",
+        "html": server.wrap_email_html("<p>Project details</p>"),
+        "reply_to": "artist@example.com",
+    }]
 
 
 def test_freelance_inquiry_honeypot_is_a_noop(monkeypatch):

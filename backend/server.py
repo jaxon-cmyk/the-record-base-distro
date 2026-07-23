@@ -17121,6 +17121,7 @@ async def send_notification_email(
     html: str,
     reply_to_email: Optional[str] = None,
     include_standard_footer: bool = True,
+    from_email: Optional[str] = None,
 ):
     smtp_host = os.environ.get("SMTP_HOST")
     smtp_port = int(os.environ.get("SMTP_PORT", "587"))
@@ -17129,13 +17130,16 @@ async def send_notification_email(
     smtp_use_tls = os.environ.get("SMTP_USE_TLS", "true").lower() != "false"
     full_html = wrap_email_html(html) if include_standard_footer else html
     normalized_reply_to = (reply_to_email or "").strip()
+    normalized_from_email = (from_email or SENDER_EMAIL).strip() or SENDER_EMAIL
     if "\r" in normalized_reply_to or "\n" in normalized_reply_to:
         raise ValueError("Reply-To email must not contain line breaks")
+    if "\r" in normalized_from_email or "\n" in normalized_from_email:
+        raise ValueError("From email must not contain line breaks")
 
     if smtp_host and smtp_username and smtp_password:
         message = EmailMessage()
         message["Subject"] = subject
-        message["From"] = SENDER_EMAIL
+        message["From"] = normalized_from_email
         message["To"] = to_email
         if normalized_reply_to:
             message["Reply-To"] = normalized_reply_to
@@ -17162,7 +17166,7 @@ async def send_notification_email(
 
     try:
         params = {
-            "from": SENDER_EMAIL,
+            "from": normalized_from_email,
             "to": [to_email],
             "subject": subject,
             "html": full_html
@@ -63428,6 +63432,9 @@ FREELANCE_SERVICE_LABELS = {
     "custom": "Custom project",
 }
 
+FREELANCE_INQUIRY_RECIPIENT_EMAIL = "jaxon@jaxonwestmusic.com"
+FREELANCE_INQUIRY_SENDER_EMAIL = "freelance@therecordbase.com"
+
 
 @api_router.post("/public/freelance/inquiries", status_code=201)
 async def create_freelance_inquiry(payload: FreelanceInquiryCreate, request: Request):
@@ -63484,12 +63491,6 @@ async def create_freelance_inquiry(payload: FreelanceInquiryCreate, request: Req
     }
     await db.freelance_inquiries.insert_one(inquiry)
 
-    recipient = (
-        os.environ.get("FREELANCE_INQUIRY_EMAIL")
-        or os.environ.get("ADMIN_NOTIFICATION_EMAIL")
-        or SENDER_EMAIL
-    ).strip()
-
     def safe(value: Any) -> str:
         return escape(str(value or "Not provided"))
 
@@ -63509,11 +63510,12 @@ async def create_freelance_inquiry(payload: FreelanceInquiryCreate, request: Req
     safe_subject_name = re.sub(r"[\r\n]+", " ", inquiry["name"])
     try:
         await send_notification_email(
-            recipient,
+            FREELANCE_INQUIRY_RECIPIENT_EMAIL,
             f"Freelance inquiry: {service_label} — {safe_subject_name}",
             email_html,
             reply_to_email=email,
             include_standard_footer=False,
+            from_email=FREELANCE_INQUIRY_SENDER_EMAIL,
         )
     except Exception:
         logger.exception("Freelance inquiry %s was stored, but its email alert failed", inquiry_id)
