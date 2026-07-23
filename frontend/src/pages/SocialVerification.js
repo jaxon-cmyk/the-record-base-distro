@@ -69,9 +69,9 @@ const PLAN_DETAILS = {
   },
   verified_plus: {
     icon: Crown,
-    eyebrow: 'For established creators and organizations',
-    description: 'Our highest TRB Today tier, with blue or organization-only gold verification.',
-    features: ['Main posts up to 1,000 characters', 'Blue individual or gold organization badge', 'Gold limited to eligible organizations', 'No charge before approval'],
+    eyebrow: 'For established creators',
+    description: 'Our highest individual TRB Today tier, with blue verification after review.',
+    features: ['Main posts up to 1,000 characters', 'Blue individual badge after approval', 'Priority creator review', 'No charge before approval'],
     accent: 'border-amber-400/45 bg-gradient-to-b from-[#2b210e] to-[#111111]',
   },
 };
@@ -298,6 +298,8 @@ export default function SocialVerification() {
   const canRequestGold = Boolean(accountStatus?.can_request_gold);
   const hasActiveBadge = Boolean(accountStatus?.verified);
   const requestedBadge = selectedPlan === 'verified_plus' && accountType === 'organization' ? 'gold' : 'blue';
+  const organizationPlan = plans.find((plan) => plan.id === 'verified_plus') || FALLBACK_PLANS.find((plan) => plan.id === 'verified_plus');
+  const canReapplyAfterRevocation = applicationStatus === 'revoked' && !hasActiveBadge && !membershipChangeLocked && !hasOpenApplication;
 
   const updateEvidence = (key, value) => setEvidence((current) => ({ ...current, [key]: value }));
 
@@ -506,11 +508,18 @@ export default function SocialVerification() {
                 />
               )}
 
+              {canReapplyAfterRevocation && (
+                <div className="mb-8 rounded-2xl border border-white/15 bg-white/[0.04] p-5">
+                  <p className="font-extrabold text-white">Your previous badge was revoked</p>
+                  <p className="mt-1 text-sm leading-6 text-slate-400">You can purchase a new badge application below. The old badge subscription has been stopped; the new payment method is saved now and charged only if the owner approves the new application.</p>
+                </div>
+              )}
+
               <section aria-labelledby="membership-heading">
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
                   <div>
-                    <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-[#b3b3b3]">Memberships</p>
-                    <h2 id="membership-heading" className="mt-2 text-2xl font-black sm:text-3xl">Choose what fits your account</h2>
+                    <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-[#b3b3b3]">Individual memberships</p>
+                    <h2 id="membership-heading" className="mt-2 text-2xl font-black sm:text-3xl">Choose an individual plan</h2>
                   </div>
                   <div className="inline-flex w-fit rounded-full border border-white/10 bg-black/25 p-1" aria-label="Billing interval">
                     {['month', 'year'].map((interval) => (
@@ -529,10 +538,27 @@ export default function SocialVerification() {
                 </div>
 
                 <div className="mt-6 grid gap-4 lg:grid-cols-3">
-                  {plans.map((plan) => <PlanCard key={plan.id} plan={plan} interval={billingInterval} selected={selectedPlan === plan.id} disabled={tierSelectionLocked || (hasActiveBadge && plan.id !== 'basic')} onSelect={() => {
+                  {plans.map((plan) => <PlanCard key={plan.id} plan={plan} interval={billingInterval} selected={selectedPlan === plan.id && accountType === 'individual'} disabled={tierSelectionLocked || (hasActiveBadge && plan.id !== 'basic')} onSelect={() => {
                     setSelectedPlan(plan.id);
-                    if (plan.id !== 'verified_plus') setAccountType('individual');
+                    setAccountType('individual');
                   }} />)}
+                </div>
+
+                <div className="mt-8">
+                  <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-amber-300">Organization payment</p>
+                  <h3 className="mt-2 text-2xl font-black">Gold verification for organizations</h3>
+                  <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">Labels, management companies, publishers, and other eligible music organizations apply and pay through this separate area.</p>
+                  <OrganizationPlanCard
+                    plan={organizationPlan}
+                    interval={billingInterval}
+                    selected={selectedPlan === 'verified_plus' && accountType === 'organization'}
+                    disabled={tierSelectionLocked || hasActiveBadge || !canRequestGold}
+                    eligible={canRequestGold}
+                    onSelect={() => {
+                      setSelectedPlan('verified_plus');
+                      setAccountType('organization');
+                    }}
+                  />
                 </div>
                 {hasActiveBadge && !hasSubscriptionRecord && <div className="mt-4 rounded-2xl border border-emerald-400/25 bg-emerald-400/[0.07] p-4 text-sm leading-6 text-emerald-100">Your existing {accountStatus?.verification_type === 'gray' ? 'Official Record Base' : accountStatus?.verification_type || 'verified'} badge is active. Verified and Verified+ applications are disabled to protect that badge; Basic remains available for the 1,000-character posting benefit.</div>}
               </section>
@@ -542,8 +568,8 @@ export default function SocialVerification() {
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div>
                       <p className="text-xs font-extrabold uppercase tracking-[0.18em] text-[#b3b3b3]">Selected membership</p>
-                      <h2 className="mt-2 text-2xl font-black">{planName(selectedPlan)}</h2>
-                      <p className="mt-1 text-sm text-slate-400">{selectedPlan === 'basic' ? 'No badge or identity review is included.' : 'Your evidence and account will be reviewed by the Record Base owner.'}</p>
+                      <h2 className="mt-2 text-2xl font-black">{accountType === 'organization' ? 'Organization Verified' : planName(selectedPlan)}</h2>
+                      <p className="mt-1 text-sm text-slate-400">{selectedPlan === 'basic' ? 'No badge or identity review is included.' : accountType === 'organization' ? 'Your organization evidence will be reviewed for a gold badge.' : 'Your evidence and account will be reviewed by the Record Base owner.'}</p>
                     </div>
                     <div className="rounded-2xl border border-white/10 bg-black/25 px-4 py-3 text-right">
                       <p className="text-2xl font-black">{formatPrice(billingInterval === 'year' ? selectedPlanData?.yearly_amount_cents : selectedPlanData?.monthly_amount_cents)}</p>
@@ -573,15 +599,7 @@ export default function SocialVerification() {
                             <Label htmlFor="verification-display-name" className="text-slate-200">Public artist, creator, or organization name</Label>
                             <Input id="verification-display-name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} maxLength={160} className="mt-2 border-white/10 bg-black/25 text-white" required />
                           </div>
-                          {selectedPlan === 'verified_plus' && (
-                            <div className="sm:col-span-2">
-                              <span className="text-sm font-medium text-slate-200">Account type</span>
-                              <div className="mt-2 grid gap-3 sm:grid-cols-2">
-                                <AccountTypeButton icon={UserRound} title="Individual" subtitle="Blue badge after approval" selected={accountType === 'individual'} onClick={() => setAccountType('individual')} />
-                                <AccountTypeButton icon={Building2} title="Organization" subtitle={canRequestGold ? 'Gold badge after approval' : 'Requires an eligible label or organization account'} selected={accountType === 'organization'} onClick={() => setAccountType('organization')} disabled={!canRequestGold} gold />
-                              </div>
-                            </div>
-                          )}
+                          {accountType === 'organization' && <div className="sm:col-span-2 rounded-2xl border border-amber-400/30 bg-amber-400/[0.07] p-4 text-sm text-amber-100"><span className="font-extrabold">Organization application:</span> this review is for a gold organization badge and uses the separate organization price shown above.</div>}
                         </div>
                       </section>
 
@@ -641,7 +659,7 @@ export default function SocialVerification() {
                   <p className="max-w-2xl text-xs leading-5 text-slate-500">By continuing, you agree to recurring billing for the selected interval and the <Link to="/verification-policy" className="text-[#b3b3b3] hover:underline">Verification Policy</Link>. Canceling turns off renewal; access remains through the paid period.</p>
                   <Button type="submit" disabled={submitting || hasOpenApplication || membershipChangeLocked} className="min-w-[190px] rounded-full bg-[#3a3a3a] px-6 font-extrabold text-white hover:bg-[#525252] disabled:opacity-50">
                     {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : selectedPlan === 'basic' ? <WalletCards className="mr-2 h-4 w-4" /> : <ShieldCheck className="mr-2 h-4 w-4" />}
-                    {submitting ? 'Opening secure checkout…' : membershipChangeLocked ? 'Current membership selected' : hasOpenApplication ? 'Application action in progress' : selectedPlan === 'basic' ? 'Continue to checkout' : 'Submit and save payment method'}
+                    {submitting ? 'Opening secure checkout…' : membershipChangeLocked ? 'Current membership selected' : hasOpenApplication ? 'Application action in progress' : selectedPlan === 'basic' ? 'Continue to checkout' : accountType === 'organization' ? 'Submit organization review and save payment method' : 'Submit and save payment method'}
                   </Button>
                 </div>
               </form>
@@ -729,8 +747,17 @@ function StatusChip({ icon: Icon, label }) {
   return <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-black/25 px-3 py-1.5 text-xs font-bold capitalize text-slate-300"><Icon className="h-3.5 w-3.5 text-[#b3b3b3]" />{label}</span>;
 }
 
-function AccountTypeButton({ icon: Icon, title, subtitle, selected, onClick, disabled = false, gold = false }) {
-  return <button type="button" onClick={onClick} disabled={disabled} aria-pressed={selected} className={`rounded-2xl border p-4 text-left transition focus:outline-none focus:ring-2 disabled:cursor-not-allowed disabled:opacity-45 ${selected ? gold ? 'border-amber-400/50 bg-amber-400/10 ring-amber-400/30' : 'border-blue-400/50 bg-blue-400/10 ring-blue-400/30' : 'border-white/10 bg-black/20 hover:border-white/25'}`}><span className="flex items-center gap-2 font-extrabold"><Icon className={`h-4 w-4 ${gold ? 'text-amber-300' : 'text-blue-300'}`} />{title}</span><span className="mt-1 block text-xs text-slate-400">{subtitle}</span></button>;
+function OrganizationPlanCard({ plan, interval, selected, disabled, eligible, onSelect }) {
+  const cents = interval === 'year' ? plan?.yearly_amount_cents : plan?.monthly_amount_cents;
+  return (
+    <button type="button" onClick={onSelect} disabled={disabled} aria-pressed={selected} className={`mt-4 flex w-full flex-col gap-5 rounded-3xl border p-5 text-left transition focus:outline-none focus:ring-2 focus:ring-amber-300/60 disabled:cursor-not-allowed disabled:opacity-55 sm:flex-row sm:items-center sm:justify-between ${selected ? 'border-amber-300/60 bg-amber-300/10 ring-2 ring-amber-300/25' : 'border-amber-300/25 bg-[#111111] hover:border-amber-300/45 hover:bg-[#171717]'}`}>
+      <span className="flex min-w-0 items-start gap-4">
+        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-300/15 text-amber-300"><Building2 className="h-6 w-6" /></span>
+        <span className="min-w-0"><span className="block text-xl font-black text-white">Organization Verified</span><span className="mt-1 block text-sm leading-6 text-slate-400">Gold badge application, organization evidence review, and 1,000-character posts.</span><span className="mt-2 block text-xs font-bold text-amber-200">{eligible ? 'Eligible organization account' : 'Requires an eligible label or organization account'}</span></span>
+      </span>
+      <span className="shrink-0 text-left sm:text-right"><span className="block text-2xl font-black text-white">{formatPrice(cents)}</span><span className="text-xs text-slate-400">per {interval}</span><span className={`mt-2 block w-fit rounded-full px-3 py-1.5 text-xs font-extrabold sm:ml-auto ${selected ? 'bg-amber-200 text-amber-950' : 'bg-white/[0.07] text-slate-300'}`}>{selected ? 'Selected' : eligible ? 'Choose organization' : 'Not eligible'}</span></span>
+    </button>
+  );
 }
 
 function EvidenceUrl({ id, label, value, onChange, placeholder }) {

@@ -516,6 +516,51 @@ def test_application_collects_typed_evidence_and_never_requests_id(monkeypatch):
     assert result["plan_tier"] == "verified"
 
 
+def test_revoked_account_can_start_a_new_paid_badge_application(monkeypatch):
+    user = {
+        "_id": "revoked-user",
+        "email": "revoked@example.com",
+        "role": "artist",
+        "name": "Revoked Artist",
+        "verification_status": "revoked",
+        "verification_subscription_status": "canceled",
+    }
+    old_application = {
+        "id": "old-revoked-application",
+        "user_id": "revoked-user",
+        "plan_tier": "verified",
+        "billing_interval": "month",
+        "verification_type": "blue",
+        "status": "revoked",
+        "billing_status": "canceled",
+        "reapply_allowed": True,
+        "created_at": "2026-07-22T00:00:00+00:00",
+    }
+    fake_db = make_db(users=[user], applications=[old_application])
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value=user))
+    monkeypatch.setattr(server, "create_verification_application_setup_checkout", AsyncMock(return_value={
+        "url": "https://checkout.stripe.test/reapply",
+        "session_id": "cs_reapply",
+        "stripe_customer_id": "cus_reapply",
+    }))
+
+    result = asyncio.run(server.apply_for_verification(
+        server.VerificationApplicationCreate(
+            plan="verified",
+            billing_interval="month",
+            origin_url="https://therecordbase.com",
+            verification_type="blue",
+            evidence_summary="I am submitting updated public evidence for a new review.",
+        ),
+        SimpleNamespace(),
+    ))
+
+    assert len(fake_db.verification_applications.docs) == 2
+    assert result["application"]["status"] == "awaiting_payment_method"
+    assert result["url"] == "https://checkout.stripe.test/reapply"
+
+
 def test_gold_requires_verified_plus_even_for_an_eligible_organization(monkeypatch):
     user = {"_id": "label-1", "email": "label@example.com", "role": "label_owner", "label_name": "Example Label"}
     monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value=user))
@@ -822,18 +867,11 @@ def test_paid_revocation_removes_badge_stops_renewal_and_blocks_webhook_regrant(
         "payment_status": "paid",
     }
     fake_db = make_db(users=[target], applications=[application], transactions=[transaction])
-    captured = {}
     monkeypatch.setattr(server, "db", fake_db)
     monkeypatch.setattr(server, "STRIPE_API_KEY", "sk_test")
-    monkeypatch.setattr(
-        server.stripe.Subscription,
-        "modify",
-        lambda subscription_id, **kwargs: (
-            captured.update({"subscription_id": subscription_id, **kwargs})
-            or SimpleNamespace(current_period_end=int(future_end.timestamp()))
-        ),
-    )
-    cancel = Mock(side_effect=AssertionError("active subscriptions must end at period end"))
+    modify = Mock(side_effect=AssertionError("badge revocation must not leave the old subscription active"))
+    monkeypatch.setattr(server.stripe.Subscription, "modify", modify)
+    cancel = Mock(return_value=SimpleNamespace(id="sub_revoke", status="canceled"))
     monkeypatch.setattr(server.stripe.Subscription, "cancel", cancel)
     sync_profiles = AsyncMock()
     monkeypatch.setattr(server, "sync_account_verification_to_artist_profiles", sync_profiles)
@@ -845,13 +883,13 @@ def test_paid_revocation_removes_badge_stops_renewal_and_blocks_webhook_regrant(
         reason="Account no longer represents the verified identity.",
     ))
 
-    assert captured == {"subscription_id": "sub_revoke", "cancel_at_period_end": True}
-    assert result["billing_status"] == "canceling"
+    cancel.assert_called_once_with("sub_revoke")
+    modify.assert_not_called()
+    assert result["billing_status"] == "canceled"
     assert fake_db.verification_applications.docs[0]["status"] == "revoked"
     assert fake_db.users.docs[0]["verification_status"] == "revoked"
-    assert fake_db.users.docs[0]["verification_subscription_status"] == "canceling"
-    assert fake_db.payment_transactions.docs[0]["subscription_cancel_at_period_end"] is True
-    cancel.assert_not_called()
+    assert fake_db.users.docs[0]["verification_subscription_status"] == "canceled"
+    assert fake_db.payment_transactions.docs[0]["subscription_cancel_at_period_end"] is False
 
     asyncio.run(server.sync_verification_subscription_from_stripe_event(
         fake_db.payment_transactions.docs[0],
@@ -860,7 +898,7 @@ def test_paid_revocation_removes_badge_stops_renewal_and_blocks_webhook_regrant(
     ))
     assert fake_db.users.docs[0]["verification_status"] == "revoked"
     assert fake_db.verification_applications.docs[0]["status"] == "revoked"
-    assert fake_db.users.docs[0]["verification_subscription_status"] == "canceling"
+    assert fake_db.users.docs[0]["verification_subscription_status"] == "canceled"
 
 
 def test_incomplete_subscription_is_canceled_immediately_when_revoked(monkeypatch):
@@ -1939,15 +1977,11 @@ def test_revocation_cancellation_failure_can_be_retried_to_success(monkeypatch):
     monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value={"_id": "owner-1", "role": "owner"}))
     monkeypatch.setattr(server, "log_audit_event", AsyncMock())
     monkeypatch.setattr(server, "sync_account_verification_to_artist_profiles", AsyncMock())
-    modify = Mock(side_effect=[
+    modify = Mock(side_effect=AssertionError("revocation retries must cancel immediately"))
+    cancel = Mock(side_effect=[
         RuntimeError("temporary Stripe outage"),
-        SimpleNamespace(
-            id="sub-retry-revoke",
-            status="active",
-            current_period_end=int((datetime.now(timezone.utc) + timedelta(days=15)).timestamp()),
-        ),
+        SimpleNamespace(id="sub-retry-revoke", status="canceled"),
     ])
-    cancel = Mock(side_effect=AssertionError("active retry must preserve period-end cancellation mode"))
     monkeypatch.setattr(server.stripe.Subscription, "modify", modify)
     monkeypatch.setattr(server.stripe.Subscription, "cancel", cancel)
     monkeypatch.setattr(
@@ -1976,10 +2010,10 @@ def test_revocation_cancellation_failure_can_be_retried_to_success(monkeypatch):
         SimpleNamespace(),
     ))
     assert result["application"]["status"] == "revoked"
-    assert result["revocation"]["billing_status"] == "canceling"
-    assert result["revocation"]["cancellation_mode"] == "period_end"
-    assert modify.call_count == 2
-    cancel.assert_not_called()
+    assert result["revocation"]["billing_status"] == "canceled"
+    assert result["revocation"]["cancellation_mode"] == "immediate"
+    modify.assert_not_called()
+    assert cancel.call_count == 2
 
 
 def test_shared_reservation_blocks_overlapping_basic_and_badge_creation(monkeypatch):

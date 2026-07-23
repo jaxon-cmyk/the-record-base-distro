@@ -8,7 +8,10 @@ TRB Today memberships use a Stripe subscription catalog that is separate from Th
 | --- | ---: | ---: | --- |
 | Basic | $1.49 | $14.99 | None |
 | Verified | $2.99 | $29.99 | Blue after owner approval |
-| Verified+ | $5.99 | $59.99 | Blue, or gold for an eligible organization, after owner approval |
+| Verified+ | $5.99 | $59.99 | Blue after owner approval |
+| Organization Verified | $5.99 | $59.99 | Gold for an eligible organization after owner approval |
+
+Organization Verified is presented in a separate organization payment area. It uses the Verified+ Stripe prices internally while keeping the gold organization application distinct from individual creator plans.
 
 Every active, trialing, or canceling TRB Today membership raises the main-post limit from 280 to 1,000 characters. Replies remain limited to 280 characters.
 
@@ -34,9 +37,15 @@ Basic can fall back to inline Stripe `price_data` at the configured amount, but 
 3. Only the Record Base owner can approve, reject, revoke, or retry paid badge activation.
 4. Approval creates the selected recurring subscription. The badge is granted only after Stripe reports the subscription as active or trialing.
 5. If Stripe requires an additional payment step, the applicant receives the hosted invoice link and the badge stays inactive until payment succeeds.
-6. Rejection before activation does not charge the applicant. Revocation removes the badge and stops renewal of the linked subscription.
+6. Rejection before activation does not charge the applicant. Revocation removes the badge and immediately cancels the linked badge subscription so the account can start a new paid application.
 7. Normal customer cancellation turns renewal off at period end; membership benefits and an active paid badge remain through the paid period.
+
+A revoked account may submit a new paid application after the old badge subscription is canceled. The new application receives a new owner review and is not charged before approval.
 
 The Official Record Base gray badge is not sold. The owner may directly assign, change, or remove blue, gold, or gray badges for any account, regardless of email domain or account role, with a required audit reason. This administrative override is separate from the paid application queue.
 
 Government ID verification is not part of this flow. Review can use an official website, a controlled social profile, TRB catalog or roster ownership, TRB account history, supporting articles or profiles, and a written explanation.
+
+## Email notifications
+
+TRB Today emails the account address when a badge application starts, a payment method is saved, an application is reopened, approved, rejected, or revoked, a badge is directly assigned or removed, included application eligibility changes, or Stripe reports activation, payment trouble, or subscription cancellation. Appeal receipt, review, approval, rejection, and closure also send status emails. Customer emails include the outcome and next action but do not expose private moderator notes.

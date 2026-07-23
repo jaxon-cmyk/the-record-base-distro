@@ -190,6 +190,7 @@ export function Layout({ children }) {
 
   const isAdmin = user && ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
   const visibleAdminNavItems = adminNavItems.filter((item) => item.roles.includes(user?.role));
+  const visibleAdminGroups = [...new Set(visibleAdminNavItems.map((item) => item.group).filter(Boolean))];
   const isViewer = user?.role === 'viewer';
   const canAccessBank = user?.role !== 'viewer';
   const displayPlan = getEffectivePlan(user) || user?.role?.replace('_', ' ');

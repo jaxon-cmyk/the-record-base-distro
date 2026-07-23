@@ -35582,6 +35582,99 @@ RESERVED_SOCIAL_HANDLES = {
 }
 
 
+async def send_trb_today_event_email(
+    *,
+    to_email: Optional[str],
+    subject: str,
+    heading: str,
+    body: str,
+    cta_label: str,
+    cta_url: str,
+) -> Optional[dict]:
+    recipient = (to_email or "").strip()
+    if not recipient:
+        return None
+    safe_url = cta_url if is_supported_external_url(cta_url) else f"{FRONTEND_URL}/social"
+    html = f"""
+    <div style="background:#050505;color:#f5f5f5;padding:32px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+      <div style="max-width:600px;margin:0 auto;background:#111111;border:1px solid #2a2a2a;border-radius:18px;padding:28px;">
+        <p style="margin:0 0 10px;color:#a3a3a3;font-size:12px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;">TRB Today</p>
+        <h1 style="margin:0 0 14px;color:#ffffff;font-size:25px;line-height:1.25;">{escape(heading)}</h1>
+        <p style="margin:0 0 22px;color:#d4d4d4;font-size:15px;line-height:1.65;">{escape(body)}</p>
+        <a href="{escape(safe_url)}" style="display:inline-block;background:#d4d4d4;color:#050505;text-decoration:none;font-weight:800;font-size:14px;padding:11px 16px;border-radius:999px;">{escape(cta_label)}</a>
+      </div>
+    </div>
+    """
+    try:
+        return await send_notification_email(recipient, subject, html)
+    except Exception:
+        logger.exception("Failed to send TRB Today event email to %s", recipient)
+        return None
+
+
+async def send_trb_today_appeal_email(appeal: dict, status: str) -> Optional[dict]:
+    normalized = (status or "pending").strip().lower()
+    target_type = (appeal.get("target_type") or "content").replace("_", " ")
+    copy = {
+        "pending": ("Appeal received", f"We received your {target_type} appeal and added it to the review queue."),
+        "reviewing": ("Appeal review started", f"The Record Base team is now reviewing your {target_type} appeal."),
+        "approved": ("Appeal approved", f"Your {target_type} appeal was approved. If the appealed content still exists, its visibility has been restored."),
+        "rejected": ("Appeal not approved", f"Your {target_type} appeal was reviewed and was not approved."),
+        "closed": ("Appeal closed", f"The review of your {target_type} appeal is now closed."),
+    }
+    heading, body = copy.get(normalized, ("Appeal updated", f"Your {target_type} appeal status changed to {normalized.replace('_', ' ')}."))
+    return await send_trb_today_event_email(
+        to_email=appeal.get("user_email"),
+        subject=f"TRB Today: {heading}",
+        heading=heading,
+        body=body,
+        cta_label="View TRB Today",
+        cta_url=f"{FRONTEND_URL}/social?view=profile",
+    )
+
+
+async def send_trb_today_badge_email(
+    *,
+    target: Optional[dict],
+    application: Optional[dict],
+    event: str,
+    verification_type: Optional[str] = None,
+    action_url: Optional[str] = None,
+) -> Optional[dict]:
+    target = target or {}
+    application = application or {}
+    badge_type = (verification_type or application.get("verification_type") or target.get("verification_type") or "blue").strip().lower()
+    badge_label = {
+        "blue": "Blue Verified Badge",
+        "gold": "Gold Organization Badge",
+        "gray": "Official Record Base Badge",
+    }.get(badge_type, "verification badge")
+    copy = {
+        "application_started": ("Finish your badge application", "Your badge application was started. Finish the secure payment-method step to enter owner review. You will not be charged before approval."),
+        "payment_method_saved": ("Badge application received", "Your payment method was saved and your badge application is now waiting for owner review. No charge has been made."),
+        "application_reopened": ("Badge application reopened", "Your badge application was returned to the review queue."),
+        "approved_active": (f"{badge_label} approved", f"Your {badge_label} is approved and active on TRB Today."),
+        "approved_pending": ("Badge approved - activation pending", f"Your {badge_label} was approved. Activation is waiting for Stripe to confirm the first subscription payment."),
+        "rejected": ("Badge application not approved", "Your badge application was reviewed and was not approved. You were not charged for the rejected application."),
+        "revoked": ("Badge revoked", f"Your {badge_label} was revoked and its linked subscription was stopped. You may submit a new paid application from the badge page."),
+        "assigned": (f"{badge_label} assigned", f"The Record Base assigned your account a {badge_label}."),
+        "removed": ("Badge removed", "The verification badge on your TRB Today account was removed. You can review paid application options from the badge page."),
+        "application_allowed": ("Badge applications enabled", "The Record Base enabled badge applications for your account."),
+        "application_blocked": ("Included badge eligibility removed", "The Record Base removed included badge eligibility for your account. Paid badge application options may still be available."),
+        "payment_issue": ("Badge payment needs attention", "Your TRB Today badge subscription needs payment attention. Review the badge page for the current status."),
+        "subscription_ended": ("Badge subscription ended", "Your TRB Today badge subscription ended and the subscription badge is no longer active."),
+    }
+    heading, body = copy.get(event, ("Badge status updated", "Your TRB Today badge status was updated."))
+    return await send_trb_today_event_email(
+        to_email=target.get("email") or application.get("user_email"),
+        subject=f"TRB Today: {heading}",
+        heading=heading,
+        body=body,
+        cta_label="Open badge center",
+        cta_url=action_url or f"{FRONTEND_URL}/social/verification",
+    )
+
+
 def get_verification_subscription_plan_config(plan_tier: Optional[str]) -> dict:
     normalized = (plan_tier or "").strip().lower()
     config = VERIFICATION_SUBSCRIPTION_CATALOG.get(normalized)
@@ -36365,6 +36458,12 @@ async def apply_verification_setup_checkout(
                 "updated_at": now,
             }},
         )
+    await send_trb_today_badge_email(
+        target=None,
+        application=application,
+        event="payment_method_saved",
+        verification_type=application.get("verification_type"),
+    )
     return {"ready": True, "application_id": application_id, "payment_method_status": "ready"}
 
 
@@ -37178,6 +37277,28 @@ async def _sync_verification_subscription_from_stripe_event_locked(
     # Commit the event marker last. If account/application/profile persistence
     # fails, Stripe can retry the same event and finish the idempotent writes.
     await db.payment_transactions.update_one({"id": transaction.get("id")}, {"$set": transaction_update})
+    if status != stored_subscription_status:
+        if status in {"active", "trialing"} and grant_paid_badge:
+            await send_trb_today_badge_email(
+                target=current_user,
+                application=application,
+                event="approved_active",
+                verification_type=verification_type,
+            )
+        elif status in {"past_due", "unpaid", "incomplete", "incomplete_expired"} and owns_user_generation:
+            await send_trb_today_badge_email(
+                target=current_user,
+                application=application,
+                event="payment_issue",
+                verification_type=verification_type,
+            )
+        elif status == "canceled" and remove_paid_badge:
+            await send_trb_today_badge_email(
+                target=current_user,
+                application=application,
+                event="subscription_ended",
+                verification_type=verification_type,
+            )
     return {
         **transaction,
         **transaction_update,
@@ -37219,10 +37340,11 @@ async def revoke_verification_application_and_billing(
         or (transaction or {}).get("subscription_status")
         or ""
     ).strip().lower()
-    requested_cancellation_mode = (
-        application.get("cancellation_mode_requested")
-        or ("period_end" if current_billing_status in {"active", "trialing", "canceling"} else "immediate")
-    )
+    # A revoked badge must leave the account free to submit a fresh paid
+    # application. End the linked badge subscription immediately; the normal
+    # subscriber-initiated cancellation route still preserves paid access
+    # through the end of the billing period.
+    requested_cancellation_mode = "immediate"
     revocation_lease_expires_at = (
         datetime.now(timezone.utc) + timedelta(minutes=VERIFICATION_OWNER_ACTION_LEASE_MINUTES)
     ).isoformat()
@@ -39173,6 +39295,7 @@ async def create_social_appeal(payload: SocialAppealCreate, request: Request):
     collection = db.social_posts if target_type == "post" else (db.social_comments if target_type == "comment" else None)
     if collection is not None:
         await collection.update_one({"id": target_id}, {"$set": {"moderation_status": "appealed", "updated_at": now}})
+    await send_trb_today_appeal_email(appeal_doc, "pending")
     return {"message": "Appeal submitted", "appeal": _json_safe_value(appeal_doc)}
 
 
@@ -39492,6 +39615,13 @@ async def apply_for_verification(payload: VerificationApplicationCreate, request
             application.update(setup_update)
     finally:
         await release_verification_flow_reservation(user, reservation_id)
+    await send_trb_today_badge_email(
+        target=user,
+        application=application,
+        event="payment_method_saved" if legacy_entitled else "application_started",
+        verification_type=payload.verification_type,
+        action_url=(setup_checkout or {}).get("url") or f"{FRONTEND_URL}/social/verification",
+    )
     return {
         "message": (
             "Verification application submitted for manual review"
@@ -40200,6 +40330,7 @@ async def update_admin_social_appeal(appeal_id: str, payload: SocialAppealReview
     if not result.matched_count:
         raise HTTPException(status_code=404, detail="Appeal not found")
     await log_audit_event(actor_user=admin, action=f"social_appeal_{status}", subject=appeal_id, note=note)
+    await send_trb_today_appeal_email({**appeal, **appeal_update}, status)
     message = "Appeal updated"
     if status == "approved" and restoration_status == "target_missing":
         message = "Appeal approved, but the referenced content no longer exists"
@@ -40437,6 +40568,12 @@ async def review_admin_verification_application(application_id: str, payload: Ve
         )
         await log_audit_event(actor_user=admin, action="verification_application_reopened", subject=application_id, note=decision_reason)
         updated_application = await db.verification_applications.find_one({"id": application_id}, {"_id": 0})
+        await send_trb_today_badge_email(
+            target=target,
+            application=updated_application,
+            event="application_reopened",
+            verification_type=verification_type,
+        )
         return {"message": "Verification application reopened", "application": serialize_verification_application(updated_application)}
 
     if status == "approved":
@@ -40529,6 +40666,13 @@ async def review_admin_verification_application(application_id: str, payload: Ve
             )
         await log_audit_event(actor_user=admin, action="verification_application_approved", subject=application_id, note=decision_reason)
         updated_application = await db.verification_applications.find_one({"id": application_id}, {"_id": 0})
+        await send_trb_today_badge_email(
+            target=target,
+            application=updated_application,
+            event="approved_active" if activation.get("activated") else "approved_pending",
+            verification_type=verification_type,
+            action_url=(activation or {}).get("payment_url") or (activation or {}).get("activation_payment_url"),
+        )
         return {
             "message": "Verification approved and activated" if activation.get("activated") else "Verification approved; paid activation is still pending",
             "application": serialize_verification_application(updated_application),
@@ -40544,6 +40688,12 @@ async def review_admin_verification_application(application_id: str, payload: Ve
         )
         await log_audit_event(actor_user=admin, action="verification_application_revoked", subject=application_id, note=decision_reason)
         updated_application = await db.verification_applications.find_one({"id": application_id}, {"_id": 0})
+        await send_trb_today_badge_email(
+            target=target,
+            application=updated_application,
+            event="revoked",
+            verification_type=verification_type,
+        )
         return {
             "message": "Verification revoked and renewal stopped",
             "application": serialize_verification_application(updated_application),
@@ -40579,6 +40729,12 @@ async def review_admin_verification_application(application_id: str, payload: Ve
     )
     await log_audit_event(actor_user=admin, action=f"verification_application_{status}", subject=application_id, note=decision_reason)
     updated_application = await db.verification_applications.find_one({"id": application_id}, {"_id": 0})
+    await send_trb_today_badge_email(
+        target=target,
+        application=updated_application,
+        event="rejected" if status == "rejected" else "removed",
+        verification_type=verification_type,
+    )
     return {"message": f"Verification {status}", "application": serialize_verification_application(updated_application)}
 
 
@@ -40601,6 +40757,12 @@ async def update_admin_user_verification_eligibility(user_id: str, payload: Veri
     )
     if not result.matched_count:
         raise HTTPException(status_code=404, detail="User not found")
+    target = await db.users.find_one({"_id": resolve_user_record_id(user_id)}, {"password_hash": 0})
+    await send_trb_today_badge_email(
+        target=target,
+        application=None,
+        event="application_allowed" if payload.verification_eligible_override else "application_blocked",
+    )
     return {"message": "Verification eligibility updated", "eligible_override": bool(payload.verification_eligible_override)}
 
 
@@ -40639,6 +40801,12 @@ async def update_admin_user_verification_status(user_id: str, payload: Verificat
             reason=reason,
         )
         await log_audit_event(actor_user=admin, action="verification_status_revoked", subject=user_id, note=reason)
+        await send_trb_today_badge_email(
+            target=target,
+            application=application,
+            event="revoked",
+            verification_type=current_type or verification_type,
+        )
         return {
             "message": "Verification revoked and renewal stopped",
             "verification_status": "revoked",
@@ -40686,6 +40854,12 @@ async def update_admin_user_verification_status(user_id: str, payload: Verificat
         now=now,
     )
     await log_audit_event(actor_user=admin, action=f"verification_status_{status}", subject=user_id, note=reason)
+    await send_trb_today_badge_email(
+        target=target,
+        application=None,
+        event="assigned" if status == "verified" else "removed",
+        verification_type=verification_type or current_type,
+    )
     return {"message": "Verification status updated", "verification_status": status, "verification_type": verification_type if status == "verified" else None}
 
 

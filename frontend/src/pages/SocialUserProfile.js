@@ -28,7 +28,7 @@ function apiError(err, fallback) {
 function Avatar({ profile }) {
   const name = profile?.display_name || 'Record Base user';
   return (
-    <span className="flex h-32 w-32 items-center justify-center overflow-hidden rounded-[32%] bg-gradient-to-br from-[#2f2f2f] to-[#111111] text-3xl font-bold text-white ring-4 ring-[#0a0a0a]">
+    <span className="flex h-24 w-24 items-center justify-center overflow-hidden rounded-[32%] bg-gradient-to-br from-[#2f2f2f] to-[#111111] text-2xl font-bold text-white ring-1 ring-white/15">
       {profile?.profile_image_url ? <img src={profile.profile_image_url} alt="" className="h-full w-full object-cover" /> : name.slice(0, 1).toUpperCase()}
     </span>
   );
@@ -177,12 +177,11 @@ export default function SocialUserProfile() {
         </header>
 
         {error ? <div role="alert" className="border-b border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-300">{error}</div> : null}
-        {loading ? <div role="status" className="animate-pulse"><div className="h-40 bg-white/10 sm:h-52" /><div className="px-4 pb-8"><div className="-mt-16 h-32 w-32 rounded-full bg-[#17202a] ring-4 ring-black" /><div className="mt-4 h-5 w-40 rounded bg-white/10" /><div className="mt-3 h-3 w-24 rounded bg-white/[0.07]" /><div className="mt-5 h-3 w-full rounded bg-white/[0.07]" /></div><span className="sr-only">Loading profile…</span></div> : profile ? (
+        {loading ? <div role="status" className="animate-pulse px-4 py-5"><div className="h-24 w-24 rounded-[32%] bg-white/10" /><div className="mt-4 h-5 w-40 rounded bg-white/10" /><div className="mt-3 h-3 w-24 rounded bg-white/[0.07]" /><div className="mt-5 h-3 w-full rounded bg-white/[0.07]" /><span className="sr-only">Loading profile…</span></div> : profile ? (
           <>
             <section className="border-b border-[#2a2a2a]">
-              <div className="relative h-40 overflow-hidden bg-gradient-to-br from-[#272727] via-[#3f3f3f] to-[#3a3a3a] sm:h-52">{profile.banner_image_url ? <img src={profile.banner_image_url} alt="" className="h-full w-full object-cover" /> : null}<div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,transparent_30%,rgba(0,0,0,0.78))]" /><div className="pointer-events-none absolute bottom-5 right-5 flex items-end gap-1 opacity-50" aria-hidden="true">{[16, 28, 20, 40, 26, 34, 18, 30].map((height, index) => <span key={index} className="w-1 rounded-full bg-white" style={{ height }} />)}</div><div className="absolute left-4 top-4 inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#0a0a0a]/55 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-white/85 backdrop-blur"><Music2 className="h-3.5 w-3.5" />{profile.verification_type === 'gold' ? 'Label channel' : 'Artist channel'}</div></div>
-              <div className="px-4 pb-5">
-                <div className="flex items-start justify-between"><div className="-mt-16"><Avatar profile={profile} /></div>{isSelf ? <Link to="/social?view=profile"><Button variant="outline" className="mt-3 rounded-full border-white/25 bg-transparent font-bold text-white hover:bg-white/10">Edit profile</Button></Link> : <Button type="button" onClick={follow} aria-label={`${profile.viewer_following ? 'Unfollow' : 'Follow'} ${profile.display_name}`} className={`mt-3 rounded-full px-5 font-bold ${profile.viewer_following ? 'border border-white/25 bg-transparent text-white hover:border-red-500/50 hover:bg-red-500/10 hover:text-red-300' : 'bg-[#eff3f4] text-black hover:bg-white'}`}>{profile.viewer_following ? 'Following' : 'Follow'}</Button>}</div>
+              <div className="px-4 py-5">
+                <div className="flex items-start justify-between"><Avatar profile={profile} />{isSelf ? <Link to="/social?view=profile"><Button variant="outline" className="rounded-full border-white/25 bg-transparent font-bold text-white hover:bg-white/10">Edit profile</Button></Link> : <Button type="button" onClick={follow} aria-label={`${profile.viewer_following ? 'Unfollow' : 'Follow'} ${profile.display_name}`} className={`rounded-full px-5 font-bold ${profile.viewer_following ? 'border border-white/25 bg-transparent text-white hover:border-red-500/50 hover:bg-red-500/10 hover:text-red-300' : 'bg-[#eff3f4] text-black hover:bg-white'}`}>{profile.viewer_following ? 'Following' : 'Follow'}</Button>}</div>
                 <div className="mt-3 flex items-center gap-1"><h1 className="text-xl font-extrabold">{profile.display_name}</h1>{profile.verified ? <VerifiedBadge type={profile.verification_type} /> : null}</div>
                 {profile.handle ? <p className="text-gray-500">{handleFor(profile.handle)}</p> : null}
                 {profile.bio ? <p className="mt-3 whitespace-pre-wrap text-[15px]">{profile.bio}</p> : null}

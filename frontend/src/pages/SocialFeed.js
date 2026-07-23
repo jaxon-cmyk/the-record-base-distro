@@ -17,7 +17,6 @@ import {
   Feather,
   Globe2,
   Home,
-  Image as ImageIcon,
   LayoutDashboard,
   Link as LinkIcon,
   Loader2,
@@ -917,7 +916,6 @@ function ProfileView({ user, profile, form, setForm, stats, status, verification
   const [editing, setEditing] = useState(false);
   const [profileTab, setProfileTab] = useState('posts');
   const avatarInput = useRef(null);
-  const bannerInput = useRef(null);
   const name = getDisplayName(profile, user);
   const badgeType = verification?.verification_type || verification?.badge_type || 'blue';
   const approvedPosts = status?.published_posts || (status?.posts || []).filter((post) => isPublishedContent(post) && !['instant', 'story'].includes(post.post_type));
@@ -928,11 +926,10 @@ function ProfileView({ user, profile, form, setForm, stats, status, verification
     <>
       <SectionHeader title={name} subtitle={`${stats.posts} posts`} />
       <section className="border-b border-[#2a2a2a]">
-        <div className="relative h-40 overflow-hidden bg-gradient-to-br from-[#272727] via-[#3f3f3f] to-[#3a3a3a] sm:h-52">{profile?.banner_image_url ? <img src={profile.banner_image_url} alt="" className="h-full w-full object-cover" /> : null}<div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,transparent_30%,rgba(0,0,0,0.78))]" /><div className="pointer-events-none absolute bottom-5 right-5 flex items-end gap-1 opacity-50" aria-hidden="true">{[16, 28, 20, 40, 26, 34, 18, 30].map((height, index) => <span key={index} className="w-1 rounded-full bg-white" style={{ height }} />)}</div><div className="absolute left-4 top-4 inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#0a0a0a]/55 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-white/85 backdrop-blur"><Music2 className="h-3.5 w-3.5" />Your music channel</div></div>
-        <div className="px-4 pb-5">
+        <div className="px-4 py-5">
           <div className="flex items-start justify-between">
-            <div className="-mt-16 rounded-[32%] border-4 border-[#0a0a0a] bg-[#0a0a0a]"><Avatar src={getProfileImage(profile, user)} name={name} className="h-32 w-32 rounded-[28%] text-3xl" /></div>
-            <Button type="button" onClick={() => setEditing((current) => !current)} variant="outline" className="mt-3 rounded-full border-white/25 bg-transparent font-bold text-white hover:bg-white/10">Edit profile</Button>
+            <Avatar src={getProfileImage(profile, user)} name={name} className="h-24 w-24 rounded-[28%] text-2xl" />
+            <Button type="button" onClick={() => setEditing((current) => !current)} variant="outline" className="rounded-full border-white/25 bg-transparent font-bold text-white hover:bg-white/10">Edit profile</Button>
           </div>
           <div className="mt-3 flex items-center gap-1"><h1 className="text-xl font-extrabold">{name}</h1>{verification?.verified ? <VerifiedBadge type={badgeType} /> : null}</div>
           <p className="text-gray-500">{getHandle(profile?.handle) || 'Set a unique handle in Edit profile.'}</p>
@@ -948,9 +945,7 @@ function ProfileView({ user, profile, form, setForm, stats, status, verification
           <div className="mb-4 flex items-center justify-between gap-3"><div><h2 className="text-lg font-bold">Edit profile</h2><p className="text-xs text-[#8a8a8a]">Changes appear across {SOCIAL_PRODUCT_NAME}.</p></div><button type="button" onClick={() => setEditing(false)} aria-label="Close profile editor" className="rounded-xl p-2 text-gray-400 hover:bg-[#171717] hover:text-white"><X className="h-5 w-5" /></button></div>
           <div className="mb-4 flex flex-wrap gap-2">
             <input ref={avatarInput} type="file" accept="image/*" className="hidden" onChange={(event) => uploadProfileImage('profile', event.target.files?.[0])} />
-            <input ref={bannerInput} type="file" accept="image/*" className="hidden" onChange={(event) => uploadProfileImage('banner', event.target.files?.[0])} />
             <Button type="button" variant="outline" onClick={() => avatarInput.current?.click()} className="rounded-full border-white/20 text-white">{uploadingProfileImage === 'profile' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Camera className="mr-2 h-4 w-4" />}Profile photo</Button>
-            <Button type="button" variant="outline" onClick={() => bannerInput.current?.click()} className="rounded-full border-white/20 text-white">{uploadingProfileImage === 'banner' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ImageIcon className="mr-2 h-4 w-4" />}Header photo</Button>
           </div>
           <div className="space-y-4">
             <label className="block text-sm text-gray-400">Handle<div className="relative mt-1"><AtSign className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-500" /><Input value={form.social_handle} onChange={(event) => setForm((current) => ({ ...current, social_handle: event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20) }))} placeholder="artistname" className="border-white/15 bg-transparent pl-9 text-white" /></div><span className="mt-1 block text-xs text-gray-600">3–20 lowercase letters, numbers, or underscores.</span></label>
@@ -1048,8 +1043,8 @@ function VerificationView({ verification }) {
             </div>
             <Link to="/social/verification"><Button className="w-full rounded-xl bg-gradient-to-r from-[#3a3a3a] to-[#525252] px-5 font-bold text-white hover:from-[#525252] hover:to-[#666666] sm:w-auto">View plans and apply</Button></Link>
           </div>
-          <div className="grid border-t border-[#2a2a2a] sm:grid-cols-3">
-            {[['Basic', '$1.49/mo', `${SOCIAL_PRODUCT_NAME} membership, no badge`], ['Verified', '$2.99/mo', 'Blue badge application'], ['Verified+', '$5.99/mo', 'Blue or organization gold']].map(([name, price, detail]) => (
+          <div className="grid border-t border-[#2a2a2a] sm:grid-cols-2 lg:grid-cols-4">
+            {[['Basic', '$1.49/mo', `${SOCIAL_PRODUCT_NAME} membership, no badge`], ['Verified', '$2.99/mo', 'Blue badge application'], ['Verified+', '$5.99/mo', 'Blue creator badge application'], ['Organization', '$5.99/mo', 'Separate gold organization application']].map(([name, price, detail]) => (
               <div key={name} className="border-b border-[#2a2a2a] p-4 last:border-b-0 sm:border-b-0 sm:border-r sm:last:border-r-0"><p className="font-bold text-white">{name}</p><p className="mt-1 text-lg font-black text-[#d4d4d4]">{price}</p><p className="mt-1 text-xs leading-5 text-[#8a8a8a]">{detail}</p></div>
             ))}
           </div>
