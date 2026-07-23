@@ -7274,6 +7274,89 @@ def test_run_metadata_match_check_auto_clears_with_multiple_sources(monkeypatch)
     assert len(result["sources_checked"]) >= server.MODERATION_AUTO_CLEAR_MIN_SOURCES
 
 
+def test_music_queue_auto_approves_cleared_release_at_80_percent(monkeypatch):
+    release = {
+        "id": "release-auto-80",
+        "user_id": "user-1",
+        "title": "Ready Release",
+        "status": "pending",
+        "distribution_mode": "music",
+        "moderation_status": "CLEARED",
+        "moderation_details": {
+            "scan_decision": {
+                "scan_status": "auto_cleared",
+                "confidence": 0.80,
+                "sources_checked": ["acrcloud", "internal_catalog"],
+            },
+        },
+    }
+
+    class Releases:
+        def __init__(self):
+            self.doc = dict(release)
+            self.update = None
+
+        async def find_one(self, query, *_args, **_kwargs):
+            return dict(self.doc) if query.get("id") == release["id"] else None
+
+        async def update_one(self, query, update):
+            self.update = (query, update)
+            self.doc.update(update.get("$set", {}))
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+    releases = Releases()
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases))
+    monkeypatch.setattr(server, "MUSIC_QUEUE_AUTO_APPROVAL_ENABLED", True)
+    monkeypatch.setattr(server, "MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD", 0.80)
+    monkeypatch.setattr(server, "MODERATION_AUTO_CLEAR_MIN_SOURCES", 2)
+    monkeypatch.setattr(server, "_store_internal_approved_catalog_entries", AsyncMock(return_value={"stored": 1, "available": True}))
+    monkeypatch.setattr(server, "_store_chromaprint_catalog_entries_background", AsyncMock(return_value=None))
+    monkeypatch.setattr(server, "ensure_release_in_store", AsyncMock(return_value={"stored": True}))
+    monkeypatch.setattr(server, "log_activity_event", AsyncMock(return_value=None))
+    monkeypatch.setattr(server, "get_release_owner", AsyncMock(return_value=None))
+
+    approved = asyncio.run(server.maybe_auto_approve_music_queue_release(release["id"]))
+
+    assert approved is True
+    assert releases.doc["status"] == "approved"
+    assert releases.doc["auto_approved"] is True
+    assert releases.doc["auto_approval_confidence"] == 0.80
+    assert releases.doc["approved_by"] == "system:music-moderation"
+    assert {"status": "pending", "moderation_status": "CLEARED"} in releases.update[0]["$and"]
+
+
+def test_music_queue_keeps_release_below_80_percent_for_human_review(monkeypatch):
+    release = {
+        "id": "release-review-79",
+        "status": "pending",
+        "distribution_mode": "music",
+        "moderation_status": "CLEARED",
+        "moderation_details": {
+            "scan_decision": {
+                "scan_status": "auto_cleared",
+                "confidence": 0.79,
+                "sources_checked": ["acrcloud", "internal_catalog"],
+            },
+        },
+    }
+
+    class Releases:
+        async def find_one(self, query, *_args, **_kwargs):
+            return dict(release) if query.get("id") == release["id"] else None
+
+        async def update_one(self, *_args, **_kwargs):
+            raise AssertionError("A release below 80% must not be auto-approved")
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=Releases()))
+    monkeypatch.setattr(server, "MUSIC_QUEUE_AUTO_APPROVAL_ENABLED", True)
+    monkeypatch.setattr(server, "MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD", 0.80)
+    monkeypatch.setattr(server, "MODERATION_AUTO_CLEAR_MIN_SOURCES", 2)
+
+    approved = asyncio.run(server.maybe_auto_approve_music_queue_release(release["id"]))
+
+    assert approved is False
+
+
 def test_musicbrainz_find_recording_by_isrc_uses_public_web_search(monkeypatch):
     monkeypatch.setattr(server, "WEB_EVIDENCE_ENABLED", True)
 

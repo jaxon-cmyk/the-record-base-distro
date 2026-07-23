@@ -1161,8 +1161,12 @@ ACRCLOUD_QUEUE_POLL_INTERVAL_SECONDS = max(10, int(os.environ.get("ACRCLOUD_QUEU
 ADMIN_QUEUE_RESCAN_POLL_INTERVAL_SECONDS = max(10, int(os.environ.get("ADMIN_QUEUE_RESCAN_POLL_INTERVAL_SECONDS", "30") or 30))
 CHROMAPRINT_MAX_CONCURRENT_JOBS = 1
 CHROMAPRINT_MANUAL_SCAN_SECONDS = max(5, min(20, int(os.environ.get("CHROMAPRINT_MANUAL_SCAN_SECONDS", "20") or 20)))
-MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD = float(os.environ.get("MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD", "0.9") or 0.9)
+MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD = max(
+    0.5,
+    min(1.0, float(os.environ.get("MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD", "0.8") or 0.8)),
+)
 MODERATION_AUTO_CLEAR_MIN_SOURCES = max(2, int(os.environ.get("MODERATION_AUTO_CLEAR_MIN_SOURCES", "2") or 2))
+MUSIC_QUEUE_AUTO_APPROVAL_ENABLED = os.environ.get("MUSIC_QUEUE_AUTO_APPROVAL_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
 WEB_EVIDENCE_ENABLED = os.environ.get("WEB_EVIDENCE_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
 WEB_EVIDENCE_TIMEOUT_SECONDS = max(5, int(os.environ.get("WEB_EVIDENCE_TIMEOUT_SECONDS", "15") or 15))
 WEB_EVIDENCE_SEARCH_LIMIT = max(1, int(os.environ.get("WEB_EVIDENCE_SEARCH_LIMIT", "5") or 5))
@@ -16653,6 +16657,114 @@ async def maybe_refresh_release_agreement_document_review(
     return review
 
 
+async def maybe_auto_approve_music_queue_release(release_id: str) -> bool:
+    """Approve only fully cleared music uploads; uncertainty remains in the admin queue."""
+    if not MUSIC_QUEUE_AUTO_APPROVAL_ENABLED:
+        return False
+
+    release = await db.releases.find_one({"id": release_id})
+    if not release or is_video_distribution_release(release):
+        return False
+    if release.get("toolost_sandbox_test") or release.get("owner_approval_required"):
+        return False
+    if (release.get("status") or "").strip().lower() != "pending":
+        return False
+    if (release.get("moderation_status") or "").strip().upper() != "CLEARED":
+        return False
+    if cover_song_license_requires_payment(release):
+        return False
+    if (release.get("verification_status") or "").strip().lower() in {"requested", "responded", "internal_review"}:
+        return False
+
+    scan_decision = ((release.get("moderation_details") or {}).get("scan_decision") or {})
+    confidence = float(scan_decision.get("confidence") or 0.0)
+    sources_checked = {
+        str(source).strip().lower()
+        for source in (scan_decision.get("sources_checked") or [])
+        if str(source).strip()
+    }
+    if (scan_decision.get("scan_status") or "").strip().lower() != "auto_cleared":
+        return False
+    if confidence < MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD or len(sources_checked) < MODERATION_AUTO_CLEAR_MIN_SOURCES:
+        return False
+
+    approved_at = datetime.now(timezone.utc).isoformat()
+    system_actor = {"_id": "system:music-moderation", "name": "TRB Music Safety Engine", "role": "system"}
+    approval_fields = {
+        "status": "approved",
+        "edit_pending_review": False,
+        "approved_by": system_actor["_id"],
+        "approved_at": approved_at,
+        "approval_override": False,
+        "verification_approval_override": False,
+        "auto_approved": True,
+        "auto_approval_source": "music_moderation_pipeline",
+        "auto_approval_confidence": round(confidence, 4),
+        "auto_approval_threshold": MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD,
+        "updated_at": approved_at,
+    }
+    approval_result = await db.releases.update_one(
+        toolost_release_unlocked_query(
+            release_id,
+            {"status": "pending", "moderation_status": "CLEARED"},
+        ),
+        {
+            "$set": approval_fields,
+            "$push": {"moderation_history": {
+                "status": "approved",
+                "reason": f"Automatically approved after all music checks passed at {confidence * 100:.0f}% confidence.",
+                "checked_at": approved_at,
+                "approval_override": False,
+                "auto_approved": True,
+                "confidence": round(confidence, 4),
+                "threshold": MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD,
+                "sources_checked": sorted(sources_checked),
+            }},
+        },
+    )
+    if not toolost_safe_release_mutation_matched(approval_result):
+        return False
+
+    approved_release = {**release, **approval_fields}
+    try:
+        internal_catalog_result = await _store_internal_approved_catalog_entries(approved_release)
+        if internal_catalog_result.get("available") is False:
+            logger.warning("Internal approved catalog unavailable while auto-approving %s: %s", release_id, internal_catalog_result.get("reason"))
+        asyncio.create_task(_store_chromaprint_catalog_entries_background(approved_release))
+        await ensure_release_in_store(approved_release, source="release_auto_approved", actor=system_actor)
+        await log_activity_event(
+            action="release_auto_approved",
+            message=f'Automatically approved "{release.get("title", "Untitled Release")}" after music moderation cleared at {confidence * 100:.0f}% confidence.',
+            actor=system_actor,
+            release=approved_release,
+            metadata={"confidence": round(confidence, 4), "threshold": MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD},
+        )
+        release_owner = await get_release_owner(release)
+        if release_owner and release_owner.get("email"):
+            await send_notification_email(
+                to_email=release_owner["email"],
+                subject=f"Release Approved: {release.get('title', 'Your release')}",
+                html=f"""
+                <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+                    <h2 style="color: #ffffff; margin: 0 0 12px 0;">Your Release Was Approved</h2>
+                    <p style="color: #9ca3af; font-size: 14px;"><strong>{release.get('title', 'Untitled Release')}</strong> passed the automated music review and is ready for the next step.</p>
+                </div>
+                """,
+            )
+            await create_user_notification(
+                user_id=str(release_owner.get("_id") or "") or None,
+                user_email=release_owner["email"],
+                title=f'Release approved: {release.get("title", "Your release")}',
+                body='Your release passed the automated music review and is ready for the next step.',
+                notification_type="release_approved",
+                link="/music",
+                metadata={"release_id": release_id, "auto_approved": True, "confidence": round(confidence, 4)},
+            )
+    except Exception as exc:
+        logger.exception("Post-approval processing failed for automatically approved release %s: %s", release_id, exc)
+    return True
+
+
 async def run_release_moderation_pipeline(release_id: str):
     try:
         release = await db.releases.find_one({"id": release_id})
@@ -16876,12 +16988,17 @@ async def run_release_moderation_pipeline(release_id: str):
             )
             return
 
-        await set_release_moderation_state(
+        cleared = await set_release_moderation_state(
             release_id,
             "CLEARED",
             audio_scan_decision["reason"],
             moderation_details,
         )
+        if cleared:
+            try:
+                await maybe_auto_approve_music_queue_release(release_id)
+            except Exception as exc:
+                logger.exception("Automatic music queue approval failed for %s; leaving it cleared for manual approval: %s", release_id, exc)
     except Exception as e:
         logger.error(f"Moderation pipeline failed for {release_id}: {e}")
         await log_scan_health_issue(release_id, f"Moderation pipeline failed: {e}")

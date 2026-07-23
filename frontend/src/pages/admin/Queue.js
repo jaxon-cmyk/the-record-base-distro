@@ -954,6 +954,18 @@ export default function AdminQueue({ sandboxMode = false }) {
           </Button>
         </div>}
 
+        {!sandboxMode && !isVideoQueue && (
+          <div className="mb-6 rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4">
+            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.2em] text-emerald-300">Automated music review</p>
+                <p className="mt-1 text-sm text-gray-300">Releases that pass every required check at 80% confidence or higher are approved automatically.</p>
+              </div>
+              <span className="mt-2 w-fit rounded-full border border-white/10 bg-black/30 px-3 py-1 text-xs text-gray-300 sm:mt-0">Below 80% stays in this queue</span>
+            </div>
+          </div>
+        )}
+
         {isVideoQueue && (
           <div className="mb-6 rounded-xl border border-amber-500/20 bg-amber-500/5 p-5">
             <div className="flex items-center justify-between gap-3 mb-4">
