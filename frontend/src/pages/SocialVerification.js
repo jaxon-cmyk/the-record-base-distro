@@ -297,9 +297,10 @@ export default function SocialVerification() {
   const applicationCopy = STATUS_COPY[displayedApplicationStatus];
   const hasOpenApplication = OPEN_APPLICATION_STATUSES.has(applicationStatus);
   const hasSubscriptionRecord = Boolean(subscription.plan_tier || subscription.plan);
-  const membershipChangeLocked = MEMBERSHIP_CHANGE_LOCK_STATUSES.has(subscriptionStatus);
+  const activeMembership = ['active', 'trialing'].includes(subscriptionStatus);
+  const membershipChangeLocked = MEMBERSHIP_CHANGE_LOCK_STATUSES.has(subscriptionStatus) && !activeMembership;
   const replaceablePendingCheckout = badgeRemoved && subscriptionStatus === 'checkout_pending';
-  const tierSelectionLocked = (TIER_SELECTION_LOCK_STATUSES.has(subscriptionStatus) && !replaceablePendingCheckout) || hasOpenApplication;
+  const tierSelectionLocked = (TIER_SELECTION_LOCK_STATUSES.has(subscriptionStatus) && !replaceablePendingCheckout && !activeMembership) || hasOpenApplication;
   const currentEvidence = normalizeEvidence(latestApplication);
   const postCharacterLimit = Number(accountStatus?.post_character_limit || 280);
   const canRequestGold = Boolean(accountStatus?.can_request_gold);
@@ -331,6 +332,20 @@ export default function SocialVerification() {
     }
 
     const badgePlan = selectedPlan !== 'basic';
+    const currentPlan = subscription.plan_tier || subscription.plan;
+    const directMembershipChange = activeMembership && (selectedPlan !== currentPlan || billingInterval !== subscription.billing_interval) && (selectedPlan === 'basic' || (hasActiveBadge && requestedBadge === 'blue'));
+    if (directMembershipChange) {
+      if (selectedPlan === 'basic' && hasActiveBadge && !window.confirm('Downgrade to Basic? Your paid verification badge will be removed immediately.')) return;
+      setSubmitting(true);
+      try {
+        const { data } = await verificationAPI.changeSubscription({ plan_tier: selectedPlan, billing_interval: billingInterval });
+        setSuccess(data?.message || 'Membership updated.');
+        await load();
+      } catch (err) {
+        setError(err.response?.data?.detail?.message || err.response?.data?.detail || 'Could not change this membership.');
+      } finally { setSubmitting(false); }
+      return;
+    }
     const evidenceItems = buildEvidenceItems();
     if (badgePlan) {
       if (hasActiveBadge) {
@@ -545,7 +560,7 @@ export default function SocialVerification() {
                 </div>
 
                 <div className="mt-6 grid gap-4 lg:grid-cols-3">
-                  {plans.map((plan) => <PlanCard key={plan.id} plan={plan} interval={billingInterval} selected={selectedPlan === plan.id && accountType === 'individual'} disabled={tierSelectionLocked || (hasActiveBadge && plan.id !== 'basic')} onSelect={() => {
+                  {plans.map((plan) => <PlanCard key={plan.id} plan={plan} interval={billingInterval} selected={selectedPlan === plan.id && accountType === 'individual'} disabled={tierSelectionLocked} onSelect={() => {
                     setSelectedPlan(plan.id);
                     setAccountType('individual');
                   }} />)}
@@ -666,7 +681,7 @@ export default function SocialVerification() {
                   <p className="max-w-2xl text-xs leading-5 text-slate-500">By continuing, you agree to recurring billing for the selected interval and the <Link to="/verification-policy" className="text-[#b3b3b3] hover:underline">Verification Policy</Link>. Canceling turns off renewal; access remains through the paid period.</p>
                   <Button type="submit" disabled={submitting || hasOpenApplication || membershipChangeLocked} className="min-w-[190px] rounded-full bg-[#3a3a3a] px-6 font-extrabold text-white hover:bg-[#525252] disabled:opacity-50">
                     {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : selectedPlan === 'basic' ? <WalletCards className="mr-2 h-4 w-4" /> : <ShieldCheck className="mr-2 h-4 w-4" />}
-                    {submitting ? 'Opening secure checkout…' : membershipChangeLocked ? 'Current membership selected' : hasOpenApplication ? 'Application action in progress' : selectedPlan === 'basic' ? 'Continue to checkout' : accountType === 'organization' ? 'Submit organization review and save payment method' : 'Submit and save payment method'}
+                    {submitting ? 'Updating membership…' : membershipChangeLocked ? 'Membership change unavailable' : hasOpenApplication ? 'Application action in progress' : activeMembership && selectedPlan !== (subscription.plan_tier || subscription.plan) ? (selectedPlan === 'basic' || hasActiveBadge ? 'Change membership' : 'Apply for badge upgrade') : selectedPlan === 'basic' ? 'Continue to checkout' : accountType === 'organization' ? 'Submit organization review and save payment method' : 'Submit and save payment method'}
                   </Button>
                 </div>
               </form>

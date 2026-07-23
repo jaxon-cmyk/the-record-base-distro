@@ -25422,6 +25422,10 @@ class SocialCommentCreate(BaseModel):
     body: str = Field(min_length=1, max_length=280)
 
 
+class SocialContentUpdate(BaseModel):
+    body: str = Field(min_length=1, max_length=SOCIAL_POST_MEMBER_CHARACTER_LIMIT)
+
+
 class SocialReportCreate(BaseModel):
     reason: str = Field(min_length=1, max_length=80)
     details: Optional[str] = Field(default=None, max_length=1500)
@@ -25587,6 +25591,11 @@ class VerificationStatusUpdate(BaseModel):
 
 class VerificationSubscriptionCancel(BaseModel):
     reason: Optional[str] = Field(default=None, max_length=1500)
+
+
+class VerificationSubscriptionChange(BaseModel):
+    plan_tier: Literal["basic", "verified", "verified_plus"]
+    billing_interval: Literal["month", "year"] = "month"
 
 
 class AdminStoreArtistBadgeUpdate(BaseModel):
@@ -28155,6 +28164,11 @@ STARTUP_INDEX_SPECS = [
     ("social_reposts", [("user_id", 1), ("created_at", -1)], {}),
     ("social_user_follows", [("user_id", 1), ("followed_user_id", 1)], {"unique": True}),
     ("social_user_follows", "followed_user_id", {}),
+    ("social_user_blocks", [("user_id", 1), ("blocked_user_id", 1)], {"unique": True}),
+    ("social_user_blocks", "blocked_user_id", {}),
+    ("social_user_mutes", [("user_id", 1), ("muted_user_id", 1)], {"unique": True}),
+    ("social_rate_limits", "id", {"unique": True}),
+    ("social_rate_limits", "expires_at", {"expireAfterSeconds": 0}),
     ("social_follows", [("user_id", 1), ("artist_id", 1)], {
         "unique": True,
         "partialFilterExpression": {"user_id": {"$exists": True}, "artist_id": {"$exists": True}},
@@ -35630,6 +35644,14 @@ async def send_trb_today_appeal_email(appeal: dict, status: str) -> Optional[dic
         "closed": ("Appeal closed", f"The review of your {target_type} appeal is now closed."),
     }
     heading, body = copy.get(normalized, ("Appeal updated", f"Your {target_type} appeal status changed to {normalized.replace('_', ' ')}."))
+    try:
+        await create_user_notification(
+            user_id=appeal.get("user_id"), user_email=appeal.get("user_email"), title=heading, body=body,
+            notification_type="social_appeal", link="/social?view=profile",
+            metadata={"source": "trb_today", "appeal_id": appeal.get("id"), "status": normalized},
+        )
+    except Exception:
+        logger.warning("Could not create TRB Today appeal notification", exc_info=True)
     return await send_trb_today_event_email(
         to_email=appeal.get("user_email"),
         subject=f"TRB Today: {heading}",
@@ -35670,8 +35692,18 @@ async def send_trb_today_badge_email(
         "application_blocked": ("Included badge eligibility removed", "The Record Base removed included badge eligibility for your account. Paid badge application options may still be available."),
         "payment_issue": ("Badge payment needs attention", "Your TRB Today badge subscription needs payment attention. Review the badge page for the current status."),
         "subscription_ended": ("Badge subscription ended", "Your TRB Today badge subscription ended and the subscription badge is no longer active."),
+        "subscription_changed": ("Membership updated", "Your TRB Today membership selection was updated. Review the badge center for the current plan and badge status."),
     }
     heading, body = copy.get(event, ("Badge status updated", "Your TRB Today badge status was updated."))
+    try:
+        await create_user_notification(
+            user_id=str(target.get("_id") or application.get("user_id") or "") or None,
+            user_email=target.get("email") or application.get("user_email"),
+            title=heading, body=body, notification_type="social_badge",
+            link="/social/verification", metadata={"source": "trb_today", "event": event, "application_id": application.get("id")},
+        )
+    except Exception:
+        logger.warning("Could not create TRB Today badge notification", exc_info=True)
     return await send_trb_today_event_email(
         to_email=target.get("email") or application.get("user_email"),
         subject=f"TRB Today: {heading}",
@@ -35705,6 +35737,14 @@ async def send_trb_today_restriction_email(
         heading = "Your TRB Today access was restored"
         body = f"You can use TRB Today social features again. Moderator note: {safe_reason}."
     body += " This action applies only to TRB Today; your main Record Base account, catalog, distribution, and billing access are not affected."
+    try:
+        await create_user_notification(
+            user_id=str(target.get("_id") or target.get("id") or "") or None, user_email=target.get("email"),
+            title=heading, body=body, notification_type="social_moderation", link="/social",
+            metadata={"source": "trb_today", "event": event, "suspended_until": suspended_until},
+        )
+    except Exception:
+        logger.warning("Could not create TRB Today moderation notification", exc_info=True)
     return await send_trb_today_event_email(
         to_email=target.get("email"),
         subject=f"TRB Today: {heading}",
@@ -36649,6 +36689,36 @@ async def activate_approved_verification_subscription(
                 "activation_status": "subscription_reconciliation_failed",
                 "subscription_id": existing_subscription_id,
             }
+
+    # A Basic member upgrading into an owner-approved badge tier must reuse the
+    # existing Stripe subscription instead of creating a second membership.
+    if (
+        subscription is None
+        and existing_subscription_id
+        and (target.get("verification_subscription_plan_tier") or "").strip().lower() == "basic"
+        and (target.get("verification_subscription_status") or "").strip().lower() in {"active", "trialing"}
+        and STRIPE_API_KEY
+        and snapshot.get("price_id")
+    ):
+        try:
+            item_id = await get_stripe_subscription_item_id(existing_subscription_id)
+            if not item_id:
+                raise RuntimeError("Stripe subscription item was not found")
+            subscription = await asyncio.to_thread(
+                stripe.Subscription.modify,
+                existing_subscription_id,
+                items=[{"id": item_id, "price": snapshot["price_id"]}],
+                cancel_at_period_end=False,
+                proration_behavior="create_prorations",
+                expand=["latest_invoice.payment_intent"],
+            )
+        except Exception as exc:
+            logger.warning("Unable to upgrade Basic membership for verification application %s: %s", application_id, exc)
+            await db.verification_applications.update_one(
+                {"id": application_id},
+                {"$set": {"status": "approved_pending_activation", "activation_status": "subscription_upgrade_failed", "activation_error": str(exc)[:1000], "updated_at": now}},
+            )
+            return {"activated": False, "activation_status": "subscription_upgrade_failed", "subscription_id": existing_subscription_id}
 
     activation_failure = None
     if subscription is None:
@@ -37767,11 +37837,16 @@ async def serialize_public_social_user(user: dict, viewer: Optional[dict] = None
     follower_count = await db.social_user_follows.count_documents({"followed_user_id": user_id})
     following_count = await db.social_user_follows.count_documents({"user_id": user_id})
     viewer_following = False
+    viewer_blocked = False
+    viewer_muted = False
     if viewer and str(viewer.get("_id") or viewer.get("id") or "") != user_id:
+        viewer_id = str(viewer.get("_id") or viewer.get("id") or "")
         viewer_following = bool(await db.social_user_follows.find_one({
-            "user_id": str(viewer.get("_id") or viewer.get("id") or ""),
+            "user_id": viewer_id,
             "followed_user_id": user_id,
         }))
+        viewer_blocked = bool(await db.social_user_blocks.find_one({"user_id": viewer_id, "blocked_user_id": user_id}))
+        viewer_muted = bool(await db.social_user_mutes.find_one({"user_id": viewer_id, "muted_user_id": user_id}))
     account_kind = get_public_social_account_kind(user)
     return _json_safe_value({
         "id": user_id,
@@ -37788,6 +37863,8 @@ async def serialize_public_social_user(user: dict, viewer: Optional[dict] = None
         "account_kind": account_kind,
         "is_label": account_kind == "label",
         "viewer_following": viewer_following,
+        "viewer_blocked": viewer_blocked,
+        "viewer_muted": viewer_muted,
         "follower_count": int(follower_count or 0),
         "following_count": int(following_count or 0),
         "post_count": approved_posts,
@@ -38070,6 +38147,15 @@ async def record_social_auto_moderation_event(
         "created_at": now,
     }
     await db.social_auto_moderation_events.insert_one(event)
+    await create_user_notification(
+        user_id=str(user.get("_id") or user.get("id") or "") or None,
+        user_email=user.get("email"),
+        title=f"Your TRB Today {target_type} was removed",
+        body=f"It matched an automatic safety rule in the {str(decision.get('category') or 'custom').replace('_', ' ')} category. You can review and appeal this decision from your profile.",
+        notification_type="social_moderation",
+        link="/social?view=profile",
+        metadata={"source": "trb_today", "target_type": target_type, "target_id": target.get("id"), "event": "auto_removed"},
+    )
     if decision.get("rule_id"):
         await db.social_blocked_keywords.update_one(
             {"id": decision["rule_id"]},
@@ -38137,6 +38223,101 @@ async def filter_social_posts_from_active_bans(posts: List[dict]) -> List[dict]:
         if str(post.get("author_user_id") or "") not in banned_ids
         and str((post.get("_feed_repost") or {}).get("user_id") or "") not in banned_ids
     ]
+
+
+SOCIAL_ACTION_LIMITS = {
+    "post": (20, 600),
+    "comment": (40, 600),
+    "follow": (60, 3600),
+    "report": (20, 3600),
+    "upload": (30, 3600),
+}
+
+
+async def enforce_social_action_limit(user: dict, action: str) -> None:
+    """Apply a small fixed-window anti-spam limit to high-impact social actions."""
+    maximum, window_seconds = SOCIAL_ACTION_LIMITS[action]
+    now = datetime.now(timezone.utc)
+    bucket = int(now.timestamp()) // window_seconds
+    user_id = str(user.get("_id") or user.get("id") or "")
+    rate_id = f"{user_id}:{action}:{bucket}"
+    collection = getattr(db, "social_rate_limits", None)
+    if collection is None:
+        # Lightweight unit-test databases may not define every production
+        # collection. Real Motor databases always resolve this collection.
+        return
+    await collection.update_one(
+        {"id": rate_id},
+        {
+            "$inc": {"count": 1},
+            "$setOnInsert": {
+                "id": rate_id,
+                "user_id": user_id,
+                "action": action,
+                "window": bucket,
+                "created_at": now.isoformat(),
+                "expires_at": now + timedelta(seconds=window_seconds * 2),
+            },
+        },
+        upsert=True,
+    )
+    record = await collection.find_one({"id": rate_id}, {"_id": 0, "count": 1}) or {}
+    if int(record.get("count") or 0) > maximum:
+        retry_after = window_seconds - (int(now.timestamp()) % window_seconds)
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many {action} actions. Try again in about {max(1, retry_after // 60)} minute(s).",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
+async def get_social_hidden_user_ids(viewer: Optional[dict]) -> set[str]:
+    if not viewer:
+        return set()
+    viewer_id = str(viewer.get("_id") or viewer.get("id") or "")
+    outgoing_blocks, incoming_blocks, mutes = await asyncio.gather(
+        db.social_user_blocks.find({"user_id": viewer_id}, {"_id": 0, "blocked_user_id": 1}).to_list(5000),
+        db.social_user_blocks.find({"blocked_user_id": viewer_id}, {"_id": 0, "user_id": 1}).to_list(5000),
+        db.social_user_mutes.find({"user_id": viewer_id}, {"_id": 0, "muted_user_id": 1}).to_list(5000),
+    )
+    return {
+        str(item.get("blocked_user_id")) for item in outgoing_blocks if item.get("blocked_user_id")
+    } | {
+        str(item.get("user_id")) for item in incoming_blocks if item.get("user_id")
+    } | {
+        str(item.get("muted_user_id")) for item in mutes if item.get("muted_user_id")
+    }
+
+
+async def social_users_blocked(user_id: str, other_user_id: str) -> bool:
+    return bool(await db.social_user_blocks.find_one({"$or": [
+        {"user_id": user_id, "blocked_user_id": other_user_id},
+        {"user_id": other_user_id, "blocked_user_id": user_id},
+    ]}))
+
+
+async def require_social_post_interaction_allowed(user: dict, post: dict) -> None:
+    viewer_id = str(user.get("_id") or user.get("id") or "")
+    author_id = str(post.get("author_user_id") or "")
+    if viewer_id and author_id and viewer_id != author_id and await social_users_blocked(viewer_id, author_id):
+        raise HTTPException(status_code=404, detail="Post not found")
+
+
+async def create_social_notification(
+    *, target_user_id: Optional[str], actor: Optional[dict], notification_type: str,
+    title: str, body: str, link: Optional[str] = None, metadata: Optional[dict] = None,
+) -> Optional[dict]:
+    actor_id = str((actor or {}).get("_id") or (actor or {}).get("id") or "")
+    if not target_user_id or str(target_user_id) == actor_id:
+        return None
+    return await create_user_notification(
+        user_id=str(target_user_id),
+        title=title,
+        body=body,
+        notification_type=f"social_{notification_type}",
+        link=link or "/social?view=notifications",
+        metadata={"source": "trb_today", "actor_user_id": actor_id or None, **(metadata or {})},
+    )
 
 
 async def serialize_social_post_preview(post: dict) -> dict:
@@ -38230,6 +38411,7 @@ async def serialize_social_post(
             comments.append({
                 **comment_fields,
                 "author": serialize_social_author(comment_author, comment),
+                "viewer_is_author": bool(viewer and str(viewer.get("_id") or viewer.get("id") or "") == str(comment.get("author_user_id") or "")),
             })
 
     public_post_fields = {
@@ -38276,6 +38458,7 @@ async def serialize_social_post(
         "viewer_liked": viewer_liked,
         "viewer_bookmarked": viewer_bookmarked,
         "viewer_reposted": viewer_reposted,
+        "viewer_is_author": bool(viewer and str(viewer.get("_id") or viewer.get("id") or "") == str(post.get("author_user_id") or "")),
         "quote_post": quote_post,
         "feed_item_id": f"repost:{feed_repost.get('id')}" if feed_repost else str(post_id or ""),
         "feed_item_type": "repost" if feed_repost else ("quote" if quote_post_id else "post"),
@@ -38604,6 +38787,9 @@ async def get_social_feed(
                 feed_posts.append({**original, "_feed_repost": repost})
 
     feed_posts = await filter_social_posts_from_active_bans(feed_posts)
+    hidden_user_ids = await get_social_hidden_user_ids(viewer)
+    if hidden_user_ids:
+        feed_posts = [post for post in feed_posts if str(post.get("author_user_id") or "") not in hidden_user_ids and str((post.get("_feed_repost") or {}).get("user_id") or "") not in hidden_user_ids]
     feed_posts.sort(
         key=lambda item: (item.get("_feed_repost") or {}).get("created_at") or item.get("approved_at") or item.get("created_at") or "",
         reverse=True,
@@ -38619,6 +38805,9 @@ async def get_social_instants(request: Request, limit: int = Query(25, ge=1, le=
         {"_id": 0},
     ).sort("approved_at", -1).to_list(limit)
     posts = await filter_social_posts_from_active_bans(posts)
+    hidden_user_ids = await get_social_hidden_user_ids(viewer)
+    if hidden_user_ids:
+        posts = [post for post in posts if str(post.get("author_user_id") or "") not in hidden_user_ids]
     return {"items": await serialize_social_post_list(posts, viewer)}
 
 
@@ -38639,6 +38828,9 @@ async def search_social(request: Request, q: str = Query("", min_length=0, max_l
         {"_id": 0},
     ).sort("approved_at", -1).to_list(limit)
     posts = await filter_social_posts_from_active_bans(posts)
+    hidden_user_ids = await get_social_hidden_user_ids(viewer)
+    if hidden_user_ids:
+        posts = [post for post in posts if str(post.get("author_user_id") or "") not in hidden_user_ids]
     users = await db.users.find(
         {
             "$or": [
@@ -38691,6 +38883,7 @@ async def search_social(request: Request, q: str = Query("", min_length=0, max_l
     user_results = [
         user for user in users
         if str(user.get("_id") or user.get("id") or "") != viewer_id
+        and str(user.get("_id") or user.get("id") or "") not in hidden_user_ids
         and not get_active_ban_status(user).get("active")
     ][:limit]
     return {
@@ -38724,9 +38917,11 @@ async def get_social_suggestions(request: Request, limit: int = Query(8, ge=1, l
     }
     users = await db.users.find(query, {"password_hash": 0}).sort("updated_at", -1).to_list(min((limit * 3) + 1, 100))
     viewer_id = str((viewer or {}).get("_id") or (viewer or {}).get("id") or "")
+    hidden_user_ids = await get_social_hidden_user_ids(viewer)
     suggestions = [
         user for user in users
         if str(user.get("_id") or user.get("id") or "") != viewer_id
+        and str(user.get("_id") or user.get("id") or "") not in hidden_user_ids
         and not get_active_ban_status(user).get("active")
     ][:limit]
     return {"items": [await serialize_public_social_user(user, viewer) for user in suggestions]}
@@ -38818,6 +39013,7 @@ async def upload_my_social_image(
 ):
     user = await get_current_user(request)
     require_social_engagement_allowed(user, "upload social profile images")
+    await enforce_social_action_limit(user, "upload")
 
     upload = await upload_image_file(
         file,
@@ -38846,6 +39042,7 @@ async def upload_my_social_instant_video(request: Request, file: UploadFile = Fi
     user = await get_current_user(request)
     require_not_manual_review(user, "upload Instants")
     require_social_not_suspended(user, "upload Instants")
+    await enforce_social_action_limit(user, "upload")
     if not social_user_age_allowed(user):
         raise HTTPException(status_code=403, detail="Social features are available to users 13 and older")
 
@@ -38888,6 +39085,7 @@ async def upload_my_social_story_media(request: Request, file: UploadFile = File
     user = await get_current_user(request)
     require_not_manual_review(user, "upload Stories")
     require_social_not_suspended(user, "upload Stories")
+    await enforce_social_action_limit(user, "upload")
     if not social_user_age_allowed(user):
         raise HTTPException(status_code=403, detail="Social features are available to users 13 and older")
 
@@ -38991,6 +39189,113 @@ async def get_my_social_access(request: Request):
     })
 
 
+@api_router.get("/social/notifications")
+async def get_my_social_notifications(request: Request, limit: int = Query(50, ge=1, le=100)):
+    user = await get_current_user(request)
+    email = (user.get("email") or "").lower()
+    identity = [{"user_id": str(user.get("_id") or "")}]
+    if email:
+        identity.append({"user_email": email})
+    query = {"$and": [{"$or": identity}, {"metadata.source": "trb_today"}]}
+    items = await db.notifications.find(query, {"_id": 0}).sort("created_at", -1).to_list(limit)
+    unread_count = await db.notifications.count_documents({"$and": [*query["$and"], {"is_read": False}]})
+    return {"items": [serialize_notification(item) for item in items], "unread_count": unread_count}
+
+
+@api_router.post("/social/notifications/read-all")
+async def mark_my_social_notifications_read(request: Request):
+    user = await get_current_user(request)
+    email = (user.get("email") or "").lower()
+    identity = [{"user_id": str(user.get("_id") or "")}]
+    if email:
+        identity.append({"user_email": email})
+    now = datetime.now(timezone.utc).isoformat()
+    await db.notifications.update_many(
+        {"$and": [{"$or": identity}, {"metadata.source": "trb_today"}]},
+        {"$set": {"is_read": True, "read_at": now}},
+    )
+    return {"message": "TRB Today notifications marked as read"}
+
+
+@api_router.get("/social/me/safety")
+async def get_my_social_safety_lists(request: Request):
+    user = await get_current_user(request)
+    user_id = str(user.get("_id") or user.get("id") or "")
+    blocks = await db.social_user_blocks.find({"user_id": user_id}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    mutes = await db.social_user_mutes.find({"user_id": user_id}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    target_ids = list({str(item.get("blocked_user_id") or item.get("muted_user_id")) for item in [*blocks, *mutes] if item.get("blocked_user_id") or item.get("muted_user_id")})
+    records = []
+    for target_id in target_ids:
+        target = await db.users.find_one({"_id": resolve_user_record_id(target_id)}, {"password_hash": 0})
+        if target:
+            records.append(await serialize_public_social_user(target, user))
+    record_map = {item["id"]: item for item in records}
+    return {
+        "blocked": [record_map[str(item.get("blocked_user_id"))] for item in blocks if str(item.get("blocked_user_id")) in record_map],
+        "muted": [record_map[str(item.get("muted_user_id"))] for item in mutes if str(item.get("muted_user_id")) in record_map],
+    }
+
+
+async def resolve_social_safety_target(user_id: str, target_ref: str) -> tuple[dict, str]:
+    target = await db.users.find_one({"_id": resolve_user_record_id(target_ref)}, {"password_hash": 0})
+    if not target:
+        raise HTTPException(status_code=404, detail="Account not found")
+    target_id = str(target.get("_id") or target.get("id") or "")
+    if not target_id or target_id == user_id:
+        raise HTTPException(status_code=400, detail="You cannot use this action on your own account")
+    return target, target_id
+
+
+@api_router.post("/social/users/{user_id}/block")
+async def block_social_user(user_id: str, request: Request):
+    user = await get_current_user(request)
+    viewer_id = str(user.get("_id") or user.get("id") or "")
+    _target, target_id = await resolve_social_safety_target(viewer_id, user_id)
+    now = datetime.now(timezone.utc).isoformat()
+    await db.social_user_blocks.update_one(
+        {"user_id": viewer_id, "blocked_user_id": target_id},
+        {"$setOnInsert": {"id": str(uuid.uuid4()), "user_id": viewer_id, "blocked_user_id": target_id, "created_at": now}},
+        upsert=True,
+    )
+    await db.social_user_follows.delete_many({"$or": [
+        {"user_id": viewer_id, "followed_user_id": target_id},
+        {"user_id": target_id, "followed_user_id": viewer_id},
+    ]})
+    return {"message": "Account blocked", "blocked": True, "user_id": target_id}
+
+
+@api_router.delete("/social/users/{user_id}/block")
+async def unblock_social_user(user_id: str, request: Request):
+    user = await get_current_user(request)
+    viewer_id = str(user.get("_id") or user.get("id") or "")
+    target_id = str(resolve_user_record_id(user_id) or user_id)
+    await db.social_user_blocks.delete_one({"user_id": viewer_id, "blocked_user_id": target_id})
+    return {"message": "Account unblocked", "blocked": False, "user_id": target_id}
+
+
+@api_router.post("/social/users/{user_id}/mute")
+async def mute_social_user(user_id: str, request: Request):
+    user = await get_current_user(request)
+    viewer_id = str(user.get("_id") or user.get("id") or "")
+    _target, target_id = await resolve_social_safety_target(viewer_id, user_id)
+    now = datetime.now(timezone.utc).isoformat()
+    await db.social_user_mutes.update_one(
+        {"user_id": viewer_id, "muted_user_id": target_id},
+        {"$setOnInsert": {"id": str(uuid.uuid4()), "user_id": viewer_id, "muted_user_id": target_id, "created_at": now}},
+        upsert=True,
+    )
+    return {"message": "Account muted", "muted": True, "user_id": target_id}
+
+
+@api_router.delete("/social/users/{user_id}/mute")
+async def unmute_social_user(user_id: str, request: Request):
+    user = await get_current_user(request)
+    viewer_id = str(user.get("_id") or user.get("id") or "")
+    target_id = str(resolve_user_record_id(user_id) or user_id)
+    await db.social_user_mutes.delete_one({"user_id": viewer_id, "muted_user_id": target_id})
+    return {"message": "Account unmuted", "muted": False, "user_id": target_id}
+
+
 @api_router.post("/social/me/warnings/acknowledge")
 async def acknowledge_my_social_warning(request: Request):
     user = await get_current_user(request)
@@ -39052,6 +39357,7 @@ async def create_social_post(payload: SocialPostCreate, request: Request):
             status_code=422,
             detail=f"Post body exceeds the {post_character_limit}-character limit for this account",
         )
+    await enforce_social_action_limit(user, "post")
     link_url = normalize_social_url(payload.link_url, label="Post link")
     media_url = normalize_social_url(payload.media_url, label="Post media", allow_social_upload=True)
     quote_post = await load_available_social_post(payload.quote_post_id) if payload.quote_post_id else None
@@ -39142,7 +39448,41 @@ async def get_social_post(post_id: str, request: Request):
     post = await load_available_social_post(post_id, include_ephemeral=True)
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
+    if viewer:
+        await require_social_post_interaction_allowed(viewer, post)
     return await serialize_social_post(post, viewer, include_comments=True)
+
+
+@api_router.patch("/social/posts/{post_id}")
+async def update_my_social_post(post_id: str, payload: SocialContentUpdate, request: Request):
+    user = await get_current_user(request)
+    require_social_engagement_allowed(user, "edit social posts")
+    post = await db.social_posts.find_one({"id": post_id}, {"_id": 0})
+    if not post or str(post.get("author_user_id") or "") != str(user.get("_id") or ""):
+        raise HTTPException(status_code=404, detail="Post not found")
+    body = payload.body.strip()
+    limit = get_social_post_character_limit(user)
+    if len(body) > limit:
+        raise HTTPException(status_code=422, detail=f"Post body exceeds the {limit}-character limit for this account")
+    now = datetime.now(timezone.utc).isoformat()
+    decision = await evaluate_social_auto_moderation(body, "post")
+    fields = build_social_publish_moderation_fields(decision, "post", now)
+    await db.social_posts.update_one({"id": post_id}, {"$set": {"body": body, "edited_at": now, "updated_at": now, **fields}})
+    updated = {**post, "body": body, "edited_at": now, "updated_at": now, **fields}
+    await record_social_auto_moderation_event(target_type="post", target=updated, user=user, decision=decision, now=now)
+    return {"message": "Post updated" if not decision.get("matched") else "Edited post removed by automatic moderation", "post": await serialize_social_post(updated, user)}
+
+
+@api_router.delete("/social/posts/{post_id}")
+async def delete_my_social_post(post_id: str, request: Request):
+    user = await get_current_user(request)
+    post = await db.social_posts.find_one({"id": post_id}, {"_id": 0})
+    if not post or str(post.get("author_user_id") or "") != str(user.get("_id") or ""):
+        raise HTTPException(status_code=404, detail="Post not found")
+    now = datetime.now(timezone.utc).isoformat()
+    await db.social_posts.update_one({"id": post_id}, {"$set": {"review_status": "deleted", "visibility": "private", "deleted_at": now, "updated_at": now}})
+    await db.social_comments.update_many({"post_id": post_id}, {"$set": {"visibility": "private", "updated_at": now}})
+    return {"message": "Post deleted", "deleted": True, "id": post_id}
 
 
 @api_router.post("/social/posts/{post_id}/comments")
@@ -39150,11 +39490,13 @@ async def create_social_comment(post_id: str, payload: SocialCommentCreate, requ
     user = await get_current_user(request)
     require_not_manual_review(user, "comment on social posts")
     require_social_not_suspended(user, "comment on social posts")
+    await enforce_social_action_limit(user, "comment")
     if not social_user_age_allowed(user):
         raise HTTPException(status_code=403, detail="Social features are available to users 13 and older")
     post = await load_available_social_post(post_id, include_ephemeral=True)
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
+    await require_social_post_interaction_allowed(user, post)
     if post.get("comments_locked"):
         raise HTTPException(status_code=403, detail="Comments are locked for this post")
     body = payload.body.strip()
@@ -39193,6 +39535,11 @@ async def create_social_comment(post_id: str, payload: SocialCommentCreate, requ
     auto_removed = bool(moderation_decision.get("matched"))
     if not auto_removed:
         await db.social_posts.update_one({"id": post_id}, {"$inc": {"comment_count": 1}})
+        await create_social_notification(
+            target_user_id=post.get("author_user_id"), actor=user, notification_type="reply",
+            title=f"{get_social_display_name(user)} replied to your post",
+            body=body[:160], link=f"/social/posts/{post_id}", metadata={"post_id": post_id, "comment_id": comment_doc["id"]},
+        )
     return {
         "message": "Reply removed by automatic moderation" if auto_removed else "Reply published",
         "published": not auto_removed,
@@ -39202,6 +39549,39 @@ async def create_social_comment(post_id: str, payload: SocialCommentCreate, requ
     }
 
 
+@api_router.patch("/social/comments/{comment_id}")
+async def update_my_social_comment(comment_id: str, payload: SocialContentUpdate, request: Request):
+    user = await get_current_user(request)
+    require_social_engagement_allowed(user, "edit replies")
+    comment = await db.social_comments.find_one({"id": comment_id}, {"_id": 0})
+    if not comment or str(comment.get("author_user_id") or "") != str(user.get("_id") or ""):
+        raise HTTPException(status_code=404, detail="Reply not found")
+    body = payload.body.strip()
+    if len(body) > 280:
+        raise HTTPException(status_code=422, detail="Replies can be up to 280 characters")
+    now = datetime.now(timezone.utc).isoformat()
+    decision = await evaluate_social_auto_moderation(body, "comment")
+    fields = build_social_publish_moderation_fields(decision, "comment", now)
+    await db.social_comments.update_one({"id": comment_id}, {"$set": {"body": body, "edited_at": now, "updated_at": now, **fields}})
+    updated = {**comment, "body": body, "edited_at": now, "updated_at": now, **fields}
+    await record_social_auto_moderation_event(target_type="comment", target=updated, user=user, decision=decision, now=now)
+    return {"message": "Reply updated" if not decision.get("matched") else "Edited reply removed by automatic moderation", "comment": _json_safe_value(updated)}
+
+
+@api_router.delete("/social/comments/{comment_id}")
+async def delete_my_social_comment(comment_id: str, request: Request):
+    user = await get_current_user(request)
+    comment = await db.social_comments.find_one({"id": comment_id}, {"_id": 0})
+    if not comment or str(comment.get("author_user_id") or "") != str(user.get("_id") or ""):
+        raise HTTPException(status_code=404, detail="Reply not found")
+    now = datetime.now(timezone.utc).isoformat()
+    was_public = comment.get("review_status") == "approved" and comment.get("visibility") == "public"
+    await db.social_comments.update_one({"id": comment_id}, {"$set": {"review_status": "deleted", "visibility": "private", "deleted_at": now, "updated_at": now}})
+    if was_public:
+        await db.social_posts.update_one({"id": comment.get("post_id"), "comment_count": {"$gt": 0}}, {"$inc": {"comment_count": -1}})
+    return {"message": "Reply deleted", "deleted": True, "id": comment_id}
+
+
 @api_router.post("/social/posts/{post_id}/like")
 async def like_social_post(post_id: str, request: Request):
     user = await get_current_user(request)
@@ -39209,6 +39589,7 @@ async def like_social_post(post_id: str, request: Request):
     post = await load_available_social_post(post_id, include_ephemeral=True)
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
+    await require_social_post_interaction_allowed(user, post)
     now = datetime.now(timezone.utc).isoformat()
     result = await db.social_likes.update_one(
         {"post_id": post_id, "user_id": str(user.get("_id") or "")},
@@ -39217,6 +39598,11 @@ async def like_social_post(post_id: str, request: Request):
     )
     if result.upserted_id:
         await db.social_posts.update_one({"id": post_id}, {"$inc": {"like_count": 1}})
+        await create_social_notification(
+            target_user_id=post.get("author_user_id"), actor=user, notification_type="like",
+            title=f"{get_social_display_name(user)} liked your post", body=str(post.get("body") or "")[:160],
+            link=f"/social/posts/{post_id}", metadata={"post_id": post_id},
+        )
     return {"message": "Liked", "liked": True}
 
 
@@ -39289,6 +39675,7 @@ async def repost_social_post(post_id: str, request: Request):
     post = await load_available_social_post(post_id)
     if not post:
         raise HTTPException(status_code=404, detail="Post is unavailable")
+    await require_social_post_interaction_allowed(user, post)
     user_id = str(user.get("_id") or user.get("id") or "")
     now = datetime.now(timezone.utc).isoformat()
     repost_record_id = f"social-repost:{hashlib.sha256(f'{post_id}:{user_id}'.encode('utf-8')).hexdigest()}"
@@ -39315,6 +39702,11 @@ async def repost_social_post(post_id: str, request: Request):
         created = False
     if created:
         await db.social_posts.update_one({"id": post_id}, {"$inc": {"repost_count": 1}})
+        await create_social_notification(
+            target_user_id=post.get("author_user_id"), actor=user, notification_type="repost",
+            title=f"{get_social_display_name(user)} reposted your post", body=str(post.get("body") or "")[:160],
+            link=f"/social/posts/{post_id}", metadata={"post_id": post_id},
+        )
     stored_repost = await db.social_reposts.find_one({"post_id": post_id, "user_id": user_id}, {"_id": 0}) or repost_doc
     return {
         "message": "Reposted",
@@ -39337,6 +39729,7 @@ async def unrepost_social_post(post_id: str, request: Request):
 @api_router.post("/social/posts/{post_id}/report")
 async def report_social_post(post_id: str, payload: SocialReportCreate, request: Request):
     user = await get_current_user(request)
+    await enforce_social_action_limit(user, "report")
     target_type = (payload.target_type or "post").strip().lower()
     target_id = (payload.target_id or post_id).strip()
     if target_type not in {"post", "comment"}:
@@ -39499,6 +39892,9 @@ async def get_public_social_user_profile(user_id: str, request: Request, limit: 
     if not target or get_active_ban_status(target).get("active"):
         raise HTTPException(status_code=404, detail="Account not found")
     target_id = str(target.get("_id") or target.get("id") or "")
+    viewer_id = str((viewer or {}).get("_id") or (viewer or {}).get("id") or "")
+    if viewer_id and viewer_id != target_id and await social_users_blocked(viewer_id, target_id):
+        raise HTTPException(status_code=404, detail="Account not found")
     posts = await db.social_posts.find(
         {
             "author_user_id": target_id,
@@ -39519,6 +39915,7 @@ async def get_public_social_user_profile(user_id: str, request: Request, limit: 
 async def follow_social_user(user_id: str, request: Request):
     user = await get_current_user(request)
     require_social_engagement_allowed(user, "follow accounts")
+    await enforce_social_action_limit(user, "follow")
     target = await db.users.find_one({"_id": resolve_user_record_id(user_id)}, {"password_hash": 0})
     if not target:
         raise HTTPException(status_code=404, detail="Account not found")
@@ -39528,8 +39925,10 @@ async def follow_social_user(user_id: str, request: Request):
         raise HTTPException(status_code=400, detail="You cannot follow your own account")
     if get_active_ban_status(target).get("active"):
         raise HTTPException(status_code=404, detail="Account not found")
+    if await social_users_blocked(viewer_id, target_id):
+        raise HTTPException(status_code=403, detail="This follow is unavailable because one of these accounts has blocked the other")
     now = datetime.now(timezone.utc).isoformat()
-    await db.social_user_follows.update_one(
+    result = await db.social_user_follows.update_one(
         {"followed_user_id": target_id, "user_id": viewer_id},
         {"$setOnInsert": {
             "id": str(uuid.uuid4()),
@@ -39539,6 +39938,12 @@ async def follow_social_user(user_id: str, request: Request):
         }},
         upsert=True,
     )
+    if getattr(result, "upserted_id", None):
+        await create_social_notification(
+            target_user_id=target_id, actor=user, notification_type="follow",
+            title=f"{get_social_display_name(user)} followed you", body="You have a new follower on TRB Today.",
+            link=f"/social/users/{viewer_id}", metadata={"follower_user_id": viewer_id},
+        )
     return {"message": "Following", "following": True, "user_id": target_id}
 
 
@@ -39643,6 +40048,11 @@ async def apply_for_verification(payload: VerificationApplicationCreate, request
     if stored_user:
         user = {**user, **stored_user}
     current_subscription = get_verification_subscription_summary(user)
+    existing_basic_upgrade = bool(
+        requested_plan_tier
+        and current_subscription.get("plan_tier") == "basic"
+        and current_subscription.get("billing_status") in {"active", "trialing"}
+    )
     if current_subscription.get("billing_status") == "checkout_pending":
         pending_session_id = (user.get("verification_subscription_session_id") or "").strip()
         if pending_session_id and not STRIPE_API_KEY:
@@ -39700,7 +40110,7 @@ async def apply_for_verification(payload: VerificationApplicationCreate, request
                 raise HTTPException(status_code=429, detail="Please wait before reapplying for verification")
         except ValueError:
             pass
-    if not legacy_entitled and not payload.origin_url:
+    if not legacy_entitled and not existing_basic_upgrade and not payload.origin_url:
         raise HTTPException(status_code=422, detail="origin_url is required for the no-charge payment-method setup")
 
     artist = await get_owned_artist_for_social(user, payload.artist_id) if payload.artist_id else None
@@ -39737,19 +40147,19 @@ async def apply_for_verification(payload: VerificationApplicationCreate, request
             "plan_tier": plan_tier,
             "plan": plan_tier,
             "billing_interval": payload.billing_interval if not legacy_entitled else None,
-            "billing_status": "included" if legacy_entitled else "awaiting_payment_method",
-            "payment_method_status": "included" if legacy_entitled else "pending",
-            "stripe_customer_id": None,
+            "billing_status": "included" if legacy_entitled else ("pending_review" if existing_basic_upgrade else "awaiting_payment_method"),
+            "payment_method_status": "included" if legacy_entitled else ("ready" if existing_basic_upgrade else "pending"),
+            "stripe_customer_id": user.get("verification_subscription_customer_id") if existing_basic_upgrade else None,
             "stripe_setup_session_id": None,
             "id_verification_required": False,
             "verification_type": payload.verification_type,
-            "status": "pending" if legacy_entitled else "awaiting_payment_method",
+            "status": "pending" if (legacy_entitled or existing_basic_upgrade) else "awaiting_payment_method",
             "reapply_allowed": True,
             "created_at": now,
             "updated_at": now,
         }
         await db.verification_applications.insert_one(application)
-        if not legacy_entitled:
+        if not legacy_entitled and not existing_basic_upgrade:
             try:
                 setup_checkout = await create_verification_application_setup_checkout(
                     user,
@@ -39785,14 +40195,14 @@ async def apply_for_verification(payload: VerificationApplicationCreate, request
     await send_trb_today_badge_email(
         target=user,
         application=application,
-        event="payment_method_saved" if legacy_entitled else "application_started",
+        event="payment_method_saved" if (legacy_entitled or existing_basic_upgrade) else "application_started",
         verification_type=payload.verification_type,
         action_url=(setup_checkout or {}).get("url") or f"{FRONTEND_URL}/social/verification",
     )
     return {
         "message": (
             "Verification application submitted for manual review"
-            if legacy_entitled
+            if (legacy_entitled or existing_basic_upgrade)
             else "Save a payment method to place this application in the manual review queue"
         ),
         "application": serialize_verification_application(application),
@@ -40003,6 +40413,113 @@ async def cancel_verification_subscription(payload: VerificationSubscriptionCanc
         "current_period_end": current_period_end,
         "cancel_at_period_end": not immediate_cancellation,
         "cancellation_mode": "immediate" if immediate_cancellation else "period_end",
+    }
+
+
+@api_router.post("/verification/subscription/change")
+async def change_verification_subscription(payload: VerificationSubscriptionChange, request: Request):
+    user = await get_current_user(request)
+    require_not_manual_review(user, "change a TRB Today membership")
+    require_social_not_suspended(user, "change a TRB Today membership")
+    summary = get_verification_subscription_summary(user)
+    if summary.get("billing_status") not in {"active", "trialing"}:
+        raise HTTPException(status_code=400, detail="An active TRB Today membership is required")
+    current_plan = (summary.get("plan_tier") or user.get("verification_subscription_plan_tier") or "").strip().lower()
+    if current_plan == payload.plan_tier and (summary.get("billing_interval") or "month") == payload.billing_interval:
+        return {"message": "You are already on this membership", "subscription": summary}
+    if current_plan == "basic" and payload.plan_tier in VERIFICATION_BADGE_PLAN_TIERS:
+        raise HTTPException(status_code=409, detail={"message": "Badge memberships require a new owner-reviewed application. Submit the badge application below.", "requires_application": True})
+    if get_verification_type(user) == "gold" and payload.plan_tier != "verified_plus":
+        raise HTTPException(status_code=409, detail="A gold organization badge requires Verified+. Choose Basic to remove the badge, or keep Verified+.")
+    if not STRIPE_API_KEY:
+        raise HTTPException(status_code=500, detail="Stripe is not configured")
+    subscription_id = (user.get("verification_subscription_id") or "").strip()
+    item_id = await get_stripe_subscription_item_id(subscription_id) if subscription_id else None
+    if not subscription_id or not item_id:
+        raise HTTPException(status_code=400, detail="Unable to locate the Stripe membership item")
+    snapshot = get_verification_subscription_price_snapshot(payload.plan_tier, payload.billing_interval)
+    if not snapshot.get("price_id"):
+        raise HTTPException(status_code=503, detail="That membership price is not configured")
+    try:
+        subscription = await asyncio.to_thread(
+            stripe.Subscription.modify, subscription_id,
+            items=[{"id": item_id, "price": snapshot["price_id"]}],
+            cancel_at_period_end=False, proration_behavior="create_prorations",
+        )
+    except Exception as exc:
+        logger.exception("Unable to change TRB Today membership %s", subscription_id)
+        raise HTTPException(status_code=502, detail=f"Stripe membership change failed: {exc}") from exc
+    now = datetime.now(timezone.utc).isoformat()
+    status = str(get_stripe_object_field(subscription, "status") or "active").strip().lower()
+    update = {
+        "verification_subscription_plan_tier": payload.plan_tier,
+        "verification_subscription_billing_interval": payload.billing_interval,
+        "verification_subscription_status": status,
+        "verification_subscription_cancel_at_period_end": False,
+        "verification_subscription_current_period_end": get_verification_subscription_period_end(get_stripe_object_field(subscription, "current_period_end")),
+        "verification_subscription_updated_at": now,
+        "updated_at": now,
+    }
+    remove_badge = payload.plan_tier == "basic" and (user.get("verification_source") or "").strip().lower() == "verification_subscription"
+    if remove_badge:
+        update.update({"verification_status": "unverified", "verification_type": None, "verification_source": None, "verification_badge_removed_at": now})
+    await db.users.update_one({"_id": resolve_user_record_id(user.get("_id"))}, {"$set": update})
+    await db.payment_transactions.update_one(
+        {"subscription_id": subscription_id, "purpose": "verification_subscription"},
+        {"$set": {"plan": payload.plan_tier, "plan_tier": payload.plan_tier, "billing_interval": payload.billing_interval, "price_id": snapshot["price_id"], "checkout_amount_cents": snapshot["amount_cents"], "subscription_status": status, "updated_at": now}},
+    )
+    if remove_badge:
+        await sync_account_verification_to_artist_profiles(str(user.get("_id") or ""), status="unverified", verification_type=None, now=now)
+    await send_trb_today_badge_email(target={**user, **update}, application=None, event="subscription_changed", verification_type=get_verification_type(user))
+    return {"message": "TRB Today membership updated", "subscription": get_verification_subscription_summary({**user, **update}), "badge_removed": remove_badge}
+
+
+@api_router.get("/admin/social/analytics")
+async def get_admin_social_analytics(request: Request, days: int = Query(30, ge=7, le=90)):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(days=days - 1)
+    since_iso = since.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    posts, comments, removals, reports, warned_users, active_members = await asyncio.gather(
+        db.social_posts.find({"created_at": {"$gte": since_iso}}, {"_id": 0, "created_at": 1, "author_user_id": 1}).to_list(20000),
+        db.social_comments.find({"created_at": {"$gte": since_iso}}, {"_id": 0, "created_at": 1, "author_user_id": 1}).to_list(20000),
+        db.social_auto_moderation_events.find({"created_at": {"$gte": since_iso}}, {"_id": 0, "created_at": 1}).to_list(20000),
+        db.social_reports.find({"created_at": {"$gte": since_iso}}, {"_id": 0, "created_at": 1}).to_list(20000),
+        db.users.find({"social_last_warned_at": {"$gte": since_iso}}, {"_id": 0, "social_last_warned_at": 1, "social_warning_count": 1}).to_list(10000),
+        db.users.count_documents({"verification_subscription_status": {"$in": ["active", "trialing", "canceling"]}, "verification_subscription_plan_tier": {"$in": ["basic", "verified", "verified_plus"]}}),
+    )
+    series = []
+    for offset in range(days):
+        day = (since + timedelta(days=offset)).date().isoformat()
+        series.append({"date": day, "posts": 0, "replies": 0, "removals": 0, "reports": 0, "warnings": 0, "active_users": 0})
+    buckets = {item["date"]: item for item in series}
+    active_by_day: dict[str, set[str]] = {item["date"]: set() for item in series}
+    def add_rows(rows: list, key: str, date_field: str = "created_at") -> None:
+        for row in rows:
+            day = str(row.get(date_field) or "")[:10]
+            if day in buckets:
+                buckets[day][key] += 1
+                if row.get("author_user_id"):
+                    active_by_day[day].add(str(row["author_user_id"]))
+    add_rows(posts, "posts")
+    add_rows(comments, "replies")
+    add_rows(removals, "removals")
+    add_rows(reports, "reports")
+    add_rows(warned_users, "warnings", "social_last_warned_at")
+    for day, users in active_by_day.items():
+        buckets[day]["active_users"] = len(users)
+    active_users = {str(item.get("author_user_id")) for item in [*posts, *comments] if item.get("author_user_id")}
+    return {
+        "days": days,
+        "summary": {
+            "active_users": len(active_users), "posts": len(posts), "replies": len(comments),
+            "removals": len(removals), "reports": len(reports),
+            "warnings": sum(int(item.get("social_warning_count") or 1) for item in warned_users),
+            "paid_memberships": int(active_members or 0),
+        },
+        "daily": series,
+        "generated_at": now.isoformat(),
     }
 
 
@@ -40311,6 +40828,12 @@ async def review_admin_social_post(post_id: str, payload: SocialReviewUpdate, re
     await db.social_posts.update_one({"id": post_id}, {"$set": update, "$push": {"action_history": history_entry}})
     updated = await db.social_posts.find_one({"id": post_id}, {"_id": 0})
     await log_audit_event(actor_user=admin, action=f"social_post_{status}", subject=post_id, note=note)
+    await create_social_notification(
+        target_user_id=post.get("author_user_id"), actor=admin, notification_type="moderation",
+        title=f"Your post was {status}", body=note or f"A TRB Today moderator changed your post status to {status}.",
+        link=f"/social/posts/{post_id}" if status == "approved" else "/social?view=profile",
+        metadata={"target_type": "post", "target_id": post_id, "status": status},
+    )
     return {"message": f"Post {status}", "post": await serialize_social_post(updated or {**post, **update}, include_internal=True)}
 
 
@@ -40350,6 +40873,12 @@ async def review_admin_social_comment(comment_id: str, payload: SocialReviewUpda
     if was_approved and not will_approve:
         await db.social_posts.update_one({"id": comment.get("post_id"), "comment_count": {"$gt": 0}}, {"$inc": {"comment_count": -1}})
     await log_audit_event(actor_user=admin, action=f"social_comment_{status}", subject=comment_id, note=note)
+    await create_social_notification(
+        target_user_id=comment.get("author_user_id"), actor=admin, notification_type="moderation",
+        title=f"Your reply was {status}", body=note or f"A TRB Today moderator changed your reply status to {status}.",
+        link=f"/social/posts/{comment.get('post_id')}" if status == "approved" else "/social?view=profile",
+        metadata={"target_type": "comment", "target_id": comment_id, "status": status},
+    )
     return {"message": f"Comment {status}"}
 
 

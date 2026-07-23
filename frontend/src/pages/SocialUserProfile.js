@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, CalendarDays, Link as LinkIcon, MessageCircle, Music2 } from 'lucide-react';
+import { ArrowLeft, CalendarDays, Link as LinkIcon, MessageCircle, Music2, ShieldOff, VolumeX } from 'lucide-react';
 import SocialPostCard from '../components/SocialPostCard';
 import VerifiedBadge from '../components/VerifiedBadge';
 import { SOCIAL_PRODUCT_NAME } from '../components/SocialBrand';
@@ -112,6 +112,26 @@ export default function SocialUserProfile() {
     }
   };
 
+  const toggleBlock = async () => {
+    if (!user || !profile?.id) return;
+    const blocked = Boolean(profile.viewer_blocked);
+    if (!blocked && !window.confirm(`Block ${profile.display_name}? You will no longer see or interact with each other on TRB Today.`)) return;
+    try {
+      if (blocked) await socialAPI.unblockUser(profile.id); else await socialAPI.blockUser(profile.id);
+      if (!blocked) navigate('/social');
+      else setProfile((current) => ({ ...current, viewer_blocked: false }));
+    } catch (err) { setError(apiError(err, 'Could not update this block.')); }
+  };
+
+  const toggleMute = async () => {
+    if (!user || !profile?.id) return;
+    const muted = Boolean(profile.viewer_muted);
+    try {
+      if (muted) await socialAPI.unmuteUser(profile.id); else await socialAPI.muteUser(profile.id);
+      setProfile((current) => ({ ...current, viewer_muted: !muted }));
+    } catch (err) { setError(apiError(err, 'Could not update this mute.')); }
+  };
+
   const like = async (post) => {
     if (!user) return setError('Log in to like posts.');
     const actionViewerId = viewerId;
@@ -181,7 +201,7 @@ export default function SocialUserProfile() {
           <>
             <section className="border-b border-[#2a2a2a]">
               <div className="px-4 py-5">
-                <div className="flex items-start justify-between"><Avatar profile={profile} />{isSelf ? <Link to="/social?view=profile"><Button variant="outline" className="rounded-full border-white/25 bg-transparent font-bold text-white hover:bg-white/10">Edit profile</Button></Link> : <Button type="button" onClick={follow} aria-label={`${profile.viewer_following ? 'Unfollow' : 'Follow'} ${profile.display_name}`} className={`rounded-full px-5 font-bold ${profile.viewer_following ? 'border border-white/25 bg-transparent text-white hover:border-red-500/50 hover:bg-red-500/10 hover:text-red-300' : 'bg-[#eff3f4] text-black hover:bg-white'}`}>{profile.viewer_following ? 'Following' : 'Follow'}</Button>}</div>
+                <div className="flex items-start justify-between gap-3"><Avatar profile={profile} />{isSelf ? <Link to="/social?view=profile"><Button variant="outline" className="rounded-full border-white/25 bg-transparent font-bold text-white hover:bg-white/10">Edit profile</Button></Link> : <div className="flex flex-wrap justify-end gap-2"><Button type="button" onClick={toggleMute} variant="outline" className="rounded-full border-white/20 bg-transparent text-white hover:bg-white/10"><VolumeX className="mr-2 h-4 w-4" />{profile.viewer_muted ? 'Unmute' : 'Mute'}</Button><Button type="button" onClick={toggleBlock} variant="outline" className="rounded-full border-red-500/30 bg-transparent text-red-300 hover:bg-red-500/10"><ShieldOff className="mr-2 h-4 w-4" />{profile.viewer_blocked ? 'Unblock' : 'Block'}</Button><Button type="button" onClick={follow} aria-label={`${profile.viewer_following ? 'Unfollow' : 'Follow'} ${profile.display_name}`} className={`rounded-full px-5 font-bold ${profile.viewer_following ? 'border border-white/25 bg-transparent text-white hover:border-red-500/50 hover:bg-red-500/10 hover:text-red-300' : 'bg-[#eff3f4] text-black hover:bg-white'}`}>{profile.viewer_following ? 'Following' : 'Follow'}</Button></div>}</div>
                 <div className="mt-3 flex items-center gap-1"><h1 className="text-xl font-extrabold">{profile.display_name}</h1>{profile.verified ? <VerifiedBadge type={profile.verification_type} /> : null}</div>
                 {profile.handle ? <p className="text-gray-500">{handleFor(profile.handle)}</p> : null}
                 {profile.bio ? <p className="mt-3 whitespace-pre-wrap text-[15px]">{profile.bio}</p> : null}

@@ -12,6 +12,7 @@ import { Textarea } from '../components/ui/textarea';
 import {
   AtSign,
   BadgeCheck,
+  Bell,
   Bookmark,
   Camera,
   Feather,
@@ -26,6 +27,7 @@ import {
   Music2,
   Search,
   ShieldCheck,
+  ShieldOff,
   Sparkles,
   UserCircle,
   Users,
@@ -66,6 +68,8 @@ const navigation = [
   { key: 'home', label: 'Timeline', icon: Home },
   { key: 'explore', label: 'Discover', icon: Search },
   { key: 'bookmarks', label: 'Saved', icon: Bookmark, requiresAuth: true },
+  { key: 'notifications', label: 'Notifications', icon: Bell, requiresAuth: true },
+  { key: 'safety', label: 'Safety', icon: ShieldOff, requiresAuth: true },
   { key: 'profile', label: 'My profile', icon: UserCircle, requiresAuth: true },
   { key: 'verification', label: 'Badges', icon: BadgeCheck, requiresAuth: true },
 ];
@@ -165,6 +169,8 @@ export default function SocialFeed() {
   const [feedMode, setFeedMode] = useState('for_you');
   const [posts, setPosts] = useState([]);
   const [bookmarks, setBookmarks] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [safetyLists, setSafetyLists] = useState({ blocked: [], muted: [] });
   const [releases, setReleases] = useState([]);
   const [socialProfile, setSocialProfile] = useState(null);
   const [socialProfileForm, setSocialProfileForm] = useState(emptySocialProfile);
@@ -300,6 +306,21 @@ export default function SocialFeed() {
   useEffect(() => {
     if (section === 'bookmarks') loadBookmarks();
   }, [loadBookmarks, section]);
+
+  useEffect(() => {
+    if (!user || section !== 'notifications') return;
+    socialAPI.getNotifications().then(({ data }) => {
+      setNotifications(data?.items || []);
+      if (data?.unread_count) socialAPI.markNotificationsRead().catch(() => {});
+    }).catch((err) => setError(getApiErrorMessage(err, 'Could not load notifications.')));
+  }, [section, user]);
+
+  const loadSafetyLists = useCallback(() => {
+    if (!user) return;
+    socialAPI.getSafetyLists().then(({ data }) => setSafetyLists(data || { blocked: [], muted: [] })).catch((err) => setError(getApiErrorMessage(err, 'Could not load safety settings.')));
+  }, [user]);
+
+  useEffect(() => { if (section === 'safety') loadSafetyLists(); }, [loadSafetyLists, section]);
 
   const liveReleases = useMemo(
     () => releases.filter((release) => ['approved', 'distributed', 'live'].includes(String(release.status || '').toLowerCase())),
@@ -572,6 +593,27 @@ export default function SocialFeed() {
     setReportDraft({ post, reason: reportReasons[0]?.id || 'other', details: '' });
   };
 
+  const editPost = async (post) => {
+    const body = window.prompt('Edit your post', post.body || '');
+    if (body == null || !body.trim() || body.trim() === post.body) return;
+    try {
+      const { data } = await socialAPI.updatePost(post.id, { body: body.trim() });
+      updatePostCollections(post.id, () => data?.post || { body: body.trim(), edited_at: new Date().toISOString() });
+      setMessage(data?.message || 'Post updated.');
+      await latestLoad.current();
+    } catch (err) { setError(getApiErrorMessage(err, 'Could not edit this post.')); }
+  };
+
+  const deletePost = async (post) => {
+    if (!window.confirm('Delete this post? This cannot be undone.')) return;
+    try {
+      await socialAPI.deletePost(post.id);
+      setPosts((current) => current.filter((item) => item.id !== post.id && item.reposted_post?.id !== post.id && item.original_post?.id !== post.id));
+      setBookmarks((current) => current.filter((item) => item.id !== post.id));
+      setMessage('Post deleted.');
+    } catch (err) { setError(getApiErrorMessage(err, 'Could not delete this post.')); }
+  };
+
   const submitReport = async (event) => {
     event.preventDefault();
     if (submittingReport || !reportDraft.post?.id) return;
@@ -589,7 +631,7 @@ export default function SocialFeed() {
     }
   };
 
-  const postCardProps = { onLike: likePost, onBookmark: bookmarkPost, onRepost: repostPost, onQuote: focusComposer, onReport: openReport };
+  const postCardProps = { onLike: likePost, onBookmark: bookmarkPost, onRepost: repostPost, onQuote: focusComposer, onReport: openReport, onEdit: editPost, onDelete: deletePost };
 
   return (
     <div className="min-h-screen bg-[#050505] bg-[radial-gradient(circle_at_12%_0%,rgba(255,255,255,0.055),transparent_34rem)] font-sans text-[#f5f5f5] antialiased selection:bg-white/20">
@@ -626,6 +668,8 @@ export default function SocialFeed() {
           {section === 'bookmarks' ? <BookmarksView handle={socialProfile?.handle} loading={loadingBookmarks} posts={bookmarks} postCardProps={postCardProps} /> : null}
           {section === 'profile' ? (loading ? <TimelineLoader /> : socialProfile ? <ProfileView user={user} profile={socialProfile} form={socialProfileForm} setForm={setSocialProfileForm} stats={profileStats} status={myStatus} verification={verification} saving={savingProfile} saveProfile={saveProfile} uploadProfileImage={uploadProfileImage} uploadingProfileImage={uploadingProfileImage} socialSuspension={socialSuspension} postCardProps={postCardProps} /> : <EmptyState icon={UserCircle} title="Profile unavailable" body="Your social profile could not be loaded. Refresh the page before making profile changes." />) : null}
           {section === 'verification' ? <VerificationView verification={verification} /> : null}
+          {section === 'notifications' ? <NotificationsView items={notifications} /> : null}
+          {section === 'safety' ? <SafetyView lists={safetyLists} refresh={loadSafetyLists} setError={setError} /> : null}
         </main>
 
         <RightRail searchTerm={searchTerm} setSearchTerm={setSearchTerm} runSearch={runSearch} suggestedUsers={suggestedUsers} liveReleases={railReleases} onFollow={followUser} user={user} />
@@ -686,6 +730,8 @@ const socialRouteLinks = {
   bookmarks: '/social?view=bookmarks',
   profile: '/social?view=profile',
   verification: '/social/verification',
+  notifications: '/social?view=notifications',
+  safety: '/social?view=safety',
 };
 
 export function SocialRouteShell({ children, user, activeKey = '' }) {
@@ -1017,6 +1063,21 @@ function AppealPanel({ status, verification }) {
   };
 
   return <section className="border-t border-white/10 p-4"><div className="rounded-2xl border border-white/15 p-4"><h2 className="font-bold">Appeal a moderation decision</h2><p className="mt-1 text-sm text-gray-500">Explain why the team should review the decision again.</p>{result ? <p className="mt-3 rounded-xl bg-white/5 px-3 py-2 text-sm text-gray-300">{result}</p> : null}<form onSubmit={submit} className="mt-4 space-y-3"><select value={target} onChange={(event) => setTarget(event.target.value)} className="w-full rounded-xl border border-white/15 bg-black px-3 py-3 text-sm text-white"><option value="">Choose a decision</option>{appealTargets.map((item) => <option key={`${item.type}:${item.id}`} value={`${item.type}:${item.id}`}>{item.label}</option>)}</select><Textarea value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Give the facts the reviewer should consider (at least 10 characters)." className="min-h-24 border-white/15 bg-transparent text-white" /><Button type="submit" disabled={submitting || !target || reason.trim().length < 10} className="rounded-full bg-white px-5 font-bold text-black hover:bg-gray-200">{submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Submit appeal'}</Button></form></div></section>;
+}
+
+function NotificationsView({ items }) {
+  return <><SectionHeader title="Notifications" subtitle="Replies, likes, follows, moderation, and badge updates" />{items.length ? <div>{items.map((item) => <Link key={item.id} to={item.link || '/social'} className={`block border-b border-[#2a2a2a] px-4 py-4 transition hover:bg-white/[0.035] ${item.is_read ? '' : 'bg-white/[0.04]'}`}><div className="flex gap-3"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#202020]"><Bell className="h-5 w-5 text-[#d4d4d4]" /></span><div className="min-w-0"><p className="font-bold text-white">{item.title}</p><p className="mt-1 text-sm leading-5 text-[#a3a3a3]">{item.body}</p><time className="mt-2 block text-xs text-[#666]">{item.created_at ? new Date(item.created_at).toLocaleString() : ''}</time></div></div></Link>)}</div> : <EmptyState icon={Bell} title="Nothing new yet" body="Your TRB Today activity and account updates will appear here." />}</>;
+}
+
+function SafetyView({ lists, refresh, setError }) {
+  const remove = async (kind, person) => {
+    try {
+      if (kind === 'blocked') await socialAPI.unblockUser(person.id); else await socialAPI.unmuteUser(person.id);
+      refresh();
+    } catch (err) { setError(getApiErrorMessage(err, `Could not remove this ${kind === 'blocked' ? 'block' : 'mute'}.`)); }
+  };
+  const rows = (title, kind, people, description) => <section className="border-b border-[#2a2a2a]"><div className="px-4 py-4"><h2 className="font-unbounded text-lg font-bold">{title}</h2><p className="mt-1 text-sm text-[#8a8a8a]">{description}</p></div>{people.length ? people.map((person) => <div key={`${kind}-${person.id}`} className="flex items-center gap-3 border-t border-[#2a2a2a] px-4 py-3"><Avatar src={person.profile_image_url} name={person.display_name} className="h-10 w-10" /><div className="min-w-0 flex-1"><p className="truncate font-bold">{person.display_name}</p><p className="truncate text-sm text-[#8a8a8a]">{getHandle(person.handle)}</p></div><Button type="button" variant="outline" onClick={() => remove(kind, person)} className="rounded-full border-white/20 bg-transparent text-white hover:bg-white/10">{kind === 'blocked' ? 'Unblock' : 'Unmute'}</Button></div>) : <p className="border-t border-[#2a2a2a] px-4 py-5 text-sm text-[#666]">No accounts here.</p>}</section>;
+  return <><SectionHeader title="Safety" subtitle="Control who you see and who can interact with you" />{rows('Blocked accounts', 'blocked', lists.blocked || [], 'Blocked accounts cannot follow or interact with you, and neither account sees the other.')}{rows('Muted accounts', 'muted', lists.muted || [], 'Muted accounts are removed from your timeline without being notified.')}</>;
 }
 
 function VerificationView({ verification }) {

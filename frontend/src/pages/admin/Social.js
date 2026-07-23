@@ -251,6 +251,7 @@ export default function AdminSocial() {
   const [dmcaNotices, setDmcaNotices] = useState([]);
   const [applications, setApplications] = useState([]);
   const [socialUsers, setSocialUsers] = useState([]);
+  const [analytics, setAnalytics] = useState({ summary: {}, daily: [] });
   const [autoSettings, setAutoSettings] = useState(DEFAULT_AUTO_SETTINGS);
   const [autoRemovals, setAutoRemovals] = useState([]);
   const [autoApiAvailable, setAutoApiAvailable] = useState(false);
@@ -294,6 +295,7 @@ export default function AdminSocial() {
         adminAPI.getSocialDmcaNotices(dmcaStatus),
         adminAPI.getVerificationApplications(verificationStatus),
         adminAPI.getSocialUsers({ limit: 25 }),
+        adminAPI.getSocialAnalytics({ days: 30 }).catch(() => ({ data: { summary: {}, daily: [] } })),
       ]);
       const extraCommentsPromise = Promise.all(extraCommentStatuses.map(async (status) => {
         const response = await adminAPI.getSocialModerationQueue(status);
@@ -307,7 +309,7 @@ export default function AdminSocial() {
         : Promise.resolve(null);
       const [core, auto, extraCommentQueues] = await Promise.all([corePromise, autoPromise, extraCommentsPromise]);
       if (requestId !== loadRequestId.current) return;
-      const [queueRes, postsRes, publishedRes, reportsRes, appealsRes, dmcaRes, applicationsRes, usersRes] = core;
+      const [queueRes, postsRes, publishedRes, reportsRes, appealsRes, dmcaRes, applicationsRes, usersRes, analyticsRes] = core;
       const commentsByStatus = {
         pending_review: queueRes.data?.comments || [],
         approved: publishedRes.data?.comments || [],
@@ -329,6 +331,7 @@ export default function AdminSocial() {
       setDmcaNotices(dmcaRes.data?.items || []);
       setApplications(applicationsRes.data?.items || []);
       setSocialUsers(usersRes.data?.items || []);
+      setAnalytics(analyticsRes.data || { summary: {}, daily: [] });
       if (auto) {
         setAutoApiAvailable(true);
         setAutoSettings(normalizeAutoSettings(auto[0].data));
@@ -729,6 +732,7 @@ export default function AdminSocial() {
                     onNavigate={setActiveTab}
                     onReviewPost={reviewPost}
                     onReviewComment={reviewComment}
+                    analytics={analytics}
                   />
                 )}
 
@@ -886,7 +890,7 @@ function NavButton({ item, active, count, onClick, mobile = false }) {
   );
 }
 
-function OverviewPanel({ settings, autoApiAvailable, enabledKeywordCount, autoRemovals, reports, appeals, applications, queue, queueCount, liveCount, actionId, onNavigate, onReviewPost, onReviewComment }) {
+function OverviewPanel({ settings, autoApiAvailable, enabledKeywordCount, autoRemovals, reports, appeals, applications, queue, queueCount, liveCount, actionId, onNavigate, onReviewPost, onReviewComment, analytics }) {
   const workItems = [
     { label: 'Reports waiting', value: reports.length, tab: 'reports', icon: Flag, tone: 'text-amber-300' },
     { label: 'Appeals waiting', value: appeals.length, tab: 'appeals', icon: RotateCcw, tone: 'text-sky-300' },
@@ -915,6 +919,16 @@ function OverviewPanel({ settings, autoApiAvailable, enabledKeywordCount, autoRe
         <Metric label="Active terms" value={autoApiAvailable ? enabledKeywordCount : '—'} icon={Hash} />
         <Metric label="Auto-removed" value={autoApiAvailable ? autoRemovals.length : '—'} icon={Trash2} />
         <Metric label="Human queue" value={reports.length + appeals.length} icon={Users} />
+      </section>
+
+      <SectionTitle icon={Activity} title="Last 30 days" subtitle="TRB Today activity, safety, and membership signals" />
+      <section className="border-b border-[#2f3336] bg-[#080808] p-4 sm:p-5">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+          {[['Active users', analytics?.summary?.active_users], ['Posts', analytics?.summary?.posts], ['Replies', analytics?.summary?.replies], ['Removals', analytics?.summary?.removals], ['Reports', analytics?.summary?.reports], ['Warnings', analytics?.summary?.warnings], ['Paid members', analytics?.summary?.paid_memberships]].map(([label, value]) => <div key={label} className="rounded-xl border border-[#2f3336] bg-[#111] p-3"><p className="text-[10px] font-bold uppercase tracking-wider text-[#71767b]">{label}</p><p className="mt-1 text-2xl font-black text-white">{Number(value || 0).toLocaleString()}</p></div>)}
+        </div>
+        <div className="mt-4 flex h-28 items-end gap-1 rounded-xl border border-[#2f3336] bg-black p-3" aria-label="Daily posts and replies chart">
+          {(analytics?.daily || []).map((day) => { const total = Number(day.posts || 0) + Number(day.replies || 0); const maximum = Math.max(1, ...(analytics.daily || []).map((item) => Number(item.posts || 0) + Number(item.replies || 0))); return <div key={day.date} title={`${day.date}: ${day.posts || 0} posts, ${day.replies || 0} replies`} className="min-w-1 flex-1 rounded-t bg-gradient-to-t from-[#525252] to-[#d4d4d4]" style={{ height: `${Math.max(4, (total / maximum) * 100)}%` }} />; })}
+        </div>
       </section>
 
       <SectionTitle icon={Gauge} title="Needs attention" subtitle="Human decisions that remain with your team" />

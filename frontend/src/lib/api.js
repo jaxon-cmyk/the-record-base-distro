@@ -243,12 +243,19 @@ export const socialAPI = {
   },
   getMyStatus: () => api.get('/social/me/status'),
   getMyAccess: () => api.get('/social/me/access'),
+  getNotifications: (params = {}) => api.get('/social/notifications', { params }),
+  markNotificationsRead: () => api.post('/social/notifications/read-all'),
+  getSafetyLists: () => api.get('/social/me/safety'),
   acknowledgeWarning: () => api.post('/social/me/warnings/acknowledge'),
   exportMine: () => api.get('/social/me/export'),
   getBookmarks: (params = {}) => api.get('/social/bookmarks', { params }),
   createPost: (data) => api.post('/social/posts', data),
+  updatePost: (id, data) => api.patch(`/social/posts/${id}`, data),
+  deletePost: (id) => api.delete(`/social/posts/${id}`),
   getPost: (id) => api.get(`/social/posts/${id}`),
   createComment: (id, data) => api.post(`/social/posts/${id}/comments`, data),
+  updateComment: (id, data) => api.patch(`/social/comments/${id}`, data),
+  deleteComment: (id) => api.delete(`/social/comments/${id}`),
   likePost: (id) => api.post(`/social/posts/${id}/like`),
   unlikePost: (id) => api.delete(`/social/posts/${id}/like`),
   bookmarkPost: (id) => api.post(`/social/posts/${id}/bookmark`),
@@ -262,6 +269,10 @@ export const socialAPI = {
   unfollowArtist: (id) => api.delete(`/social/artists/${id}/follow`),
   followUser: (id) => api.post(`/social/users/${id}/follow`),
   unfollowUser: (id) => api.delete(`/social/users/${id}/follow`),
+  blockUser: (id) => api.post(`/social/users/${id}/block`),
+  unblockUser: (id) => api.delete(`/social/users/${id}/block`),
+  muteUser: (id) => api.post(`/social/users/${id}/mute`),
+  unmuteUser: (id) => api.delete(`/social/users/${id}/mute`),
 };
 
 export const verificationAPI = {
@@ -271,6 +282,7 @@ export const verificationAPI = {
   resumePaymentSetup: (applicationId, data) => api.post(`/verification/applications/${applicationId}/payment-setup`, data),
   subscribe: (data) => api.post('/verification/subscribe', data),
   cancelSubscription: (data = {}) => api.post('/verification/subscription/cancel', data),
+  changeSubscription: (data) => api.post('/verification/subscription/change', data),
 };
 
 export const artistProfileAPI = {
@@ -1119,6 +1131,7 @@ export const adminAPI = {
   updateSocialBlockedKeyword: (id, data) => api.patch(`/admin/social/blocked-keywords/${id}`, data),
   deleteSocialBlockedKeyword: (id) => api.delete(`/admin/social/blocked-keywords/${id}`),
   getSocialUsers: (params = {}) => api.get('/admin/social/users', { params }),
+  getSocialAnalytics: (params = {}) => api.get('/admin/social/analytics', { params }),
   updateSocialUserRestriction: (id, data) => api.patch(`/admin/social/users/${id}/restriction`, data),
   getVerificationApplications: (status = 'pending') => api.get('/admin/verification/applications', { params: { status } }),
   reviewVerificationApplication: (id, data) => api.patch(`/admin/verification/applications/${id}`, data),

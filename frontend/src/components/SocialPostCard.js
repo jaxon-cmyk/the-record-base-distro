@@ -7,9 +7,11 @@ import {
   MessageCircle,
   MoreHorizontal,
   Music2,
+  Pencil,
   Quote,
   Repeat2,
   Share,
+  Trash2,
 } from 'lucide-react';
 import { Button } from './ui/button';
 import VerifiedBadge from './VerifiedBadge';
@@ -105,7 +107,7 @@ function QuotedPost({ post }) {
   );
 }
 
-export default function SocialPostCard({ post, onLike, onBookmark, onRepost, onQuote, onReport, compact = false, detail = false }) {
+export default function SocialPostCard({ post, onLike, onBookmark, onRepost, onQuote, onReport, onEdit, onDelete, compact = false, detail = false }) {
   const [shared, setShared] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [pendingActions, setPendingActions] = useState(() => new Set());
@@ -190,7 +192,7 @@ export default function SocialPostCard({ post, onLike, onBookmark, onRepost, onQ
                 {!detail && timestamp ? <span className="text-gray-600">·</span> : null}
                 {!detail && timestamp ? isPublic ? <Link to={postPath} className="text-gray-500 hover:underline">{timestamp}</Link> : <span className="text-gray-500">{timestamp}</span> : null}
               </div>
-              {onReport && isPublic ? (
+              {((onReport && isPublic) || (original?.viewer_is_author && (onEdit || onDelete))) ? (
                 <>
                   <div ref={menuRef}>
                     <Button type="button" variant="ghost" onClick={() => setMenuOpen((current) => !current)} className="-mr-2 -mt-2 h-9 w-9 shrink-0 rounded-xl p-0 text-[#8a8a8a] hover:bg-[#3a3a3a]/10 hover:text-[#d4d4d4]" aria-label="Post options" aria-haspopup="menu" aria-expanded={menuOpen}>
@@ -198,9 +200,11 @@ export default function SocialPostCard({ post, onLike, onBookmark, onRepost, onQ
                     </Button>
                     {menuOpen ? (
                     <div role="menu" className="absolute right-0 top-7 z-20 min-w-48 overflow-hidden rounded-xl border border-[#2a2a2a] bg-[#111111] py-1 shadow-[0_18px_50px_rgba(0,0,0,0.45)]">
-                      <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); onReport(original); }} className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-semibold text-red-300 hover:bg-white/10 focus-visible:bg-white/10 focus-visible:outline-none">
+                      {original?.viewer_is_author && onEdit ? <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); onEdit(original); }} className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-semibold text-white hover:bg-white/10 focus-visible:bg-white/10 focus-visible:outline-none"><Pencil className="h-4 w-4" />Edit post</button> : null}
+                      {original?.viewer_is_author && onDelete ? <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); onDelete(original); }} className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-semibold text-red-300 hover:bg-white/10 focus-visible:bg-white/10 focus-visible:outline-none"><Trash2 className="h-4 w-4" />Delete post</button> : null}
+                      {onReport && isPublic && !original?.viewer_is_author ? <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); onReport(original); }} className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-semibold text-red-300 hover:bg-white/10 focus-visible:bg-white/10 focus-visible:outline-none">
                         <Flag className="h-4 w-4" />Report post
-                      </button>
+                      </button> : null}
                     </div>
                     ) : null}
                   </div>

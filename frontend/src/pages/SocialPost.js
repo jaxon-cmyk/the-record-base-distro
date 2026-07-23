@@ -188,7 +188,7 @@ export default function SocialPost() {
         };
         setPost((current) => current ? {
           ...current,
-          comments: [...(current.comments || []), { ...createdComment, author }],
+          comments: [...(current.comments || []), { ...createdComment, author, viewer_is_author: true }],
           comment_count: Number(current.comment_count || 0) + 1,
         } : current);
       }
@@ -293,6 +293,28 @@ export default function SocialPost() {
     }
   };
 
+  const editPost = async (item) => {
+    const body = window.prompt('Edit your post', item.body || '');
+    if (body == null || !body.trim() || body.trim() === item.body) return;
+    try { const { data } = await socialAPI.updatePost(item.id, { body: body.trim() }); setPost(data?.post || { ...item, body: body.trim() }); setMessage(data?.message || 'Post updated.'); } catch (err) { setError(apiError(err, 'Could not edit post.')); }
+  };
+
+  const deletePost = async (item) => {
+    if (!window.confirm('Delete this post? This cannot be undone.')) return;
+    try { await socialAPI.deletePost(item.id); window.location.assign('/social'); } catch (err) { setError(apiError(err, 'Could not delete post.')); }
+  };
+
+  const editReply = async (item) => {
+    const body = window.prompt('Edit your reply', item.body || '');
+    if (body == null || !body.trim() || body.trim() === item.body) return;
+    try { const { data } = await socialAPI.updateComment(item.id, { body: body.trim() }); setPost((current) => ({ ...current, comments: current.comments.map((reply) => reply.id === item.id ? { ...reply, ...(data?.comment || {}), body: body.trim() } : reply) })); setMessage(data?.message || 'Reply updated.'); } catch (err) { setError(apiError(err, 'Could not edit reply.')); }
+  };
+
+  const deleteReply = async (item) => {
+    if (!window.confirm('Delete this reply? This cannot be undone.')) return;
+    try { await socialAPI.deleteComment(item.id); setPost((current) => ({ ...current, comments: current.comments.filter((reply) => reply.id !== item.id), comment_count: Math.max(0, Number(current.comment_count || 0) - 1) })); setMessage('Reply deleted.'); } catch (err) { setError(apiError(err, 'Could not delete reply.')); }
+  };
+
   return (
     <SocialRouteShell user={user} activeKey="home">
         <header className="sticky top-0 z-30 flex h-[58px] items-center gap-4 border-b border-[#2a2a2a] bg-[#0a0a0a]/90 px-4 backdrop-blur-xl">
@@ -304,7 +326,7 @@ export default function SocialPost() {
 
         {loading ? <div role="status" className="animate-pulse px-4 py-6"><div className="flex gap-3"><div className="h-11 w-11 rounded-full bg-white/10" /><div className="flex-1"><div className="h-3 w-40 rounded bg-white/10" /><div className="mt-4 h-3 w-full rounded bg-white/[0.07]" /><div className="mt-2 h-3 w-4/5 rounded bg-white/[0.07]" /><div className="mt-5 h-64 rounded-2xl bg-white/[0.06]" /></div></div><span className="sr-only">Loading post…</span></div> : post ? (
           <>
-            <SocialPostCard detail post={post} onLike={likePost} onBookmark={bookmarkPost} onRepost={repostPost} onQuote={() => user ? setShowQuote(true) : setError('Log in to quote posts.')} onReport={(item) => openReport('post', item.id)} />
+            <SocialPostCard detail post={post} onLike={likePost} onBookmark={bookmarkPost} onRepost={repostPost} onQuote={() => user ? setShowQuote(true) : setError('Log in to quote posts.')} onReport={(item) => openReport('post', item.id)} onEdit={editPost} onDelete={deletePost} />
 
             {user ? (
               <form onSubmit={submitComment} className="flex gap-3 border-b border-[#2a2a2a] bg-[#111111]/45 px-4 py-4 transition-colors focus-within:bg-[#171717]">
@@ -325,7 +347,7 @@ export default function SocialPost() {
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 text-sm">{item.author?.id ? <Link to={`/social/users/${item.author.id}`} className="truncate font-bold hover:underline">{item.author?.name || item.author_name}</Link> : <span className="truncate font-bold">{item.author?.name || item.author_name}</span>}{item.author?.verified ? <VerifiedBadge type={item.author.verification_type} size="sm" /> : null}{handleFor(item.author) ? <span className="truncate text-gray-500">{handleFor(item.author)}</span> : null}{formatTimestamp(item.approved_at || item.created_at) ? <><span className="text-gray-600">·</span><time className="text-gray-500" dateTime={item.approved_at || item.created_at}>{formatTimestamp(item.approved_at || item.created_at)}</time></> : null}</div>
                     <p className="mt-1 whitespace-pre-wrap break-words text-[15px] leading-5 text-gray-100">{item.body}</p>
-                    {user ? <button type="button" onClick={() => openReport('comment', item.id)} className="mt-2 text-xs text-gray-600 hover:text-red-400">Report</button> : null}
+                    {user ? <div className="mt-2 flex gap-3 text-xs">{item.viewer_is_author ? <><button type="button" onClick={() => editReply(item)} className="text-gray-500 hover:text-white">Edit</button><button type="button" onClick={() => deleteReply(item)} className="text-red-400 hover:text-red-300">Delete</button></> : <button type="button" onClick={() => openReport('comment', item.id)} className="text-gray-600 hover:text-red-400">Report</button>}</div> : null}
                   </div>
                 </article>
               ))}
