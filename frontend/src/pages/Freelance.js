@@ -23,22 +23,59 @@ import './Freelance.css';
 
 const SHOWREEL_TRACKS = [
   {
+    owner: 'Jaxon',
     title: 'Involved',
     artist: 'Jaxon West',
+    switcherLabel: 'Involved · Solo',
     label: 'Released work · 30-second preview',
     image: '/freelance/jaxon-west.jpg',
     source: 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/e6/9c/fc/e69cfc8b-aa9f-f3b9-3270-b5b941eceb1c/mzaf_3002258993695302183.plus.aac.p.m4a',
     profile: 'https://music.apple.com/us/artist/jaxon-west/1819284825',
   },
   {
+    owner: 'Jaxon',
+    title: 'Involved',
+    artist: 'Jaxon West feat. Jeremiah Branham',
+    switcherLabel: 'Involved · Jeremiah',
+    label: 'Released work · 30-second preview',
+    image: 'https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/40/8d/75/408d7555-77ac-371a-b7d1-18f046c2c7b2/1117670.jpg/1000x1000bb.jpg',
+    source: 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/1c/e6/f6/1ce6f6b3-5681-72cf-ad98-c58239da96b4/mzaf_17678529517549370475.plus.aac.p.m4a',
+    profile: 'https://music.apple.com/us/album/involved-feat-jeremiah-branham-feat-jeremiah-branham/6775857093?i=6775857445',
+  },
+  {
+    owner: 'Jaxon',
+    title: 'Involved',
+    artist: 'Jaxon West feat. Hayden Bone',
+    switcherLabel: 'Involved · Hayden',
+    label: 'Released work · 30-second preview',
+    image: 'https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/7d/99/73/7d9973f5-5151-16d2-0967-e671efe598aa/artwork.jpg/1000x1000bb.jpg',
+    source: 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/a9/43/c7/a943c709-8c6c-dd17-9915-26c3761b381d/mzaf_7666002463132608450.plus.aac.p.m4a',
+    profile: 'https://music.apple.com/us/album/involved-feat-hayden-bone/6788018883?i=6788018886',
+  },
+  {
+    owner: 'Jaxon',
+    title: 'Walk With Him',
+    artist: 'Jaxon West',
+    switcherLabel: 'Walk With Him',
+    label: 'Released work · 30-second preview',
+    image: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/a9/7e/65/a97e65df-5a13-9dd5-2da0-a8a15633018a/1049778.jpg/1000x1000bb.jpg',
+    source: 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/4b/d7/a2/4bd7a2f2-0ad3-8817-642c-deb645a7078f/mzaf_2282135430834264327.plus.aac.p.m4a',
+    profile: 'https://music.apple.com/us/album/walk-with-him/1893772882?i=1893772885',
+  },
+  {
+    owner: 'Boone',
     title: 'Mission Statement (Shortened)',
     artist: 'Boone McCord',
+    switcherLabel: 'Boone McCord',
     label: 'Released work · 30-second preview',
     image: '/freelance/boone-mccord.jpg',
     source: 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/68/4a/2f/684a2f58-7e68-9218-8f26-184363525a15/mzaf_5598527156107410800.plus.aac.p.m4a',
     profile: 'https://music.apple.com/us/artist/boone-mccord/1792581030',
   },
 ];
+
+const JAXON_SHOWREEL_TRACKS = SHOWREEL_TRACKS.filter((track) => track.owner === 'Jaxon');
+const BOONE_SHOWREEL_TRACKS = SHOWREEL_TRACKS.filter((track) => track.owner === 'Boone');
 
 const SERVICES = [
   {
@@ -203,16 +240,16 @@ function getLocalDateInputValue(date = new Date()) {
   return `${year}-${month}-${day}`;
 }
 
-function ShowreelPlayer({ initialIndex = 0, locked = false }) {
+function ShowreelPlayer({ tracks = SHOWREEL_TRACKS, initialIndex = 0, locked = false }) {
   const audioRef = useRef(null);
   const [activeIndex, setActiveIndex] = useState(initialIndex);
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [duration, setDuration] = useState(30);
   const [audioError, setAudioError] = useState('');
-  const track = SHOWREEL_TRACKS[activeIndex];
+  const track = tracks[activeIndex] || tracks[0];
 
-  useEffect(() => setActiveIndex(initialIndex), [initialIndex]);
+  useEffect(() => setActiveIndex(initialIndex), [initialIndex, tracks]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -244,7 +281,7 @@ function ShowreelPlayer({ initialIndex = 0, locked = false }) {
 
   const selectTrack = (nextIndex) => {
     if (locked) return;
-    setActiveIndex((nextIndex + SHOWREEL_TRACKS.length) % SHOWREEL_TRACKS.length);
+    setActiveIndex((nextIndex + tracks.length) % tracks.length);
   };
 
   const seek = (event) => {
@@ -319,7 +356,7 @@ function ShowreelPlayer({ initialIndex = 0, locked = false }) {
 
         {!locked && (
           <div className="freelance-track-switcher" aria-label="Choose a showreel preview">
-            {SHOWREEL_TRACKS.map((item, index) => (
+            {tracks.map((item, index) => (
               <button
                 key={`${item.artist}-${item.title}`}
                 type="button"
@@ -327,7 +364,7 @@ function ShowreelPlayer({ initialIndex = 0, locked = false }) {
                 onClick={() => selectTrack(index)}
               >
                 <span>{String(index + 1).padStart(2, '0')}</span>
-                {item.artist}
+                {item.switcherLabel || item.title}
               </button>
             ))}
           </div>
@@ -605,7 +642,7 @@ function FreelanceHome() {
 
       <section className="freelance-home-listen">
         <div className="freelance-section">
-          <div className="freelance-section-heading freelance-section-heading-split"><div><SectionLabel>Our music</SectionLabel><h2>A couple of our releases.</h2></div><p>These tracks come from our own artist catalogs. You can find more on each of our pages.</p></div>
+          <div className="freelance-section-heading freelance-section-heading-split"><div><SectionLabel>Our music</SectionLabel><h2>Some of our releases.</h2></div><p>These tracks come from our own artist catalogs. You can find more on each of our pages.</p></div>
           <ShowreelPlayer />
           <Link className="freelance-inline-cta" to="/freelance/work">See more of our work <ArrowRight size={16} /></Link>
         </div>
@@ -684,6 +721,7 @@ function ArtistPage({ artist }) {
   const image = isJaxon ? '/freelance/jaxon-west.jpg' : '/freelance/boone-mccord.jpg';
   const links = isJaxon ? JAXON_LINKS : BOONE_LINKS;
   const services = SERVICES.filter((service) => service.owner === artist);
+  const showreelTracks = isJaxon ? JAXON_SHOWREEL_TRACKS : BOONE_SHOWREEL_TRACKS;
 
   return (
     <>
@@ -693,7 +731,7 @@ function ArtistPage({ artist }) {
         <div className="freelance-artist-hero-copy"><SectionLabel>{handle}</SectionLabel><h1>{name}</h1><p>{isJaxon ? 'I’m Jaxon West. I make my own music and take on Dolby Atmos mixes, selected features, company ads, and brand deals. If you send me a project, you’re talking directly to me.' : 'I’m Boone McCord. I produce, master, design cover art, and take selected features. I like helping artists turn rough ideas into songs they’re ready to release.'}</p><div className="freelance-social-links">{links.map((link) => { const Icon = link.icon; return <a key={link.label} href={link.href} target="_blank" rel="noreferrer"><Icon size={16} /> {link.label}</a>; })}</div><Link className="freelance-artist-cta" to="/freelance/contact">Ask {artist} about a project <ArrowRight size={16} /></Link></div>
       </section>
       <section className="freelance-section freelance-artist-services"><div className="freelance-section-heading"><SectionLabel>Services</SectionLabel><h2>{isJaxon ? 'Dolby Atmos, features, ads + brand deals.' : 'Production, mastering, cover art + features.'}</h2><p>These are the projects I’m taking on now. Starting prices and deliverables are listed below.</p></div><div className="freelance-service-list">{services.map((service) => <ServiceRow key={service.serviceKey} service={service} />)}</div></section>
-      <section className="freelance-artist-bottom"><div className="freelance-section"><SectionLabel>Released music</SectionLabel><h2>Listen to my releases.</h2><ShowreelPlayer initialIndex={isJaxon ? 0 : 1} locked /></div></section>
+      <section className="freelance-artist-bottom"><div className="freelance-section"><SectionLabel>Released music</SectionLabel><h2>Listen to my releases.</h2><ShowreelPlayer tracks={showreelTracks} locked={showreelTracks.length <= 1} /></div></section>
     </>
   );
 }
