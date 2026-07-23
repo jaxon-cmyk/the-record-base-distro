@@ -17,6 +17,7 @@ import {
   Feather,
   Globe2,
   Home,
+  Image as ImageIcon,
   LayoutDashboard,
   Link as LinkIcon,
   Loader2,
