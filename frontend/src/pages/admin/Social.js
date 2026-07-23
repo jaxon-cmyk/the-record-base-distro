@@ -259,7 +259,7 @@ export default function AdminSocial() {
   const [userReason, setUserReason] = useState('');
   const [peopleSearch, setPeopleSearch] = useState('');
   const [suspendedOnly, setSuspendedOnly] = useState(false);
-  const [suspensionDays, setSuspensionDays] = useState('');
+  const [suspensionDays, setSuspensionDays] = useState('7');
   const [postStatus, setPostStatus] = useState('all');
   const [postSearch, setPostSearch] = useState('');
   const [removalSearch, setRemovalSearch] = useState('');
@@ -493,15 +493,29 @@ export default function AdminSocial() {
   };
   const updatePersonRestriction = (person, action) => {
     const duration = Number(suspensionDays);
+    const reason = (userReason || note).trim();
+    if (!reason) {
+      setError('Add an account action note before warning or restricting this user.');
+      return;
+    }
+    if (action === 'ban' && !window.confirm(`Permanently ban ${displayName(person)} from ${SOCIAL_PRODUCT_NAME}? Their main Record Base account will remain active.`)) {
+      return;
+    }
     const payload = {
       action,
-      reason: userReason || note,
+      reason,
       duration_days: action === 'suspend' && Number.isFinite(duration) && duration > 0 ? duration : undefined,
+    };
+    const successMessages = {
+      warn: `${displayName(person)} was warned by email.`,
+      suspend: `${displayName(person)} was temporarily suspended from ${SOCIAL_PRODUCT_NAME}.`,
+      ban: `${displayName(person)} was banned from ${SOCIAL_PRODUCT_NAME} only.`,
+      clear: `${displayName(person)} was restored to ${SOCIAL_PRODUCT_NAME}.`,
     };
     return runAction(
       `person-restriction-${person.id}-${action}`,
       () => adminAPI.updateSocialUserRestriction(person.id, payload),
-      action === 'suspend' ? `${displayName(person)} suspended from ${SOCIAL_PRODUCT_NAME}.` : `${displayName(person)} restored to ${SOCIAL_PRODUCT_NAME}.`,
+      successMessages[action] || `${displayName(person)} restriction updated.`,
     );
   };
 
@@ -1136,33 +1150,41 @@ function PeoplePanel({ users, search, setSearch, suspendedOnly, setSuspendedOnly
     <div>
       <section className="border-b border-[#2f3336] bg-[#080a0d] p-4 sm:p-5">
         <h2 className="text-xl font-extrabold text-white">Account controls</h2>
-        <p className="mt-1 text-sm text-[#71767b]">Search real accounts, review their {SOCIAL_PRODUCT_NAME} history, manage badges, or restrict community access.</p>
+        <p className="mt-1 text-sm text-[#71767b]">Warn, suspend, or ban people from {SOCIAL_PRODUCT_NAME} without affecting their Record Base distribution account.</p>
         <form onSubmit={onSearch} className="mt-4 grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_110px_150px_auto]">
           <div className="relative min-w-0 sm:col-span-2 lg:col-span-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#71767b]" />
             <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, email, handle, label, or ID" className="w-full rounded-full border-[#2f3336] bg-black pl-10 text-white" />
           </div>
-          <Input inputMode="numeric" value={suspensionDays} onChange={(event) => setSuspensionDays(event.target.value)} placeholder="Days" className="w-full rounded-full border-[#2f3336] bg-black text-white" aria-label="Suspension length in days" />
+          <select value={suspensionDays} onChange={(event) => setSuspensionDays(event.target.value)} className="h-10 w-full rounded-full border border-[#2f3336] bg-black px-3 text-sm text-white" aria-label="Temporary suspension length">
+            <option value="1">Suspend 1 day</option>
+            <option value="3">Suspend 3 days</option>
+            <option value="7">Suspend 7 days</option>
+            <option value="14">Suspend 14 days</option>
+            <option value="30">Suspend 30 days</option>
+          </select>
           <label className="flex min-h-10 items-center gap-2 rounded-full border border-[#2f3336] bg-black px-3 text-sm text-[#e7e9ea] transition hover:bg-white/[0.03]">
-            <input type="checkbox" checked={suspendedOnly} onChange={(event) => setSuspendedOnly(event.target.checked)} className="h-4 w-4 accent-[#737373]" /> Suspended only
+            <input type="checkbox" checked={suspendedOnly} onChange={(event) => setSuspendedOnly(event.target.checked)} className="h-4 w-4 accent-[#737373]" /> Restricted only
           </label>
           <Button type="submit" disabled={Boolean(actionId)} className="rounded-full bg-white px-5 font-bold text-black hover:bg-[#d7dbdc]">{actionId === 'people-search' && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Search</Button>
         </form>
         <label htmlFor="people-action-reason" className="mt-4 block text-xs font-semibold uppercase tracking-wide text-[#71767b]">Account action note</label>
-        <Textarea id="people-action-reason" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Required context for badge or suspension changes…" className="mt-2 min-h-[72px] rounded-xl border-[#2f3336] bg-black text-white" />
+        <Textarea id="people-action-reason" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Required reason for warnings, suspensions, bans, restores, or badge changes…" className="mt-2 min-h-[72px] rounded-xl border-[#2f3336] bg-black text-white" />
       </section>
 
       <section>
-        {users.map((person) => <PersonRow key={person.id} person={person} actionId={actionId} onVerify={onVerify} onEligibility={onEligibility} onRestriction={onRestriction} canManageBadges={canManageBadges} hasAuditReason={Boolean(reason.trim())} />)}
+        {users.map((person) => <PersonRow key={person.id} person={person} actionId={actionId} suspensionDays={suspensionDays} onVerify={onVerify} onEligibility={onEligibility} onRestriction={onRestriction} canManageBadges={canManageBadges} hasAuditReason={Boolean(reason.trim())} />)}
         {!users.length && <EmptyState icon={Users} title="No accounts found" body="Try a different name, email, handle, or ID." />}
       </section>
     </div>
   );
 }
 
-function PersonRow({ person, actionId, onVerify, onEligibility, onRestriction, canManageBadges, hasAuditReason }) {
+function PersonRow({ person, actionId, suspensionDays, onVerify, onEligibility, onRestriction, canManageBadges, hasAuditReason }) {
   const name = displayName(person);
-  const suspended = Boolean(person.social_suspension?.active);
+  const restriction = person.social_suspension;
+  const restricted = Boolean(restriction?.active);
+  const socialBanned = restriction?.type === 'ban';
   const verificationStatus = person.verification_status || 'unverified';
   return (
     <article className="border-b border-[#2f3336] p-4 transition hover:bg-white/[0.025] sm:p-5">
@@ -1173,8 +1195,9 @@ function PersonRow({ person, actionId, onVerify, onEligibility, onRestriction, c
             <p className="truncate font-bold text-white">{name}</p>
             {person.verified && <VerifiedBadge type={person.verification_type || 'blue'} />}
             <StatusPill label={verificationStatus} tone={person.verified ? 'green' : verificationStatus === 'revoked' ? 'red' : 'neutral'} />
-            {suspended && <StatusPill label={`${SOCIAL_PRODUCT_NAME} suspended`} tone="red" />}
-            {person.banned_at && <StatusPill label="Account banned" tone="red" />}
+            {restricted && <StatusPill label={socialBanned ? `${SOCIAL_PRODUCT_NAME} banned` : `${SOCIAL_PRODUCT_NAME} suspended`} tone="red" />}
+            {person.social_warning_count > 0 && <StatusPill label={person.social_warning ? `${person.social_warning_count} warning${person.social_warning_count === 1 ? '' : 's'} · awaiting acknowledgement` : `${person.social_warning_count} warning${person.social_warning_count === 1 ? '' : 's'}`} tone={person.social_warning ? 'red' : 'neutral'} />}
+            {person.banned_at && <StatusPill label="Record Base account banned" tone="red" />}
           </div>
           <p className="mt-1 truncate text-sm text-[#71767b]">{person.social_profile?.handle ? `@${person.social_profile.handle} · ` : ''}{person.email}</p>
           <p className="mt-1 truncate text-xs text-[#71767b]">{person.role || 'user'} · ID {person.id}</p>
@@ -1188,10 +1211,17 @@ function PersonRow({ person, actionId, onVerify, onEligibility, onRestriction, c
         <MiniStat label="Reports" value={person.counts?.reports || 0} />
       </div>
 
-      {suspended && (
+      {person.social_warning_count > 0 && person.social_last_warning_reason && (
+        <div className="mt-4 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] p-3 text-sm text-amber-100">
+          <p className="text-xs font-bold uppercase tracking-wide text-amber-300">Latest warning{person.social_warning ? ' · awaiting acknowledgement' : ' · acknowledged'}</p>
+          <p className="mt-1">{person.social_last_warning_reason}</p>
+        </div>
+      )}
+
+      {restricted && (
         <div className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-100">
-          <p>{person.social_suspension.reason || 'No suspension reason recorded.'}</p>
-          <p className="mt-1 text-xs text-red-200/70">{person.social_suspension.suspended_until ? `Until ${formatDate(person.social_suspension.suspended_until)}` : 'Permanent social suspension'}</p>
+          <p>{restriction.reason || 'No restriction reason recorded.'}</p>
+          <p className="mt-1 text-xs text-red-200/70">{socialBanned ? `Permanent ${SOCIAL_PRODUCT_NAME}-only ban` : `Temporary suspension until ${formatDate(restriction.suspended_until)}`}</p>
         </div>
       )}
 
@@ -1199,8 +1229,10 @@ function PersonRow({ person, actionId, onVerify, onEligibility, onRestriction, c
         {canManageBadges && <BadgeSelector person={person} actionId={actionId} hasAuditReason={hasAuditReason} onVerify={onVerify} />}
         {canManageBadges && <ActionButton disabled={Boolean(actionId)} loading={actionId === `person-eligibility-${person.id}-true`} onClick={() => onEligibility(person, true)} icon={ShieldCheck} label="Allow application" />}
         {canManageBadges && <ActionButton disabled={Boolean(actionId)} loading={actionId === `person-eligibility-${person.id}-false`} onClick={() => onEligibility(person, false)} icon={XCircle} label="Block application" />}
-        {!suspended && <ActionButton disabled={Boolean(actionId)} loading={actionId === `person-restriction-${person.id}-suspend`} onClick={() => onRestriction(person, 'suspend')} icon={UserX} label={`Suspend ${SOCIAL_PRODUCT_NAME}`} danger />}
-        {suspended && <ActionButton disabled={Boolean(actionId)} loading={actionId === `person-restriction-${person.id}-clear`} onClick={() => onRestriction(person, 'clear')} icon={UserCheck} label={`Restore ${SOCIAL_PRODUCT_NAME}`} positive />}
+        <ActionButton disabled={Boolean(actionId) || !hasAuditReason} loading={actionId === `person-restriction-${person.id}-warn`} onClick={() => onRestriction(person, 'warn')} icon={AlertTriangle} label="Warn user" />
+        {!restricted && <ActionButton disabled={Boolean(actionId) || !hasAuditReason} loading={actionId === `person-restriction-${person.id}-suspend`} onClick={() => onRestriction(person, 'suspend')} icon={Clock3} label={`Suspend ${suspensionDays || 7} days`} danger />}
+        {!socialBanned && <ActionButton disabled={Boolean(actionId) || !hasAuditReason} loading={actionId === `person-restriction-${person.id}-ban`} onClick={() => onRestriction(person, 'ban')} icon={UserX} label={`Ban from ${SOCIAL_PRODUCT_NAME}`} danger />}
+        {restricted && <ActionButton disabled={Boolean(actionId) || !hasAuditReason} loading={actionId === `person-restriction-${person.id}-clear`} onClick={() => onRestriction(person, 'clear')} icon={UserCheck} label={`Restore ${SOCIAL_PRODUCT_NAME}`} positive />}
       </div>
     </article>
   );

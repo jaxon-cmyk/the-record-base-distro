@@ -6,6 +6,7 @@ import { useAuth } from "./contexts/AuthContext";
 import { ProtectedRoute, AdminRoute, adminPanelRoles } from "./components/ProtectedRoute";
 import AppErrorBoundary from "./components/AppErrorBoundary";
 import AgreementModal from "./components/AgreementModal";
+import SocialAccessBoundary from "./components/SocialAccessBoundary";
 import { Toaster } from "./components/ui/sonner";
 import { publicAPI } from "./lib/api";
 import { buildPublicSiteUrl } from "./lib/backendUrl";
@@ -33,6 +34,7 @@ import PreSavePage from "./pages/PreSave";
 import PublicArtistProfilePage from "./pages/PublicArtistProfile";
 import PublicAlbumPage from "./pages/PublicAlbumPage";
 import SocialFeed from "./pages/SocialFeed";
+import SocialSignup from "./pages/SocialSignup";
 import SocialPost from "./pages/SocialPost";
 import SocialUserProfile from "./pages/SocialUserProfile";
 import SocialVerification from "./pages/SocialVerification";
@@ -681,15 +683,16 @@ function CoreApp() {
           <Route path="/sponsored-content-policy" element={<SponsoredContentPolicy />} />
           <Route path="/s/:releaseId" element={<SmartLinkPage />} />
           <Route path="/pre-save/:releaseId" element={<PreSavePage />} />
-          <Route path="/social" element={<SocialFeed />} />
+          <Route path="/social" element={<SocialAccessBoundary><SocialFeed /></SocialAccessBoundary>} />
+          <Route path="/social/signup" element={<SocialSignup />} />
           <Route path="/feed" element={<Navigate to="/social" replace />} />
           <Route path="/social/verification" element={
             <ProtectedRoute>
-              <SocialVerification />
+              <SocialAccessBoundary><SocialVerification /></SocialAccessBoundary>
             </ProtectedRoute>
           } />
-          <Route path="/social/posts/:postId" element={<SocialPost />} />
-          <Route path="/social/users/:userId" element={<SocialUserProfile />} />
+          <Route path="/social/posts/:postId" element={<SocialAccessBoundary><SocialPost /></SocialAccessBoundary>} />
+          <Route path="/social/users/:userId" element={<SocialAccessBoundary><SocialUserProfile /></SocialAccessBoundary>} />
           <Route path="/artist/:artistRef" element={<PublicArtistProfilePage />} />
           <Route path="/album/:releaseId" element={<PublicAlbumPage />} />
           <Route path="/release/:releaseId" element={<PublicAlbumPage />} />

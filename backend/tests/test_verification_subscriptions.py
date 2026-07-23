@@ -68,6 +68,8 @@ class MutableCollection:
         for doc in self.docs:
             if self._matches(query, doc):
                 doc.update(update.get("$set", {}))
+                for key, value in update.get("$inc", {}).items():
+                    doc[key] = (doc.get(key) or 0) + value
                 for key, value in update.get("$setOnInsert", {}).items():
                     doc.setdefault(key, value)
                 return SimpleNamespace(matched_count=1, modified_count=1)
@@ -98,6 +100,10 @@ def make_db(*, users=None, applications=None, transactions=None):
         payment_transactions=MutableCollection(transactions),
         artist_profiles=MutableCollection([]),
         store_releases=MutableCollection([]),
+        social_posts=MutableCollection([]),
+        social_comments=MutableCollection([]),
+        social_reports=MutableCollection([]),
+        social_user_follows=MutableCollection([]),
     )
 
 
@@ -559,6 +565,80 @@ def test_revoked_account_can_start_a_new_paid_badge_application(monkeypatch):
     assert len(fake_db.verification_applications.docs) == 2
     assert result["application"]["status"] == "awaiting_payment_method"
     assert result["url"] == "https://checkout.stripe.test/reapply"
+
+
+def test_removed_badge_can_replace_unfinished_basic_checkout_with_new_application(monkeypatch):
+    user = {
+        "_id": "removed-user",
+        "email": "removed@example.com",
+        "role": "artist",
+        "name": "Removed Artist",
+        "verification_status": "revoked",
+        "verification_subscription_plan_tier": "basic",
+        "verification_subscription_status": "checkout_pending",
+        "verification_subscription_session_id": "cs_old_basic",
+    }
+    old_application = {
+        "id": "old-approved-application",
+        "user_id": "removed-user",
+        "plan_tier": "verified",
+        "billing_interval": "month",
+        "verification_type": "blue",
+        "status": "approved",
+        "billing_status": "included",
+        "created_at": "2026-07-22T00:00:00+00:00",
+    }
+    old_checkout = {
+        "id": "txn-old-basic",
+        "session_id": "cs_old_basic",
+        "user_id": "removed-user",
+        "purpose": "verification_subscription",
+        "payment_status": "pending",
+        "subscription_status": "checkout_pending",
+    }
+    fake_db = make_db(users=[user], applications=[old_application], transactions=[old_checkout])
+    expire = Mock(return_value=SimpleNamespace(id="cs_old_basic", status="expired"))
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "STRIPE_API_KEY", "sk_test")
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value=user))
+    monkeypatch.setattr(server.stripe.checkout.Session, "retrieve", Mock(return_value=SimpleNamespace(id="cs_old_basic", status="open")))
+    monkeypatch.setattr(server.stripe.checkout.Session, "expire", expire)
+    monkeypatch.setattr(server, "create_verification_application_setup_checkout", AsyncMock(return_value={
+        "url": "https://checkout.stripe.test/new-badge",
+        "session_id": "cs_new_badge",
+        "stripe_customer_id": "cus_removed",
+    }))
+
+    result = asyncio.run(server.apply_for_verification(
+        server.VerificationApplicationCreate(
+            plan="verified",
+            billing_interval="month",
+            origin_url="https://therecordbase.com",
+            verification_type="blue",
+            evidence_summary="Updated public evidence for a completely new badge review.",
+        ),
+        SimpleNamespace(),
+    ))
+
+    expire.assert_called_once_with("cs_old_basic")
+    assert fake_db.payment_transactions.docs[0]["subscription_status"] == "expired"
+    assert fake_db.users.docs[0]["verification_subscription_status"] == "expired"
+    assert fake_db.users.docs[0]["verification_subscription_session_id"] is None
+    assert len(fake_db.verification_applications.docs) == 2
+    assert result["application"]["status"] == "awaiting_payment_method"
+    assert result["url"] == "https://checkout.stripe.test/new-badge"
+
+
+def test_verification_status_marks_revoked_account_as_badge_removed(monkeypatch):
+    user = {"_id": "removed-status-user", "role": "artist", "verification_status": "revoked"}
+    fake_db = make_db(users=[user])
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value=user))
+
+    result = asyncio.run(server.get_my_verification_status(SimpleNamespace()))
+
+    assert result["verified"] is False
+    assert result["badge_removed"] is True
 
 
 def test_gold_requires_verified_plus_even_for_an_eligible_organization(monkeypatch):
@@ -2331,6 +2411,97 @@ def test_basewire_routes_are_exposed_in_openapi():
         "/api/verification/apply": "post",
         "/api/verification/applications/{application_id}/payment-setup": "post",
         "/api/verification/subscription/cancel": "post",
+        "/api/social/me/access": "get",
+        "/api/social/me/warnings/acknowledge": "post",
     }
     for path, method in expected.items():
         assert method in paths[path]
+
+
+def test_admin_social_warning_suspend_ban_and_restore_are_social_only(monkeypatch):
+    user_id = server.ObjectId()
+    user = {
+        "_id": user_id,
+        "email": "artist@example.com",
+        "name": "Test Artist",
+        "role": "artist",
+    }
+    fake_db = make_db(users=[user])
+    admin = {"_id": server.ObjectId(), "email": "moderator@example.com", "role": "owner"}
+    restriction_email = AsyncMock()
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value=admin))
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "log_audit_event", AsyncMock())
+    monkeypatch.setattr(server, "send_trb_today_restriction_email", restriction_email)
+
+    warned = asyncio.run(server.update_admin_social_user_restriction(
+        str(user_id),
+        server.SocialUserRestrictionUpdate(action="warn", reason="Please stop posting spam."),
+        SimpleNamespace(),
+    ))
+    assert warned["user"]["social_warning_count"] == 1
+    assert warned["user"]["social_warning"]["reason"] == "Please stop posting spam."
+    assert server.get_active_social_suspension(fake_db.users.docs[0]) is None
+    with pytest.raises(server.HTTPException) as exc_info:
+        server.require_social_not_suspended(fake_db.users.docs[0], "create posts")
+    assert exc_info.value.status_code == 428
+
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value=fake_db.users.docs[0]))
+    acknowledged = asyncio.run(server.acknowledge_my_social_warning(SimpleNamespace()))
+    assert acknowledged["social_warning"] is None
+    assert server.get_pending_social_warning(fake_db.users.docs[0]) is None
+    server.require_social_not_suspended(fake_db.users.docs[0], "create posts")
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value=admin))
+
+    suspended = asyncio.run(server.update_admin_social_user_restriction(
+        str(user_id),
+        server.SocialUserRestrictionUpdate(action="suspend", duration_days=7, reason="Repeated spam."),
+        SimpleNamespace(),
+    ))
+    assert suspended["user"]["social_suspension"]["type"] == "suspension"
+    assert suspended["user"]["social_suspension"]["suspended_until"]
+    assert fake_db.users.docs[0].get("banned_at") is None
+    with pytest.raises(server.HTTPException) as exc_info:
+        server.require_social_not_suspended(fake_db.users.docs[0], "create posts")
+    assert exc_info.value.status_code == 423
+
+    banned = asyncio.run(server.update_admin_social_user_restriction(
+        str(user_id),
+        server.SocialUserRestrictionUpdate(action="ban", reason="Persistent abuse after suspension."),
+        SimpleNamespace(),
+    ))
+    assert banned["user"]["social_suspension"]["type"] == "ban"
+    assert fake_db.users.docs[0]["social_banned_at"]
+    assert fake_db.users.docs[0].get("banned_at") is None
+
+    restored = asyncio.run(server.update_admin_social_user_restriction(
+        str(user_id),
+        server.SocialUserRestrictionUpdate(action="clear", reason="Appeal approved."),
+        SimpleNamespace(),
+    ))
+    assert restored["user"]["social_suspension"] is None
+    assert fake_db.users.docs[0].get("social_banned_at") is None
+    assert fake_db.users.docs[0].get("banned_at") is None
+    assert [call.kwargs["event"] for call in restriction_email.await_args_list] == [
+        "warned",
+        "suspended",
+        "banned",
+        "restored",
+    ]
+
+
+def test_social_restriction_email_explains_main_account_is_unchanged(monkeypatch):
+    send_event = AsyncMock(return_value={"sent": True})
+    monkeypatch.setattr(server, "send_trb_today_event_email", send_event)
+
+    asyncio.run(server.send_trb_today_restriction_email(
+        target={"email": "artist@example.com"},
+        event="banned",
+        reason="Repeated threats.",
+    ))
+
+    body = send_event.await_args.kwargs["body"]
+    assert "applies only to TRB Today" in body
+    assert "main Record Base account" in body
+    assert "distribution" in body

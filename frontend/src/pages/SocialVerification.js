@@ -254,7 +254,9 @@ export default function SocialVerification() {
       const currentSubscription = statusData?.subscription || {};
       const currentApplication = statusData?.latest_application || {};
       const applicationLocked = OPEN_APPLICATION_STATUSES.has(currentApplication.status);
-      const subscriptionLocked = TIER_SELECTION_LOCK_STATUSES.has(currentSubscription.billing_status || currentSubscription.status);
+      const currentBillingStatus = currentSubscription.billing_status || currentSubscription.status;
+      const removedBadgeCanReplaceCheckout = Boolean(statusData?.badge_removed) && currentBillingStatus === 'checkout_pending';
+      const subscriptionLocked = TIER_SELECTION_LOCK_STATUSES.has(currentBillingStatus) && !removedBadgeCanReplaceCheckout;
       const currentPlan = applicationLocked
         ? currentApplication.plan_tier || currentApplication.plan || currentSubscription.plan_tier || currentSubscription.plan
         : currentSubscription.plan_tier || currentSubscription.plan || currentApplication.plan_tier || currentApplication.plan;
@@ -263,6 +265,7 @@ export default function SocialVerification() {
         : currentSubscription.billing_interval || currentApplication.billing_interval;
       const selectionLocked = applicationLocked || subscriptionLocked;
       if (currentPlan && selectionLocked) setSelectedPlan(currentPlan);
+      else if (statusData?.badge_removed) setSelectedPlan('verified');
       else if (statusData?.verified) setSelectedPlan('basic');
       if (selectionLocked && ['month', 'year'].includes(currentInterval)) setBillingInterval(currentInterval);
     } else {
@@ -286,20 +289,23 @@ export default function SocialVerification() {
   );
   const latestApplication = accountStatus?.latest_application;
   const applicationStatus = latestApplication?.status;
-  const applicationCopy = STATUS_COPY[applicationStatus];
   const subscription = accountStatus?.subscription || {};
   const subscriptionStatus = subscription.billing_status || subscription.status || accountStatus?.billing_status || 'none';
+  const hasActiveBadge = Boolean(accountStatus?.verified);
+  const badgeRemoved = Boolean(accountStatus?.badge_removed) && !hasActiveBadge;
+  const displayedApplicationStatus = badgeRemoved && applicationStatus === 'approved' ? 'revoked' : applicationStatus;
+  const applicationCopy = STATUS_COPY[displayedApplicationStatus];
   const hasOpenApplication = OPEN_APPLICATION_STATUSES.has(applicationStatus);
   const hasSubscriptionRecord = Boolean(subscription.plan_tier || subscription.plan);
   const membershipChangeLocked = MEMBERSHIP_CHANGE_LOCK_STATUSES.has(subscriptionStatus);
-  const tierSelectionLocked = TIER_SELECTION_LOCK_STATUSES.has(subscriptionStatus) || hasOpenApplication;
+  const replaceablePendingCheckout = badgeRemoved && subscriptionStatus === 'checkout_pending';
+  const tierSelectionLocked = (TIER_SELECTION_LOCK_STATUSES.has(subscriptionStatus) && !replaceablePendingCheckout) || hasOpenApplication;
   const currentEvidence = normalizeEvidence(latestApplication);
   const postCharacterLimit = Number(accountStatus?.post_character_limit || 280);
   const canRequestGold = Boolean(accountStatus?.can_request_gold);
-  const hasActiveBadge = Boolean(accountStatus?.verified);
   const requestedBadge = selectedPlan === 'verified_plus' && accountType === 'organization' ? 'gold' : 'blue';
   const organizationPlan = plans.find((plan) => plan.id === 'verified_plus') || FALLBACK_PLANS.find((plan) => plan.id === 'verified_plus');
-  const canReapplyAfterRevocation = applicationStatus === 'revoked' && !hasActiveBadge && !membershipChangeLocked && !hasOpenApplication;
+  const canReapplyAfterRevocation = badgeRemoved && !membershipChangeLocked && !hasOpenApplication;
 
   const updateEvidence = (key, value) => setEvidence((current) => ({ ...current, [key]: value }));
 
@@ -499,6 +505,7 @@ export default function SocialVerification() {
                   subscriptionStatus={subscriptionStatus}
                   postCharacterLimit={postCharacterLimit}
                   verified={hasActiveBadge}
+                  badgeRemoved={badgeRemoved}
                   verificationType={accountStatus?.verification_type}
                   evidence={currentEvidence}
                   canceling={canceling}
@@ -510,8 +517,8 @@ export default function SocialVerification() {
 
               {canReapplyAfterRevocation && (
                 <div className="mb-8 rounded-2xl border border-white/15 bg-white/[0.04] p-5">
-                  <p className="font-extrabold text-white">Your previous badge was revoked</p>
-                  <p className="mt-1 text-sm leading-6 text-slate-400">You can purchase a new badge application below. The old badge subscription has been stopped; the new payment method is saved now and charged only if the owner approves the new application.</p>
+                  <p className="font-extrabold text-white">Your previous badge was removed</p>
+                  <p className="mt-1 text-sm leading-6 text-slate-400">You can purchase a completely new badge application below. It will return to owner review, and the new payment method is charged only if the owner approves it.{replaceablePendingCheckout ? ' Your unfinished Basic checkout will be closed automatically when the new badge application starts.' : ''}</p>
                 </div>
               )}
 
@@ -690,10 +697,12 @@ function PlanCard({ plan, interval, selected, disabled, onSelect }) {
   );
 }
 
-function CurrentStatus({ application, applicationCopy, subscription, subscriptionStatus, postCharacterLimit, verified, verificationType, evidence, canceling, onCancel, resumingSetup, onResumeSetup }) {
+function CurrentStatus({ application, applicationCopy, subscription, subscriptionStatus, postCharacterLimit, verified, badgeRemoved, verificationType, evidence, canceling, onCancel, resumingSetup, onResumeSetup }) {
   const applicationPlan = application?.plan_tier || application?.plan;
   const subscriptionPlan = subscription?.plan_tier || subscription?.plan;
-  const statusTitle = subscriptionPlan || applicationPlan
+  const statusTitle = badgeRemoved
+    ? 'Badge removed'
+    : subscriptionPlan || applicationPlan
     ? planName(subscriptionPlan || applicationPlan)
     : verificationType === 'gray'
       ? 'Official Record Base badge'
@@ -708,7 +717,7 @@ function CurrentStatus({ application, applicationCopy, subscription, subscriptio
           <h2 id="current-membership-heading" className="mt-2 text-2xl font-black capitalize">{statusTitle}</h2>
         </div>
         <div className="flex flex-wrap gap-2">
-          <StatusChip icon={WalletCards} label={BILLING_LABELS[subscriptionStatus] || subscriptionStatus.replace(/_/g, ' ')} />
+          <StatusChip icon={WalletCards} label={badgeRemoved && subscriptionStatus === 'checkout_pending' ? 'Ready to replace' : BILLING_LABELS[subscriptionStatus] || subscriptionStatus.replace(/_/g, ' ')} />
           {(subscription?.billing_interval || application?.billing_interval) && <StatusChip icon={CalendarDays} label={(subscription?.billing_interval || application?.billing_interval) === 'year' ? 'Annual' : 'Monthly'} />}
           {postCharacterLimit > 280 && <StatusChip icon={FileCheck2} label={`${postCharacterLimit.toLocaleString()} character posts`} />}
           {verified && <StatusChip icon={BadgeCheck} label="Badge active" />}

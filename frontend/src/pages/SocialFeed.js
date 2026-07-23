@@ -796,7 +796,10 @@ function HomeTimeline({ feedMode, setFeedMode, posts, loading, user, socialProfi
         <div className="border-b border-[#2a2a2a] bg-gradient-to-r from-[#3a3a3a]/15 via-[#151515] to-transparent px-5 py-6">
           <p className="font-unbounded text-lg font-bold text-white">Get closer to the release.</p>
           <p className="mt-1 text-sm text-[#a3a3a3]">Join {SOCIAL_PRODUCT_NAME} to follow artists and labels, share music, and save the posts that matter.</p>
-          <Link to="/login"><Button className="mt-4 rounded-xl bg-gradient-to-r from-[#3a3a3a] to-[#525252] font-bold text-white hover:from-[#525252] hover:to-[#666666]"><LogIn className="mr-2 h-4 w-4" />Log in</Button></Link>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Link to="/social/signup"><Button className="rounded-xl bg-white font-bold text-black hover:bg-[#d7dbdc]">Create account</Button></Link>
+            <Link to="/login" state={{ from: { pathname: '/social' } }}><Button variant="outline" className="rounded-xl border-[#3a3a3a] bg-transparent font-bold text-white hover:bg-white/10"><LogIn className="mr-2 h-4 w-4" />Log in</Button></Link>
+          </div>
         </div>
       )}
 

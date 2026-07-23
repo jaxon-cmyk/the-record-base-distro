@@ -242,6 +242,8 @@ export const socialAPI = {
     });
   },
   getMyStatus: () => api.get('/social/me/status'),
+  getMyAccess: () => api.get('/social/me/access'),
+  acknowledgeWarning: () => api.post('/social/me/warnings/acknowledge'),
   exportMine: () => api.get('/social/me/export'),
   getBookmarks: (params = {}) => api.get('/social/bookmarks', { params }),
   createPost: (data) => api.post('/social/posts', data),

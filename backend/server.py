@@ -25525,7 +25525,7 @@ class ArtistProfileVerificationRequest(BaseModel):
 
 class SocialUserRestrictionUpdate(BaseModel):
     action: str = Field(max_length=40)
-    duration_days: Optional[int] = None
+    duration_days: Optional[int] = Field(default=None, ge=1, le=365)
     reason: Optional[str] = Field(default=None, max_length=1500)
 
 
@@ -28439,9 +28439,13 @@ async def register(user_data: UserRegister, response: Response, request: Request
         signup_intent_source == "giveaway"
         or signup_intent_promo_code == GIVEAWAY_PROMO_CODE
     )
+    is_trb_today_signup_intent = signup_intent_source in {"trb_today", "social"}
     if is_giveaway_signup_intent and signup_intent_plan not in GIVEAWAY_PLAN_LIMITS:
         signup_intent_plan = None
-    if not is_giveaway_signup_intent:
+    if is_trb_today_signup_intent:
+        signup_intent_plan = None
+        signup_intent_promo_code = None
+    if not is_giveaway_signup_intent and not is_trb_today_signup_intent:
         signup_intent_source = None
         signup_intent_plan = None
         signup_intent_promo_code = None
@@ -28482,7 +28486,7 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "w9_verified": False,
         "bank_balance": 0.0,
         "wallet_balance": 0.0,
-        "signup_intent_source": "giveaway" if is_giveaway_signup_intent else None,
+        "signup_intent_source": "giveaway" if is_giveaway_signup_intent else "trb_today" if is_trb_today_signup_intent else None,
         "signup_intent_plan": signup_intent_plan,
         "signup_intent_promo_code": GIVEAWAY_PROMO_CODE if is_giveaway_signup_intent else None,
         "white_label_signup": bool(white_label_site),
@@ -28490,6 +28494,8 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "white_label_portal_domain": white_label_domain,
         "white_label_site_id": (white_label_site or {}).get("id"),
         "white_label_label_name": (white_label_site or {}).get("label_name"),
+        "trb_today_signup": bool(is_trb_today_signup_intent),
+        "trb_today_joined_at": datetime.now(timezone.utc).isoformat() if is_trb_today_signup_intent else None,
         "created_at": datetime.now(timezone.utc).isoformat()
     }
     user_doc.update(build_default_signup_kyc_fields())
@@ -28541,6 +28547,7 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "signup_intent_source": user_doc.get("signup_intent_source"),
         "signup_intent_plan": user_doc.get("signup_intent_plan"),
         "signup_intent_promo_code": user_doc.get("signup_intent_promo_code"),
+        "trb_today_signup": user_doc.get("trb_today_signup", False),
         "white_label_signup": user_doc.get("white_label_signup", False),
         "white_label_owner_key": user_doc.get("white_label_owner_key"),
         "white_label_portal_domain": user_doc.get("white_label_portal_domain"),
@@ -35675,6 +35682,39 @@ async def send_trb_today_badge_email(
     )
 
 
+async def send_trb_today_restriction_email(
+    *,
+    target: Optional[dict],
+    event: str,
+    reason: str,
+    suspended_until: Optional[str] = None,
+) -> Optional[dict]:
+    target = target or {}
+    safe_reason = (reason or "").strip() or "No additional reason was provided."
+    if event == "warned":
+        heading = "You received a TRB Today warning"
+        body = f"A moderator warned your account about activity on TRB Today. Reason: {safe_reason} Review and acknowledge this warning and the Terms of Service on screen before returning to TRB Today."
+    elif event == "suspended":
+        heading = "Your TRB Today access is temporarily suspended"
+        end_copy = f" The suspension is scheduled to end at {suspended_until}." if suspended_until else ""
+        body = f"You cannot post or use interactive TRB Today features during this suspension. Reason: {safe_reason}.{end_copy}"
+    elif event == "banned":
+        heading = "Your account is banned from TRB Today"
+        body = f"You can no longer use TRB Today social features. Reason: {safe_reason}."
+    else:
+        heading = "Your TRB Today access was restored"
+        body = f"You can use TRB Today social features again. Moderator note: {safe_reason}."
+    body += " This action applies only to TRB Today; your main Record Base account, catalog, distribution, and billing access are not affected."
+    return await send_trb_today_event_email(
+        to_email=target.get("email"),
+        subject=f"TRB Today: {heading}",
+        heading=heading,
+        body=body,
+        cta_label="Open TRB Today",
+        cta_url=f"{FRONTEND_URL}/social",
+    )
+
+
 def get_verification_subscription_plan_config(plan_tier: Optional[str]) -> dict:
     normalized = (plan_tier or "").strip().lower()
     config = VERIFICATION_SUBSCRIPTION_CATALOG.get(normalized)
@@ -36816,6 +36856,7 @@ async def activate_approved_verification_subscription(
             "verification_status": "verified",
             "verification_type": verification_type,
             "verification_source": "verification_subscription",
+            "verification_badge_removed_at": None,
             "verification_decided_at": now,
             "verification_decided_by": str(admin.get("_id") or ""),
             "updated_at": now,
@@ -37237,6 +37278,7 @@ async def _sync_verification_subscription_from_stripe_event_locked(
             "verification_status": "verified",
             "verification_type": verification_type,
             "verification_source": "verification_subscription",
+            "verification_badge_removed_at": None,
         })
 
     remove_paid_badge = False
@@ -37251,6 +37293,7 @@ async def _sync_verification_subscription_from_stripe_event_locked(
                 "verification_type": None,
                 "verification_source": None,
                 "verification_expired_at": now,
+                "verification_badge_removed_at": now,
             })
     if user_id and owns_user_generation:
         await db.users.update_one({"_id": resolve_user_record_id(user_id)}, {"$set": user_update})
@@ -37383,6 +37426,7 @@ async def revoke_verification_application_and_billing(
             "verification_status": "revoked",
             "verification_type": None,
             "verification_source": None,
+            "verification_badge_removed_at": now,
             "verification_reason": reason,
             "verification_decided_at": now,
             "verification_decided_by": str(actor.get("_id") or ""),
@@ -37589,7 +37633,19 @@ async def sync_account_verification_to_artist_profiles(
 
 
 def get_active_social_suspension(user: Optional[dict]) -> Optional[dict]:
-    if not user or not user.get("social_suspended_at"):
+    if not user:
+        return None
+    if user.get("social_banned_at"):
+        return {
+            "active": True,
+            "type": "ban",
+            "banned_at": user.get("social_banned_at"),
+            "suspended_at": user.get("social_banned_at"),
+            "suspended_until": None,
+            "reason": user.get("social_banned_reason") or "This account is banned from TRB Today.",
+            "permanent": True,
+        }
+    if not user.get("social_suspended_at"):
         return None
     suspended_until = user.get("social_suspended_until")
     if suspended_until:
@@ -37603,6 +37659,7 @@ def get_active_social_suspension(user: Optional[dict]) -> Optional[dict]:
             pass
     return {
         "active": True,
+        "type": "suspension",
         "suspended_at": user.get("social_suspended_at"),
         "suspended_until": suspended_until,
         "reason": user.get("social_suspended_reason") or "Social access is suspended for this account.",
@@ -37610,14 +37667,36 @@ def get_active_social_suspension(user: Optional[dict]) -> Optional[dict]:
     }
 
 
+def get_pending_social_warning(user: Optional[dict]) -> Optional[dict]:
+    if not user or not user.get("social_last_warning_id"):
+        return None
+    warning_id = str(user.get("social_last_warning_id") or "")
+    if str(user.get("social_warning_acknowledged_id") or "") == warning_id:
+        return None
+    return {
+        "active": True,
+        "id": warning_id,
+        "reason": user.get("social_last_warning_reason") or "Your TRB Today activity did not follow the Terms of Service.",
+        "warned_at": user.get("social_last_warned_at"),
+        "warning_count": int(user.get("social_warning_count") or 0),
+    }
+
+
 def require_social_not_suspended(user: dict, action: str = "use social features") -> None:
     suspension = get_active_social_suspension(user)
-    if not suspension:
-        return
-    detail = suspension["reason"]
-    if suspension.get("suspended_until"):
-        detail = f"{detail} Suspension ends at {suspension['suspended_until']}."
-    raise HTTPException(status_code=423, detail=f"Social access is suspended. You cannot {action}. {detail}")
+    if suspension:
+        detail = suspension["reason"]
+        if suspension.get("type") == "ban":
+            raise HTTPException(status_code=423, detail=f"This account is banned from TRB Today. You cannot {action}. {detail}")
+        if suspension.get("suspended_until"):
+            detail = f"{detail} Suspension ends at {suspension['suspended_until']}."
+        raise HTTPException(status_code=423, detail=f"Social access is suspended. You cannot {action}. {detail}")
+    warning = get_pending_social_warning(user)
+    if warning:
+        raise HTTPException(
+            status_code=428,
+            detail=f"Acknowledge your TRB Today warning before you can {action}. {warning['reason']}",
+        )
 
 
 def require_social_engagement_allowed(user: dict, action: str) -> None:
@@ -37743,6 +37822,13 @@ async def serialize_admin_social_user(user: dict) -> dict:
         "verification_eligible_override": bool(user.get("verification_eligible_override")),
         "verified": user_is_verified(user),
         "social_suspension": get_active_social_suspension(user),
+        "social_warning_count": int(user.get("social_warning_count") or 0),
+        "social_warning": get_pending_social_warning(user),
+        "social_last_warning_reason": user.get("social_last_warning_reason"),
+        "social_last_warned_at": user.get("social_last_warned_at"),
+        "social_warning_acknowledged_at": user.get("social_warning_acknowledged_at"),
+        "social_banned_at": user.get("social_banned_at"),
+        "social_banned_reason": user.get("social_banned_reason"),
         "social_suspended_at": user.get("social_suspended_at"),
         "social_suspended_until": user.get("social_suspended_until"),
         "social_suspended_reason": user.get("social_suspended_reason"),
@@ -38883,6 +38969,7 @@ async def get_my_social_status(request: Request):
         "appeals": appeals,
         "profile": serialize_social_profile(user),
         "social_suspension": get_active_social_suspension(user),
+        "social_warning": get_pending_social_warning(user),
         "verification": {
             "verified": user_is_verified(user),
             "status": user.get("verification_status") or "unverified",
@@ -38893,6 +38980,39 @@ async def get_my_social_status(request: Request):
             "latest_application": serialize_verification_application(latest_verification),
         },
     })
+
+
+@api_router.get("/social/me/access")
+async def get_my_social_access(request: Request):
+    user = await get_current_user(request)
+    return _json_safe_value({
+        "social_suspension": get_active_social_suspension(user),
+        "social_warning": get_pending_social_warning(user),
+    })
+
+
+@api_router.post("/social/me/warnings/acknowledge")
+async def acknowledge_my_social_warning(request: Request):
+    user = await get_current_user(request)
+    warning = get_pending_social_warning(user)
+    if not warning:
+        return {"message": "No warning needs acknowledgement", "social_warning": None}
+    now = datetime.now(timezone.utc).isoformat()
+    await db.users.update_one(
+        {"_id": resolve_user_record_id(user.get("_id") or user.get("id"))},
+        {"$set": {
+            "social_warning_acknowledged_id": warning["id"],
+            "social_warning_acknowledged_at": now,
+            "updated_at": now,
+        }},
+    )
+    await log_audit_event(
+        actor_user=user,
+        action="social_warning_acknowledged",
+        subject=str(user.get("_id") or user.get("id") or ""),
+        note=f"Acknowledged TRB Today warning {warning['id']} and the Terms of Service.",
+    )
+    return {"message": "Warning acknowledged", "social_warning": None}
 
 
 @api_router.get("/social/me/export")
@@ -39466,9 +39586,11 @@ async def get_my_verification_status(request: Request):
     follower_count = await db.social_user_follows.count_documents({"followed_user_id": user_id})
     following_count = await db.social_user_follows.count_documents({"user_id": user_id})
     catalog = build_verification_subscription_catalog_payload()
+    verification_status = (user.get("verification_status") or "unverified").strip().lower()
     return {
         "verified": user_is_verified(user),
-        "verification_status": user.get("verification_status") or "unverified",
+        "verification_status": verification_status,
+        "badge_removed": verification_status in {"revoked", "rejected"} or bool(user.get("verification_badge_removed_at")),
         "verification_type": get_verification_type(user),
         "can_request_gold": user_can_request_gold_verification(user),
         "follower_count": int(follower_count or 0),
@@ -39509,6 +39631,51 @@ async def apply_for_verification(payload: VerificationApplicationCreate, request
         raise HTTPException(status_code=400, detail="Gold verification applies to the label or organization account and cannot be attached to an artist profile")
     evidence_url = normalize_social_url(payload.evidence_url, label="Verification evidence link")
     evidence_items = normalize_verification_evidence_items(payload.evidence_items)
+
+    # A removed badge must be able to start a clean paid application. If an
+    # unfinished Basic Checkout Session is still attached, expire it before
+    # creating the new badge setup so the abandoned session cannot later make
+    # a second subscription active.
+    stored_user = await db.users.find_one(
+        {"_id": resolve_user_record_id(user.get("_id") or user.get("id"))},
+        {"password_hash": 0},
+    )
+    if stored_user:
+        user = {**user, **stored_user}
+    current_subscription = get_verification_subscription_summary(user)
+    if current_subscription.get("billing_status") == "checkout_pending":
+        pending_session_id = (user.get("verification_subscription_session_id") or "").strip()
+        if pending_session_id and not STRIPE_API_KEY:
+            raise HTTPException(status_code=503, detail="Stripe is required to replace the unfinished Basic checkout")
+        if pending_session_id and STRIPE_API_KEY:
+            try:
+                pending_session = await asyncio.to_thread(stripe.checkout.Session.retrieve, pending_session_id)
+                pending_status = str(get_stripe_object_field(pending_session, "status") or "").strip().lower()
+                if pending_status == "complete":
+                    raise HTTPException(status_code=409, detail="Your existing TRB Today checkout already completed. Refresh before starting another application.")
+                if pending_status == "open":
+                    await asyncio.to_thread(stripe.checkout.Session.expire, pending_session_id)
+            except HTTPException:
+                raise
+            except Exception as exc:
+                logger.exception("Unable to expire replaced TRB Today checkout %s", pending_session_id)
+                raise HTTPException(status_code=502, detail="We could not close the unfinished Basic checkout. Please try again.") from exc
+        now = datetime.now(timezone.utc).isoformat()
+        if pending_session_id:
+            await db.payment_transactions.update_one(
+                {"session_id": pending_session_id, "purpose": "verification_subscription"},
+                {"$set": {"payment_status": "expired", "subscription_status": "expired", "updated_at": now}},
+            )
+        await db.users.update_one(
+            {"_id": resolve_user_record_id(user.get("_id") or user.get("id"))},
+            {"$set": {
+                "verification_subscription_status": "expired",
+                "verification_subscription_session_id": None,
+                "verification_subscription_updated_at": now,
+                "updated_at": now,
+            }},
+        )
+        user = {**user, "verification_subscription_status": "expired", "verification_subscription_session_id": None}
 
     latest = await db.verification_applications.find_one(
         {"user_id": str(user.get("_id") or "")},
@@ -40430,7 +40597,12 @@ async def get_admin_social_users(
                 {"social_display_name": regex},
             ]}
     if suspended_only:
-        suspension_query = {"social_suspended_at": {"$exists": True, "$ne": None}}
+        now_iso = datetime.now(timezone.utc).isoformat()
+        suspension_query = {"$or": [
+            {"social_banned_at": {"$exists": True, "$ne": None}},
+            {"social_suspended_at": {"$exists": True, "$ne": None}, "social_suspended_until": None},
+            {"social_suspended_until": {"$gt": now_iso}},
+        ]}
         query = {"$and": [query, suspension_query]} if query else suspension_query
 
     users = await db.users.find(query, {"password_hash": 0}).sort("updated_at", -1).to_list(limit)
@@ -40448,30 +40620,75 @@ async def update_admin_social_user_restriction(user_id: str, payload: SocialUser
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
     if target.get("role") == "owner":
-        raise HTTPException(status_code=400, detail="Owner accounts cannot be suspended from social")
+        raise HTTPException(status_code=400, detail="Owner accounts cannot be restricted on TRB Today")
 
     action = (payload.action or "").strip().lower()
     now = datetime.now(timezone.utc)
+    if action in {"warn", "warning"}:
+        reason = note_required_for_action(payload.reason, "warn this TRB Today user")
+        warning_id = str(uuid.uuid4())
+        await db.users.update_one(
+            {"_id": ObjectId(user_id)},
+            {
+                "$inc": {"social_warning_count": 1},
+                "$set": {
+                    "social_last_warning_id": warning_id,
+                    "social_last_warning_reason": reason,
+                    "social_last_warned_at": now.isoformat(),
+                    "social_last_warned_by": str(admin.get("_id") or ""),
+                    "updated_at": now.isoformat(),
+                },
+            },
+        )
+        await log_audit_event(actor_user=admin, action="social_user_warned", subject=user_id, note=reason)
+        updated = await db.users.find_one({"_id": ObjectId(user_id)}, {"password_hash": 0})
+        await send_trb_today_restriction_email(target=updated, event="warned", reason=reason)
+        return {"message": "TRB Today warning sent", "user": await serialize_admin_social_user(updated)}
+
     if action in {"suspend", "social_suspend"}:
         reason = note_required_for_action(payload.reason, "suspend social access")
         duration_days = payload.duration_days
-        if duration_days is not None and duration_days <= 0:
-            raise HTTPException(status_code=400, detail="Suspension duration must be greater than zero")
-        suspended_until = (now + timedelta(days=duration_days)).isoformat() if duration_days is not None else None
+        if duration_days is None:
+            raise HTTPException(status_code=400, detail="Choose a temporary suspension length")
+        suspended_until = (now + timedelta(days=duration_days)).isoformat()
         update = {
             "social_suspended_at": now.isoformat(),
             "social_suspended_until": suspended_until,
             "social_suspended_reason": reason,
             "social_suspended_by": str(admin.get("_id") or ""),
+            "social_banned_at": None,
+            "social_banned_reason": None,
+            "social_banned_by": None,
             "updated_at": now.isoformat(),
         }
         await db.users.update_one({"_id": ObjectId(user_id)}, {"$set": update})
         await log_audit_event(actor_user=admin, action="social_user_suspended", subject=user_id, note=reason)
         updated = await db.users.find_one({"_id": ObjectId(user_id)}, {"password_hash": 0})
+        await send_trb_today_restriction_email(target=updated, event="suspended", reason=reason, suspended_until=suspended_until)
         return {"message": "Social access suspended", "user": await serialize_admin_social_user(updated)}
 
+    if action in {"ban", "social_ban"}:
+        reason = note_required_for_action(payload.reason, "ban this user from TRB Today")
+        await db.users.update_one(
+            {"_id": ObjectId(user_id)},
+            {"$set": {
+                "social_banned_at": now.isoformat(),
+                "social_banned_reason": reason,
+                "social_banned_by": str(admin.get("_id") or ""),
+                "social_suspended_at": None,
+                "social_suspended_until": None,
+                "social_suspended_reason": None,
+                "social_suspended_by": None,
+                "updated_at": now.isoformat(),
+            }},
+        )
+        await log_audit_event(actor_user=admin, action="social_user_banned", subject=user_id, note=reason)
+        updated = await db.users.find_one({"_id": ObjectId(user_id)}, {"password_hash": 0})
+        await send_trb_today_restriction_email(target=updated, event="banned", reason=reason)
+        return {"message": "User banned from TRB Today", "user": await serialize_admin_social_user(updated)}
+
     if action in {"clear", "unsuspend", "restore"}:
-        reason = (payload.reason or "").strip() or "Social suspension cleared."
+        reason = note_required_for_action(payload.reason, "restore TRB Today access")
         await db.users.update_one(
             {"_id": ObjectId(user_id)},
             {"$set": {
@@ -40479,6 +40696,9 @@ async def update_admin_social_user_restriction(user_id: str, payload: SocialUser
                 "social_suspended_until": None,
                 "social_suspended_reason": None,
                 "social_suspended_by": None,
+                "social_banned_at": None,
+                "social_banned_reason": None,
+                "social_banned_by": None,
                 "social_suspension_cleared_at": now.isoformat(),
                 "social_suspension_cleared_by": str(admin.get("_id") or ""),
                 "updated_at": now.isoformat(),
@@ -40486,6 +40706,7 @@ async def update_admin_social_user_restriction(user_id: str, payload: SocialUser
         )
         await log_audit_event(actor_user=admin, action="social_user_unsuspended", subject=user_id, note=reason)
         updated = await db.users.find_one({"_id": ObjectId(user_id)}, {"password_hash": 0})
+        await send_trb_today_restriction_email(target=updated, event="restored", reason=reason)
         return {"message": "Social access restored", "user": await serialize_admin_social_user(updated)}
 
     raise HTTPException(status_code=400, detail="Invalid social restriction action")
@@ -40623,6 +40844,7 @@ async def review_admin_verification_application(application_id: str, payload: Ve
                         "verification_status": "verified",
                         "verification_type": verification_type,
                         "verification_source": "verification_application",
+                        "verification_badge_removed_at": None,
                         "verification_application_id": application_id,
                         "verification_decided_at": now,
                         "verification_decided_by": str(admin.get("_id") or ""),
@@ -40826,6 +41048,7 @@ async def update_admin_user_verification_status(user_id: str, payload: Verificat
             "verification_status": status,
             "verification_type": verification_type if status == "verified" else None,
             "verification_source": verification_source,
+            "verification_badge_removed_at": None if status == "verified" else now,
             "verification_reason": reason,
             "verification_decided_by": str(admin.get("_id") or ""),
             "verification_decided_at": now,
