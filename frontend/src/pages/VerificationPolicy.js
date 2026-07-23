@@ -8,7 +8,7 @@ const defaultPage = {
   title: `${SOCIAL_PRODUCT_NAME} Verification and Badge Policy`,
   subtitle: null,
   last_updated: 'Last updated: July 23, 2026',
-  intro: `A ${SOCIAL_PRODUCT_NAME} badge means The Record Base manually reviewed the account category and the evidence supplied with its application. A badge is not an endorsement, ranking, copyright guarantee, or promise of special treatment.`,
+  intro: `A ${SOCIAL_PRODUCT_NAME} badge means The Record Base manually reviewed or directly designated the account category. A badge is not an endorsement, ranking, copyright guarantee, or promise of special treatment.`,
   badge_text: null,
   callout_title: null,
   callout_body: null,
@@ -28,7 +28,7 @@ const defaultPage = {
     },
     {
       title: 'Badge meanings',
-      body: 'Blue identifies a manually reviewed artist, creator, journalist, or other individual. Gold identifies a manually reviewed label, company, organization, or brand and is available only through Verified+. Gray identifies an Official Record Base account or authorized representative. Gray badges are not sold or publicly requestable and may be assigned only by the platform owner.',
+      body: 'Blue identifies a verified artist, creator, journalist, or other individual. Gold identifies a label, company, organization, or brand and is available to applicants only through Verified+. Gray identifies an Official Record Base account or authorized representative. Gray badges are not sold or publicly requestable. The platform owner may directly assign, change, or remove any badge for any account as an audited administrative override.',
     },
     {
       title: 'Cancellation',

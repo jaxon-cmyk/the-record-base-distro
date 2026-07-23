@@ -190,7 +190,6 @@ export function Layout({ children }) {
 
   const isAdmin = user && ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
   const visibleAdminNavItems = adminNavItems.filter((item) => item.roles.includes(user?.role));
-  const visibleAdminGroups = ['Overview', 'Operations', 'Finance', 'Enterprise', 'Publishing', 'People', 'Security'];
   const isViewer = user?.role === 'viewer';
   const canAccessBank = user?.role !== 'viewer';
   const displayPlan = getEffectivePlan(user) || user?.role?.replace('_', ' ');
@@ -717,36 +716,6 @@ export function Layout({ children }) {
 
               {adminSearchBox}
 
-              <div className="hidden lg:flex min-w-0 flex-1 items-center gap-4 overflow-x-auto overflow-y-hidden">
-                {visibleAdminGroups.map((group) => {
-                  const groupItems = visibleAdminNavItems.filter((item) => item.group === group);
-                  if (groupItems.length === 0) return null;
-                  return (
-                    <div key={group} className="flex items-center gap-2 shrink-0 whitespace-nowrap">
-                      <span className="text-[10px] uppercase tracking-[0.22em] text-white/35">{group}</span>
-                      {groupItems.map((item) => {
-                        const Icon = item.icon;
-                        const active = isAdminNavItemActive(item, location);
-                        return (
-                          <Link
-                            key={item.path}
-                            to={item.path}
-                            className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[13px] font-medium transition-colors ${
-                              active
-                                ? 'border-[#0070f3]/30 bg-[#0070f3]/15 text-[#66a8ff]'
-                                : 'border-white/10 bg-white/[0.03] text-white/65 hover:bg-white/[0.06] hover:text-white'
-                            }`}
-                          >
-                            {Icon ? <Icon className="h-3.5 w-3.5" /> : null}
-                            {item.label}
-                          </Link>
-                        );
-                      })}
-                    </div>
-                  );
-                })}
-              </div>
-
               <div className="ml-auto flex items-center gap-3 shrink-0">
                 <div className="hidden md:block text-right leading-tight">
                   <p className="text-[10px] uppercase tracking-[0.24em] text-white/35">Signed in as</p>
@@ -768,7 +737,7 @@ export function Layout({ children }) {
           </div>
         </header>
 
-        <main className="pt-16 min-h-screen">
+        <main className="min-h-screen">
           <div className="border-b border-white/10 bg-black/80 px-4 py-3 backdrop-blur">
             <div className="max-w-[1680px] mx-auto flex gap-2 overflow-x-auto pb-1 sm:px-1">
               {visibleAdminNavItems.map((item) => {

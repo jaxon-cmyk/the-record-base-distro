@@ -137,10 +137,10 @@ def test_basic_checkout_is_subscription_mode_and_uses_basewire_copy(monkeypatch)
 
     assert captured["mode"] == "subscription"
     assert captured["idempotency_key"].startswith("trb-basewire-basic-user-1-")
-    assert captured["success_url"].endswith("flow=basewire_basic")
+    assert captured["success_url"].endswith("flow=trb_today_basic")
     assert captured["cancel_url"].endswith("/social/verification")
     assert captured["line_items"][0]["price_data"]["unit_amount"] == 149
-    assert captured["line_items"][0]["price_data"]["product_data"]["name"] == "BASEWIRE Basic"
+    assert captured["line_items"][0]["price_data"]["product_data"]["name"] == "TRB Today Basic"
     assert result["billing_status"] == "checkout_pending"
     assert fake_db.payment_transactions.docs[0]["purpose"] == "verification_subscription"
     assert fake_db.users.docs[0]["verification_subscription_status"] == "checkout_pending"
@@ -987,6 +987,67 @@ def test_non_owner_social_admin_cannot_directly_grant_blue_badge(monkeypatch):
         ))
 
     assert exc_info.value.status_code == 403
+    assert "verification_status" not in fake_db.users.docs[0]
+
+
+def test_owner_can_directly_assign_and_remove_any_badge_for_any_account(monkeypatch):
+    target = {"_id": "artist-1", "email": "artist@example.com", "role": "artist"}
+    fake_db = make_db(users=[target])
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value={"_id": "owner-1", "role": "owner"}))
+    sync_profiles = AsyncMock()
+    audit = AsyncMock()
+    monkeypatch.setattr(server, "sync_account_verification_to_artist_profiles", sync_profiles)
+    monkeypatch.setattr(server, "log_audit_event", audit)
+
+    for badge_type, expected_source in (
+        ("blue", "manual_admin"),
+        ("gold", "manual_admin"),
+        ("gray", "official_record_base"),
+    ):
+        result = asyncio.run(server.update_admin_user_verification_status(
+            "artist-1",
+            server.VerificationStatusUpdate(
+                status="verified",
+                verification_type=badge_type,
+                reason=f"Owner selected {badge_type} badge.",
+            ),
+            SimpleNamespace(),
+        ))
+        assert result["verification_type"] == badge_type
+        assert fake_db.users.docs[0]["verification_status"] == "verified"
+        assert fake_db.users.docs[0]["verification_type"] == badge_type
+        assert fake_db.users.docs[0]["verification_source"] == expected_source
+
+    result = asyncio.run(server.update_admin_user_verification_status(
+        "artist-1",
+        server.VerificationStatusUpdate(status="revoked", reason="Owner removed the badge."),
+        SimpleNamespace(),
+    ))
+
+    assert result["verification_status"] == "revoked"
+    assert result["verification_type"] is None
+    assert fake_db.users.docs[0]["verification_type"] is None
+    assert fake_db.users.docs[0]["verification_source"] is None
+    assert sync_profiles.await_count == 4
+    assert audit.await_count == 4
+
+
+def test_owner_direct_badge_change_requires_an_audit_reason(monkeypatch):
+    target = {"_id": "artist-1", "email": "artist@example.com", "role": "artist"}
+    fake_db = make_db(users=[target])
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value={"_id": "owner-1", "role": "owner"}))
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.update_admin_user_verification_status(
+            "artist-1",
+            server.VerificationStatusUpdate(status="verified", verification_type="blue"),
+            SimpleNamespace(),
+        ))
+
+    assert exc_info.value.status_code == 400
+    assert "note" in exc_info.value.detail.lower()
     assert "verification_status" not in fake_db.users.docs[0]
 
 

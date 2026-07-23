@@ -147,7 +147,7 @@ function applyPostChange(items, postId, change) {
 
 function Avatar({ src, name, className = 'h-11 w-11' }) {
   return (
-    <span className={`flex shrink-0 items-center justify-center overflow-hidden rounded-[38%] bg-gradient-to-br from-[#16345a] to-[#09192d] font-bold text-white ring-1 ring-[#66a8ff]/25 ${className}`}>
+    <span className={`flex shrink-0 items-center justify-center overflow-hidden rounded-[38%] bg-gradient-to-br from-[#2f2f2f] to-[#111111] font-bold text-white ring-1 ring-[#d4d4d4]/25 ${className}`}>
       {src ? <img src={src} alt="" className="h-full w-full object-cover" /> : String(name || 'R').slice(0, 1).toUpperCase()}
     </span>
   );
@@ -592,11 +592,11 @@ export default function SocialFeed() {
   const postCardProps = { onLike: likePost, onBookmark: bookmarkPost, onRepost: repostPost, onQuote: focusComposer, onReport: openReport };
 
   return (
-    <div className="min-h-screen bg-[#050b18] bg-[radial-gradient(circle_at_12%_0%,rgba(0,112,243,0.14),transparent_34rem)] font-sans text-[#edf5ff] antialiased selection:bg-[#0070f3]/40">
+    <div className="min-h-screen bg-[#050505] bg-[radial-gradient(circle_at_12%_0%,rgba(255,255,255,0.055),transparent_34rem)] font-sans text-[#f5f5f5] antialiased selection:bg-white/20">
       <div className="mx-auto grid min-h-screen max-w-[1320px] lg:grid-cols-[280px_minmax(0,610px)] xl:grid-cols-[280px_minmax(0,610px)_370px] xl:gap-x-5">
         <LeftNavigation section={section} chooseSection={chooseSection} user={user} socialProfile={socialProfile} onPost={() => focusComposer()} />
 
-        <main className="min-h-[100dvh] min-w-0 border-x border-[#1a2b46] bg-[#07101f]/85 pb-[calc(5rem+env(safe-area-inset-bottom))] shadow-[0_0_70px_rgba(0,0,0,0.16)] lg:pb-0">
+        <main className="min-h-[100dvh] min-w-0 border-x border-[#2a2a2a] bg-[#0a0a0a]/85 pb-[calc(5rem+env(safe-area-inset-bottom))] shadow-[0_0_70px_rgba(0,0,0,0.16)] lg:pb-0">
           <MobileBrand user={user} socialProfile={socialProfile} chooseSection={chooseSection} />
           {section === 'home' ? (
             <HomeTimeline
@@ -643,27 +643,27 @@ function LeftNavigation({ section, chooseSection, user, socialProfile, onPost })
   const name = getDisplayName(socialProfile, user);
   return (
     <aside className="sticky top-0 hidden h-screen flex-col px-3 py-4 pr-5 lg:flex">
-      <button type="button" onClick={() => chooseSection('home')} className="mb-5 flex w-full rounded-2xl p-2 text-left transition-colors hover:bg-[#0d1b30] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#66a8ff]" aria-label={`${SOCIAL_PRODUCT_NAME} home`}>
+      <button type="button" onClick={() => chooseSection('home')} className="mb-5 flex w-full rounded-2xl p-2 text-left transition-colors hover:bg-[#171717] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4d4d4]" aria-label={`${SOCIAL_PRODUCT_NAME} home`}>
         <SocialBrandLockup />
       </button>
       <nav className="space-y-1">
         {navigation.map(({ key, label, icon: Icon }) => (
-          <button key={key} type="button" onClick={() => chooseSection(key)} aria-current={section === key ? 'page' : undefined} className={`group flex w-full items-center gap-4 rounded-xl border px-4 py-3 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#66a8ff] ${section === key ? 'border-[#0070f3]/25 bg-[#0070f3]/[0.12] text-white' : 'border-transparent text-[#c7d6e9] hover:bg-[#0d1b30] hover:text-white'}`}>
-            <Icon className={`h-6 w-6 ${section === key ? 'stroke-[2.6] text-[#66a8ff]' : ''}`} />
+          <button key={key} type="button" onClick={() => chooseSection(key)} aria-current={section === key ? 'page' : undefined} className={`group flex w-full items-center gap-4 rounded-xl border px-4 py-3 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4d4d4] ${section === key ? 'border-[#3a3a3a]/25 bg-[#3a3a3a]/[0.12] text-white' : 'border-transparent text-[#d4d4d4] hover:bg-[#171717] hover:text-white'}`}>
+            <Icon className={`h-6 w-6 ${section === key ? 'stroke-[2.6] text-[#d4d4d4]' : ''}`} />
             <span className={`text-[17px] ${section === key ? 'font-bold' : 'font-medium'}`}>{label}</span>
           </button>
         ))}
-        <Link to="/dashboard" className="group flex items-center gap-4 rounded-xl border border-transparent px-4 py-3 text-[#c7d6e9] hover:bg-[#0d1b30] hover:text-white">
+        <Link to="/dashboard" className="group flex items-center gap-4 rounded-xl border border-transparent px-4 py-3 text-[#d4d4d4] hover:bg-[#171717] hover:text-white">
           <LayoutDashboard className="h-6 w-6" />
           <span className="text-[17px] font-medium">TRB Dashboard</span>
         </Link>
       </nav>
-      <Button type="button" onClick={onPost} className="mt-5 h-[50px] rounded-xl bg-gradient-to-r from-[#0070f3] to-[#328bf6] text-base font-bold text-white shadow-[0_12px_30px_rgba(0,112,243,0.24)] transition-all hover:-translate-y-0.5 hover:from-[#328bf6] hover:to-[#66a8ff]">Share to {SOCIAL_PRODUCT_NAME}</Button>
-      <button type="button" onClick={() => user ? chooseSection('profile') : window.location.assign('/login')} className="mb-2 mt-auto flex w-full items-center gap-3 rounded-xl border border-transparent p-3 text-left transition-colors hover:border-[#1a2b46] hover:bg-[#0d1b30] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#66a8ff]">
+      <Button type="button" onClick={onPost} className="mt-5 h-[50px] rounded-xl bg-gradient-to-r from-[#3a3a3a] to-[#525252] text-base font-bold text-white shadow-[0_12px_30px_rgba(0,0,0,0.24)] transition-all hover:-translate-y-0.5 hover:from-[#525252] hover:to-[#666666]">Share to {SOCIAL_PRODUCT_NAME}</Button>
+      <button type="button" onClick={() => user ? chooseSection('profile') : window.location.assign('/login')} className="mb-2 mt-auto flex w-full items-center gap-3 rounded-xl border border-transparent p-3 text-left transition-colors hover:border-[#2a2a2a] hover:bg-[#171717] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d4d4d4]">
         <Avatar src={getProfileImage(socialProfile, user)} name={name} className="h-10 w-10" />
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-bold">{user ? name : 'Guest'}</p>
-          <p className="truncate text-sm text-[#7790b0]">{user ? (getHandle(socialProfile?.handle) || 'Set a handle') : `Browse ${SOCIAL_PRODUCT_NAME}`}</p>
+          <p className="truncate text-sm text-[#8a8a8a]">{user ? (getHandle(socialProfile?.handle) || 'Set a handle') : `Browse ${SOCIAL_PRODUCT_NAME}`}</p>
         </div>
       </button>
     </aside>
@@ -672,10 +672,10 @@ function LeftNavigation({ section, chooseSection, user, socialProfile, onPost })
 
 function MobileBrand({ user, socialProfile, chooseSection }) {
   return (
-    <div className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-[#1a2b46] bg-[#07101f]/92 px-4 backdrop-blur-xl lg:hidden">
+    <div className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-[#2a2a2a] bg-[#0a0a0a]/92 px-4 backdrop-blur-xl lg:hidden">
       <button type="button" onClick={() => user ? chooseSection('profile') : window.location.assign('/login')} aria-label={user ? 'Open profile' : 'Log in'}><Avatar src={getProfileImage(socialProfile, user)} name={getDisplayName(socialProfile, user)} className="h-8 w-8" /></button>
       <SocialBrandLockup compact hideSubtitle />
-      <Link to="/dashboard" aria-label="Open dashboard" className="rounded-full p-2 text-gray-300 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1d9bf0]"><LayoutDashboard className="h-5 w-5" /></Link>
+      <Link to="/dashboard" aria-label="Open dashboard" className="rounded-full p-2 text-gray-300 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d4d4d4]"><LayoutDashboard className="h-5 w-5" /></Link>
     </div>
   );
 }
@@ -693,10 +693,10 @@ export function SocialRouteShell({ children, user, activeKey = '' }) {
   const routeFor = (item) => item.requiresAuth && !user ? '/login' : socialRouteLinks[item.key];
 
   return (
-    <div className="min-h-screen bg-[#050b18] bg-[radial-gradient(circle_at_12%_0%,rgba(0,112,243,0.14),transparent_34rem)] font-sans text-[#edf5ff] antialiased selection:bg-[#0070f3]/40">
+    <div className="min-h-screen bg-[#050505] bg-[radial-gradient(circle_at_12%_0%,rgba(255,255,255,0.055),transparent_34rem)] font-sans text-[#f5f5f5] antialiased selection:bg-white/20">
       <div className="mx-auto grid min-h-screen max-w-[1320px] lg:grid-cols-[280px_minmax(0,610px)] xl:grid-cols-[280px_minmax(0,610px)_370px] xl:gap-x-5">
         <aside className="sticky top-0 hidden h-screen flex-col px-3 py-4 pr-5 lg:flex">
-          <Link to="/social" className="mb-5 flex w-full rounded-2xl p-2 transition-colors hover:bg-[#0d1b30] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#66a8ff]" aria-label={`${SOCIAL_PRODUCT_NAME} home`}>
+          <Link to="/social" className="mb-5 flex w-full rounded-2xl p-2 transition-colors hover:bg-[#171717] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4d4d4]" aria-label={`${SOCIAL_PRODUCT_NAME} home`}>
             <SocialBrandLockup />
           </Link>
           <nav aria-label="Social navigation" className="space-y-1">
@@ -704,57 +704,57 @@ export function SocialRouteShell({ children, user, activeKey = '' }) {
               const Icon = item.icon;
               const active = activeKey === item.key;
               return (
-                <Link key={item.key} to={routeFor(item)} aria-current={active ? 'page' : undefined} className={`group flex items-center gap-4 rounded-xl border px-4 py-3 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#66a8ff] ${active ? 'border-[#0070f3]/25 bg-[#0070f3]/[0.12] text-white' : 'border-transparent text-[#c7d6e9] hover:bg-[#0d1b30] hover:text-white'}`}>
-                  <Icon className={`h-6 w-6 ${active ? 'stroke-[2.6] text-[#66a8ff]' : ''}`} />
+                <Link key={item.key} to={routeFor(item)} aria-current={active ? 'page' : undefined} className={`group flex items-center gap-4 rounded-xl border px-4 py-3 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4d4d4] ${active ? 'border-[#3a3a3a]/25 bg-[#3a3a3a]/[0.12] text-white' : 'border-transparent text-[#d4d4d4] hover:bg-[#171717] hover:text-white'}`}>
+                  <Icon className={`h-6 w-6 ${active ? 'stroke-[2.6] text-[#d4d4d4]' : ''}`} />
                   <span className={`text-[17px] ${active ? 'font-bold' : 'font-medium'}`}>{item.label}</span>
                 </Link>
               );
             })}
-            <Link to="/dashboard" className="group flex items-center gap-4 rounded-xl border border-transparent px-4 py-3 text-[#c7d6e9] transition-colors hover:bg-[#0d1b30] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#66a8ff]">
+            <Link to="/dashboard" className="group flex items-center gap-4 rounded-xl border border-transparent px-4 py-3 text-[#d4d4d4] transition-colors hover:bg-[#171717] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4d4d4]">
               <LayoutDashboard className="h-6 w-6" />
               <span className="text-[17px] font-medium">TRB Dashboard</span>
             </Link>
           </nav>
-          <Link to={user ? '/social' : '/login'} className="mt-5 flex h-[50px] items-center justify-center rounded-xl bg-gradient-to-r from-[#0070f3] to-[#328bf6] text-base font-bold text-white shadow-[0_12px_30px_rgba(0,112,243,0.24)] transition-all hover:-translate-y-0.5 hover:from-[#328bf6] hover:to-[#66a8ff] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">Share to {SOCIAL_PRODUCT_NAME}</Link>
-          <Link to={user ? '/social?view=profile' : '/login'} className="mb-2 mt-auto flex items-center gap-3 rounded-xl border border-transparent p-3 transition-colors hover:border-[#1a2b46] hover:bg-[#0d1b30] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#66a8ff]">
+          <Link to={user ? '/social' : '/login'} className="mt-5 flex h-[50px] items-center justify-center rounded-xl bg-gradient-to-r from-[#3a3a3a] to-[#525252] text-base font-bold text-white shadow-[0_12px_30px_rgba(0,0,0,0.24)] transition-all hover:-translate-y-0.5 hover:from-[#525252] hover:to-[#666666] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">Share to {SOCIAL_PRODUCT_NAME}</Link>
+          <Link to={user ? '/social?view=profile' : '/login'} className="mb-2 mt-auto flex items-center gap-3 rounded-xl border border-transparent p-3 transition-colors hover:border-[#2a2a2a] hover:bg-[#171717] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d4d4d4]">
             <Avatar src={getProfileImage(null, user)} name={accountName} className="h-10 w-10" />
             <div className="min-w-0">
               <p className="truncate text-sm font-bold">{user ? accountName : 'Guest'}</p>
-              <p className="truncate text-sm text-[#7790b0]">{user ? (getHandle(user?.social_handle) || 'Open profile') : `Browse ${SOCIAL_PRODUCT_NAME}`}</p>
+              <p className="truncate text-sm text-[#8a8a8a]">{user ? (getHandle(user?.social_handle) || 'Open profile') : `Browse ${SOCIAL_PRODUCT_NAME}`}</p>
             </div>
           </Link>
         </aside>
 
-        <main className="min-h-[100dvh] min-w-0 border-[#1a2b46] bg-[#07101f]/85 pb-[calc(5rem+env(safe-area-inset-bottom))] shadow-[0_0_70px_rgba(0,0,0,0.16)] sm:border-x lg:pb-0">
+        <main className="min-h-[100dvh] min-w-0 border-[#2a2a2a] bg-[#0a0a0a]/85 pb-[calc(5rem+env(safe-area-inset-bottom))] shadow-[0_0_70px_rgba(0,0,0,0.16)] sm:border-x lg:pb-0">
           {children}
         </main>
 
         <aside className="sticky top-0 hidden h-screen overflow-y-auto px-5 py-4 xl:block">
-          <Link to="/social?view=explore" className="flex h-11 items-center gap-3 rounded-xl border border-[#1a2b46] bg-[#0b1729] px-4 text-[15px] text-[#7790b0] transition-colors hover:border-[#29496f] hover:bg-[#0e1d33] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#66a8ff]">
+          <Link to="/social?view=explore" className="flex h-11 items-center gap-3 rounded-xl border border-[#2a2a2a] bg-[#111111] px-4 text-[15px] text-[#8a8a8a] transition-colors hover:border-[#3a3a3a] hover:bg-[#171717] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d4d4d4]">
             <Search className="h-5 w-5" />
             Search
           </Link>
-          <section className="mt-4 overflow-hidden rounded-2xl border border-[#1d3557] bg-gradient-to-br from-[#0e2039] via-[#0a1729] to-[#07101f] shadow-[0_18px_50px_rgba(0,0,0,0.2)]">
-            <div className="border-b border-[#1a2b46] p-4"><SocialBrandLockup compact /></div>
-            <p className="px-4 pb-4 pt-3 text-sm leading-5 text-[#9eb2cc]">Where independent music shares the work behind every release.</p>
-            <Link to="/social" className="block border-t border-[#1a2b46] px-4 py-3 text-sm font-semibold text-[#66a8ff] transition-colors hover:bg-[#0070f3]/10">Back to the timeline</Link>
+          <section className="mt-4 overflow-hidden rounded-2xl border border-[#303030] bg-gradient-to-br from-[#151515] via-[#0e0e0e] to-[#0a0a0a] shadow-[0_18px_50px_rgba(0,0,0,0.2)]">
+            <div className="border-b border-[#2a2a2a] p-4"><SocialBrandLockup compact /></div>
+            <p className="px-4 pb-4 pt-3 text-sm leading-5 text-[#b3b3b3]">Where independent music shares the work behind every release.</p>
+            <Link to="/social" className="block border-t border-[#2a2a2a] px-4 py-3 text-sm font-semibold text-[#d4d4d4] transition-colors hover:bg-[#3a3a3a]/10">Back to the timeline</Link>
           </section>
-          <section className="mt-4 rounded-2xl border border-[#1a2b46] bg-[#0b1729] p-4">
-            <div className="flex items-center gap-2"><Music2 className="h-5 w-5 text-[#66a8ff]" /><h2 className="text-lg font-extrabold">Built for music credits</h2></div>
-            <p className="mt-2 text-sm leading-5 text-[#8ba5c9]">Follow artists, labels, and the people behind the release—not just the noise around it.</p>
-            <Link to="/social/verification" className="mt-3 inline-block text-sm font-semibold text-[#66a8ff] hover:underline">Learn about music badges</Link>
+          <section className="mt-4 rounded-2xl border border-[#2a2a2a] bg-[#111111] p-4">
+            <div className="flex items-center gap-2"><Music2 className="h-5 w-5 text-[#d4d4d4]" /><h2 className="text-lg font-extrabold">Built for music credits</h2></div>
+            <p className="mt-2 text-sm leading-5 text-[#a3a3a3]">Follow artists, labels, and the people behind the release—not just the noise around it.</p>
+            <Link to="/social/verification" className="mt-3 inline-block text-sm font-semibold text-[#d4d4d4] hover:underline">Learn about music badges</Link>
           </section>
           <p className="mt-4 px-3 text-xs leading-5 text-gray-600"><Link to="/community-guidelines" className="hover:underline">Community Guidelines</Link> · <Link to="/privacy" className="hover:underline">Privacy</Link> · <Link to="/terms" className="hover:underline">Terms</Link><br />© {new Date().getFullYear()} The Record Base</p>
         </aside>
       </div>
 
-      <nav aria-label="Social navigation" className="fixed inset-x-0 bottom-0 z-40 flex min-h-[calc(4rem+env(safe-area-inset-bottom))] items-start justify-around border-t border-[#1a2b46] bg-[#07101f]/95 pb-[env(safe-area-inset-bottom)] pt-1 backdrop-blur-xl lg:hidden">
+      <nav aria-label="Social navigation" className="fixed inset-x-0 bottom-0 z-40 flex min-h-[calc(4rem+env(safe-area-inset-bottom))] items-start justify-around border-t border-[#2a2a2a] bg-[#0a0a0a]/95 pb-[env(safe-area-inset-bottom)] pt-1 backdrop-blur-xl lg:hidden">
         {navigation.map((item) => {
           const Icon = item.icon;
           const active = activeKey === item.key;
-          return <Link key={item.key} to={routeFor(item)} aria-label={item.label} aria-current={active ? 'page' : undefined} className={`relative rounded-xl p-2.5 transition-colors hover:bg-[#10213a] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#66a8ff] ${active ? 'text-[#66a8ff]' : 'text-[#7790b0]'}`}><Icon className={`h-6 w-6 ${active ? 'stroke-[2.8]' : ''}`} />{active ? <span className="absolute inset-x-3 -top-1 h-0.5 rounded-full bg-[#0070f3]" /> : null}</Link>;
+          return <Link key={item.key} to={routeFor(item)} aria-label={item.label} aria-current={active ? 'page' : undefined} className={`relative rounded-xl p-2.5 transition-colors hover:bg-[#171717] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d4d4d4] ${active ? 'text-[#d4d4d4]' : 'text-[#8a8a8a]'}`}><Icon className={`h-6 w-6 ${active ? 'stroke-[2.8]' : ''}`} />{active ? <span className="absolute inset-x-3 -top-1 h-0.5 rounded-full bg-[#3a3a3a]" /> : null}</Link>;
         })}
-        <Link to={user ? '/social' : '/login'} aria-label="Create post" className="rounded-xl bg-gradient-to-br from-[#0070f3] to-[#328bf6] p-2.5 text-white shadow-lg shadow-[#0070f3]/25 transition-transform hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"><Feather className="h-5 w-5" /></Link>
+        <Link to={user ? '/social' : '/login'} aria-label="Create post" className="rounded-xl bg-gradient-to-br from-[#3a3a3a] to-[#525252] p-2.5 text-white shadow-lg shadow-[#3a3a3a]/25 transition-transform hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"><Feather className="h-5 w-5" /></Link>
       </nav>
     </div>
   );
@@ -763,13 +763,13 @@ export function SocialRouteShell({ children, user, activeKey = '' }) {
 function HomeTimeline({ feedMode, setFeedMode, posts, loading, user, socialProfile, postForm, setPostForm, quotePost, setQuotePost, liveReleases, submitPost, submittingPost, uploadPostImage, uploadingPostMedia, composerRef, socialSuspension, postCharacterLimit, postCardProps }) {
   return (
     <>
-      <header className="sticky top-14 z-20 border-b border-[#1a2b46] bg-[#07101f]/88 backdrop-blur-xl lg:top-0">
-        <div className="hidden items-center justify-between px-4 py-3 lg:flex"><div><p className="font-unbounded text-lg font-bold tracking-tight text-white">The Timeline</p><p className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#7790b0]">Music in motion</p></div><Music2 className="h-5 w-5 text-[#66a8ff]" /></div>
+      <header className="sticky top-14 z-20 border-b border-[#2a2a2a] bg-[#0a0a0a]/88 backdrop-blur-xl lg:top-0">
+        <div className="hidden items-center justify-between px-4 py-3 lg:flex"><div><p className="font-unbounded text-lg font-bold tracking-tight text-white">The Timeline</p><p className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#8a8a8a]">Music in motion</p></div><Music2 className="h-5 w-5 text-[#d4d4d4]" /></div>
         <div className="grid grid-cols-2">
           {[['for_you', 'For you'], ['following', 'Following']].map(([key, label]) => (
-            <button key={key} type="button" onClick={() => setFeedMode(key)} role="tab" aria-selected={feedMode === key} className="relative h-[50px] text-sm font-semibold text-[#7790b0] transition-colors hover:bg-[#10213a]/70 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#66a8ff]">
+            <button key={key} type="button" onClick={() => setFeedMode(key)} role="tab" aria-selected={feedMode === key} className="relative h-[50px] text-sm font-semibold text-[#8a8a8a] transition-colors hover:bg-[#171717]/70 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#d4d4d4]">
               <span className={feedMode === key ? 'text-white' : ''}>{label}</span>
-              {feedMode === key ? <span className="absolute bottom-0 left-1/2 h-1 w-10 -translate-x-1/2 rounded-full bg-gradient-to-r from-[#0070f3] to-[#66a8ff]" /> : null}
+              {feedMode === key ? <span className="absolute bottom-0 left-1/2 h-1 w-10 -translate-x-1/2 rounded-full bg-gradient-to-r from-[#3a3a3a] to-[#d4d4d4]" /> : null}
             </button>
           ))}
         </div>
@@ -793,10 +793,10 @@ function HomeTimeline({ feedMode, setFeedMode, posts, loading, user, socialProfi
           postCharacterLimit={postCharacterLimit}
         />
       ) : (
-        <div className="border-b border-[#1a2b46] bg-gradient-to-r from-[#0070f3]/15 via-[#0e2039] to-transparent px-5 py-6">
+        <div className="border-b border-[#2a2a2a] bg-gradient-to-r from-[#3a3a3a]/15 via-[#151515] to-transparent px-5 py-6">
           <p className="font-unbounded text-lg font-bold text-white">Get closer to the release.</p>
-          <p className="mt-1 text-sm text-[#8ba5c9]">Join {SOCIAL_PRODUCT_NAME} to follow artists and labels, share music, and save the posts that matter.</p>
-          <Link to="/login"><Button className="mt-4 rounded-xl bg-gradient-to-r from-[#0070f3] to-[#328bf6] font-bold text-white hover:from-[#328bf6] hover:to-[#66a8ff]"><LogIn className="mr-2 h-4 w-4" />Log in</Button></Link>
+          <p className="mt-1 text-sm text-[#a3a3a3]">Join {SOCIAL_PRODUCT_NAME} to follow artists and labels, share music, and save the posts that matter.</p>
+          <Link to="/login"><Button className="mt-4 rounded-xl bg-gradient-to-r from-[#3a3a3a] to-[#525252] font-bold text-white hover:from-[#525252] hover:to-[#666666]"><LogIn className="mr-2 h-4 w-4" />Log in</Button></Link>
         </div>
       )}
 
@@ -843,12 +843,12 @@ function PostComposer({ user, socialProfile, form, setForm, quotePost, setQuoteP
           {showRelease ? <select aria-label="Release to attach" value={form.release_id} onChange={(event) => setForm((current) => ({ ...current, release_id: event.target.value }))} className="mt-3 w-full rounded-xl border border-[#2f3336] bg-black px-3 py-2.5 text-sm text-white"><option value="">Attach a live release</option>{releases.map((release) => <option key={release.id} value={release.id}>{release.title}</option>)}</select> : null}
 
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-semibold">
-            <span className="inline-flex items-center gap-1.5 text-[#1d9bf0]"><Globe2 className="h-4 w-4" />Everyone can reply</span>
+            <span className="inline-flex items-center gap-1.5 text-[#d4d4d4]"><Globe2 className="h-4 w-4" />Everyone can reply</span>
             <span className="inline-flex items-center gap-1.5 text-gray-500" title="Posts matching blocked keywords are removed automatically."><ShieldCheck className="h-4 w-4" />Publishes instantly</span>
-            <Link to="/community-guidelines" className="text-gray-500 underline-offset-2 hover:text-[#1d9bf0] hover:underline">Posting rules</Link>
+            <Link to="/community-guidelines" className="text-gray-500 underline-offset-2 hover:text-[#d4d4d4] hover:underline">Posting rules</Link>
           </div>
           <div className="mt-3 flex items-center justify-between border-t border-[#2f3336] pt-3">
-            <div className="flex items-center text-[#1d9bf0]">
+            <div className="flex items-center text-[#d4d4d4]">
               <input ref={imageInput} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(event) => uploadImage(event.target.files?.[0])} />
               <ComposerButton label="Add image" onClick={() => imageInput.current?.click()} disabled={disabled || uploadingImage} icon={uploadingImage ? Loader2 : ImageIcon} spinning={uploadingImage} />
               <ComposerButton label="Add link" onClick={() => setShowLink((current) => !current)} disabled={disabled} icon={LinkIcon} />
@@ -856,7 +856,7 @@ function PostComposer({ user, socialProfile, form, setForm, quotePost, setQuoteP
             </div>
             <div className="flex items-center gap-3">
               <span aria-live="polite" className={`text-xs tabular-nums ${remaining < 0 ? 'text-red-400' : remaining < 20 ? 'text-amber-300' : 'text-gray-500'}`}>{remaining}</span>
-              <Button type="submit" disabled={!canPost} className="h-9 rounded-xl bg-gradient-to-r from-[#0070f3] to-[#328bf6] px-5 font-bold text-white hover:from-[#328bf6] hover:to-[#66a8ff] disabled:opacity-50">{submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Share'}</Button>
+              <Button type="submit" disabled={!canPost} className="h-9 rounded-xl bg-gradient-to-r from-[#3a3a3a] to-[#525252] px-5 font-bold text-white hover:from-[#525252] hover:to-[#666666] disabled:opacity-50">{submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Share'}</Button>
             </div>
           </div>
         </div>
@@ -866,13 +866,13 @@ function PostComposer({ user, socialProfile, form, setForm, quotePost, setQuoteP
 }
 
 function ComposerButton({ label, onClick, disabled, icon: Icon, spinning = false }) {
-  return <button type="button" onClick={onClick} disabled={disabled} title={label} aria-label={label} className="flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-[#1d9bf0]/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1d9bf0] disabled:opacity-40"><Icon className={`h-5 w-5 ${spinning ? 'animate-spin' : ''}`} /></button>;
+  return <button type="button" onClick={onClick} disabled={disabled} title={label} aria-label={label} className="flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-[#d4d4d4]/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d4d4d4] disabled:opacity-40"><Icon className={`h-5 w-5 ${spinning ? 'animate-spin' : ''}`} /></button>;
 }
 
 function ComposerQuote({ post, onRemove }) {
   return (
     <div className="relative mt-2 rounded-2xl border border-[#2f3336] p-3 pr-10">
-      <button type="button" aria-label="Remove quoted post" onClick={onRemove} className="absolute right-2 top-2 rounded-full p-1 text-gray-400 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1d9bf0]"><X className="h-4 w-4" /></button>
+      <button type="button" aria-label="Remove quoted post" onClick={onRemove} className="absolute right-2 top-2 rounded-full p-1 text-gray-400 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d4d4d4]"><X className="h-4 w-4" /></button>
       <div className="flex items-center gap-2 text-sm"><span className="font-bold">{post.author?.name || post.author_name || 'Record Base Artist'}</span>{post.author?.verified ? <VerifiedBadge type={post.author.verification_type} size="sm" /> : null}{post.author?.handle ? <span className="text-gray-500">{getHandle(post.author.handle)}</span> : null}</div>
       <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-sm text-gray-300">{post.body}</p>
     </div>
@@ -883,8 +883,8 @@ function ExploreView({ searchTerm, lastSearchTerm, setSearchTerm, runSearch, sea
   const hasResults = results.users.length || results.artists.length || results.posts.length;
   return (
     <>
-      <header className="sticky top-14 z-20 border-b border-[#1a2b46] bg-[#07101f]/92 p-3 backdrop-blur-xl lg:top-0">
-        <form onSubmit={runSearch} className="relative"><Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[#7790b0]" /><Input aria-label={`Search ${SOCIAL_PRODUCT_NAME}`} value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="Search artists, labels, releases, and posts" className="h-11 rounded-xl border border-[#1a2b46] bg-[#0b1729] pl-12 text-white focus-visible:border-[#66a8ff] focus-visible:ring-0" /></form>
+      <header className="sticky top-14 z-20 border-b border-[#2a2a2a] bg-[#0a0a0a]/92 p-3 backdrop-blur-xl lg:top-0">
+        <form onSubmit={runSearch} className="relative"><Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[#8a8a8a]" /><Input aria-label={`Search ${SOCIAL_PRODUCT_NAME}`} value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="Search artists, labels, releases, and posts" className="h-11 rounded-xl border border-[#2a2a2a] bg-[#111111] pl-12 text-white focus-visible:border-[#d4d4d4] focus-visible:ring-0" /></form>
       </header>
       {searching ? <TimelineLoader /> : hasResults ? (
         <>
@@ -896,7 +896,7 @@ function ExploreView({ searchTerm, lastSearchTerm, setSearchTerm, runSearch, sea
         <EmptyState icon={Search} title={`No results for “${lastSearchTerm}”`} body="Try another name, handle, release, or keyword." />
       ) : (
         <>
-          <section className="border-b border-[#1a2b46] bg-gradient-to-r from-[#0070f3]/10 to-transparent px-4 py-5"><h1 className="font-unbounded text-xl font-bold">Discover the people behind the music</h1><p className="mt-1 text-sm text-[#8ba5c9]">Search {SOCIAL_PRODUCT_NAME} or start with artists and labels to watch.</p></section>
+          <section className="border-b border-[#2a2a2a] bg-gradient-to-r from-[#3a3a3a]/10 to-transparent px-4 py-5"><h1 className="font-unbounded text-xl font-bold">Discover the people behind the music</h1><p className="mt-1 text-sm text-[#a3a3a3]">Search {SOCIAL_PRODUCT_NAME} or start with artists and labels to watch.</p></section>
           <WhoToFollow accounts={suggestedUsers} onFollow={onFollow} user={user} full />
         </>
       )}
@@ -927,25 +927,25 @@ function ProfileView({ user, profile, form, setForm, stats, status, verification
   return (
     <>
       <SectionHeader title={name} subtitle={`${stats.posts} posts`} />
-      <section className="border-b border-[#1a2b46]">
-        <div className="relative h-40 overflow-hidden bg-gradient-to-br from-[#102541] via-[#0b4a7d] to-[#0070f3] sm:h-52">{profile?.banner_image_url ? <img src={profile.banner_image_url} alt="" className="h-full w-full object-cover" /> : null}<div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,transparent_30%,rgba(7,16,31,0.78))]" /><div className="pointer-events-none absolute bottom-5 right-5 flex items-end gap-1 opacity-50" aria-hidden="true">{[16, 28, 20, 40, 26, 34, 18, 30].map((height, index) => <span key={index} className="w-1 rounded-full bg-white" style={{ height }} />)}</div><div className="absolute left-4 top-4 inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#07101f]/55 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-white/85 backdrop-blur"><Music2 className="h-3.5 w-3.5" />Your music channel</div></div>
+      <section className="border-b border-[#2a2a2a]">
+        <div className="relative h-40 overflow-hidden bg-gradient-to-br from-[#272727] via-[#3f3f3f] to-[#3a3a3a] sm:h-52">{profile?.banner_image_url ? <img src={profile.banner_image_url} alt="" className="h-full w-full object-cover" /> : null}<div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,transparent_30%,rgba(0,0,0,0.78))]" /><div className="pointer-events-none absolute bottom-5 right-5 flex items-end gap-1 opacity-50" aria-hidden="true">{[16, 28, 20, 40, 26, 34, 18, 30].map((height, index) => <span key={index} className="w-1 rounded-full bg-white" style={{ height }} />)}</div><div className="absolute left-4 top-4 inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#0a0a0a]/55 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-white/85 backdrop-blur"><Music2 className="h-3.5 w-3.5" />Your music channel</div></div>
         <div className="px-4 pb-5">
           <div className="flex items-start justify-between">
-            <div className="-mt-16 rounded-[32%] border-4 border-[#07101f] bg-[#07101f]"><Avatar src={getProfileImage(profile, user)} name={name} className="h-32 w-32 rounded-[28%] text-3xl" /></div>
+            <div className="-mt-16 rounded-[32%] border-4 border-[#0a0a0a] bg-[#0a0a0a]"><Avatar src={getProfileImage(profile, user)} name={name} className="h-32 w-32 rounded-[28%] text-3xl" /></div>
             <Button type="button" onClick={() => setEditing((current) => !current)} variant="outline" className="mt-3 rounded-full border-white/25 bg-transparent font-bold text-white hover:bg-white/10">Edit profile</Button>
           </div>
           <div className="mt-3 flex items-center gap-1"><h1 className="text-xl font-extrabold">{name}</h1>{verification?.verified ? <VerifiedBadge type={badgeType} /> : null}</div>
           <p className="text-gray-500">{getHandle(profile?.handle) || 'Set a unique handle in Edit profile.'}</p>
           {profile?.bio ? <p className="mt-3 whitespace-pre-wrap text-[15px]">{profile.bio}</p> : <p className="mt-3 text-sm text-gray-500">Add a bio so artists and fans know who is behind this account.</p>}
-          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-[#7790b0]">{profileWebsite ? <a href={profileWebsite} target="_blank" rel="noreferrer" className="max-w-full break-all text-[#66a8ff] hover:underline"><LinkIcon className="mr-1 inline h-4 w-4" />{profile.website.replace(/^https?:\/\//, '')}</a> : null}<span><AtSign className="mr-1 inline h-4 w-4" />Joined The Record Base</span></div>
+          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-[#8a8a8a]">{profileWebsite ? <a href={profileWebsite} target="_blank" rel="noreferrer" className="max-w-full break-all text-[#d4d4d4] hover:underline"><LinkIcon className="mr-1 inline h-4 w-4" />{profile.website.replace(/^https?:\/\//, '')}</a> : null}<span><AtSign className="mr-1 inline h-4 w-4" />Joined The Record Base</span></div>
           <div className="mt-3 flex gap-5 text-sm"><span><b>{verification?.following_count || 0}</b> <span className="text-gray-500">Following</span></span><span><b>{verification?.follower_count || 0}</b> <span className="text-gray-500">Followers</span></span><span><b>{stats.replies}</b> <span className="text-gray-500">Replies</span></span></div>
           {socialSuspension?.active ? <p className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">Social access suspended: {socialSuspension.reason}</p> : null}
         </div>
       </section>
 
       {editing ? (
-        <form onSubmit={saveProfile} className="border-b border-[#1a2b46] bg-[#091526] p-4" aria-label="Edit social profile">
-          <div className="mb-4 flex items-center justify-between gap-3"><div><h2 className="text-lg font-bold">Edit profile</h2><p className="text-xs text-[#7790b0]">Changes appear across {SOCIAL_PRODUCT_NAME}.</p></div><button type="button" onClick={() => setEditing(false)} aria-label="Close profile editor" className="rounded-xl p-2 text-gray-400 hover:bg-[#10213a] hover:text-white"><X className="h-5 w-5" /></button></div>
+        <form onSubmit={saveProfile} className="border-b border-[#2a2a2a] bg-[#111111] p-4" aria-label="Edit social profile">
+          <div className="mb-4 flex items-center justify-between gap-3"><div><h2 className="text-lg font-bold">Edit profile</h2><p className="text-xs text-[#8a8a8a]">Changes appear across {SOCIAL_PRODUCT_NAME}.</p></div><button type="button" onClick={() => setEditing(false)} aria-label="Close profile editor" className="rounded-xl p-2 text-gray-400 hover:bg-[#171717] hover:text-white"><X className="h-5 w-5" /></button></div>
           <div className="mb-4 flex flex-wrap gap-2">
             <input ref={avatarInput} type="file" accept="image/*" className="hidden" onChange={(event) => uploadProfileImage('profile', event.target.files?.[0])} />
             <input ref={bannerInput} type="file" accept="image/*" className="hidden" onChange={(event) => uploadProfileImage('banner', event.target.files?.[0])} />
@@ -963,7 +963,7 @@ function ProfileView({ user, profile, form, setForm, stats, status, verification
         </form>
       ) : null}
 
-      <div className="grid grid-cols-2 border-b border-[#1a2b46] bg-[#091526]/55">{[['posts', 'Posts'], ['replies', 'Replies']].map(([key, label]) => <button key={key} type="button" onClick={() => setProfileTab(key)} className={`relative py-4 text-center text-sm ${profileTab === key ? 'font-bold text-white' : 'text-[#7790b0] hover:bg-[#10213a] hover:text-gray-200'}`}>{label}{profileTab === key ? <span className="absolute bottom-0 left-1/2 h-1 w-10 -translate-x-1/2 rounded-full bg-gradient-to-r from-[#0070f3] to-[#66a8ff]" /> : null}</button>)}</div>
+      <div className="grid grid-cols-2 border-b border-[#2a2a2a] bg-[#111111]/55">{[['posts', 'Posts'], ['replies', 'Replies']].map(([key, label]) => <button key={key} type="button" onClick={() => setProfileTab(key)} className={`relative py-4 text-center text-sm ${profileTab === key ? 'font-bold text-white' : 'text-[#8a8a8a] hover:bg-[#171717] hover:text-gray-200'}`}>{label}{profileTab === key ? <span className="absolute bottom-0 left-1/2 h-1 w-10 -translate-x-1/2 rounded-full bg-gradient-to-r from-[#3a3a3a] to-[#d4d4d4]" /> : null}</button>)}</div>
       {profileTab === 'posts' ? (
         <>
           {approvedPosts.length ? approvedPosts.map((post) => <SocialPostCard key={post.id} post={post} {...postCardProps} />) : <EmptyState icon={MessageCircle} title="No posts yet" body="Your posts appear here as soon as you publish." />}
@@ -977,7 +977,7 @@ function ProfileView({ user, profile, form, setForm, stats, status, verification
 
 function ProfileReplies({ replies }) {
   if (!replies.length) return <EmptyState icon={MessageCircle} title="No replies yet" body="Replies appear here as soon as you post them." />;
-  return <div>{replies.map((reply) => <article key={reply.id} className="border-b border-[#2f3336] px-4 py-3 transition-colors hover:bg-white/[0.025]"><p className="text-xs text-gray-500">Replying to a post</p><p className="mt-1 whitespace-pre-wrap break-words text-[15px] text-gray-200">{reply.body}</p><div className="mt-2 flex items-center justify-between gap-3">{isPublishedContent(reply) ? <Link to={`/social/posts/${reply.post_id}`} className="text-xs text-[#1d9bf0] hover:underline">Open conversation</Link> : <span className="text-xs text-gray-600">Not publicly visible</span>}<span className={`rounded-full px-2 py-1 text-[10px] font-bold uppercase tracking-wider ${isRemovedContent(reply) ? 'bg-red-500/10 text-red-300' : 'bg-white/5 text-gray-500'}`}>{isPublishedContent(reply) ? 'Published' : moderationLabel(reply)}</span></div></article>)}</div>;
+  return <div>{replies.map((reply) => <article key={reply.id} className="border-b border-[#2f3336] px-4 py-3 transition-colors hover:bg-white/[0.025]"><p className="text-xs text-gray-500">Replying to a post</p><p className="mt-1 whitespace-pre-wrap break-words text-[15px] text-gray-200">{reply.body}</p><div className="mt-2 flex items-center justify-between gap-3">{isPublishedContent(reply) ? <Link to={`/social/posts/${reply.post_id}`} className="text-xs text-[#d4d4d4] hover:underline">Open conversation</Link> : <span className="text-xs text-gray-600">Not publicly visible</span>}<span className={`rounded-full px-2 py-1 text-[10px] font-bold uppercase tracking-wider ${isRemovedContent(reply) ? 'bg-red-500/10 text-red-300' : 'bg-white/5 text-gray-500'}`}>{isPublishedContent(reply) ? 'Published' : moderationLabel(reply)}</span></div></article>)}</div>;
 }
 
 function AppealPanel({ status, verification }) {
@@ -1029,10 +1029,10 @@ function VerificationView({ verification }) {
   return (
     <>
       <SectionHeader title={`${SOCIAL_PRODUCT_NAME} Badges`} subtitle="Identity signals for the music business" />
-      <section className="border-b border-[#1a2b46] p-5 sm:p-6">
-        <p className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-[#66a8ff]">Trust around the music</p>
+      <section className="border-b border-[#2a2a2a] p-5 sm:p-6">
+        <p className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-[#d4d4d4]">Trust around the music</p>
         <h2 className="mt-2 font-unbounded text-2xl font-extrabold">Review comes before the badge.</h2>
-        <p className="mt-3 max-w-xl text-sm leading-6 text-[#8ba5c9]">Choose a membership, save a payment method, and submit public evidence. The first verification charge happens only after owner approval. Paying never guarantees a badge, and no government ID is requested.</p>
+        <p className="mt-3 max-w-xl text-sm leading-6 text-[#a3a3a3]">Choose a membership, save a payment method, and submit public evidence. The first verification charge happens only after owner approval. Paying never guarantees a badge, and no government ID is requested.</p>
         <div className="mt-5 space-y-3">
           <BadgeMeaning type="blue" title="Verified artist or creator" body="Identity and public artist presence reviewed by The Record Base." />
           <BadgeMeaning type="gold" title="Verified label or organization" body="Official business account for a label, manager, publisher, or music organization." />
@@ -1040,17 +1040,17 @@ function VerificationView({ verification }) {
         </div>
       </section>
       <section className="p-5 sm:p-6">
-        <div className="overflow-hidden rounded-2xl border border-[#1d3557] bg-gradient-to-br from-[#0e2039] to-[#091526]">
+        <div className="overflow-hidden rounded-2xl border border-[#303030] bg-gradient-to-br from-[#151515] to-[#111111]">
           <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <div className="flex items-center gap-2"><h2 className="text-xl font-bold">Your badge center</h2>{verification?.verified ? <VerifiedBadge type={currentType} /> : null}</div>
-              <p className="mt-1 text-sm capitalize text-[#8ba5c9]">{verification?.verified ? `Active ${currentType} badge` : `Status: ${statusLabel}`}</p>
+              <p className="mt-1 text-sm capitalize text-[#a3a3a3]">{verification?.verified ? `Active ${currentType} badge` : `Status: ${statusLabel}`}</p>
             </div>
-            <Link to="/social/verification"><Button className="w-full rounded-xl bg-gradient-to-r from-[#0070f3] to-[#328bf6] px-5 font-bold text-white hover:from-[#328bf6] hover:to-[#66a8ff] sm:w-auto">View plans and apply</Button></Link>
+            <Link to="/social/verification"><Button className="w-full rounded-xl bg-gradient-to-r from-[#3a3a3a] to-[#525252] px-5 font-bold text-white hover:from-[#525252] hover:to-[#666666] sm:w-auto">View plans and apply</Button></Link>
           </div>
-          <div className="grid border-t border-[#1a2b46] sm:grid-cols-3">
+          <div className="grid border-t border-[#2a2a2a] sm:grid-cols-3">
             {[['Basic', '$1.49/mo', `${SOCIAL_PRODUCT_NAME} membership, no badge`], ['Verified', '$2.99/mo', 'Blue badge application'], ['Verified+', '$5.99/mo', 'Blue or organization gold']].map(([name, price, detail]) => (
-              <div key={name} className="border-b border-[#1a2b46] p-4 last:border-b-0 sm:border-b-0 sm:border-r sm:last:border-r-0"><p className="font-bold text-white">{name}</p><p className="mt-1 text-lg font-black text-[#66a8ff]">{price}</p><p className="mt-1 text-xs leading-5 text-[#7790b0]">{detail}</p></div>
+              <div key={name} className="border-b border-[#2a2a2a] p-4 last:border-b-0 sm:border-b-0 sm:border-r sm:last:border-r-0"><p className="font-bold text-white">{name}</p><p className="mt-1 text-lg font-black text-[#d4d4d4]">{price}</p><p className="mt-1 text-xs leading-5 text-[#8a8a8a]">{detail}</p></div>
             ))}
           </div>
         </div>
@@ -1072,19 +1072,19 @@ function RightRail({ searchTerm, setSearchTerm, runSearch, suggestedUsers, liveR
   const artistAccounts = (suggestedUsers || []).filter((person) => !labelAccounts.some((label) => label.id === person.id));
   return (
     <aside className="sticky top-0 hidden h-screen overflow-y-auto px-5 py-4 xl:block">
-      <form onSubmit={runSearch} className="sticky top-0 z-10 bg-[#050b18]/95 pb-3 backdrop-blur-xl"><div className="relative"><Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[#7790b0]" /><Input aria-label={`Search ${SOCIAL_PRODUCT_NAME}`} value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder={`Search ${SOCIAL_PRODUCT_NAME}`} className="h-11 rounded-xl border border-[#1a2b46] bg-[#0b1729] pl-12 text-white transition-colors hover:border-[#29496f] hover:bg-[#0e1d33] focus-visible:border-[#66a8ff] focus-visible:ring-0" /></div></form>
-      <section className="overflow-hidden rounded-2xl border border-[#1d3557] bg-gradient-to-br from-[#0e2039] to-[#0a1525] shadow-[0_18px_50px_rgba(0,0,0,0.18)]">
-        <div className="flex items-end justify-between gap-3 border-b border-[#1a2b46] px-4 pb-3 pt-4"><div><p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#66a8ff]">Fresh from TRB</p><h2 className="mt-1 font-unbounded text-lg font-extrabold">New Releases</h2></div><Music2 className="mb-1 h-5 w-5 text-[#66a8ff]" /></div>
+      <form onSubmit={runSearch} className="sticky top-0 z-10 bg-[#050505]/95 pb-3 backdrop-blur-xl"><div className="relative"><Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[#8a8a8a]" /><Input aria-label={`Search ${SOCIAL_PRODUCT_NAME}`} value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder={`Search ${SOCIAL_PRODUCT_NAME}`} className="h-11 rounded-xl border border-[#2a2a2a] bg-[#111111] pl-12 text-white transition-colors hover:border-[#3a3a3a] hover:bg-[#171717] focus-visible:border-[#d4d4d4] focus-visible:ring-0" /></div></form>
+      <section className="overflow-hidden rounded-2xl border border-[#303030] bg-gradient-to-br from-[#151515] to-[#0d0d0d] shadow-[0_18px_50px_rgba(0,0,0,0.18)]">
+        <div className="flex items-end justify-between gap-3 border-b border-[#2a2a2a] px-4 pb-3 pt-4"><div><p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#d4d4d4]">Fresh from TRB</p><h2 className="mt-1 font-unbounded text-lg font-extrabold">New Releases</h2></div><Music2 className="mb-1 h-5 w-5 text-[#d4d4d4]" /></div>
         {liveReleases?.length ? liveReleases.slice(0, 3).map((release) => {
-          const content = <><span className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#29496f] bg-[#07101f]">{release.artwork_url ? <img src={release.artwork_url} alt="" className="h-full w-full object-cover" /> : <Music2 className="h-5 w-5 text-[#66a8ff]" />}</span><span className="min-w-0"><span className="block text-[10px] font-semibold uppercase tracking-[0.16em] text-[#7790b0]">New music</span><span className="mt-0.5 block truncate text-[15px] font-bold text-white">{release.title}</span><span className="mt-0.5 block truncate text-xs text-[#8ba5c9]">{(release.primary_artists || []).join(', ') || 'The Record Base'}</span></span></>;
+          const content = <><span className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#3a3a3a] bg-[#0a0a0a]">{release.artwork_url ? <img src={release.artwork_url} alt="" className="h-full w-full object-cover" /> : <Music2 className="h-5 w-5 text-[#d4d4d4]" />}</span><span className="min-w-0"><span className="block text-[10px] font-semibold uppercase tracking-[0.16em] text-[#8a8a8a]">New music</span><span className="mt-0.5 block truncate text-[15px] font-bold text-white">{release.title}</span><span className="mt-0.5 block truncate text-xs text-[#a3a3a3]">{(release.primary_artists || []).join(', ') || 'The Record Base'}</span></span></>;
           const releaseUrl = getSafeExternalHttpUrl(release.smart_link_url);
           return releaseUrl
-            ? <a key={release.id} href={releaseUrl} target="_blank" rel="noreferrer" className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-[#0070f3]/10">{content}</a>
+            ? <a key={release.id} href={releaseUrl} target="_blank" rel="noreferrer" className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-[#3a3a3a]/10">{content}</a>
             : <div key={release.id} className="flex items-center gap-3 px-4 py-3">{content}</div>;
-        }) : <p className="px-4 py-5 text-sm leading-5 text-[#7790b0]">Fresh releases from the Record Base community will land here.</p>}
+        }) : <p className="px-4 py-5 text-sm leading-5 text-[#8a8a8a]">Fresh releases from the Record Base community will land here.</p>}
       </section>
-      {artistAccounts.length ? <section className="mt-4 overflow-hidden rounded-2xl border border-[#1a2b46] bg-[#0b1729]"><div className="px-4 pt-4"><p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#66a8ff]">Listen early</p><h2 className="mt-1 font-unbounded text-lg font-extrabold">Artists on the Rise</h2></div><WhoToFollow accounts={artistAccounts.slice(0, 3)} onFollow={onFollow} user={user} /></section> : null}
-      {labelAccounts.length ? <section className="mt-4 overflow-hidden rounded-2xl border border-[#1a2b46] bg-[#0b1729]"><div className="px-4 pt-4"><p className="text-[10px] font-bold uppercase tracking-[0.2em] text-amber-300">Teams shaping sound</p><h2 className="mt-1 font-unbounded text-lg font-extrabold">Labels to Watch</h2></div><WhoToFollow accounts={labelAccounts.slice(0, 3)} onFollow={onFollow} user={user} /></section> : null}
+      {artistAccounts.length ? <section className="mt-4 overflow-hidden rounded-2xl border border-[#2a2a2a] bg-[#111111]"><div className="px-4 pt-4"><p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#d4d4d4]">Listen early</p><h2 className="mt-1 font-unbounded text-lg font-extrabold">Artists on the Rise</h2></div><WhoToFollow accounts={artistAccounts.slice(0, 3)} onFollow={onFollow} user={user} /></section> : null}
+      {labelAccounts.length ? <section className="mt-4 overflow-hidden rounded-2xl border border-[#2a2a2a] bg-[#111111]"><div className="px-4 pt-4"><p className="text-[10px] font-bold uppercase tracking-[0.2em] text-amber-300">Teams shaping sound</p><h2 className="mt-1 font-unbounded text-lg font-extrabold">Labels to Watch</h2></div><WhoToFollow accounts={labelAccounts.slice(0, 3)} onFollow={onFollow} user={user} /></section> : null}
       <p className="mt-4 px-3 text-xs leading-5 text-gray-600"><Link to="/community-guidelines" className="hover:underline">Community Guidelines</Link> · <Link to="/social/verification" className="hover:underline">Badge guide</Link> · <Link to="/privacy" className="hover:underline">Privacy</Link> · <Link to="/terms" className="hover:underline">Terms</Link><br />© {new Date().getFullYear()} The Record Base</p>
     </aside>
   );
@@ -1092,20 +1092,20 @@ function RightRail({ searchTerm, setSearchTerm, runSearch, suggestedUsers, liveR
 
 function WhoToFollow({ accounts, onFollow, user, full = false }) {
   if (!accounts?.length) return <p className="px-4 py-5 text-sm text-gray-500">Profiles will appear here as the network grows.</p>;
-  return <div className={full ? 'border-b border-[#1a2b46]' : ''}>{accounts.map((person) => <div key={person.id} className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-[#0070f3]/[0.07]"><Link to={`/social/users/${person.id}`} aria-label={`Open ${person.display_name || 'account'} profile`}><Avatar src={person.profile_image_url} name={person.display_name} className="h-10 w-10" /></Link><Link to={`/social/users/${person.id}`} className="min-w-0 flex-1"><div className="flex min-w-0 items-center gap-1"><p className="truncate text-sm font-bold hover:underline">{person.display_name}</p>{person.verified ? <VerifiedBadge type={person.verification_type} size="sm" /> : null}</div>{person.handle ? <p className="truncate text-sm text-[#7790b0]">{getHandle(person.handle)}</p> : null}{full && person.bio ? <p className="mt-1 line-clamp-2 text-sm text-[#8ba5c9]">{person.bio}</p> : null}</Link>{user && String(person.id) !== String(user.id || user._id) ? <Button type="button" onClick={() => onFollow(person)} aria-label={`${person.viewer_following ? 'Unfollow' : 'Follow'} ${person.display_name || 'account'}`} className={`h-8 rounded-lg px-4 text-xs font-bold ${person.viewer_following ? 'border border-[#29496f] bg-transparent text-white hover:border-red-500/50 hover:bg-red-500/10 hover:text-red-300' : 'bg-[#edf5ff] text-[#07101f] hover:bg-white'}`}>{person.viewer_following ? 'Following' : 'Follow'}</Button> : null}</div>)}</div>;
+  return <div className={full ? 'border-b border-[#2a2a2a]' : ''}>{accounts.map((person) => <div key={person.id} className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-[#3a3a3a]/[0.07]"><Link to={`/social/users/${person.id}`} aria-label={`Open ${person.display_name || 'account'} profile`}><Avatar src={person.profile_image_url} name={person.display_name} className="h-10 w-10" /></Link><Link to={`/social/users/${person.id}`} className="min-w-0 flex-1"><div className="flex min-w-0 items-center gap-1"><p className="truncate text-sm font-bold hover:underline">{person.display_name}</p>{person.verified ? <VerifiedBadge type={person.verification_type} size="sm" /> : null}</div>{person.handle ? <p className="truncate text-sm text-[#8a8a8a]">{getHandle(person.handle)}</p> : null}{full && person.bio ? <p className="mt-1 line-clamp-2 text-sm text-[#a3a3a3]">{person.bio}</p> : null}</Link>{user && String(person.id) !== String(user.id || user._id) ? <Button type="button" onClick={() => onFollow(person)} aria-label={`${person.viewer_following ? 'Unfollow' : 'Follow'} ${person.display_name || 'account'}`} className={`h-8 rounded-lg px-4 text-xs font-bold ${person.viewer_following ? 'border border-[#3a3a3a] bg-transparent text-white hover:border-red-500/50 hover:bg-red-500/10 hover:text-red-300' : 'bg-[#f5f5f5] text-[#0a0a0a] hover:bg-white'}`}>{person.viewer_following ? 'Following' : 'Follow'}</Button> : null}</div>)}</div>;
 }
 
 function MobileNavigation({ section, chooseSection, onPost }) {
   return (
-    <nav aria-label="Social navigation" className="fixed inset-x-0 bottom-0 z-40 flex min-h-[calc(4rem+env(safe-area-inset-bottom))] items-start justify-around border-t border-[#1a2b46] bg-[#07101f]/95 pb-[env(safe-area-inset-bottom)] pt-1 backdrop-blur-xl lg:hidden">
-      {navigation.map(({ key, label, icon: Icon }) => <button key={key} type="button" onClick={() => chooseSection(key)} aria-label={label} aria-current={section === key ? 'page' : undefined} className={`relative rounded-xl p-2.5 transition-colors hover:bg-[#10213a] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#66a8ff] ${section === key ? 'text-[#66a8ff]' : 'text-[#7790b0]'}`}><Icon className={`h-6 w-6 ${section === key ? 'stroke-[2.8]' : ''}`} />{section === key ? <span className="absolute inset-x-3 -top-1 h-0.5 rounded-full bg-[#0070f3]" /> : null}</button>)}
-      <button type="button" onClick={onPost} aria-label="Create post" className="rounded-xl bg-gradient-to-br from-[#0070f3] to-[#328bf6] p-2.5 text-white shadow-lg shadow-[#0070f3]/25 transition-transform hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"><Feather className="h-5 w-5" /></button>
+    <nav aria-label="Social navigation" className="fixed inset-x-0 bottom-0 z-40 flex min-h-[calc(4rem+env(safe-area-inset-bottom))] items-start justify-around border-t border-[#2a2a2a] bg-[#0a0a0a]/95 pb-[env(safe-area-inset-bottom)] pt-1 backdrop-blur-xl lg:hidden">
+      {navigation.map(({ key, label, icon: Icon }) => <button key={key} type="button" onClick={() => chooseSection(key)} aria-label={label} aria-current={section === key ? 'page' : undefined} className={`relative rounded-xl p-2.5 transition-colors hover:bg-[#171717] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d4d4d4] ${section === key ? 'text-[#d4d4d4]' : 'text-[#8a8a8a]'}`}><Icon className={`h-6 w-6 ${section === key ? 'stroke-[2.8]' : ''}`} />{section === key ? <span className="absolute inset-x-3 -top-1 h-0.5 rounded-full bg-[#3a3a3a]" /> : null}</button>)}
+      <button type="button" onClick={onPost} aria-label="Create post" className="rounded-xl bg-gradient-to-br from-[#3a3a3a] to-[#525252] p-2.5 text-white shadow-lg shadow-[#3a3a3a]/25 transition-transform hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"><Feather className="h-5 w-5" /></button>
     </nav>
   );
 }
 
 function SectionHeader({ title, subtitle }) {
-  return <header className="sticky top-14 z-20 border-b border-[#1a2b46] bg-[#07101f]/92 px-4 py-3 backdrop-blur-xl lg:top-0"><h1 className="truncate font-unbounded text-lg font-bold">{title}</h1>{subtitle ? <p className="mt-0.5 truncate text-xs text-[#7790b0]">{subtitle}</p> : null}</header>;
+  return <header className="sticky top-14 z-20 border-b border-[#2a2a2a] bg-[#0a0a0a]/92 px-4 py-3 backdrop-blur-xl lg:top-0"><h1 className="truncate font-unbounded text-lg font-bold">{title}</h1>{subtitle ? <p className="mt-0.5 truncate text-xs text-[#8a8a8a]">{subtitle}</p> : null}</header>;
 }
 
 function TimelineLoader() {
@@ -1117,7 +1117,7 @@ function EmptyState({ icon: Icon, title, body }) {
 }
 
 function Toast({ message, error, onClose }) {
-  return <div role={error ? 'alert' : 'status'} aria-live={error ? 'assertive' : 'polite'} className={`fixed bottom-20 left-1/2 z-50 flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-2xl px-5 py-3 text-sm font-semibold shadow-2xl lg:bottom-6 ${error ? 'bg-red-500 text-white' : 'bg-[#1d9bf0] text-white'}`}><span>{error || message}</span><button type="button" onClick={onClose} aria-label="Dismiss message" className="rounded-full p-1 hover:bg-black/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"><X className="h-4 w-4" /></button></div>;
+  return <div role={error ? 'alert' : 'status'} aria-live={error ? 'assertive' : 'polite'} className={`fixed bottom-20 left-1/2 z-50 flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-2xl px-5 py-3 text-sm font-semibold shadow-2xl lg:bottom-6 ${error ? 'bg-red-500 text-white' : 'bg-[#d4d4d4] text-black'}`}><span>{error || message}</span><button type="button" onClick={onClose} aria-label="Dismiss message" className="rounded-full p-1 hover:bg-black/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-black"><X className="h-4 w-4" /></button></div>;
 }
 
 function ReportModal({ draft, setDraft, reasons, submit, submitting }) {
@@ -1127,5 +1127,5 @@ function ReportModal({ draft, setDraft, reasons, submit, submitting }) {
     return () => document.removeEventListener('keydown', closeOnEscape);
   }, [setDraft]);
   const close = () => setDraft({ post: null, reason: '', details: '' });
-  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm" onMouseDown={(event) => event.target === event.currentTarget && close()}><form role="dialog" aria-modal="true" aria-labelledby="social-report-title" aria-describedby="social-report-description" onSubmit={submit} className="w-full max-w-lg rounded-2xl border border-[#2f3336] bg-black p-5 shadow-2xl"><div className="flex items-center justify-between"><h2 id="social-report-title" className="text-xl font-bold">Report post</h2><button type="button" aria-label="Close report dialog" onClick={close} className="rounded-full p-2 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1d9bf0]"><X className="h-5 w-5" /></button></div><p id="social-report-description" className="mt-2 text-sm leading-5 text-gray-500">The social operations team will review the post against the Community Guidelines. For a formal copyright claim, use the <Link to="/dmca-notice" className="text-[#1d9bf0] hover:underline">DMCA notice form</Link>.</p><label className="mt-4 block text-sm font-semibold text-gray-300">Reason<select autoFocus value={draft.reason} onChange={(event) => setDraft((current) => ({ ...current, reason: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-[#2f3336] bg-black px-3 py-3 text-white">{reasons.map((reason) => <option key={reason.id} value={reason.id}>{reason.label}</option>)}{!reasons.length ? <option value="other">Other policy concern</option> : null}</select></label><label className="mt-3 block text-sm font-semibold text-gray-300">Additional details<Textarea value={draft.details} onChange={(event) => setDraft((current) => ({ ...current, details: event.target.value }))} placeholder="Optional details" className="mt-1.5 min-h-28 border-[#2f3336] bg-transparent text-white" /></label><Button type="submit" disabled={submitting} className="mt-4 w-full rounded-full bg-white font-bold text-black hover:bg-gray-200">{submitting ? <Loader2 className="mx-auto h-4 w-4 animate-spin" /> : 'Submit report'}</Button></form></div>;
+  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm" onMouseDown={(event) => event.target === event.currentTarget && close()}><form role="dialog" aria-modal="true" aria-labelledby="social-report-title" aria-describedby="social-report-description" onSubmit={submit} className="w-full max-w-lg rounded-2xl border border-[#2f3336] bg-black p-5 shadow-2xl"><div className="flex items-center justify-between"><h2 id="social-report-title" className="text-xl font-bold">Report post</h2><button type="button" aria-label="Close report dialog" onClick={close} className="rounded-full p-2 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d4d4d4]"><X className="h-5 w-5" /></button></div><p id="social-report-description" className="mt-2 text-sm leading-5 text-gray-500">The social operations team will review the post against the Community Guidelines. For a formal copyright claim, use the <Link to="/dmca-notice" className="text-[#d4d4d4] hover:underline">DMCA notice form</Link>.</p><label className="mt-4 block text-sm font-semibold text-gray-300">Reason<select autoFocus value={draft.reason} onChange={(event) => setDraft((current) => ({ ...current, reason: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-[#2f3336] bg-black px-3 py-3 text-white">{reasons.map((reason) => <option key={reason.id} value={reason.id}>{reason.label}</option>)}{!reasons.length ? <option value="other">Other policy concern</option> : null}</select></label><label className="mt-3 block text-sm font-semibold text-gray-300">Additional details<Textarea value={draft.details} onChange={(event) => setDraft((current) => ({ ...current, details: event.target.value }))} placeholder="Optional details" className="mt-1.5 min-h-28 border-[#2f3336] bg-transparent text-white" /></label><Button type="submit" disabled={submitting} className="mt-4 w-full rounded-full bg-white font-bold text-black hover:bg-gray-200">{submitting ? <Loader2 className="mx-auto h-4 w-4 animate-spin" /> : 'Submit report'}</Button></form></div>;
 }

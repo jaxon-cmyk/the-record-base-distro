@@ -66,7 +66,7 @@ function Avatar({ author, size = 'lg' }) {
       ? 'h-12 w-12 text-base'
       : 'h-11 w-11 text-sm';
   return (
-    <div className={`flex ${dimension} shrink-0 items-center justify-center overflow-hidden rounded-[38%] bg-gradient-to-br from-[#16345a] to-[#09192d] font-bold text-white ring-1 ring-[#66a8ff]/25`}>
+    <div className={`flex ${dimension} shrink-0 items-center justify-center overflow-hidden rounded-[38%] bg-gradient-to-br from-[#2f2f2f] to-[#111111] font-bold text-white ring-1 ring-[#d4d4d4]/25`}>
       {author?.profile_image_url ? <img src={author.profile_image_url} alt="" className="h-full w-full object-cover" /> : authorName.slice(0, 1).toUpperCase()}
     </div>
   );
@@ -75,13 +75,13 @@ function Avatar({ author, size = 'lg' }) {
 function QuotedPost({ post }) {
   if (!post) return null;
   if (post.unavailable) {
-    return <div className="mt-3 rounded-2xl border border-[#1a2b46] bg-[#0a1627] p-4 text-sm text-[#7790b0]">This post is unavailable.</div>;
+    return <div className="mt-3 rounded-2xl border border-[#2a2a2a] bg-[#0d0d0d] p-4 text-sm text-[#8a8a8a]">This post is unavailable.</div>;
   }
   const author = post.author || {};
   return (
     <Link
       to={`/social/posts/${post.id}`}
-      className="mt-3 block overflow-hidden rounded-2xl border border-[#1a2b46] bg-[#091526] transition-colors hover:border-[#29496f] hover:bg-[#0c1b30] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#66a8ff]"
+      className="mt-3 block overflow-hidden rounded-2xl border border-[#2a2a2a] bg-[#111111] transition-colors hover:border-[#3a3a3a] hover:bg-[#181818] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d4d4d4]"
     >
       <div className="p-3">
         <div className="flex min-w-0 items-center gap-2 text-sm">
@@ -168,7 +168,7 @@ export default function SocialPostCard({ post, onLike, onBookmark, onRepost, onQ
   };
 
   return (
-    <article className={`border-b border-[#1a2b46] bg-[#07101f]/78 transition-colors ${detail ? '' : 'hover:bg-[#0a1628] focus-within:bg-[#0a1628]'}`}>
+    <article className={`border-b border-[#2a2a2a] bg-[#0a0a0a]/78 transition-colors ${detail ? '' : 'hover:bg-[#121212] focus-within:bg-[#121212]'}`}>
       <div className={`px-4 ${compact ? 'py-3' : detail ? 'pb-2 pt-4' : 'py-3.5'}`}>
         {repostedBy ? (
           <div className="mb-1.5 ml-[52px] flex items-center gap-2 text-xs font-medium text-gray-500">
@@ -178,7 +178,7 @@ export default function SocialPostCard({ post, onLike, onBookmark, onRepost, onQ
         ) : null}
 
         <div className="flex gap-3">
-          <Link to={profilePath} aria-label={`Open ${authorName} profile`} className="self-start rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#66a8ff]"><Avatar author={author} size={detail ? 'xl' : 'lg'} /></Link>
+          <Link to={profilePath} aria-label={`Open ${authorName} profile`} className="self-start rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4d4d4]"><Avatar author={author} size={detail ? 'xl' : 'lg'} /></Link>
           <div className="min-w-0 flex-1">
             <div className="relative flex items-start justify-between gap-2">
               <div className={`min-w-0 text-[15px] leading-5 ${detail ? 'flex flex-col' : 'flex flex-wrap items-center gap-x-1.5'}`}>
@@ -193,11 +193,11 @@ export default function SocialPostCard({ post, onLike, onBookmark, onRepost, onQ
               {onReport && isPublic ? (
                 <>
                   <div ref={menuRef}>
-                    <Button type="button" variant="ghost" onClick={() => setMenuOpen((current) => !current)} className="-mr-2 -mt-2 h-9 w-9 shrink-0 rounded-xl p-0 text-[#7790b0] hover:bg-[#0070f3]/10 hover:text-[#66a8ff]" aria-label="Post options" aria-haspopup="menu" aria-expanded={menuOpen}>
+                    <Button type="button" variant="ghost" onClick={() => setMenuOpen((current) => !current)} className="-mr-2 -mt-2 h-9 w-9 shrink-0 rounded-xl p-0 text-[#8a8a8a] hover:bg-[#3a3a3a]/10 hover:text-[#d4d4d4]" aria-label="Post options" aria-haspopup="menu" aria-expanded={menuOpen}>
                       <MoreHorizontal className="h-5 w-5" />
                     </Button>
                     {menuOpen ? (
-                    <div role="menu" className="absolute right-0 top-7 z-20 min-w-48 overflow-hidden rounded-xl border border-[#1a2b46] bg-[#091526] py-1 shadow-[0_18px_50px_rgba(0,0,0,0.45)]">
+                    <div role="menu" className="absolute right-0 top-7 z-20 min-w-48 overflow-hidden rounded-xl border border-[#2a2a2a] bg-[#111111] py-1 shadow-[0_18px_50px_rgba(0,0,0,0.45)]">
                       <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); onReport(original); }} className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-semibold text-red-300 hover:bg-white/10 focus-visible:bg-white/10 focus-visible:outline-none">
                         <Flag className="h-4 w-4" />Report post
                       </button>
@@ -215,7 +215,7 @@ export default function SocialPostCard({ post, onLike, onBookmark, onRepost, onQ
             {isPublic ? <Link to={postPath} className="block"><p className={`whitespace-pre-wrap break-words text-gray-100 ${detail ? 'mt-3 text-[17px] leading-6 sm:text-xl sm:leading-7' : 'text-[15px] leading-5'} ${compact ? 'line-clamp-4' : ''}`}>{original?.body}</p></Link> : <p className={`whitespace-pre-wrap break-words text-gray-100 ${detail ? 'mt-3 text-[17px] leading-6 sm:text-xl sm:leading-7' : 'text-[15px] leading-5'} ${compact ? 'line-clamp-4' : ''}`}>{original?.body}</p>}
 
             {original?.media_url ? (
-              <div className="mt-3 overflow-hidden rounded-2xl border border-[#1a2b46] bg-[#06101d] shadow-[0_14px_34px_rgba(0,0,0,0.18)]">
+              <div className="mt-3 overflow-hidden rounded-2xl border border-[#2a2a2a] bg-[#090909] shadow-[0_14px_34px_rgba(0,0,0,0.18)]">
                 {isVideoUrl(original.media_url) ? (
                   <video src={original.media_url} className="max-h-[620px] w-full object-contain" controls playsInline preload="metadata" />
                 ) : (
@@ -229,19 +229,19 @@ export default function SocialPostCard({ post, onLike, onBookmark, onRepost, onQ
                 href={releaseUrl || undefined}
                 target={releaseUrl ? '_blank' : undefined}
                 rel={releaseUrl ? 'noreferrer' : undefined}
-                className="group mt-3 flex items-center gap-3 overflow-hidden rounded-2xl border border-[#1d3557] bg-gradient-to-r from-[#0d2039] to-[#091526] p-3 transition-all hover:border-[#3c6ea8] hover:from-[#102a4a] hover:to-[#0b1a2e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#66a8ff]"
+                className="group mt-3 flex items-center gap-3 overflow-hidden rounded-2xl border border-[#303030] bg-gradient-to-r from-[#191919] to-[#111111] p-3 transition-all hover:border-[#525252] hover:from-[#252525] hover:to-[#171717] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d4d4d4]"
               >
-                {release.artwork_url ? <img src={release.artwork_url} alt="" className="h-14 w-14 shrink-0 rounded-xl object-cover ring-1 ring-white/15" /> : <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-[#0070f3]/15 ring-1 ring-[#66a8ff]/20"><Music2 className="h-5 w-5 text-[#66a8ff]" /></span>}
+                {release.artwork_url ? <img src={release.artwork_url} alt="" className="h-14 w-14 shrink-0 rounded-xl object-cover ring-1 ring-white/15" /> : <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-[#3a3a3a]/15 ring-1 ring-[#d4d4d4]/20"><Music2 className="h-5 w-5 text-[#d4d4d4]" /></span>}
                 <span className="min-w-0">
-                  <span className="block text-[10px] font-bold uppercase tracking-[0.16em] text-[#66a8ff]">Release on The Record Base</span>
+                  <span className="block text-[10px] font-bold uppercase tracking-[0.16em] text-[#d4d4d4]">Release on The Record Base</span>
                   <span className="block truncate font-semibold text-white">{release.title}</span>
-                  <span className="block truncate text-sm text-[#9eb2cc]">{(release.primary_artists || []).join(', ')}</span>
+                  <span className="block truncate text-sm text-[#b3b3b3]">{(release.primary_artists || []).join(', ')}</span>
                 </span>
               </ReleaseContainer>
             ) : null}
 
             {postLinkUrl && !release ? (
-              <a href={postLinkUrl} target="_blank" rel="noreferrer" className="mt-3 block truncate rounded-xl border border-[#1a2b46] bg-[#091526] px-4 py-3 text-sm text-[#66a8ff] hover:border-[#29496f] hover:bg-[#0c1b30] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#66a8ff]">{original.link_url}</a>
+              <a href={postLinkUrl} target="_blank" rel="noreferrer" className="mt-3 block truncate rounded-xl border border-[#2a2a2a] bg-[#111111] px-4 py-3 text-sm text-[#d4d4d4] hover:border-[#3a3a3a] hover:bg-[#181818] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d4d4d4]">{original.link_url}</a>
             ) : null}
 
             <QuotedPost post={original?.quote_post} />
@@ -252,9 +252,9 @@ export default function SocialPostCard({ post, onLike, onBookmark, onRepost, onQ
                 : <time dateTime={original?.approved_at || original?.created_at} className="mt-4 block text-[15px] text-gray-500">{detailTimestamp}</time>
             ) : null}
 
-            <div className={`-ml-2 flex w-[calc(100%+0.5rem)] items-center justify-between text-[#7790b0] ${detail ? 'mt-3 border-y border-[#1a2b46] py-1' : 'mt-1.5'}`}>
+            <div className={`-ml-2 flex w-[calc(100%+0.5rem)] items-center justify-between text-[#8a8a8a] ${detail ? 'mt-3 border-y border-[#2a2a2a] py-1' : 'mt-1.5'}`}>
               {isPublic ? <Link to={postPath} className="group inline-flex items-center gap-1.5" aria-label="Reply">
-                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg group-hover:bg-[#0070f3]/10 group-hover:text-[#66a8ff]"><MessageCircle className="h-[18px] w-[18px]" /></span>
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg group-hover:bg-[#3a3a3a]/10 group-hover:text-[#d4d4d4]"><MessageCircle className="h-[18px] w-[18px]" /></span>
                 <Count value={original?.comment_count} />
               </Link> : null}
               {isPublic && onRepost ? <button type="button" disabled={pendingActions.has('repost')} onClick={() => runPendingAction('repost', onRepost)} className={`group inline-flex items-center gap-1.5 rounded-full transition-opacity focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#00ba7c] disabled:opacity-50 ${original?.viewer_reposted ? 'text-[#00ba7c]' : ''}`} aria-label={original?.viewer_reposted ? 'Undo repost' : 'Repost'} aria-busy={pendingActions.has('repost')}>
@@ -265,9 +265,9 @@ export default function SocialPostCard({ post, onLike, onBookmark, onRepost, onQ
                 <span className="inline-flex h-8 w-8 items-center justify-center rounded-full group-hover:bg-[#f91880]/10 group-hover:text-[#f91880]"><Heart className="h-[18px] w-[18px]" fill={original?.viewer_liked ? 'currentColor' : 'none'} /></span>
                 <Count value={original?.like_count} />
               </button> : null}
-              {isPublic && onQuote ? <button type="button" onClick={() => onQuote(original)} className="group inline-flex h-8 w-8 items-center justify-center rounded-lg hover:bg-[#0070f3]/10 hover:text-[#66a8ff] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#66a8ff]" aria-label="Quote post"><Quote className="h-[17px] w-[17px]" /></button> : null}
-              {isPublic && onBookmark ? <button type="button" disabled={pendingActions.has('bookmark')} onClick={() => runPendingAction('bookmark', onBookmark)} className={`group inline-flex h-8 w-8 items-center justify-center rounded-lg transition-opacity hover:bg-[#0070f3]/10 hover:text-[#66a8ff] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#66a8ff] disabled:opacity-50 ${original?.viewer_bookmarked ? 'text-[#66a8ff]' : ''}`} aria-label={original?.viewer_bookmarked ? 'Remove bookmark' : 'Bookmark'} aria-busy={pendingActions.has('bookmark')}><Bookmark className="h-[17px] w-[17px]" fill={original?.viewer_bookmarked ? 'currentColor' : 'none'} /></button> : null}
-              {isPublic ? <span className="relative"><button type="button" onClick={sharePost} className={`group inline-flex h-8 w-8 items-center justify-center rounded-lg hover:bg-[#0070f3]/10 hover:text-[#66a8ff] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#66a8ff] ${shared ? 'text-[#66a8ff]' : ''}`} aria-label={shared ? 'Link copied' : 'Share'}><Share className="h-[17px] w-[17px]" /></button>{shared ? <span role="status" className="absolute -top-8 right-0 whitespace-nowrap rounded-lg bg-[#edf5ff] px-2 py-1 text-[10px] font-semibold text-[#07101f] shadow-lg">Link copied</span> : null}</span> : null}
+              {isPublic && onQuote ? <button type="button" onClick={() => onQuote(original)} className="group inline-flex h-8 w-8 items-center justify-center rounded-lg hover:bg-[#3a3a3a]/10 hover:text-[#d4d4d4] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d4d4d4]" aria-label="Quote post"><Quote className="h-[17px] w-[17px]" /></button> : null}
+              {isPublic && onBookmark ? <button type="button" disabled={pendingActions.has('bookmark')} onClick={() => runPendingAction('bookmark', onBookmark)} className={`group inline-flex h-8 w-8 items-center justify-center rounded-lg transition-opacity hover:bg-[#3a3a3a]/10 hover:text-[#d4d4d4] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d4d4d4] disabled:opacity-50 ${original?.viewer_bookmarked ? 'text-[#d4d4d4]' : ''}`} aria-label={original?.viewer_bookmarked ? 'Remove bookmark' : 'Bookmark'} aria-busy={pendingActions.has('bookmark')}><Bookmark className="h-[17px] w-[17px]" fill={original?.viewer_bookmarked ? 'currentColor' : 'none'} /></button> : null}
+              {isPublic ? <span className="relative"><button type="button" onClick={sharePost} className={`group inline-flex h-8 w-8 items-center justify-center rounded-lg hover:bg-[#3a3a3a]/10 hover:text-[#d4d4d4] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d4d4d4] ${shared ? 'text-[#d4d4d4]' : ''}`} aria-label={shared ? 'Link copied' : 'Share'}><Share className="h-[17px] w-[17px]" /></button>{shared ? <span role="status" className="absolute -top-8 right-0 whitespace-nowrap rounded-lg bg-[#f5f5f5] px-2 py-1 text-[10px] font-semibold text-[#0a0a0a] shadow-lg">Link copied</span> : null}</span> : null}
             </div>
           </div>
         </div>

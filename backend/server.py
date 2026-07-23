@@ -6195,7 +6195,7 @@ LEGAL_PAGE_DEFAULTS = {
             },
             {
                 "title": "Social feed and verification data",
-                "body": "If you use BASEWIRE, we process posts, comments, likes, follows, reports, automated keyword-screening decisions, verification applications, badge status, sponsor disclosures, appeals, and related audit notes to run the social features, protect users, review public content, and enforce platform policies. Posts and comments normally publish immediately. Content matching an enabled blocked word or phrase is withheld automatically and retained privately for audit and appeal. Public posts, comments, artist names, release links, and verified badge status may be visible to visitors.",
+                "body": "If you use TRB Today, we process posts, comments, likes, follows, reports, automated keyword-screening decisions, verification applications, badge status, sponsor disclosures, appeals, and related audit notes to run the social features, protect users, review public content, and enforce platform policies. Posts and comments normally publish immediately. Content matching an enabled blocked word or phrase is withheld automatically and retained privately for audit and appeal. Public posts, comments, artist names, release links, and verified badge status may be visible to visitors.",
             },
             {
                 "title": "Sharing",
@@ -6214,7 +6214,7 @@ LEGAL_PAGE_DEFAULTS = {
         "title": "Master Digital Distribution and Terms of Service Agreement",
         "subtitle": None,
         "last_updated": CURRENT_AGREEMENT_LAST_UPDATED,
-        "intro": "JW Systems LLC (\"The Record Base,\" \"TRB,\" \"we,\" \"us,\" or \"our\") is the distributor, technology platform, and service provider for The Record Base. This Agreement governs your account, releases, uploaded content, royalty participation, BASEWIRE use, distribution, Content ID, API, video, artist, label, and enterprise tools.",
+        "intro": "JW Systems LLC (\"The Record Base,\" \"TRB,\" \"we,\" \"us,\" or \"our\") is the distributor, technology platform, and service provider for The Record Base. This Agreement governs your account, releases, uploaded content, royalty participation, TRB Today use, distribution, Content ID, API, video, artist, label, and enterprise tools.",
         "badge_text": None,
         "callout_title": "Important Notice",
         "callout_body": "PLEASE READ CAREFULLY. THIS AGREEMENT CONTAINS INDEMNIFICATION PROVISIONS AND LIMITATIONS OF LIABILITY.",
@@ -6230,7 +6230,7 @@ LEGAL_PAGE_DEFAULTS = {
             },
             {
                 "title": "The Service and Your Rights",
-                "body": "TRB provides music distribution, release management, royalty tools, artist and label workflows, API/developer tools, Content ID-related workflows, BASEWIRE community features, verification tools, smart links, and related services. JW Systems LLC does not take copyright ownership of your masters or publishing rights. You keep ownership of rights you already own, subject to the limited licenses and permissions needed for TRB to operate the Service.",
+                "body": "TRB provides music distribution, release management, royalty tools, artist and label workflows, API/developer tools, Content ID-related workflows, TRB Today community features, verification tools, smart links, and related services. JW Systems LLC does not take copyright ownership of your masters or publishing rights. You keep ownership of rights you already own, subject to the limited licenses and permissions needed for TRB to operate the Service.",
             },
             {
                 "title": "Distribution License",
@@ -6293,8 +6293,8 @@ LEGAL_PAGE_DEFAULTS = {
                 "body": "You are responsible for activity through your account, including uploads, metadata, collaborators, store selections, payouts, API keys, team permissions, takedown requests, comments, posts, and billing actions. You must keep login credentials, API keys, tax information, and payment information accurate and secure.",
             },
             {
-                "title": "BASEWIRE Posts, Comments, and Community Rules",
-                "body": "BASEWIRE is a music-focused social feature for artist updates, release posts, fan comments, follows, and likes. Posts and comments normally publish immediately after automatic keyword screening. Content matching an enabled blocked word or phrase is withheld from public view, recorded with its rule category and audit history, and may be appealed. You may not post harassment, hate, threats, explicit sexual content, illegal content, scams, spam, impersonation, artificial streaming promotion, unsafe minor-directed behavior, or content that infringes another party's rights. We may reject, hide, remove, lock comments, restrict accounts, or escalate accounts to the Risk Queue or ban flow when content violates these rules.",
+                "title": "TRB Today Posts, Comments, and Community Rules",
+                "body": "TRB Today is a music-focused social feature for artist updates, release posts, fan comments, follows, and likes. Posts and comments normally publish immediately after automatic keyword screening. Content matching an enabled blocked word or phrase is withheld from public view, recorded with its rule category and audit history, and may be appealed. You may not post harassment, hate, threats, explicit sexual content, illegal content, scams, spam, impersonation, artificial streaming promotion, unsafe minor-directed behavior, or content that infringes another party's rights. We may reject, hide, remove, lock comments, restrict accounts, or escalate accounts to the Risk Queue or ban flow when content violates these rules.",
             },
             {
                 "title": "Paid or Sponsored Posts",
@@ -6302,7 +6302,7 @@ LEGAL_PAGE_DEFAULTS = {
             },
             {
                 "title": "Verification Badges",
-                "body": "A verification badge means The Record Base has manually reviewed the account according to our internal process. Blue identifies a verified artist or creator, gold a verified label or organization, and gray an Official Record Base account designated only by the owner. A badge is not an endorsement, ranking, rights guarantee, copyright guarantee, or promise of platform treatment. Government ID verification is not required. Payment never guarantees approval: badge plans save a payment method first, enter manual review, and are charged and activated only after approval. We may approve, reject, revoke, or re-open verification at any time for impersonation, fraud, policy abuse, copyright or risk violations, account changes, or plan changes.",
+                "body": "A verification badge means The Record Base has manually reviewed or directly designated the account category. Blue identifies a verified artist or creator, gold a verified label or organization, and gray an Official Record Base account. A badge is not an endorsement, ranking, rights guarantee, copyright guarantee, or promise of platform treatment. Government ID verification is not required. Payment never guarantees approval: badge plans save a payment method first, enter manual review, and are charged and activated only after approval. The platform owner may directly assign, change, or remove any badge for any account as an audited administrative override. We may approve, reject, revoke, or re-open verification at any time for impersonation, fraud, policy abuse, copyright or risk violations, account changes, or plan changes.",
             },
             {
                 "title": "API and Developer Terms",
@@ -6431,13 +6431,13 @@ LEGAL_PAGE_DEFAULTS = {
         "slug": "community",
         "key": "legal_page_community",
         "eyebrow": "Community Guidelines",
-        "title": "BASEWIRE Community Guidelines",
+        "title": "TRB Today Community Guidelines",
         "subtitle": None,
         "last_updated": "Last updated: July 23, 2026",
-        "intro": "These guidelines explain what is and is not allowed in BASEWIRE. They are operational defaults and should be reviewed before public launch.",
+        "intro": "These guidelines explain what is and is not allowed in TRB Today. They are operational defaults and should be reviewed before public launch.",
         "badge_text": None,
         "callout_title": "13+ social access",
-        "callout_body": "BASEWIRE is for users 13 and older. Teen accounts use conservative defaults, no DMs, no targeted ads, and no public birthdate, email, guardian information, or location display.",
+        "callout_body": "TRB Today is for users 13 and older. Teen accounts use conservative defaults, no DMs, no targeted ads, and no public birthdate, email, guardian information, or location display.",
         "callout_tone": "info",
         "sections": [
             {
@@ -6465,7 +6465,7 @@ LEGAL_PAGE_DEFAULTS = {
         "title": "Verification Badge Policy",
         "subtitle": None,
         "last_updated": "Last updated: July 23, 2026",
-        "intro": "TRB verification badges identify reviewed artists and creators (blue), labels and organizations (gold), or Official Record Base accounts designated by the owner (gray). They are not endorsements, rankings, copyright guarantees, or promises of special treatment.",
+        "intro": "TRB verification badges identify artists and creators (blue), labels and organizations (gold), or Official Record Base accounts (gray). They are not endorsements, rankings, copyright guarantees, or promises of special treatment.",
         "badge_text": None,
         "callout_title": None,
         "callout_body": None,
@@ -6473,7 +6473,7 @@ LEGAL_PAGE_DEFAULTS = {
         "sections": [
             {
                 "title": "Eligibility",
-                "body": "Verified members may apply for blue artist or creator verification. Eligible label and organization accounts may request gold verification on Verified+. Gray verification cannot be purchased or requested and is assigned only by the owner to an account officially representing The Record Base, regardless of its email domain or account role. Existing included eligibility and automatic store-artist badges remain supported.",
+                "body": "Verified members may apply for blue artist or creator verification. Eligible label and organization accounts may request gold verification on Verified+. Gray verification cannot be purchased or requested. The platform owner may directly assign, change, or remove blue, gold, or gray badges for any account as an audited administrative override, regardless of email domain or account role. Existing included eligibility and automatic store-artist badges remain supported.",
             },
             {
                 "title": "Review",
@@ -6492,7 +6492,7 @@ LEGAL_PAGE_DEFAULTS = {
         "title": "Sponsored Content and Endorsement Policy",
         "subtitle": None,
         "last_updated": "Last updated: June 2, 2026",
-        "intro": "BASEWIRE does not run platform ads in v1. Users and artists may post sponsored content only when it is clearly disclosed.",
+        "intro": "TRB Today does not run platform ads in v1. Users and artists may post sponsored content only when it is clearly disclosed.",
         "badge_text": None,
         "callout_title": "Disclose material connections",
         "callout_body": "If you were paid, sponsored, gifted, partnered, affiliated, or otherwise materially connected to a promotion, mark the post as sponsored and say so clearly in the post text.",
@@ -17086,7 +17086,7 @@ def get_payment_receipt_item_label(transaction: dict) -> str:
     if purpose == "verification_subscription":
         verification_plan = VERIFICATION_SUBSCRIPTION_CATALOG.get(plan)
         if verification_plan:
-            return f'BASEWIRE {verification_plan["display_name"]} Membership'
+            return f'TRB Today {verification_plan["display_name"]} Membership'
     plan_config = PAID_PLAN_CONFIG.get(plan)
     if plan_config:
         return f'{plan_config["display_name"]} Plan Subscription'
@@ -31195,7 +31195,7 @@ async def stripe_webhook(request: Request, background_tasks: BackgroundTasks):
             payment_intent_id = extract_stripe_object_id(getattr(checkout_session, "payment_intent", None))
             subscription_id = extract_stripe_object_id(getattr(checkout_session, "subscription", None))
             
-            # BASEWIRE is updated once from the ordered raw Stripe event below;
+            # TRB Today is updated once from the ordered raw Stripe event below;
             # an old paid Checkout must not overwrite a newer failed renewal.
             if purpose != "verification_subscription":
                 await db.payment_transactions.update_one(
@@ -31382,7 +31382,7 @@ async def stripe_webhook(request: Request, background_tasks: BackgroundTasks):
                         payment_method_id=checkout_payment_method,
                     )
             elif purpose == "verification_subscription":
-                # BASEWIRE state is reconciled once below from the signed raw
+                # TRB Today state is reconciled once below from the signed raw
                 # Stripe event so event id/created ordering is never bypassed.
                 pass
             elif purpose == "podcasting_addon":
@@ -35606,7 +35606,7 @@ async def acquire_verification_flow_reservation(user: dict, flow: str) -> str:
     if existing_reservation_id and not reuse_expired_reservation:
         raise HTTPException(
             status_code=409,
-            detail="Another BASEWIRE membership or verification request is already being created for this account",
+            detail="Another TRB Today membership or verification request is already being created for this account",
         )
     reservation_id = str(existing_reservation_id or uuid.uuid4())
     reservation_filter = {"_id": user_id}
@@ -35635,7 +35635,7 @@ async def acquire_verification_flow_reservation(user: dict, flow: str) -> str:
     if not result.matched_count:
         raise HTTPException(
             status_code=409,
-            detail="Another BASEWIRE membership or verification request is already being created for this account",
+            detail="Another TRB Today membership or verification request is already being created for this account",
         )
     return reservation_id
 
@@ -35753,7 +35753,7 @@ def build_verification_subscription_line_item(plan_tier: str, billing_interval: 
             "currency": "usd",
             "unit_amount": snapshot["amount_cents"],
             "product_data": {
-                "name": f'BASEWIRE {snapshot["display_name"]}',
+                "name": f'TRB Today {snapshot["display_name"]}',
             },
             "recurring": {"interval": snapshot["billing_interval"]},
         },
@@ -35910,7 +35910,7 @@ def normalize_social_url(value: Optional[str], *, label: str, allow_social_uploa
     safe_url = get_safe_social_url(normalized, allow_social_upload=allow_social_upload)
     if safe_url or not normalized:
         return safe_url
-    allowed = "an http or https URL, or an uploaded BASEWIRE media path" if allow_social_upload else "an http or https URL"
+    allowed = "an http or https URL, or an uploaded TRB Today media path" if allow_social_upload else "an http or https URL"
     raise HTTPException(status_code=422, detail=f"{label} must be {allowed}")
 
 
@@ -35944,7 +35944,7 @@ async def create_basic_verification_subscription_checkout(
                     expand=["subscription.latest_invoice.payment_intent"],
                 )
             except Exception as exc:
-                logger.warning("Unable to resume Basic BASEWIRE checkout %s: %s", existing_session_id, exc)
+                logger.warning("Unable to resume Basic TRB Today checkout %s: %s", existing_session_id, exc)
                 raise HTTPException(status_code=502, detail="Unable to resume the existing Stripe checkout") from exc
             existing_status = str(get_stripe_object_field(existing_session, "status") or "").strip().lower()
             existing_url = str(get_stripe_object_field(existing_session, "url") or "").strip()
@@ -36008,7 +36008,7 @@ async def create_basic_verification_subscription_checkout(
             user = {**user, **fresh_user}
         fresh_status = get_verification_subscription_summary(user)["billing_status"]
         if fresh_status in VERIFICATION_SUBSCRIPTION_BLOCKING_STATUSES:
-            raise HTTPException(status_code=409, detail="This account already has a BASEWIRE membership or request in progress")
+            raise HTTPException(status_code=409, detail="This account already has a TRB Today membership or request in progress")
 
         customer_id = await ensure_stripe_customer_for_user(user)
         metadata = build_stripe_metadata({
@@ -36021,7 +36021,7 @@ async def create_basic_verification_subscription_checkout(
         })
         session_kwargs = {
             "mode": "subscription",
-            "success_url": f"{origin_url}/payment/success?session_id={{CHECKOUT_SESSION_ID}}&flow=basewire_basic",
+            "success_url": f"{origin_url}/payment/success?session_id={{CHECKOUT_SESSION_ID}}&flow=trb_today_basic",
             "cancel_url": f"{origin_url}/social/verification",
             "client_reference_id": str(user.get("_id") or ""),
             "line_items": [build_verification_subscription_line_item("basic", snapshot["billing_interval"])],
@@ -36084,7 +36084,7 @@ async def create_basic_verification_subscription_checkout(
             }},
         )
         if not checkout_state_result.matched_count:
-            raise HTTPException(status_code=409, detail="BASEWIRE checkout state changed before it could be saved")
+            raise HTTPException(status_code=409, detail="TRB Today checkout state changed before it could be saved")
         session_persisted = True
         return {
             "url": session.url,
@@ -36818,7 +36818,7 @@ async def sync_verification_subscription_from_stripe_event(
     stripe_event_id: Optional[str] = None,
     stripe_event_created: Optional[int] = None,
 ) -> dict:
-    """Serialize BASEWIRE billing updates across webhooks and status polling.
+    """Serialize TRB Today billing updates across webhooks and status polling.
 
     Stripe can deliver events concurrently, while the payment-status endpoint can
     independently reconcile the same Checkout Session.  Hold a short database
@@ -36827,7 +36827,7 @@ async def sync_verification_subscription_from_stripe_event(
     """
     transaction_id = str(transaction.get("id") or "").strip()
     if not transaction_id:
-        raise HTTPException(status_code=409, detail="The BASEWIRE payment transaction is missing its identifier")
+        raise HTTPException(status_code=409, detail="The TRB Today payment transaction is missing its identifier")
 
     lock_id = str(uuid.uuid4())
     lock_now = datetime.now(timezone.utc)
@@ -36856,7 +36856,7 @@ async def sync_verification_subscription_from_stripe_event(
             }
         # A signed webhook must fail so Stripe retries it after the current
         # writer releases the lease. Status polling can likewise retry safely.
-        raise HTTPException(status_code=409, detail="BASEWIRE billing is already being reconciled; please retry")
+        raise HTTPException(status_code=409, detail="TRB Today billing is already being reconciled; please retry")
 
     try:
         latest_transaction = await db.payment_transactions.find_one({"id": transaction_id}, {"_id": 0})
@@ -36988,7 +36988,7 @@ async def _sync_verification_subscription_from_stripe_event_locked(
                 expand=["latest_invoice.payment_intent"],
             )
         except Exception as exc:
-            logger.warning("Unable to reconcile current BASEWIRE subscription %s: %s", subscription_id, exc)
+            logger.warning("Unable to reconcile current TRB Today subscription %s: %s", subscription_id, exc)
             raise HTTPException(status_code=502, detail="Unable to reconcile the current Stripe membership state") from exc
     if (
         stored_subscription_status == "canceled"
@@ -39316,8 +39316,8 @@ async def get_verification_subscription_plans():
 @api_router.post("/verification/subscribe")
 async def subscribe_to_verification_membership(payload: VerificationSubscriptionCreate, request: Request):
     user = await get_current_user(request)
-    require_not_manual_review(user, "start a BASEWIRE membership")
-    require_social_not_suspended(user, "start a BASEWIRE membership")
+    require_not_manual_review(user, "start a TRB Today membership")
+    require_social_not_suspended(user, "start a TRB Today membership")
     if payload.plan and payload.plan_tier and payload.plan != payload.plan_tier:
         raise HTTPException(status_code=400, detail="plan and plan_tier must match")
     plan_tier = payload.plan_tier or payload.plan or "basic"
@@ -39583,13 +39583,13 @@ async def cancel_verification_subscription(payload: VerificationSubscriptionCanc
     summary = get_verification_subscription_summary(user)
     if summary["billing_status"] == "canceling":
         return {
-            "message": "Your BASEWIRE membership is already scheduled to end",
+            "message": "Your TRB Today membership is already scheduled to end",
             "cancellation_mode": "period_end",
             **summary,
         }
     billing_status = summary["billing_status"]
     if billing_status not in {"active", "trialing", "past_due", "unpaid", "incomplete"}:
-        raise HTTPException(status_code=400, detail="This account does not have a cancelable BASEWIRE membership")
+        raise HTTPException(status_code=400, detail="This account does not have a cancelable TRB Today membership")
     immediate_cancellation = billing_status in {"past_due", "unpaid", "incomplete"}
     subscription_id = (user.get("verification_subscription_id") or "").strip()
     transaction = None
@@ -39619,7 +39619,7 @@ async def cancel_verification_subscription(payload: VerificationSubscriptionCanc
                 cancel_at_period_end=True,
             )
     except Exception as exc:
-        logger.exception("Unable to cancel BASEWIRE membership for %s", user.get("email"))
+        logger.exception("Unable to cancel TRB Today membership for %s", user.get("email"))
         raise HTTPException(status_code=502, detail=f"Stripe cancellation failed: {exc}") from exc
     current_period_end = None if immediate_cancellation else (
         get_verification_subscription_period_end(get_stripe_object_field(subscription, "current_period_end"))
@@ -39694,9 +39694,9 @@ async def cancel_verification_subscription(payload: VerificationSubscriptionCanc
         )
     return {
         "message": (
-            "Your BASEWIRE membership was canceled immediately"
+            "Your TRB Today membership was canceled immediately"
             if immediate_cancellation
-            else "Your BASEWIRE membership will end after the current paid period"
+            else "Your TRB Today membership will end after the current paid period"
         ),
         "plan_tier": summary["plan_tier"],
         "plan": summary["plan_tier"],
@@ -40622,22 +40622,10 @@ async def update_admin_user_verification_status(user_id: str, payload: Verificat
     if verification_type == "gray" or current_type == "gray":
         if get_user_role_key(admin) != "owner":
             raise HTTPException(status_code=403, detail="Only the owner can assign or remove an Official Record Base badge")
-    if status == "verified" and verification_type == "gold":
-        target_plan = (target.get("verification_subscription_plan_tier") or "").strip().lower()
-        if target_plan != "verified_plus" or not verification_subscription_benefits_active(target):
-            raise HTTPException(status_code=400, detail="Gold organization verification requires Verified+")
-        if not user_can_request_gold_verification(target):
-            raise HTTPException(status_code=400, detail="Gold verification is limited to eligible label or organization accounts")
-    if status == "verified" and verification_type in {"blue", "gold"} and current_source != "verification_subscription":
-        raise HTTPException(
-            status_code=400,
-            detail="Blue and Gold badges must be approved from the verification application queue",
-        )
-    reason = (payload.reason or "").strip() or None
-    if verification_type == "gray" or current_type == "gray":
-        reason = note_required_for_action(payload.reason, "assign or remove an Official Record Base badge")
-    elif status in {"revoked", "rejected"}:
-        reason = note_required_for_action(payload.reason, f"set verification {status}")
+    # The owner is the final badge authority and may directly assign any badge
+    # type to any account, independently of the paid application flow. Every
+    # direct change still requires an audit note.
+    reason = note_required_for_action(payload.reason, "assign, change, or remove a verification badge")
     if status != "verified" and current_source == "verification_subscription":
         reason = note_required_for_action(payload.reason, "revoke paid verification")
         application_id = (target.get("verification_subscription_application_id") or "").strip()

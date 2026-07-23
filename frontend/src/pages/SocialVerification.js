@@ -17,7 +17,6 @@ import {
   UserRound,
   WalletCards,
 } from 'lucide-react';
-import { Layout } from '../components/Layout';
 import { SOCIAL_PRODUCT_NAME, SocialBrandLockup } from '../components/SocialBrand';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -57,23 +56,23 @@ const PLAN_DETAILS = {
   basic: {
     icon: Music2,
     eyebrow: 'For listeners and emerging voices',
-    description: 'An entry BASEWIRE membership without identity verification.',
+    description: 'An entry TRB Today membership without identity verification.',
     features: ['Main posts up to 1,000 characters', 'Monthly or annual option', 'Cancel renewal from this page', 'No badge or identity review'],
-    accent: 'border-white/10 bg-[#0c1723]',
+    accent: 'border-white/10 bg-[#111111]',
   },
   verified: {
     icon: BadgeCheck,
     eyebrow: 'For artists and creators',
     description: 'A blue badge after a Record Base owner review.',
     features: ['Main posts up to 1,000 characters', 'Blue badge after owner approval', 'Public-evidence review', 'No charge before approval'],
-    accent: 'border-[#2f8cff]/45 bg-gradient-to-b from-[#0c2744] to-[#0b1724]',
+    accent: 'border-[#525252]/45 bg-gradient-to-b from-[#191919] to-[#101010]',
   },
   verified_plus: {
     icon: Crown,
     eyebrow: 'For established creators and organizations',
-    description: 'Our highest BASEWIRE tier, with blue or organization-only gold verification.',
+    description: 'Our highest TRB Today tier, with blue or organization-only gold verification.',
     features: ['Main posts up to 1,000 characters', 'Blue individual or gold organization badge', 'Gold limited to eligible organizations', 'No charge before approval'],
-    accent: 'border-amber-400/45 bg-gradient-to-b from-[#2b210e] to-[#111923]',
+    accent: 'border-amber-400/45 bg-gradient-to-b from-[#2b210e] to-[#111111]',
   },
 };
 
@@ -429,17 +428,36 @@ export default function SocialVerification() {
   };
 
   return (
-    <Layout>
-      <main className="min-h-screen bg-[#06101a] text-white">
-        <div className="border-b border-white/10 bg-[radial-gradient(circle_at_top_left,rgba(0,112,243,0.20),transparent_34%),linear-gradient(135deg,#06101a,#091a29_55%,#07111b)]">
+    <div className="min-h-screen bg-[#050505] text-white">
+      <header className="sticky top-0 z-50 border-b border-white/10 bg-[#080808]/95 backdrop-blur-xl">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+          <Link to="/social" className="min-w-0 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#a3a3a3] focus:ring-offset-2 focus:ring-offset-[#080808]" aria-label={`${SOCIAL_PRODUCT_NAME} timeline`}>
+            <SocialBrandLockup compact />
+          </Link>
+          <nav className="flex shrink-0 items-center gap-2" aria-label={`${SOCIAL_PRODUCT_NAME} membership navigation`}>
+            <Link to="/social" className="rounded-full border border-white/10 px-3 py-2 text-sm font-bold text-slate-200 transition hover:border-[#a3a3a3]/50 hover:bg-[#a3a3a3]/10 hover:text-white">
+              Timeline
+            </Link>
+            <Link to="/dashboard" className="hidden rounded-full border border-white/10 px-3 py-2 text-sm font-bold text-slate-200 transition hover:border-[#a3a3a3]/50 hover:bg-[#a3a3a3]/10 hover:text-white sm:inline-flex">
+              TRB Dashboard
+            </Link>
+            <span className="hidden max-w-[180px] truncate rounded-full bg-white/[0.06] px-3 py-2 text-sm text-slate-300 md:inline-block">
+              {user?.name || user?.artist_name || user?.label_name || 'Account'}
+            </span>
+          </nav>
+        </div>
+      </header>
+
+      <main className="min-h-[calc(100vh-4rem)] bg-[#050505] text-white">
+        <div className="border-b border-white/10 bg-[radial-gradient(circle_at_top_left,rgba(255,255,255,0.09),transparent_34%),linear-gradient(135deg,#050505,#141414_55%,#090909)]">
           <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 sm:py-14 lg:px-8">
-            <Link to="/social" className="inline-flex items-center gap-2 text-sm font-semibold text-[#8fbdf5] transition hover:text-white">
+            <Link to="/social" className="inline-flex items-center gap-2 text-sm font-semibold text-[#b3b3b3] transition hover:text-white">
               <ArrowLeft className="h-4 w-4" /> Back to {SOCIAL_PRODUCT_NAME}
             </Link>
             <div className="mt-8 grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-end">
               <div>
                 <SocialBrandLockup className="mb-5" />
-                <div className="inline-flex items-center gap-2 rounded-full border border-[#338eff]/30 bg-[#1677e8]/10 px-3 py-1.5 text-xs font-extrabold uppercase tracking-[0.18em] text-[#93c4ff]">
+                <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-extrabold uppercase tracking-[0.18em] text-[#d4d4d4]">
                   <Sparkles className="h-3.5 w-3.5" /> {SOCIAL_PRODUCT_NAME} memberships
                 </div>
                 <h1 className="mt-5 max-w-3xl font-unbounded text-3xl leading-tight sm:text-5xl">Build trust around the music—not around a payment.</h1>
@@ -462,7 +480,7 @@ export default function SocialVerification() {
 
         <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
           {loading ? (
-            <div className="flex min-h-[420px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-[#4c9fff]" /><span className="sr-only">Loading verification plans</span></div>
+            <div className="flex min-h-[420px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-[#a3a3a3]" /><span className="sr-only">Loading verification plans</span></div>
           ) : (
             <>
               {(error || success) && (
@@ -491,7 +509,7 @@ export default function SocialVerification() {
               <section aria-labelledby="membership-heading">
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
                   <div>
-                    <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-[#72adf4]">Memberships</p>
+                    <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-[#b3b3b3]">Memberships</p>
                     <h2 id="membership-heading" className="mt-2 text-2xl font-black sm:text-3xl">Choose what fits your account</h2>
                   </div>
                   <div className="inline-flex w-fit rounded-full border border-white/10 bg-black/25 p-1" aria-label="Billing interval">
@@ -501,7 +519,7 @@ export default function SocialVerification() {
                         type="button"
                         disabled={tierSelectionLocked}
                         onClick={() => setBillingInterval(interval)}
-                        className={`rounded-full px-4 py-2 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-60 ${billingInterval === interval ? 'bg-white text-[#08111b]' : 'text-slate-400 hover:text-white'}`}
+                        className={`rounded-full px-4 py-2 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-60 ${billingInterval === interval ? 'bg-[#d4d4d4] text-black' : 'text-slate-400 hover:bg-white/[0.06] hover:text-white'}`}
                         aria-pressed={billingInterval === interval}
                       >
                         {interval === 'month' ? 'Monthly' : 'Annual'}{interval === 'year' && <span className="ml-1 text-emerald-600">Save</span>}
@@ -519,11 +537,11 @@ export default function SocialVerification() {
                 {hasActiveBadge && !hasSubscriptionRecord && <div className="mt-4 rounded-2xl border border-emerald-400/25 bg-emerald-400/[0.07] p-4 text-sm leading-6 text-emerald-100">Your existing {accountStatus?.verification_type === 'gray' ? 'Official Record Base' : accountStatus?.verification_type || 'verified'} badge is active. Verified and Verified+ applications are disabled to protect that badge; Basic remains available for the 1,000-character posting benefit.</div>}
               </section>
 
-              <form onSubmit={handlePlanSubmit} className="mt-8 overflow-hidden rounded-3xl border border-white/10 bg-[#091522] shadow-2xl shadow-black/30">
-                <div className="border-b border-white/10 bg-gradient-to-r from-[#0a2138] to-[#0b1724] p-5 sm:p-7">
+              <form onSubmit={handlePlanSubmit} className="mt-8 overflow-hidden rounded-3xl border border-white/10 bg-[#0d0d0d] shadow-2xl shadow-black/30">
+                <div className="border-b border-white/10 bg-gradient-to-r from-[#171717] to-[#101010] p-5 sm:p-7">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div>
-                      <p className="text-xs font-extrabold uppercase tracking-[0.18em] text-[#72adf4]">Selected membership</p>
+                      <p className="text-xs font-extrabold uppercase tracking-[0.18em] text-[#b3b3b3]">Selected membership</p>
                       <h2 className="mt-2 text-2xl font-black">{planName(selectedPlan)}</h2>
                       <p className="mt-1 text-sm text-slate-400">{selectedPlan === 'basic' ? 'No badge or identity review is included.' : 'Your evidence and account will be reviewed by the Record Base owner.'}</p>
                     </div>
@@ -541,15 +559,15 @@ export default function SocialVerification() {
                       <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">Tier changes are not available in self-service yet. Your current membership remains selected so a second subscription cannot be started.</p>
                     </div>
                     <div className="rounded-2xl border border-white/10 bg-black/25 p-4 text-sm text-slate-300">
-                      <p className="flex items-center gap-2 font-bold text-white"><ShieldCheck className="h-4 w-4 text-[#65aaff]" /> Need a plan change?</p>
-                      <Link to="/support/new" className="mt-3 inline-flex items-center gap-1 text-sm font-bold text-[#72adf4] hover:underline">Contact Record Base support <ExternalLink className="h-3.5 w-3.5" /></Link>
+                      <p className="flex items-center gap-2 font-bold text-white"><ShieldCheck className="h-4 w-4 text-[#d4d4d4]" /> Need a plan change?</p>
+                      <Link to="/support/new" className="mt-3 inline-flex items-center gap-1 text-sm font-bold text-[#b3b3b3] hover:underline">Contact Record Base support <ExternalLink className="h-3.5 w-3.5" /></Link>
                     </div>
                   </div>
                 ) : selectedPlan !== 'basic' ? (
                   <div className="grid gap-8 p-5 sm:p-7 lg:grid-cols-[minmax(0,1fr)_320px]">
                     <div className="min-w-0 space-y-7">
                       <section>
-                        <h3 className="flex items-center gap-2 text-lg font-extrabold"><UserRound className="h-5 w-5 text-[#65aaff]" /> Account being reviewed</h3>
+                        <h3 className="flex items-center gap-2 text-lg font-extrabold"><UserRound className="h-5 w-5 text-[#d4d4d4]" /> Account being reviewed</h3>
                         <div className="mt-4 grid gap-4 sm:grid-cols-2">
                           <div className="sm:col-span-2">
                             <Label htmlFor="verification-display-name" className="text-slate-200">Public artist, creator, or organization name</Label>
@@ -568,7 +586,7 @@ export default function SocialVerification() {
                       </section>
 
                       <section>
-                        <h3 className="flex items-center gap-2 text-lg font-extrabold"><FileCheck2 className="h-5 w-5 text-[#65aaff]" /> Public evidence</h3>
+                        <h3 className="flex items-center gap-2 text-lg font-extrabold"><FileCheck2 className="h-5 w-5 text-[#d4d4d4]" /> Public evidence</h3>
                         <p className="mt-1 text-sm leading-6 text-slate-400">Provide everything that applies. We use public proof and your Record Base history—not a government ID.</p>
                         <div className="mt-4 grid gap-4 sm:grid-cols-2">
                           <EvidenceUrl id="official-website" label="Official website" value={evidence.officialWebsite} onChange={(value) => updateEvidence('officialWebsite', value)} placeholder="https://your-official-site.com" />
@@ -613,15 +631,15 @@ export default function SocialVerification() {
                       <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">Basic does not enter identity review and never adds a checkmark. Stripe checkout starts the subscription immediately after payment.</p>
                     </div>
                     <div className="rounded-2xl border border-white/10 bg-black/25 p-4 text-sm text-slate-300">
-                      <p className="flex items-center gap-2 font-bold text-white"><WalletCards className="h-4 w-4 text-[#65aaff]" /> Standard checkout</p>
+                      <p className="flex items-center gap-2 font-bold text-white"><WalletCards className="h-4 w-4 text-[#d4d4d4]" /> Standard checkout</p>
                       <p className="mt-2 text-xs leading-5 text-slate-500">Badge review and delayed charging apply only to Verified and Verified+.</p>
                     </div>
                   </div>
                 )}
 
                 <div className="flex flex-col gap-3 border-t border-white/10 bg-black/20 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-7">
-                  <p className="max-w-2xl text-xs leading-5 text-slate-500">By continuing, you agree to recurring billing for the selected interval and the <Link to="/verification-policy" className="text-[#72adf4] hover:underline">Verification Policy</Link>. Canceling turns off renewal; access remains through the paid period.</p>
-                  <Button type="submit" disabled={submitting || hasOpenApplication || membershipChangeLocked} className="min-w-[190px] rounded-full bg-[#1978e8] px-6 font-extrabold text-white hover:bg-[#2f8cff] disabled:opacity-50">
+                  <p className="max-w-2xl text-xs leading-5 text-slate-500">By continuing, you agree to recurring billing for the selected interval and the <Link to="/verification-policy" className="text-[#b3b3b3] hover:underline">Verification Policy</Link>. Canceling turns off renewal; access remains through the paid period.</p>
+                  <Button type="submit" disabled={submitting || hasOpenApplication || membershipChangeLocked} className="min-w-[190px] rounded-full bg-[#3a3a3a] px-6 font-extrabold text-white hover:bg-[#525252] disabled:opacity-50">
                     {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : selectedPlan === 'basic' ? <WalletCards className="mr-2 h-4 w-4" /> : <ShieldCheck className="mr-2 h-4 w-4" />}
                     {submitting ? 'Opening secure checkout…' : membershipChangeLocked ? 'Current membership selected' : hasOpenApplication ? 'Application action in progress' : selectedPlan === 'basic' ? 'Continue to checkout' : 'Submit and save payment method'}
                   </Button>
@@ -631,7 +649,7 @@ export default function SocialVerification() {
           )}
         </div>
       </main>
-    </Layout>
+    </div>
   );
 }
 
@@ -640,8 +658,8 @@ function PlanCard({ plan, interval, selected, disabled, onSelect }) {
   const Icon = detail.icon;
   const cents = interval === 'year' ? plan.yearly_amount_cents : plan.monthly_amount_cents;
   return (
-    <button type="button" onClick={onSelect} disabled={disabled} className={`relative flex h-full flex-col rounded-3xl border p-5 text-left transition focus:outline-none focus:ring-2 focus:ring-[#4c9fff] disabled:cursor-not-allowed disabled:opacity-60 ${detail.accent} ${selected ? 'ring-2 ring-[#4c9fff] shadow-xl shadow-[#0070f3]/10' : 'hover:-translate-y-0.5 hover:border-white/30'}`} aria-pressed={selected}>
-      {plan.id === 'verified' && <span className="absolute right-4 top-4 rounded-full bg-[#1978e8] px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-white">Popular</span>}
+    <button type="button" onClick={onSelect} disabled={disabled} className={`relative flex h-full flex-col rounded-3xl border p-5 text-left transition focus:outline-none focus:ring-2 focus:ring-[#a3a3a3] disabled:cursor-not-allowed disabled:opacity-60 ${detail.accent} ${selected ? 'ring-2 ring-[#a3a3a3] shadow-xl shadow-[#3a3a3a]/10' : 'hover:-translate-y-0.5 hover:border-white/30'}`} aria-pressed={selected}>
+      {plan.id === 'verified' && <span className="absolute right-4 top-4 rounded-full bg-[#3a3a3a] px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-white">Popular</span>}
       <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/[0.07]"><Icon className="h-5 w-5 text-white" /></div>
       <p className="mt-4 text-xs font-bold uppercase tracking-[0.14em] text-slate-400">{detail.eyebrow}</p>
       <div className="mt-2 flex items-baseline gap-2"><h3 className="text-2xl font-black">{plan.display_name || planName(plan.id)}</h3><span className="text-sm text-slate-400">{formatPrice(cents)}/{interval === 'year' ? 'yr' : 'mo'}</span></div>
@@ -649,7 +667,7 @@ function PlanCard({ plan, interval, selected, disabled, onSelect }) {
       <ul className="mt-4 space-y-2 text-sm text-slate-300">
         {detail.features.map((feature) => <li key={feature} className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />{feature}</li>)}
       </ul>
-      <span className={`mt-5 inline-flex w-fit rounded-full px-3 py-1.5 text-xs font-extrabold ${selected ? 'bg-white text-[#08111b]' : 'bg-white/[0.07] text-slate-300'}`}>{selected ? 'Selected' : 'Choose plan'}</span>
+      <span className={`mt-5 inline-flex w-fit rounded-full px-3 py-1.5 text-xs font-extrabold ${selected ? 'bg-[#d4d4d4] text-black' : 'bg-white/[0.07] text-slate-300'}`}>{selected ? 'Selected' : 'Choose plan'}</span>
     </button>
   );
 }
@@ -665,10 +683,10 @@ function CurrentStatus({ application, applicationCopy, subscription, subscriptio
   const activationPaymentUrl = safeExternalUrl(application?.activation_payment_url);
   const cancelImmediately = IMMEDIATE_CANCELLATION_STATUSES.has(subscriptionStatus);
   return (
-    <section className="mb-10 overflow-hidden rounded-3xl border border-white/10 bg-[#0a1724]" aria-labelledby="current-membership-heading">
+    <section className="mb-10 overflow-hidden rounded-3xl border border-white/10 bg-[#0d0d0d]" aria-labelledby="current-membership-heading">
       <div className="flex flex-col gap-4 border-b border-white/10 p-5 sm:flex-row sm:items-start sm:justify-between sm:p-6">
         <div>
-          <p className="text-xs font-extrabold uppercase tracking-[0.18em] text-[#72adf4]">Your current status</p>
+          <p className="text-xs font-extrabold uppercase tracking-[0.18em] text-[#b3b3b3]">Your current status</p>
           <h2 id="current-membership-heading" className="mt-2 text-2xl font-black capitalize">{statusTitle}</h2>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -692,7 +710,7 @@ function CurrentStatus({ application, applicationCopy, subscription, subscriptio
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             {evidence.map((item, index) => {
               const url = safeExternalUrl(item.url);
-              return <div key={`${item.type}-${index}`} className="rounded-xl border border-white/10 bg-black/20 p-3"><p className="text-xs font-bold uppercase tracking-wide text-[#72adf4]">{EVIDENCE_LABELS[item.type] || item.type?.replace(/_/g, ' ') || 'Evidence'}</p>{(item.description || item.summary) && <p className="mt-1 whitespace-pre-wrap text-sm leading-5 text-slate-300">{item.description || item.summary}</p>}{url && <a href={url} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 break-all text-xs font-bold text-[#72adf4] hover:underline">Open evidence <ExternalLink className="h-3 w-3 shrink-0" /></a>}</div>;
+              return <div key={`${item.type}-${index}`} className="rounded-xl border border-white/10 bg-black/20 p-3"><p className="text-xs font-bold uppercase tracking-wide text-[#b3b3b3]">{EVIDENCE_LABELS[item.type] || item.type?.replace(/_/g, ' ') || 'Evidence'}</p>{(item.description || item.summary) && <p className="mt-1 whitespace-pre-wrap text-sm leading-5 text-slate-300">{item.description || item.summary}</p>}{url && <a href={url} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 break-all text-xs font-bold text-[#b3b3b3] hover:underline">Open evidence <ExternalLink className="h-3 w-3 shrink-0" /></a>}</div>;
             })}
           </div>
         </div>
@@ -708,7 +726,7 @@ function CurrentStatus({ application, applicationCopy, subscription, subscriptio
 }
 
 function StatusChip({ icon: Icon, label }) {
-  return <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-black/25 px-3 py-1.5 text-xs font-bold capitalize text-slate-300"><Icon className="h-3.5 w-3.5 text-[#72adf4]" />{label}</span>;
+  return <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-black/25 px-3 py-1.5 text-xs font-bold capitalize text-slate-300"><Icon className="h-3.5 w-3.5 text-[#b3b3b3]" />{label}</span>;
 }
 
 function AccountTypeButton({ icon: Icon, title, subtitle, selected, onClick, disabled = false, gold = false }) {
@@ -724,5 +742,5 @@ function EvidenceText({ id, label, value, onChange, placeholder, required = fals
 }
 
 function ReviewStep({ number, text }) {
-  return <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#1978e8]/20 text-xs font-black text-[#8fc3ff]">{number}</span><span className="leading-6">{text}</span></li>;
+  return <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#3a3a3a]/20 text-xs font-black text-[#d4d4d4]">{number}</span><span className="leading-6">{text}</span></li>;
 }

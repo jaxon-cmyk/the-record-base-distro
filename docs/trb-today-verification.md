@@ -1,6 +1,6 @@
-# BASEWIRE memberships and verification
+# TRB Today memberships and verification
 
-BASEWIRE memberships use a Stripe subscription catalog that is separate from The Record Base distribution plans.
+TRB Today memberships use a Stripe subscription catalog that is separate from The Record Base distribution plans.
 
 ## Prices
 
@@ -10,7 +10,7 @@ BASEWIRE memberships use a Stripe subscription catalog that is separate from The
 | Verified | $2.99 | $29.99 | Blue after owner approval |
 | Verified+ | $5.99 | $59.99 | Blue, or gold for an eligible organization, after owner approval |
 
-Every active, trialing, or canceling BASEWIRE membership raises the main-post limit from 280 to 1,000 characters. Replies remain limited to 280 characters.
+Every active, trialing, or canceling TRB Today membership raises the main-post limit from 280 to 1,000 characters. Replies remain limited to 280 characters.
 
 ## Stripe Price configuration
 
@@ -37,6 +37,6 @@ Basic can fall back to inline Stripe `price_data` at the configured amount, but 
 6. Rejection before activation does not charge the applicant. Revocation removes the badge and stops renewal of the linked subscription.
 7. Normal customer cancellation turns renewal off at period end; membership benefits and an active paid badge remain through the paid period.
 
-The Official Record Base gray badge is not sold. The owner may assign it to any account, regardless of email domain, with a required audit reason.
+The Official Record Base gray badge is not sold. The owner may directly assign, change, or remove blue, gold, or gray badges for any account, regardless of email domain or account role, with a required audit reason. This administrative override is separate from the paid application queue.
 
 Government ID verification is not part of this flow. Review can use an official website, a controlled social profile, TRB catalog or roster ownership, TRB account history, supporting articles or profiles, and a written explanation.

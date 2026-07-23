@@ -240,6 +240,7 @@ export default function AdminSocial() {
   const { user } = useAuth();
   const canAssignOfficialBadge = user?.role === 'owner';
   const canDecideVerification = user?.role === 'owner';
+  const canManageBadges = user?.role === 'owner';
   const [activeTab, setActiveTab] = useState('overview');
   const [queue, setQueue] = useState({ posts: [], comments: [] });
   const [allPosts, setAllPosts] = useState([]);
@@ -459,16 +460,8 @@ export default function AdminSocial() {
       setError('Only the Record Base owner can directly grant or revoke verification badges.');
       return;
     }
-    if (verificationType === 'gray' && !canAssignOfficialBadge) {
-      setError('Only the Record Base owner can assign the Official Record Base badge.');
-      return;
-    }
-    if (verificationType === 'gray' && !userReason.trim()) {
-      setError('Add an audit reason before assigning the Official Record Base badge.');
-      return;
-    }
-    if (status === 'revoked' && !userReason.trim()) {
-      setError('Add an audit reason before revoking a badge.');
+    if (!userReason.trim()) {
+      setError('Add an audit reason before changing a badge.');
       return;
     }
     return runAction(
@@ -488,13 +481,8 @@ export default function AdminSocial() {
       setError('Only the Record Base owner can directly grant or revoke verification badges.');
       return;
     }
-    const officialBadgeAction = verificationType === 'gray' || person.verification_type === 'gray';
-    if (officialBadgeAction && !canAssignOfficialBadge) {
-      setError('Only the Record Base owner can assign the Official Record Base badge.');
-      return;
-    }
-    if ((officialBadgeAction || status === 'revoked') && !reason.trim()) {
-      setError(`Add an audit reason before ${status === 'revoked' ? 'revoking this badge' : 'assigning the Official Record Base badge'}.`);
+    if (!reason.trim()) {
+      setError('Add an audit reason before changing this badge.');
       return;
     }
     return runAction(
@@ -607,7 +595,7 @@ export default function AdminSocial() {
 
   return (
     <Layout>
-      <div className="relative -mx-4 -my-6 min-h-[calc(100vh-8rem)] overflow-x-hidden bg-[#050608] text-[#e7e9ea] selection:bg-[#1d9bf0]/30 sm:-mx-6 lg:-mx-8 xl:-mx-10">
+      <div className="relative -mx-4 -my-6 min-h-[calc(100vh-8rem)] overflow-x-hidden bg-[#050608] text-[#e7e9ea] selection:bg-[#737373]/30 sm:-mx-6 lg:-mx-8 xl:-mx-10">
         <div className="mx-auto grid min-h-full w-full max-w-[1500px] xl:grid-cols-[260px_minmax(0,780px)_minmax(300px,360px)]">
           <aside className="hidden min-h-full border-r border-[#2f3336] bg-[#050608] px-3 xl:block">
             <div className="sticky top-16 max-h-[calc(100vh-4rem)] overflow-y-auto py-5">
@@ -627,7 +615,7 @@ export default function AdminSocial() {
 
               <Link
                 to="/social"
-                className="mt-5 flex w-full items-center justify-center gap-2 rounded-full border border-[#1d9bf0]/40 bg-[#1d9bf0]/10 px-4 py-2.5 text-sm font-bold text-[#8fd2ff] transition hover:border-[#1d9bf0]/70 hover:bg-[#1d9bf0]/20 focus:outline-none focus:ring-2 focus:ring-[#1d9bf0] focus:ring-offset-2 focus:ring-offset-[#050608]"
+                className="mt-5 flex w-full items-center justify-center gap-2 rounded-full border border-[#737373]/40 bg-[#737373]/10 px-4 py-2.5 text-sm font-bold text-[#e5e5e5] transition hover:border-[#737373]/70 hover:bg-[#737373]/20 focus:outline-none focus:ring-2 focus:ring-[#737373] focus:ring-offset-2 focus:ring-offset-[#050608]"
               >
                 <MessageCircle className="h-4 w-4" aria-hidden="true" />
                 View public {SOCIAL_PRODUCT_NAME}
@@ -648,7 +636,7 @@ export default function AdminSocial() {
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#1d9bf0]/10 text-[#1d9bf0]">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#737373]/10 text-[#737373]">
                       <ActiveIcon className="h-4 w-4" aria-hidden="true" />
                     </span>
                     <h1 className="truncate text-lg font-extrabold tracking-tight text-white sm:text-xl">{activeItem.label}</h1>
@@ -659,7 +647,7 @@ export default function AdminSocial() {
                   type="button"
                   onClick={load}
                   disabled={loading || Boolean(actionId)}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-transparent text-[#e7e9ea] transition hover:border-[#2f3336] hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-[#1d9bf0] disabled:opacity-50"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-transparent text-[#e7e9ea] transition hover:border-[#2f3336] hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-[#737373] disabled:opacity-50"
                   aria-label={`Refresh ${SOCIAL_PRODUCT_NAME} Control`}
                 >
                   <RefreshCw className={`h-5 w-5 ${loading ? 'animate-spin' : ''}`} />
@@ -706,7 +694,7 @@ export default function AdminSocial() {
 
             {loading ? (
               <div className="flex min-h-[520px] items-center justify-center" role="status">
-                <Loader2 className="h-8 w-8 animate-spin text-[#1d9bf0]" />
+                <Loader2 className="h-8 w-8 animate-spin text-[#737373]" />
                 <span className="sr-only">Loading {SOCIAL_PRODUCT_NAME} Control</span>
               </div>
             ) : (
@@ -785,7 +773,7 @@ export default function AdminSocial() {
                     onVerify={updatePersonVerification}
                     onEligibility={updatePersonEligibility}
                     onRestriction={updatePersonRestriction}
-                    canAssignOfficialBadge={canAssignOfficialBadge}
+                    canManageBadges={canManageBadges}
                   />
                 )}
 
@@ -839,7 +827,7 @@ export default function AdminSocial() {
 
               <section className="rounded-2xl border border-[#2f3336] bg-[#0f1115] p-4 shadow-[0_14px_50px_rgba(0,0,0,0.18)]">
                 <div className="flex items-center gap-2">
-                  <FileText className="h-5 w-5 text-[#1d9bf0]" />
+                  <FileText className="h-5 w-5 text-[#737373]" />
                   <h2 className="font-bold text-white">Moderator note</h2>
                 </div>
                 <p className="mt-2 text-xs leading-5 text-[#71767b]">Attached to your next rejection, hide, report, appeal, copyright, or badge action.</p>
@@ -850,7 +838,7 @@ export default function AdminSocial() {
                   onChange={(event) => setNote(event.target.value)}
                   placeholder="Add an audit note…"
                   maxLength={1500}
-                  className="mt-3 min-h-[112px] resize-none rounded-xl border-[#2f3336] bg-black text-white placeholder:text-[#71767b] focus-visible:ring-[#1d9bf0]"
+                  className="mt-3 min-h-[112px] resize-none rounded-xl border-[#2f3336] bg-black text-white placeholder:text-[#71767b] focus-visible:ring-[#737373]"
                 />
                 <p className="mt-2 text-right text-xs text-[#71767b]">{note.length}/1,500 characters</p>
               </section>
@@ -875,11 +863,11 @@ function NavButton({ item, active, count, onClick, mobile = false }) {
       type="button"
       onClick={onClick}
       aria-current={active ? 'page' : undefined}
-      className={`${mobile ? 'relative min-w-[72px] shrink-0 flex-col gap-1 px-2 py-2' : 'mb-1 w-full gap-3 px-3 py-2.5'} group flex items-center rounded-full text-left transition focus:outline-none focus:ring-2 focus:ring-[#1d9bf0] ${active ? 'bg-[#eff3f4] font-bold text-[#0f1419] shadow-sm' : 'text-[#e7e9ea] hover:bg-white/10'}`}
+      className={`${mobile ? 'relative min-w-[72px] shrink-0 flex-col gap-1 px-2 py-2' : 'mb-1 w-full gap-3 px-3 py-2.5'} group flex items-center rounded-full text-left transition focus:outline-none focus:ring-2 focus:ring-[#737373] ${active ? 'bg-[#eff3f4] font-bold text-[#0f1419] shadow-sm' : 'text-[#e7e9ea] hover:bg-white/10'}`}
     >
       <Icon className="h-5 w-5 shrink-0" strokeWidth={active ? 2.5 : 2} />
       <span className={`${mobile ? 'max-w-[68px] truncate text-[10px] leading-none' : 'text-base'} whitespace-nowrap`}>{item.label}</span>
-      {typeof count === 'number' && count > 0 && <span className={`${mobile ? 'absolute right-1 top-0 min-w-4 px-1' : 'ml-auto px-2'} rounded-full bg-[#1d9bf0] py-0.5 text-center text-[10px] font-bold text-white`}>{count > 99 ? '99+' : count}</span>}
+      {typeof count === 'number' && count > 0 && <span className={`${mobile ? 'absolute right-1 top-0 min-w-4 px-1' : 'ml-auto px-2'} rounded-full bg-[#737373] py-0.5 text-center text-[10px] font-bold text-white`}>{count > 99 ? '99+' : count}</span>}
     </button>
   );
 }
@@ -888,12 +876,12 @@ function OverviewPanel({ settings, autoApiAvailable, enabledKeywordCount, autoRe
   const workItems = [
     { label: 'Reports waiting', value: reports.length, tab: 'reports', icon: Flag, tone: 'text-amber-300' },
     { label: 'Appeals waiting', value: appeals.length, tab: 'appeals', icon: RotateCcw, tone: 'text-sky-300' },
-    { label: 'Badge applications', value: applications.length, tab: 'verification', icon: BadgeCheck, tone: 'text-[#1d9bf0]' },
+    { label: 'Badge applications', value: applications.length, tab: 'verification', icon: BadgeCheck, tone: 'text-[#737373]' },
   ];
   return (
     <div>
-      <section className="relative overflow-hidden border-b border-[#2f3336] bg-gradient-to-br from-[#071521] via-black to-black p-4 sm:p-6">
-        <div className="pointer-events-none absolute -right-20 -top-28 h-64 w-64 rounded-full bg-[#1d9bf0]/10 blur-3xl" aria-hidden="true" />
+      <section className="relative overflow-hidden border-b border-[#2f3336] bg-gradient-to-br from-[#111111] via-black to-black p-4 sm:p-6">
+        <div className="pointer-events-none absolute -right-20 -top-28 h-64 w-64 rounded-full bg-[#737373]/10 blur-3xl" aria-hidden="true" />
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="relative min-w-0">
             <div className="flex items-center gap-2">
@@ -903,7 +891,7 @@ function OverviewPanel({ settings, autoApiAvailable, enabledKeywordCount, autoRe
             <h2 className="mt-3 max-w-xl text-3xl font-black tracking-[-0.035em] text-white sm:text-4xl">{autoApiAvailable ? 'Posts go live. Bad matches come down.' : 'Automatic safety needs a status refresh.'}</h2>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-[#71767b]">{autoApiAvailable ? `${SOCIAL_PRODUCT_NAME} publishes new posts and replies instantly, while active blocked terms remove matching content and keep an audit record.` : 'The service could not be reached, so this panel is not assuming that keyword screening is active, paused, or empty.'}</p>
           </div>
-          <button type="button" onClick={() => onNavigate('settings')} className="relative shrink-0 rounded-full border border-[#536471] bg-black/40 px-4 py-2 text-sm font-bold text-white transition hover:border-[#8b98a5] hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-[#1d9bf0]">Edit rules</button>
+          <button type="button" onClick={() => onNavigate('settings')} className="relative shrink-0 rounded-full border border-[#536471] bg-black/40 px-4 py-2 text-sm font-bold text-white transition hover:border-[#8b98a5] hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-[#737373]">Edit rules</button>
         </div>
         {!autoApiAvailable && <ApiNotice />}
       </section>
@@ -918,7 +906,7 @@ function OverviewPanel({ settings, autoApiAvailable, enabledKeywordCount, autoRe
       <SectionTitle icon={Gauge} title="Needs attention" subtitle="Human decisions that remain with your team" />
       <section className="border-b border-[#2f3336] bg-[#050608]">
         {workItems.map((item) => (
-          <button key={item.label} type="button" onClick={() => onNavigate(item.tab)} className="group flex w-full items-center gap-3 border-t border-[#2f3336] px-4 py-3.5 text-left transition first:border-t-0 hover:bg-white/[0.04] focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#1d9bf0] sm:px-5">
+          <button key={item.label} type="button" onClick={() => onNavigate(item.tab)} className="group flex w-full items-center gap-3 border-t border-[#2f3336] px-4 py-3.5 text-left transition first:border-t-0 hover:bg-white/[0.04] focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#737373] sm:px-5">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/[0.04] transition group-hover:bg-white/[0.08]">
               <item.icon className={`h-4 w-4 ${item.tone}`} />
             </span>
@@ -1040,11 +1028,11 @@ function RemovedPanel({ removals, total, search, setSearch, keywords, available,
             <h2 className="text-xl font-extrabold text-white">Automatic removal log</h2>
             <p className="mt-1 max-w-xl text-sm leading-6 text-[#71767b]">An immutable view of posts and replies removed because they matched an enabled safety rule.</p>
           </div>
-          <button type="button" onClick={() => onNavigate('settings')} className="shrink-0 rounded-full border border-[#536471] px-4 py-2 text-sm font-bold text-white transition hover:border-[#8b98a5] hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-[#1d9bf0]">Blocked terms</button>
+          <button type="button" onClick={() => onNavigate('settings')} className="shrink-0 rounded-full border border-[#536471] px-4 py-2 text-sm font-bold text-white transition hover:border-[#8b98a5] hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-[#737373]">Blocked terms</button>
         </div>
         <div className="relative mt-4">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-[#71767b]" />
-          <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search removed text, account, or matched term" className="w-full rounded-full border border-transparent bg-[#202327] pl-11 text-white placeholder:text-[#71767b] focus-visible:border-[#1d9bf0] focus-visible:ring-[#1d9bf0]" />
+          <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search removed text, account, or matched term" className="w-full rounded-full border border-transparent bg-[#202327] pl-11 text-white placeholder:text-[#71767b] focus-visible:border-[#737373] focus-visible:ring-[#737373]" />
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
           {available && keywords.filter((keyword) => keyword.enabled).slice(0, 12).map((keyword) => <StatusPill key={keyword.id} label={keyword.term} tone="red" />)}
@@ -1143,7 +1131,7 @@ function CopyrightPanel({ notices, status, setStatus, actionId, onReview }) {
   );
 }
 
-function PeoplePanel({ users, search, setSearch, suspendedOnly, setSuspendedOnly, suspensionDays, setSuspensionDays, reason, setReason, actionId, onSearch, onVerify, onEligibility, onRestriction, canAssignOfficialBadge }) {
+function PeoplePanel({ users, search, setSearch, suspendedOnly, setSuspendedOnly, suspensionDays, setSuspensionDays, reason, setReason, actionId, onSearch, onVerify, onEligibility, onRestriction, canManageBadges }) {
   return (
     <div>
       <section className="border-b border-[#2f3336] bg-[#080a0d] p-4 sm:p-5">
@@ -1156,7 +1144,7 @@ function PeoplePanel({ users, search, setSearch, suspendedOnly, setSuspendedOnly
           </div>
           <Input inputMode="numeric" value={suspensionDays} onChange={(event) => setSuspensionDays(event.target.value)} placeholder="Days" className="w-full rounded-full border-[#2f3336] bg-black text-white" aria-label="Suspension length in days" />
           <label className="flex min-h-10 items-center gap-2 rounded-full border border-[#2f3336] bg-black px-3 text-sm text-[#e7e9ea] transition hover:bg-white/[0.03]">
-            <input type="checkbox" checked={suspendedOnly} onChange={(event) => setSuspendedOnly(event.target.checked)} className="h-4 w-4 accent-[#1d9bf0]" /> Suspended only
+            <input type="checkbox" checked={suspendedOnly} onChange={(event) => setSuspendedOnly(event.target.checked)} className="h-4 w-4 accent-[#737373]" /> Suspended only
           </label>
           <Button type="submit" disabled={Boolean(actionId)} className="rounded-full bg-white px-5 font-bold text-black hover:bg-[#d7dbdc]">{actionId === 'people-search' && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Search</Button>
         </form>
@@ -1165,14 +1153,14 @@ function PeoplePanel({ users, search, setSearch, suspendedOnly, setSuspendedOnly
       </section>
 
       <section>
-        {users.map((person) => <PersonRow key={person.id} person={person} actionId={actionId} onVerify={onVerify} onEligibility={onEligibility} onRestriction={onRestriction} canAssignOfficialBadge={canAssignOfficialBadge} hasAuditReason={Boolean(reason.trim())} />)}
+        {users.map((person) => <PersonRow key={person.id} person={person} actionId={actionId} onVerify={onVerify} onEligibility={onEligibility} onRestriction={onRestriction} canManageBadges={canManageBadges} hasAuditReason={Boolean(reason.trim())} />)}
         {!users.length && <EmptyState icon={Users} title="No accounts found" body="Try a different name, email, handle, or ID." />}
       </section>
     </div>
   );
 }
 
-function PersonRow({ person, actionId, onVerify, onEligibility, onRestriction, canAssignOfficialBadge, hasAuditReason }) {
+function PersonRow({ person, actionId, onVerify, onEligibility, onRestriction, canManageBadges, hasAuditReason }) {
   const name = displayName(person);
   const suspended = Boolean(person.social_suspension?.active);
   const verificationStatus = person.verification_status || 'unverified';
@@ -1208,10 +1196,9 @@ function PersonRow({ person, actionId, onVerify, onEligibility, onRestriction, c
       )}
 
       <div className="mt-4 flex flex-wrap gap-2 border-t border-[#2f3336]/70 pt-3">
-        {canAssignOfficialBadge && <ActionButton disabled={Boolean(actionId) || !hasAuditReason} loading={actionId === `person-verification-${person.id}-verified-gray`} onClick={() => onVerify(person, 'verified', 'gray')} icon={BadgeCheck} label="Official Record Base" />}
-        {canAssignOfficialBadge && <ActionButton disabled={Boolean(actionId) || !hasAuditReason} loading={actionId === `person-verification-${person.id}-revoked-`} onClick={() => onVerify(person, 'revoked')} icon={EyeOff} label="Revoke badge" danger />}
-        {canAssignOfficialBadge && <ActionButton disabled={Boolean(actionId)} loading={actionId === `person-eligibility-${person.id}-true`} onClick={() => onEligibility(person, true)} icon={ShieldCheck} label="Allow application" />}
-        {canAssignOfficialBadge && <ActionButton disabled={Boolean(actionId)} loading={actionId === `person-eligibility-${person.id}-false`} onClick={() => onEligibility(person, false)} icon={XCircle} label="Block application" />}
+        {canManageBadges && <BadgeSelector person={person} actionId={actionId} hasAuditReason={hasAuditReason} onVerify={onVerify} />}
+        {canManageBadges && <ActionButton disabled={Boolean(actionId)} loading={actionId === `person-eligibility-${person.id}-true`} onClick={() => onEligibility(person, true)} icon={ShieldCheck} label="Allow application" />}
+        {canManageBadges && <ActionButton disabled={Boolean(actionId)} loading={actionId === `person-eligibility-${person.id}-false`} onClick={() => onEligibility(person, false)} icon={XCircle} label="Block application" />}
         {!suspended && <ActionButton disabled={Boolean(actionId)} loading={actionId === `person-restriction-${person.id}-suspend`} onClick={() => onRestriction(person, 'suspend')} icon={UserX} label={`Suspend ${SOCIAL_PRODUCT_NAME}`} danger />}
         {suspended && <ActionButton disabled={Boolean(actionId)} loading={actionId === `person-restriction-${person.id}-clear`} onClick={() => onRestriction(person, 'clear')} icon={UserCheck} label={`Restore ${SOCIAL_PRODUCT_NAME}`} positive />}
       </div>
@@ -1238,16 +1225,18 @@ function VerificationPanel({ applications, status, setStatus, actionId, onReview
       </section>
 
       {canDecideVerification && <section className="bg-[#080a0d] p-4 sm:p-5">
-        <h2 className="text-lg font-extrabold text-white">Official badge and application controls</h2>
-        <p className="mt-1 text-sm leading-6 text-[#71767b]">Blue and gold badges always come through the application queue. The owner can use a user ID here to control application eligibility or assign the non-purchasable Official Record Base badge to any account, regardless of email domain.</p>
+        <h2 className="text-lg font-extrabold text-white">Direct badge and application controls</h2>
+        <p className="mt-1 text-sm leading-6 text-[#71767b]">The owner can directly assign blue, gold, or Official Record Base badges to any account, or remove its current badge. Paid applications still stay in the review queue unless you use this owner override.</p>
         <div className="mt-4 space-y-3 rounded-2xl border border-[#2f3336] bg-[#0f1115] p-4 shadow-lg">
           <Input value={userId} onChange={(event) => setUserId(event.target.value)} placeholder="User ID" className="w-full rounded-full border-[#2f3336] bg-black text-white" />
-          <Textarea value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Required reason / audit note for Official Record Base assignment" className="min-h-[84px] rounded-xl border-[#2f3336] bg-black text-white" />
+          <Textarea value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Required reason / audit note for any badge change" className="min-h-[84px] rounded-xl border-[#2f3336] bg-black text-white" />
           <div className="flex flex-wrap gap-2">
             {canDecideVerification && <ActionButton disabled={!userId.trim() || Boolean(actionId)} onClick={() => onEligibility(true)} icon={Check} label="Enable eligibility" positive />}
             {canDecideVerification && <ActionButton disabled={!userId.trim() || Boolean(actionId)} onClick={() => onEligibility(false)} icon={XCircle} label="Disable eligibility" />}
+            {canDecideVerification && <BadgeButton disabled={!userId.trim() || !reason.trim() || Boolean(actionId)} onClick={() => onStatus('verified', 'blue')} type="blue">Blue verified</BadgeButton>}
+            {canDecideVerification && <BadgeButton disabled={!userId.trim() || !reason.trim() || Boolean(actionId)} onClick={() => onStatus('verified', 'gold')} type="gold">Gold organization</BadgeButton>}
             {canAssignOfficialBadge && <BadgeButton disabled={!userId.trim() || !reason.trim() || Boolean(actionId)} onClick={() => onStatus('verified', 'gray')} type="gray">Official Record Base</BadgeButton>}
-            {canDecideVerification && <ActionButton disabled={!userId.trim() || !reason.trim() || Boolean(actionId)} onClick={() => onStatus('revoked')} icon={EyeOff} label="Revoke badge" danger />}
+            {canDecideVerification && <ActionButton disabled={!userId.trim() || !reason.trim() || Boolean(actionId)} onClick={() => onStatus('revoked')} icon={EyeOff} label="Remove badge" danger />}
           </div>
         </div>
       </section>}
@@ -1302,9 +1291,9 @@ function VerificationApplicationCard({ application, actionId, onReview, canDecid
                 const url = safeEvidenceUrl(item.url);
                 return (
                   <div key={`${item.type || 'evidence'}-${index}`} className="min-w-0 rounded-xl border border-[#2f3336] bg-[#080a0d] p-3">
-                    <p className="text-xs font-bold text-[#8ecdf8]">{EVIDENCE_LABELS[item.type] || item.type?.replace(/_/g, ' ') || 'Supporting evidence'}</p>
+                    <p className="text-xs font-bold text-[#e5e5e5]">{EVIDENCE_LABELS[item.type] || item.type?.replace(/_/g, ' ') || 'Supporting evidence'}</p>
                     {(item.description || item.summary) && <p className="mt-1 break-words whitespace-pre-wrap text-sm leading-5 text-[#cfd2d4]">{item.description || item.summary}</p>}
-                    {url && <a href={url} target="_blank" rel="noreferrer" className="mt-2 inline-block break-all text-xs font-bold text-[#1d9bf0] hover:underline">Open evidence</a>}
+                    {url && <a href={url} target="_blank" rel="noreferrer" className="mt-2 inline-block break-all text-xs font-bold text-[#737373] hover:underline">Open evidence</a>}
                   </div>
                 );
               })}
@@ -1338,7 +1327,7 @@ function ApplicationFact({ label, value }) {
 function SafetySettingsPanel({ settings, available, keywordDraft, setKeywordDraft, actionId, onSaveSettings, onAddKeyword, onToggleKeyword, onArchiveKeyword }) {
   return (
     <div>
-      <section className="border-b border-[#2f3336] bg-gradient-to-br from-[#071521] via-[#080a0d] to-black p-4 sm:p-5">
+      <section className="border-b border-[#2f3336] bg-gradient-to-br from-[#111111] via-[#080a0d] to-black p-4 sm:p-5">
         <div className="flex items-start gap-3">
           <div className={`mt-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${!available ? 'bg-red-500/15 text-red-300' : settings.enabled ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'}`}>
             <Zap className="h-5 w-5" />
@@ -1400,7 +1389,7 @@ function SafetySettingsPanel({ settings, available, keywordDraft, setKeywordDraf
           <Textarea value={keywordDraft.note} onChange={(event) => setKeywordDraft({ ...keywordDraft, note: event.target.value })} placeholder="Internal reason for this rule (optional)" maxLength={500} className="mt-3 min-h-[70px] rounded-xl border-[#2f3336] bg-black text-white placeholder:text-[#71767b]" />
           <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs leading-5 text-[#71767b]">Matches are case-insensitive and should respect word boundaries on the server.</p>
-            <Button type="submit" disabled={!keywordDraft.term.trim() || Boolean(actionId) || !available} className="w-full shrink-0 rounded-full bg-[#1d9bf0] px-5 font-bold text-white hover:bg-[#1a8cd8] sm:w-auto">
+            <Button type="submit" disabled={!keywordDraft.term.trim() || Boolean(actionId) || !available} className="w-full shrink-0 rounded-full bg-[#737373] px-5 font-bold text-white hover:bg-[#8a8a8a] sm:w-auto">
               {actionId.startsWith('keyword-add-') && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Add rule
             </Button>
           </div>
@@ -1459,7 +1448,7 @@ function ListPanel({ icon, title, subtitle, count, toolbar, children }) {
       <section className="border-b border-[#2f3336] bg-[#080a0d] p-4 sm:p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex min-w-0 gap-3">
-            <Icon className="mt-1 h-5 w-5 shrink-0 text-[#1d9bf0]" />
+            <Icon className="mt-1 h-5 w-5 shrink-0 text-[#737373]" />
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-xl font-extrabold text-white">{title}</h2>
@@ -1481,7 +1470,7 @@ function CaseRow({ icon: Icon, title, status, meta, body, createdAt, link, child
   return (
     <article className="border-b border-[#2f3336] p-4 transition hover:bg-white/[0.035] sm:p-5">
       <div className="flex gap-3">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1d9bf0]/10 text-[#1d9bf0]"><Icon className="h-5 w-5" /></div>
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#737373]/10 text-[#737373]"><Icon className="h-5 w-5" /></div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="font-bold text-white">{title}</h3>
@@ -1489,7 +1478,7 @@ function CaseRow({ icon: Icon, title, status, meta, body, createdAt, link, child
           </div>
           <p className="mt-1 break-words text-xs leading-5 text-[#71767b]">{meta} · {formatDate(createdAt)}</p>
           <p className="mt-3 break-words whitespace-pre-wrap text-sm leading-6 text-[#cfd2d4]">{body}</p>
-          {safeLink && <a href={safeLink} target="_blank" rel="noreferrer" className="mt-2 block break-all text-sm text-[#1d9bf0] hover:underline">Open reported URL</a>}
+          {safeLink && <a href={safeLink} target="_blank" rel="noreferrer" className="mt-2 block break-all text-sm text-[#737373] hover:underline">Open reported URL</a>}
           <div className="mt-4 flex flex-wrap gap-2 border-t border-[#2f3336]/70 pt-3">{children}</div>
         </div>
       </div>
@@ -1501,13 +1490,13 @@ function SectionTitle({ icon: Icon, title, subtitle, action, onAction }) {
   return (
     <div className="flex items-center justify-between gap-3 border-b border-[#2f3336] bg-black px-4 py-3 sm:px-5">
       <div className="flex min-w-0 items-center gap-3">
-        <Icon className="h-5 w-5 shrink-0 text-[#1d9bf0]" />
+        <Icon className="h-5 w-5 shrink-0 text-[#737373]" />
         <div className="min-w-0">
           <h2 className="font-extrabold text-white">{title}</h2>
           {subtitle && <p className="truncate text-xs text-[#71767b]">{subtitle}</p>}
         </div>
       </div>
-      {action && <button type="button" onClick={onAction} className="shrink-0 rounded-full px-3 py-1.5 text-sm font-bold text-[#1d9bf0] transition hover:bg-[#1d9bf0]/10 focus:outline-none focus:ring-2 focus:ring-[#1d9bf0]">{action}</button>}
+      {action && <button type="button" onClick={onAction} className="shrink-0 rounded-full px-3 py-1.5 text-sm font-bold text-[#737373] transition hover:bg-[#737373]/10 focus:outline-none focus:ring-2 focus:ring-[#737373]">{action}</button>}
     </div>
   );
 }
@@ -1522,7 +1511,7 @@ function Metric({ label, value, icon: Icon }) {
 }
 
 function InsightRow({ icon: Icon, label, value, tone = 'neutral' }) {
-  const tones = { green: 'text-emerald-300', blue: 'text-[#1d9bf0]', amber: 'text-amber-300', red: 'text-red-300', neutral: 'text-white' };
+  const tones = { green: 'text-emerald-300', blue: 'text-[#737373]', amber: 'text-amber-300', red: 'text-red-300', neutral: 'text-white' };
   return (
     <div className="flex items-center gap-3 border-b border-[#2f3336] px-4 py-3 transition last:border-b-0 hover:bg-white/[0.025]">
       <Icon className={`h-4 w-4 ${tones[tone]}`} />
@@ -1534,7 +1523,7 @@ function InsightRow({ icon: Icon, label, value, tone = 'neutral' }) {
 
 function StatusPill({ label, tone = 'neutral' }) {
   const classes = {
-    blue: 'border-[#1d9bf0]/30 bg-[#1d9bf0]/10 text-[#8fd2ff]',
+    blue: 'border-[#737373]/30 bg-[#737373]/10 text-[#e5e5e5]',
     green: 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200',
     red: 'border-red-400/30 bg-red-400/10 text-red-200',
     amber: 'border-amber-400/30 bg-amber-400/10 text-amber-200',
@@ -1555,13 +1544,61 @@ function Filter({ value, onChange, options, disabled, label }) {
 }
 
 function Select({ className = '', children, ...props }) {
-  return <select {...props} className={`min-h-10 max-w-full rounded-full border border-[#2f3336] bg-black px-3 text-sm text-white outline-none transition hover:border-[#536471] focus:border-[#1d9bf0] focus:ring-2 focus:ring-[#1d9bf0]/30 disabled:opacity-50 ${className}`}>{children}</select>;
+  return <select {...props} className={`min-h-10 max-w-full rounded-full border border-[#2f3336] bg-black px-3 text-sm text-white outline-none transition hover:border-[#536471] focus:border-[#737373] focus:ring-2 focus:ring-[#737373]/30 disabled:opacity-50 ${className}`}>{children}</select>;
+}
+
+function BadgeSelector({ person, actionId, hasAuditReason, onVerify }) {
+  const assignedBadge = person.verified ? (person.verification_type || 'blue') : 'none';
+  const [selectedBadge, setSelectedBadge] = useState(assignedBadge);
+  const actionPrefix = `person-verification-${person.id}-`;
+  const changingBadge = Boolean(actionId?.startsWith(actionPrefix));
+
+  useEffect(() => {
+    setSelectedBadge(assignedBadge);
+  }, [assignedBadge]);
+
+  const applySelection = () => {
+    if (selectedBadge === 'none') {
+      onVerify(person, 'revoked');
+      return;
+    }
+    onVerify(person, 'verified', selectedBadge);
+  };
+
+  return (
+    <div className="flex min-w-[260px] flex-1 flex-wrap items-center gap-2 rounded-xl border border-[#2f3336] bg-[#080a0d] p-2">
+      <label className="min-w-[170px] flex-1">
+        <span className="sr-only">Badge for {displayName(person)}</span>
+        <Select
+          value={selectedBadge}
+          onChange={(event) => setSelectedBadge(event.target.value)}
+          disabled={Boolean(actionId)}
+          className="w-full rounded-lg"
+          aria-label={`Badge for ${displayName(person)}`}
+        >
+          <option value="none">No badge</option>
+          <option value="blue">Blue verified</option>
+          <option value="gold">Gold organization</option>
+          <option value="gray">Official Record Base</option>
+        </Select>
+      </label>
+      <ActionButton
+        disabled={Boolean(actionId) || !hasAuditReason || selectedBadge === assignedBadge}
+        loading={changingBadge}
+        onClick={applySelection}
+        icon={selectedBadge === 'none' ? EyeOff : BadgeCheck}
+        label={selectedBadge === 'none' ? 'Remove badge' : 'Apply badge'}
+        danger={selectedBadge === 'none'}
+        positive={selectedBadge !== 'none'}
+      />
+    </div>
+  );
 }
 
 function ActionButton({ loading = false, disabled = false, onClick, icon: Icon, label, danger = false, positive = false }) {
   const tone = danger ? 'border-red-500/40 text-red-300 hover:border-red-400/70 hover:bg-red-500/10' : positive ? 'border-emerald-500/40 text-emerald-200 hover:border-emerald-400/70 hover:bg-emerald-500/10' : 'border-[#536471] text-[#e7e9ea] hover:border-[#8b98a5] hover:bg-white/10';
   return (
-    <button type="button" onClick={onClick} disabled={loading || disabled} className={`inline-flex min-h-9 max-w-full items-center justify-center gap-2 rounded-full border px-3 text-xs font-bold transition focus:outline-none focus:ring-2 focus:ring-[#1d9bf0] focus:ring-offset-1 focus:ring-offset-black disabled:cursor-not-allowed disabled:opacity-45 ${tone}`}>
+    <button type="button" onClick={onClick} disabled={loading || disabled} className={`inline-flex min-h-9 max-w-full items-center justify-center gap-2 rounded-full border px-3 text-xs font-bold transition focus:outline-none focus:ring-2 focus:ring-[#737373] focus:ring-offset-1 focus:ring-offset-black disabled:cursor-not-allowed disabled:opacity-45 ${tone}`}>
       {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Icon className="h-4 w-4" />}
       {label}
     </button>
@@ -1574,7 +1611,7 @@ function BadgeButton({ type, disabled, onClick, children }) {
     gold: 'border-amber-300 bg-amber-300 text-black hover:bg-amber-200',
     gray: 'border-gray-300 bg-gray-300 text-black hover:bg-gray-200',
   };
-  return <button type="button" disabled={disabled} onClick={onClick} className={`min-h-9 max-w-full rounded-full border px-3 text-xs font-bold transition focus:outline-none focus:ring-2 focus:ring-[#1d9bf0] focus:ring-offset-1 focus:ring-offset-black disabled:opacity-45 ${classes[type]}`}>{children}</button>;
+  return <button type="button" disabled={disabled} onClick={onClick} className={`min-h-9 max-w-full rounded-full border px-3 text-xs font-bold transition focus:outline-none focus:ring-2 focus:ring-[#737373] focus:ring-offset-1 focus:ring-offset-black disabled:opacity-45 ${classes[type]}`}>{children}</button>;
 }
 
 function SettingToggle({ title, description, checked, disabled, onChange }) {
@@ -1585,7 +1622,7 @@ function SettingToggle({ title, description, checked, disabled, onChange }) {
         <p className="mt-1 text-sm leading-5 text-[#71767b]">{description}</p>
       </div>
       <input type="checkbox" checked={Boolean(checked)} disabled={disabled} onChange={(event) => onChange(event.target.checked)} className="peer sr-only" />
-      <span className="relative h-7 w-12 shrink-0 rounded-full bg-[#536471] transition peer-checked:bg-[#1d9bf0] peer-focus-visible:ring-2 peer-focus-visible:ring-[#1d9bf0] peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-black after:absolute after:left-1 after:top-1 after:h-5 after:w-5 after:rounded-full after:bg-white after:transition-transform peer-checked:after:translate-x-5" aria-hidden="true" />
+      <span className="relative h-7 w-12 shrink-0 rounded-full bg-[#536471] transition peer-checked:bg-[#737373] peer-focus-visible:ring-2 peer-focus-visible:ring-[#737373] peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-black after:absolute after:left-1 after:top-1 after:h-5 after:w-5 after:rounded-full after:bg-white after:transition-transform peer-checked:after:translate-x-5" aria-hidden="true" />
     </label>
   );
 }
@@ -1617,7 +1654,7 @@ function MiniStat({ label, value }) {
 function Avatar({ name, src, size = 'md' }) {
   const dimensions = size === 'lg' ? 'h-12 w-12' : 'h-10 w-10';
   return (
-    <div className={`${dimensions} flex shrink-0 overflow-hidden rounded-full bg-[#1d9bf0]/20 text-sm font-bold text-white`}>
+    <div className={`${dimensions} flex shrink-0 overflow-hidden rounded-full bg-[#737373]/20 text-sm font-bold text-white`}>
       {src ? <img src={src} alt="" className="h-full w-full object-cover" /> : <span className="m-auto">{String(name || 'R').slice(0, 1).toUpperCase()}</span>}
     </div>
   );

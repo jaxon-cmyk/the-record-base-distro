@@ -28,7 +28,8 @@ export default function PaymentSuccess() {
 
   useEffect(() => {
     if (!sessionId) { setStatus('error'); return; }
-    setFlow(searchParams.get('flow') || '');
+    const requestedFlow = searchParams.get('flow') || '';
+    setFlow(requestedFlow === 'basewire_basic' ? 'trb_today_basic' : requestedFlow);
 
     const poll = async () => {
       try {
@@ -36,7 +37,8 @@ export default function PaymentSuccess() {
         const currentFlow = searchParams.get('flow') || '';
         const isSignupCardCheck = currentFlow === 'signup_card_check' || data.purpose === 'signup_card_check';
         const isReleaseAddons = currentFlow === 'release_addons' || data.purpose === 'release_addons';
-        const isBasewireBasic = currentFlow === 'basewire_basic'
+        const isTrbTodayBasic = currentFlow === 'trb_today_basic'
+          || currentFlow === 'basewire_basic'
           || (data.purpose === 'verification_subscription' && data.plan === 'basic');
         const releaseAddonsFulfilled = !isReleaseAddons || data.fulfillment_status === 'processed';
         const signupCardCheckVerified = isSignupCardCheck && (data.card_check_status === 'verified' || data.payment_status === 'verified' || data.status === 'complete');
@@ -59,7 +61,7 @@ export default function PaymentSuccess() {
             }, 1200);
             return;
           }
-          if (isBasewireBasic) {
+          if (isTrbTodayBasic) {
             setTimeout(() => {
               navigate('/social/verification?membership=active', {
                 replace: true,
@@ -169,14 +171,14 @@ export default function PaymentSuccess() {
             <div className="w-20 h-20 rounded-full bg-emerald-500/20 flex items-center justify-center mx-auto mb-6">
               <CheckCircle2 className="w-10 h-10 text-emerald-400" />
             </div>
-            {flow === 'basewire_basic' ? (
+            {flow === 'trb_today_basic' ? (
               <>
                 <h1 className="font-unbounded text-2xl font-bold text-white mb-2">{SOCIAL_PRODUCT_NAME} Basic Is Active</h1>
                 <p className="text-gray-400 mb-8">
                   Your membership is confirmed. We’re sending you back to your {SOCIAL_PRODUCT_NAME} membership center.
                 </p>
                 <Link to="/social/verification?membership=active">
-                  <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-basewire">
+                  <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-trb-today">
                     Open Membership Center
                   </Button>
                 </Link>
@@ -326,9 +328,9 @@ export default function PaymentSuccess() {
                 ? 'Your checkout session has expired. Please try again.'
                 : 'We could not confirm your payment. If you were charged, please contact support.'}
             </p>
-            <Link to={flow === 'basewire_basic' ? '/social/verification' : '/pricing'}>
+            <Link to={flow === 'trb_today_basic' ? '/social/verification' : '/pricing'}>
               <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8">
-                {flow === 'basewire_basic' ? `Back to ${SOCIAL_PRODUCT_NAME}` : 'Back to Pricing'}
+                {flow === 'trb_today_basic' ? `Back to ${SOCIAL_PRODUCT_NAME}` : 'Back to Pricing'}
               </Button>
             </Link>
           </div>
