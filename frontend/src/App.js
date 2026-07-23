@@ -1170,8 +1170,7 @@ function App() {
           <ScrollToTop />
           <Suspense fallback={<RouteLoadingFallback />}>
             <Routes>
-              <Route path="/freelance" element={<Freelance />} />
-              <Route path="/freelance/*" element={<Navigate to="/freelance" replace />} />
+              <Route path="/freelance/*" element={<Freelance />} />
             </Routes>
           </Suspense>
         </BrowserRouter>

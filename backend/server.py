@@ -58103,7 +58103,15 @@ async def get_public_calendar():
 
 
 FREELANCE_SERVICE_LABELS = {
-    "dolby_atmos_mastering": "Dolby Atmos mastering",
+    "boone_production": "Boone - Music production",
+    "boone_mastering": "Boone - Stereo mastering",
+    "boone_cover_art": "Boone - Cover art",
+    "boone_feature": "Boone - Vocal feature",
+    "jaxon_dolby_atmos": "Jaxon - Dolby Atmos mix and master",
+    "jaxon_feature": "Jaxon - Vocal feature",
+    "jaxon_company_ad": "Jaxon - Company advertisement",
+    # Keep the original launch values valid for bookmarked or already-open forms.
+    "dolby_atmos_mastering": "Dolby Atmos mix and master",
     "vocal_feature_hook": "Vocal feature or hook",
     "stereo_mix_master": "Stereo mixing and mastering",
     "custom": "Custom project",

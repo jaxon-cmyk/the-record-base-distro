@@ -34,6 +34,22 @@ def test_freelance_inquiry_is_available_during_site_maintenance():
     assert "/api/public/freelance/inquiries" in server.MAINTENANCE_ALLOWED_API_PATHS
 
 
+@pytest.mark.parametrize(
+    "service_key",
+    [
+        "boone_production",
+        "boone_mastering",
+        "boone_cover_art",
+        "boone_feature",
+        "jaxon_dolby_atmos",
+        "jaxon_feature",
+        "jaxon_company_ad",
+    ],
+)
+def test_freelance_team_service_is_supported(service_key):
+    assert service_key in server.FREELANCE_SERVICE_LABELS
+
+
 def build_payload(**overrides):
     data = {
         "name": "Artist Name",
