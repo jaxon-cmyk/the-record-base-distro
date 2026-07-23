@@ -261,11 +261,6 @@ function ShowreelPlayer({ initialIndex = 0, locked = false }) {
 
       <div className="freelance-player-art-wrap">
         <img className="freelance-player-art" src={track.image} alt={track.artist} />
-        <div className="freelance-equalizer" aria-hidden="true">
-          {[34, 72, 48, 88, 58, 96, 42, 78, 54, 68, 92, 46].map((height, index) => (
-            <i key={`${height}-${index}`} style={{ height: `${isPlaying ? height : 14}px`, animationDelay: `${index * 70}ms`, animationPlayState: isPlaying ? 'running' : 'paused' }} />
-          ))}
-        </div>
       </div>
 
       <div className="freelance-player-main">
@@ -539,8 +534,8 @@ function FreelanceLayout() {
     <div className="freelance-page">
       <nav className="freelance-nav" aria-label="Freelance site navigation">
         <Link className="freelance-wordmark" to="/freelance" aria-label="Jaxon and Boone freelance home">
-          <span aria-hidden="true">J+B</span>
-          <strong>Jaxon + Boone</strong>
+          <span aria-hidden="true">JW / BM</span>
+          <strong>Jaxon West / Boone McCord</strong>
         </Link>
         <div className="freelance-nav-links"><SiteNavLinks /></div>
         <Link className="freelance-nav-cta" to="/freelance/contact">Start a project <ArrowRight size={16} /></Link>
@@ -551,7 +546,7 @@ function FreelanceLayout() {
       <div className={`freelance-mobile-menu ${menuOpen ? 'is-open' : ''}`}><SiteNavLinks onSelect={() => setMenuOpen(false)} /><Link to="/freelance/contact">Start a project</Link></div>
       <main><Outlet /></main>
       <footer className="freelance-footer">
-        <Link className="freelance-wordmark" to="/freelance"><span aria-hidden="true">J+B</span><strong>Jaxon + Boone</strong></Link>
+        <Link className="freelance-wordmark" to="/freelance"><span aria-hidden="true">JW / BM</span><strong>Jaxon West / Boone McCord</strong></Link>
         <p>Independent music and creative work by Jaxon West and Boone McCord.</p>
         <div><Link to="/freelance/services">Services</Link><Link to="/freelance/pricing">Pricing</Link><Link to="/freelance/jaxon">Jaxon</Link><Link to="/freelance/boone">Boone</Link><Link to="/freelance/contact">Contact</Link></div>
       </footer>
