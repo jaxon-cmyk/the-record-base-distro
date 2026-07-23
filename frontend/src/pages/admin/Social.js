@@ -45,7 +45,7 @@ import {
 const NAV_ITEMS = [
   { key: 'overview', label: 'Overview', icon: LayoutDashboard },
   { key: 'live', label: 'Live content', icon: MessageSquare },
-  { key: 'removed', label: 'Auto-removed', icon: Trash2 },
+  { key: 'removed', label: 'Automated actions', icon: Trash2 },
   { key: 'reports', label: 'Reports', icon: Flag },
   { key: 'appeals', label: 'Appeals', icon: RotateCcw },
   { key: 'dmca', label: 'Copyright', icon: Copyright },
@@ -103,7 +103,11 @@ const KEYWORD_CATEGORIES = [
   { value: 'credential_theft', label: 'Credential theft' },
   { value: 'streaming_fraud', label: 'Streaming fraud' },
   { value: 'harassment', label: 'Harassment' },
-  { value: 'threats', label: 'Threats or violence' },
+  { value: 'hate', label: 'Hate' },
+  { value: 'threats', label: 'Threats' },
+  { value: 'violence', label: 'Violence' },
+  { value: 'sexual_content', label: 'Sexual content' },
+  { value: 'self_harm_safety', label: 'Self-harm safety' },
   { value: 'spam_scam', label: 'Spam or scams' },
   { value: 'minor_safety', label: 'Minor safety' },
   { value: 'custom', label: 'Custom policy' },
@@ -111,6 +115,15 @@ const KEYWORD_CATEGORIES = [
 
 const DEFAULT_AUTO_SETTINGS = {
   enabled: true,
+  ai_enabled: true,
+  evasion_detection_enabled: true,
+  behavioral_risk_enabled: true,
+  auto_lock_enabled: true,
+  review_threshold: 40,
+  remove_threshold: 70,
+  urgent_threshold: 90,
+  auto_lock_hours: 24,
+  allowlist_phrases: [],
   auto_publish_posts: true,
   auto_publish_comments: true,
   notify_authors: true,
@@ -839,7 +852,7 @@ export default function AdminSocial() {
                 </div>
                 <InsightRow icon={Zap} label="Auto-moderation" value={!autoApiAvailable ? 'Unavailable' : autoSettings.enabled ? 'Active' : 'Paused'} tone={!autoApiAvailable ? 'red' : autoSettings.enabled ? 'green' : 'amber'} />
                 <InsightRow icon={Hash} label="Active terms" value={autoApiAvailable ? enabledKeywordCount : '—'} tone={autoApiAvailable ? 'blue' : 'neutral'} />
-                <InsightRow icon={Trash2} label="Auto-removed" value={autoApiAvailable ? autoRemovals.length : '—'} tone={autoApiAvailable && autoRemovals.length ? 'red' : 'neutral'} />
+                <InsightRow icon={Trash2} label="Automated actions" value={autoApiAvailable ? autoRemovals.length : '—'} tone={autoApiAvailable && autoRemovals.length ? 'red' : 'neutral'} />
                 <InsightRow icon={Flag} label="Open reports" value={reports.length} tone={reports.length ? 'amber' : 'neutral'} />
               </section>
 
@@ -917,7 +930,7 @@ function OverviewPanel({ settings, autoApiAvailable, enabledKeywordCount, autoRe
       <section className="grid grid-cols-2 gap-px border-b border-[#2f3336] bg-[#2f3336] sm:grid-cols-4">
         <Metric label="Live content" value={liveCount} icon={Activity} />
         <Metric label="Active terms" value={autoApiAvailable ? enabledKeywordCount : '—'} icon={Hash} />
-        <Metric label="Auto-removed" value={autoApiAvailable ? autoRemovals.length : '—'} icon={Trash2} />
+        <Metric label="Automated actions" value={autoApiAvailable ? autoRemovals.length : '—'} icon={Trash2} />
         <Metric label="Human queue" value={reports.length + appeals.length} icon={Users} />
       </section>
 
@@ -1095,9 +1108,10 @@ function RemovalRow({ removal }) {
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-500/15 text-red-300"><Trash2 className="h-5 w-5" /></div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="font-bold text-white">Removed {targetType}</p>
+            <p className="font-bold text-white">{removal.action === 'review' ? 'Held' : removal.action === 'urgent_lock' ? 'Urgently removed' : 'Removed'} {targetType}</p>
             <StatusPill label={term} tone="red" />
             {(rule.category || removal.category) && <StatusPill label={rule.category || removal.category} tone="neutral" />}
+            {Number.isFinite(Number(removal.risk_score)) && <StatusPill label={`Risk ${Number(removal.risk_score)}`} tone="amber" />}
           </div>
           <p className="mt-2 line-clamp-4 break-words whitespace-pre-wrap text-sm leading-6 text-[#cfd2d4]">{body}</p>
           <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-xs text-[#71767b]">
@@ -1106,6 +1120,7 @@ function RemovalRow({ removal }) {
             {(removal.target_id || removal.content_id) && <span className="break-all">ID: {removal.target_id || removal.content_id}</span>}
           </div>
           {(removal.reason || rule.note) && <p className="mt-2 text-xs text-[#8b98a5]">{removal.reason || rule.note}</p>}
+          {Array.isArray(removal.signals) && removal.signals.length > 0 && <p className="mt-2 break-words text-xs text-[#71767b]">Signals: {removal.signals.join(', ')}</p>}
         </div>
       </div>
     </article>
@@ -1371,6 +1386,22 @@ function ApplicationFact({ label, value }) {
 }
 
 function SafetySettingsPanel({ settings, available, keywordDraft, setKeywordDraft, actionId, onSaveSettings, onAddKeyword, onToggleKeyword, onArchiveKeyword }) {
+  const [simulationText, setSimulationText] = useState('');
+  const [simulationResult, setSimulationResult] = useState(null);
+  const [simulating, setSimulating] = useState(false);
+  const [allowlistText, setAllowlistText] = useState('');
+  useEffect(() => { setAllowlistText((settings.allowlist_phrases || []).join('\n')); }, [settings.allowlist_phrases]);
+  const simulate = async (event) => {
+    event.preventDefault();
+    if (!simulationText.trim() || simulating) return;
+    setSimulating(true);
+    try {
+      const { data } = await adminAPI.simulateSocialModeration({ body: simulationText.trim(), target_type: 'post' });
+      setSimulationResult(data);
+    } catch (err) {
+      setSimulationResult({ error: getApiErrorMessage(err, 'Simulation failed.') });
+    } finally { setSimulating(false); }
+  };
   return (
     <div>
       <section className="border-b border-[#2f3336] bg-gradient-to-br from-[#111111] via-[#080a0d] to-black p-4 sm:p-5">
@@ -1379,8 +1410,8 @@ function SafetySettingsPanel({ settings, available, keywordDraft, setKeywordDraf
             <Zap className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="text-xl font-extrabold text-white">Automatic publishing and removal</h2>
-            <p className="mt-1 max-w-2xl text-sm leading-6 text-[#71767b]">{available ? 'Publish ordinary content immediately. Remove exact blocked terms as soon as they appear, while retaining the rule match and content metadata in the audit log.' : 'Current automatic publishing, removal, and blocked-term status could not be loaded. Controls remain read-only until the service responds.'}</p>
+            <h2 className="text-xl font-extrabold text-white">TRB Safety Engine</h2>
+            <p className="mt-1 max-w-2xl text-sm leading-6 text-[#71767b]">{available ? 'Layer blocked rules, evasion detection, AI categories, and account behavior into one explainable risk decision. Ordinary content remains immediate; uncertain content is held for human review.' : 'Current safety-engine status could not be loaded. Controls remain read-only until the service responds.'}</p>
           </div>
         </div>
         {!available && <ApiNotice />}
@@ -1388,21 +1419,25 @@ function SafetySettingsPanel({ settings, available, keywordDraft, setKeywordDraf
 
       <section className="border-b border-[#2f3336]">
         <SettingToggle
-          title="Automatic keyword enforcement"
-          description="When disabled, terms stay configured but do not remove new content."
+          title="TRB Safety Engine"
+          description="Master control for automated screening. Rules remain saved while paused."
           checked={available && settings.enabled}
           disabled={Boolean(actionId) || !available}
           onChange={(checked) => onSaveSettings({ enabled: checked })}
         />
+        <SettingToggle title="AI text and image classification" description="Classify harassment, threats, hate, sexual-minor content, illicit instructions, and violence." checked={available && settings.ai_enabled} disabled={Boolean(actionId) || !available} onChange={(checked) => onSaveSettings({ ai_enabled: checked })} />
+        <SettingToggle title="Evasion detection" description="Catch common leetspeak, invisible characters, and spaced-letter versions of blocked phrases." checked={available && settings.evasion_detection_enabled} disabled={Boolean(actionId) || !available} onChange={(checked) => onSaveSettings({ evasion_detection_enabled: checked })} />
+        <SettingToggle title="Behavioral risk" description="Consider posting velocity and repeated recent enforcement. Behavior alone cannot permanently ban an account." checked={available && settings.behavioral_risk_enabled} disabled={Boolean(actionId) || !available} onChange={(checked) => onSaveSettings({ behavioral_risk_enabled: checked })} />
+        <SettingToggle title="Temporary urgent locks" description="Severe threat or minor-safety decisions may temporarily suspend TRB Today pending owner review. Permanent bans remain human-only." checked={available && settings.auto_lock_enabled} disabled={Boolean(actionId) || !available} onChange={(checked) => onSaveSettings({ auto_lock_enabled: checked })} />
         <LockedSetting
           title="Publish posts immediately"
-          description="Clean new posts appear in the timeline immediately after keyword screening."
+          description="Clean new posts appear in the timeline immediately after layered safety screening."
           value={available ? 'Always on' : 'Unavailable'}
           tone={available ? 'green' : 'red'}
         />
         <LockedSetting
           title="Publish replies immediately"
-          description="Clean new replies appear in conversations immediately after keyword screening."
+          description="Clean new replies appear in conversations immediately after layered safety screening."
           value={available ? 'Always on' : 'Unavailable'}
           tone={available ? 'green' : 'red'}
         />
@@ -1412,6 +1447,20 @@ function SafetySettingsPanel({ settings, available, keywordDraft, setKeywordDraf
           value="Built in"
         />
       </section>
+
+      <SectionTitle icon={Gauge} title="Risk thresholds" subtitle="Scores below review publish normally" />
+      <section className="grid gap-3 border-b border-[#2f3336] bg-[#080a0d] p-4 sm:grid-cols-4 sm:p-5">
+        {[['review_threshold', 'Hold for review', 1, 98], ['remove_threshold', 'Remove', 2, 99], ['urgent_threshold', 'Urgent lock', 3, 100], ['auto_lock_hours', 'Lock duration (hours)', 1, 168]].map(([key, label, min, max]) => <label key={`${key}-${settings[key]}`} className="rounded-xl border border-[#2f3336] bg-black p-3 text-xs font-bold text-[#8b98a5]">{label}<Input type="number" min={min} max={max} defaultValue={settings[key]} disabled={!available || Boolean(actionId)} onBlur={(event) => { const value = Number(event.target.value); if (Number.isFinite(value) && value !== Number(settings[key])) onSaveSettings({ [key]: value }); }} className="mt-2 border-[#2f3336] bg-[#111] text-white" /></label>)}
+      </section>
+
+      <SectionTitle icon={Sparkles} title="Policy simulator" subtitle="Dry run only — it never publishes, removes, warns, or suspends" />
+      <section className="border-b border-[#2f3336] bg-[#080a0d] p-4 sm:p-5">
+        <form onSubmit={simulate} className="rounded-2xl border border-[#2f3336] bg-[#0f1115] p-4"><Textarea value={simulationText} onChange={(event) => setSimulationText(event.target.value)} placeholder="Paste a sample post to see the decision, score, category, and signals…" className="min-h-28 border-[#2f3336] bg-black text-white" /><Button type="submit" disabled={!available || simulating || !simulationText.trim()} className="mt-3 rounded-full bg-white px-5 font-bold text-black hover:bg-gray-200">{simulating ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Gauge className="mr-2 h-4 w-4" />}Run dry test</Button></form>
+        {simulationResult ? <div className="mt-3 rounded-2xl border border-[#2f3336] bg-black p-4">{simulationResult.error ? <p className="text-sm text-red-300">{simulationResult.error}</p> : <><div className="flex flex-wrap gap-2"><StatusPill label={simulationResult.result?.action || 'allow'} tone={['remove', 'urgent_lock'].includes(simulationResult.result?.action) ? 'red' : simulationResult.result?.action === 'review' ? 'amber' : 'green'} /><StatusPill label={`Risk ${simulationResult.result?.risk_score || 0}`} tone="neutral" /><StatusPill label={simulationResult.result?.category || 'no category'} tone="blue" /></div><p className="mt-3 text-sm text-[#8b98a5]">{simulationResult.result?.reason || 'This sample would publish normally.'}</p><p className="mt-2 break-words text-xs text-[#71767b]">Signals: {(simulationResult.decision?.signals || []).join(', ') || 'none'} · AI: {simulationResult.decision?.ai?.available ? simulationResult.decision.ai.model : 'not configured or unavailable'}</p></>}</div> : null}
+      </section>
+
+      <SectionTitle icon={Check} title="Allowed phrase exceptions" subtitle="One normalized phrase per line; AI safety checks still run" />
+      <section className="border-b border-[#2f3336] bg-[#080a0d] p-4 sm:p-5"><Textarea value={allowlistText} onChange={(event) => setAllowlistText(event.target.value)} placeholder="Example phrase that should not trigger a keyword rule" className="min-h-24 border-[#2f3336] bg-black text-white" /><Button type="button" onClick={() => onSaveSettings({ allowlist_phrases: allowlistText.split('\n').map((item) => item.trim()).filter(Boolean) })} disabled={!available || Boolean(actionId)} className="mt-3 rounded-full bg-[#737373] px-5 font-bold text-white hover:bg-[#8a8a8a]">Save exceptions</Button></section>
 
       <SectionTitle icon={Hash} title="Blocked terms" subtitle={available ? `${settings.blocked_keywords.filter((keyword) => keyword.enabled).length} active · ${settings.blocked_keywords.length} total` : 'Status unavailable'} />
       <section className="border-b border-[#2f3336] bg-[#080a0d] p-4 sm:p-5">

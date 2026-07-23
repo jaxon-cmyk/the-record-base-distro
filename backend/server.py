@@ -25440,12 +25440,27 @@ class SocialReviewUpdate(BaseModel):
 
 
 class SocialAutoModerationSettingsUpdate(BaseModel):
-    enabled: bool
+    enabled: Optional[bool] = None
+    ai_enabled: Optional[bool] = None
+    evasion_detection_enabled: Optional[bool] = None
+    behavioral_risk_enabled: Optional[bool] = None
+    auto_lock_enabled: Optional[bool] = None
+    review_threshold: Optional[int] = Field(default=None, ge=1, le=99)
+    remove_threshold: Optional[int] = Field(default=None, ge=1, le=100)
+    urgent_threshold: Optional[int] = Field(default=None, ge=1, le=100)
+    auto_lock_hours: Optional[int] = Field(default=None, ge=1, le=168)
+    allowlist_phrases: Optional[List[str]] = Field(default=None, max_length=100)
+
+
+class SocialModerationSimulationRequest(BaseModel):
+    body: str = Field(min_length=1, max_length=SOCIAL_POST_MEMBER_CHARACTER_LIMIT)
+    target_type: Literal["post", "comment"] = "post"
+    media_url: Optional[str] = Field(default=None, max_length=1000)
 
 
 class SocialBlockedKeywordCreate(BaseModel):
     keyword: str = Field(min_length=1, max_length=160)
-    category: Literal["credential_theft", "streaming_fraud", "harassment", "threats", "spam_scam", "minor_safety", "custom"] = "custom"
+    category: Literal["credential_theft", "streaming_fraud", "harassment", "hate", "threats", "violence", "sexual_content", "self_harm_safety", "spam_scam", "minor_safety", "custom"] = "custom"
     scope: Literal["all", "posts", "comments"] = "all"
     enabled: bool = True
     note: Optional[str] = Field(default=None, max_length=500)
@@ -25453,7 +25468,7 @@ class SocialBlockedKeywordCreate(BaseModel):
 
 class SocialBlockedKeywordUpdate(BaseModel):
     keyword: Optional[str] = Field(default=None, min_length=1, max_length=160)
-    category: Optional[Literal["credential_theft", "streaming_fraud", "harassment", "threats", "spam_scam", "minor_safety", "custom"]] = None
+    category: Optional[Literal["credential_theft", "streaming_fraud", "harassment", "hate", "threats", "violence", "sexual_content", "self_harm_safety", "spam_scam", "minor_safety", "custom"]] = None
     scope: Optional[Literal["all", "posts", "comments"]] = None
     enabled: Optional[bool] = None
     note: Optional[str] = Field(default=None, max_length=500)
@@ -35550,9 +35565,26 @@ VERIFICATION_SUBSCRIPTION_BLOCKING_STATUSES = {
 SPONSORED_REVIEW_TERMS = {"sponsored", "paid", "ad", "advertisement", "partner", "affiliate", "gifted", "promo", "promotion"}
 SOCIAL_AUTO_MODERATION_SETTINGS_KEY = "social_auto_moderation"
 SOCIAL_AUTO_MODERATION_CATEGORIES = {
-    "credential_theft", "streaming_fraud", "harassment", "threats", "spam_scam", "minor_safety", "custom",
+    "credential_theft", "streaming_fraud", "harassment", "hate", "threats", "violence",
+    "sexual_content", "self_harm_safety", "spam_scam", "minor_safety", "custom",
 }
 SOCIAL_AUTO_MODERATION_SCOPES = {"all", "posts", "comments"}
+SOCIAL_SAFETY_ENGINE_VERSION = "trb-safety-v1"
+SOCIAL_AI_CATEGORY_MAP = {
+    "harassment": "harassment",
+    "harassment/threatening": "threats",
+    "hate": "hate",
+    "hate/threatening": "threats",
+    "violence": "violence",
+    "violence/graphic": "violence",
+    "sexual": "sexual_content",
+    "sexual/minors": "minor_safety",
+    "self-harm": "self_harm_safety",
+    "self-harm/intent": "self_harm_safety",
+    "self-harm/instructions": "self_harm_safety",
+    "illicit": "spam_scam",
+    "illicit/violent": "violence",
+}
 SOCIAL_DEFAULT_BLOCKED_KEYWORDS = (
     {
         "id": "default-send-your-password",
@@ -37994,13 +38026,59 @@ def serialize_social_blocked_keyword(rule: dict) -> dict:
     return _json_safe_value({key: value for key, value in rule.items() if key != "_id"})
 
 
+def normalize_social_evasion_tokens(value: Optional[str]) -> List[str]:
+    """Create a second token stream that catches common leetspeak and spaced-letter evasion."""
+    normalized = unicodedata.normalize("NFKC", value or "").casefold()
+    normalized = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff]", "", normalized)
+    normalized = normalized.translate(str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"}))
+    tokens = re.findall(r"[^\W_]+(?:'[^\W_]+)?", normalized, flags=re.UNICODE)
+    collapsed = []
+    index = 0
+    while index < len(tokens):
+        end = index
+        while end < len(tokens) and len(tokens[end]) == 1:
+            end += 1
+        if end - index >= 3:
+            collapsed.append("".join(tokens[index:end]))
+            index = end
+        else:
+            collapsed.extend(tokens[index:max(end, index + 1)])
+            index = max(end, index + 1)
+    return collapsed
+
+
+def social_tokens_contain_phrase(content_tokens: List[str], phrase_tokens: List[str]) -> bool:
+    width = len(phrase_tokens)
+    return bool(width and any(content_tokens[index:index + width] == phrase_tokens for index in range(len(content_tokens) - width + 1)))
+
+
+def social_phrase_allowlisted(body: str, settings: dict) -> bool:
+    content_tokens = normalize_social_moderation_tokens(body)
+    return any(
+        social_tokens_contain_phrase(content_tokens, phrase_tokens)
+        for phrase in settings.get("allowlist_phrases") or []
+        for phrase_tokens in [normalize_social_moderation_tokens(phrase)]
+    )
+
+
 def default_social_auto_moderation_settings() -> dict:
     return {
         "key": SOCIAL_AUTO_MODERATION_SETTINGS_KEY,
         "enabled": True,
         "publish_mode": "publish_first",
         "matched_action": "reject",
-        "matching_strategy": "exact_normalized_word_or_phrase",
+        "matching_strategy": "layered_safety_engine",
+        "engine_version": SOCIAL_SAFETY_ENGINE_VERSION,
+        "ai_enabled": True,
+        "ai_model": os.environ.get("OPENAI_SOCIAL_MODERATION_MODEL", "omni-moderation-latest"),
+        "evasion_detection_enabled": True,
+        "behavioral_risk_enabled": True,
+        "auto_lock_enabled": True,
+        "review_threshold": 40,
+        "remove_threshold": 70,
+        "urgent_threshold": 90,
+        "auto_lock_hours": 24,
+        "allowlist_phrases": [],
     }
 
 
@@ -38044,30 +38122,155 @@ async def load_social_auto_moderation_settings() -> dict:
     settings["enabled"] = bool(settings.get("enabled", True))
     settings["publish_mode"] = "publish_first"
     settings["matched_action"] = "reject"
-    settings["matching_strategy"] = "exact_normalized_word_or_phrase"
+    settings["matching_strategy"] = "layered_safety_engine"
+    for key in ("ai_enabled", "evasion_detection_enabled", "behavioral_risk_enabled", "auto_lock_enabled"):
+        settings[key] = bool(settings.get(key, True))
+    settings["review_threshold"] = max(1, min(98, int(settings.get("review_threshold") or 40)))
+    settings["remove_threshold"] = max(settings["review_threshold"] + 1, min(99, int(settings.get("remove_threshold") or 70)))
+    settings["urgent_threshold"] = max(settings["remove_threshold"] + 1, min(100, int(settings.get("urgent_threshold") or 90)))
+    settings["auto_lock_hours"] = max(1, min(168, int(settings.get("auto_lock_hours") or 24)))
+    settings["allowlist_phrases"] = [str(item).strip()[:160] for item in (settings.get("allowlist_phrases") or []) if str(item).strip()][:100]
+    settings["ai_model"] = os.environ.get("OPENAI_SOCIAL_MODERATION_MODEL", settings.get("ai_model") or "omni-moderation-latest")
+    settings["engine_version"] = SOCIAL_SAFETY_ENGINE_VERSION
     return settings
 
 
-async def evaluate_social_auto_moderation(body: str, target_type: str) -> dict:
+async def get_social_behavior_risk(user: Optional[dict]) -> dict:
+    if not user:
+        return {"score": 0, "signals": []}
+    user_id = str(user.get("_id") or user.get("id") or "")
+    since_10m = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+    since_30d = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+    try:
+        posts, comments, prior_events = await asyncio.gather(
+            db.social_posts.count_documents({"author_user_id": user_id, "created_at": {"$gte": since_10m}}),
+            db.social_comments.count_documents({"author_user_id": user_id, "created_at": {"$gte": since_10m}}),
+            db.social_auto_moderation_events.count_documents({"author_user_id": user_id, "created_at": {"$gte": since_30d}}),
+        )
+    except Exception:
+        return {"score": 0, "signals": ["behavior_data_unavailable"]}
+    score = 0
+    signals = []
+    activity = int(posts or 0) + int(comments or 0)
+    if activity >= 12:
+        score += 15
+        signals.append("high_posting_velocity")
+    elif activity >= 7:
+        score += 8
+        signals.append("elevated_posting_velocity")
+    if int(prior_events or 0) >= 5:
+        score += 15
+        signals.append("repeated_recent_enforcement")
+    elif int(prior_events or 0) >= 2:
+        score += 7
+        signals.append("prior_recent_enforcement")
+    return {"score": min(25, score), "signals": signals, "activity_10m": activity, "prior_events_30d": int(prior_events or 0)}
+
+
+async def get_social_ai_moderation(body: str, media_url: Optional[str], settings: dict) -> dict:
+    api_key = (os.environ.get("OPENAI_API_KEY") or "").strip()
+    if not settings.get("ai_enabled"):
+        return {"enabled": False, "available": False, "scores": {}, "categories": {}}
+    if not api_key:
+        return {"enabled": True, "available": False, "scores": {}, "categories": {}, "error": "OPENAI_API_KEY is not configured"}
+    input_items: List[dict] = [{"type": "text", "text": body}]
+    safe_media_url = get_safe_social_url(media_url, allow_social_upload=True)
+    if safe_media_url and safe_media_url.startswith(("https://", "http://")):
+        input_items.append({"type": "image_url", "image_url": {"url": safe_media_url}})
+    elif safe_media_url and safe_media_url.startswith("/uploads/social/"):
+        media_path = SOCIAL_UPLOAD_DIR / Path(safe_media_url).name
+        mime_by_suffix = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
+        media_type = mime_by_suffix.get(media_path.suffix.casefold())
+        if media_type and media_path.is_file() and media_path.stat().st_size <= 20 * 1024 * 1024:
+            encoded = await asyncio.to_thread(lambda: base64.b64encode(media_path.read_bytes()).decode("ascii"))
+            input_items.append({"type": "image_url", "image_url": {"url": f"data:{media_type};base64,{encoded}"}})
+    try:
+        from openai import OpenAI  # type: ignore
+        client = OpenAI(api_key=api_key, timeout=5.0, max_retries=1)
+        response = await asyncio.to_thread(
+            client.moderations.create,
+            model=settings.get("ai_model") or "omni-moderation-latest",
+            input=input_items,
+        )
+        result = response.results[0]
+        categories = result.categories.model_dump(by_alias=True) if hasattr(result.categories, "model_dump") else dict(result.categories)
+        scores = result.category_scores.model_dump(by_alias=True) if hasattr(result.category_scores, "model_dump") else dict(result.category_scores)
+        return {"enabled": True, "available": True, "flagged": bool(result.flagged), "categories": categories, "scores": scores, "model": getattr(response, "model", settings.get("ai_model"))}
+    except Exception as exc:
+        logger.warning("TRB Today AI moderation unavailable: %s", exc)
+        return {"enabled": True, "available": False, "scores": {}, "categories": {}, "error": str(exc)[:500]}
+
+
+async def evaluate_social_auto_moderation(
+    body: str,
+    target_type: str,
+    *,
+    user: Optional[dict] = None,
+    media_url: Optional[str] = None,
+) -> dict:
     settings = await load_social_auto_moderation_settings()
     if not settings["enabled"]:
-        return {"matched": False, "enabled": False}
+        return {"matched": False, "enabled": False, "action": "allow", "risk_score": 0, "engine_version": SOCIAL_SAFETY_ENGINE_VERSION}
     target_scope = "comments" if target_type == "comment" else "posts"
     rules = await db.social_blocked_keywords.find(
         {"enabled": True, "archived_at": None, "scope": {"$in": ["all", target_scope]}},
         {"_id": 0},
     ).to_list(1000)
-    rule = find_social_blocked_keyword_match(body, rules, target_type)
-    if not rule:
-        return {"matched": False, "enabled": True}
+    rule = None if social_phrase_allowlisted(body, settings) else find_social_blocked_keyword_match(body, rules, target_type)
+    matching_strategy = "exact_normalized_word_or_phrase"
+    if not rule and settings.get("evasion_detection_enabled") and not social_phrase_allowlisted(body, settings):
+        evasion_tokens = normalize_social_evasion_tokens(body)
+        for candidate in rules:
+            phrase = normalize_social_evasion_tokens(candidate.get("normalized_keyword") or candidate.get("keyword"))
+            if candidate.get("enabled", True) and (candidate.get("scope") or "all") in {"all", target_scope} and social_tokens_contain_phrase(evasion_tokens, phrase):
+                rule = candidate
+                matching_strategy = "evasion_normalized_phrase"
+                break
+    ai_result, behavior = await asyncio.gather(
+        get_social_ai_moderation(body, media_url, settings),
+        get_social_behavior_risk(user) if settings.get("behavioral_risk_enabled") else asyncio.sleep(0, result={"score": 0, "signals": []}),
+    )
+    mapped_scores = {}
+    for source_category, score in (ai_result.get("scores") or {}).items():
+        mapped = SOCIAL_AI_CATEGORY_MAP.get(source_category)
+        if mapped:
+            mapped_scores[mapped] = max(mapped_scores.get(mapped, 0), round(float(score or 0) * 100, 2))
+    ai_score = max(mapped_scores.values(), default=0)
+    ai_category = max(mapped_scores, key=mapped_scores.get) if mapped_scores else None
+    rule_score = 100 if rule else 0
+    risk_score = min(100, max(rule_score, ai_score) + int(behavior.get("score") or 0))
+    category = (rule or {}).get("category") or ai_category or "custom"
+    severe = category in {"threats", "minor_safety"}
+    if rule:
+        action = "urgent_lock" if severe and settings.get("auto_lock_enabled") else "remove"
+    elif risk_score >= settings["urgent_threshold"] and severe and settings.get("auto_lock_enabled"):
+        action = "urgent_lock"
+    elif risk_score >= settings["remove_threshold"]:
+        action = "remove"
+    elif risk_score >= settings["review_threshold"]:
+        action = "review"
+    else:
+        action = "allow"
     return {
-        "matched": True,
+        "matched": action != "allow",
         "enabled": True,
-        "rule_id": rule.get("id"),
-        "keyword": rule.get("keyword"),
-        "category": rule.get("category") or "custom",
-        "scope": rule.get("scope") or "all",
-        "matching_strategy": "exact_normalized_word_or_phrase",
+        "action": action,
+        "risk_score": round(risk_score, 2),
+        "rule_id": (rule or {}).get("id"),
+        "keyword": (rule or {}).get("keyword"),
+        "category": category,
+        "scope": (rule or {}).get("scope") or "all",
+        "matching_strategy": matching_strategy if rule else "ai_and_behavioral_scoring",
+        "signals": (
+            ([f"blocked_rule:{(rule or {}).get('id')}"] if rule else [])
+            + ([f"ai_category:{ai_category}"] if ai_category and ai_score >= settings["review_threshold"] else [])
+            + list(behavior.get("signals") or [])
+        ),
+        "behavior": behavior,
+        "ai": ai_result,
+        "thresholds": {"review": settings["review_threshold"], "remove": settings["remove_threshold"], "urgent": settings["urgent_threshold"]},
+        "auto_lock_hours": settings["auto_lock_hours"],
+        "engine_version": SOCIAL_SAFETY_ENGINE_VERSION,
     }
 
 
@@ -38075,40 +38278,55 @@ def build_social_publish_moderation_fields(decision: dict, target_type: str, now
     label = "Comment" if target_type == "comment" else "Post"
     if decision.get("matched"):
         category = decision.get("category") or "custom"
-        note = f"Automatically removed by the {category.replace('_', ' ')} content rule."
+        action = decision.get("action") or "remove"
+        note = (
+            f"Automatically held for review by the {category.replace('_', ' ')} content rule."
+            if action == "review"
+            else f"Automatically removed by the {category.replace('_', ' ')} content rule."
+        )
         auto_moderation = {
             "matched": True,
-            "action": "rejected",
+            "action": action,
             "rule_id": decision.get("rule_id"),
             "category": category,
             "scope": decision.get("scope") or "all",
             "matching_strategy": decision.get("matching_strategy") or "exact_normalized_word_or_phrase",
+            "risk_score": decision.get("risk_score"),
+            "signals": decision.get("signals") or [],
+            "thresholds": decision.get("thresholds") or {},
+            "ai": decision.get("ai") or {},
+            "behavior": decision.get("behavior") or {},
+            "engine_version": decision.get("engine_version") or SOCIAL_SAFETY_ENGINE_VERSION,
             "matched_at": now,
         }
+        held_for_review = action == "review"
         return {
-            "review_status": "rejected",
+            "review_status": "pending_review" if held_for_review else "rejected",
             "visibility": "private",
-            "moderation_status": "actioned",
-            "reviewed_at": now,
+            "moderation_status": "pending" if held_for_review else "actioned",
+            "reviewed_at": None if held_for_review else now,
             "reviewed_by": "system:auto-moderation",
             "review_note": note,
-            "auto_removed": True,
-            "auto_removed_at": now,
+            "auto_removed": not held_for_review,
+            "auto_removed_at": None if held_for_review else now,
+            "auto_held_for_review": held_for_review,
             "auto_moderation_rule_id": decision.get("rule_id"),
             "auto_moderation_category": category,
+            "auto_moderation_action": action,
+            "auto_moderation_risk_score": decision.get("risk_score"),
             "auto_moderation": auto_moderation,
             "action_history": [social_action_history_entry(
                 None,
-                f"{target_type}_auto_removed",
+                f"{target_type}_auto_{'held' if held_for_review else 'removed'}",
                 note,
-                {"rule_id": decision.get("rule_id"), "category": category},
+                {"rule_id": decision.get("rule_id"), "category": category, "action": action, "risk_score": decision.get("risk_score")},
             )],
         }
     screening_enabled = bool(decision.get("enabled", True))
     note = (
-        f"{label} published immediately after automatic keyword screening."
+        f"{label} published immediately after TRB Safety Engine screening."
         if screening_enabled
-        else f"{label} published immediately while automatic keyword screening was disabled."
+        else f"{label} published immediately while the TRB Safety Engine was disabled."
     )
     return {
         "review_status": "approved",
@@ -38116,7 +38334,17 @@ def build_social_publish_moderation_fields(decision: dict, target_type: str, now
         "moderation_status": "cleared",
         "approved_at": now,
         "auto_removed": False,
-        "auto_moderation": {"matched": False, "screened_at": now if screening_enabled else None, "enabled": screening_enabled},
+        "auto_moderation": {
+            "matched": False,
+            "action": "allow",
+            "risk_score": decision.get("risk_score", 0),
+            "signals": decision.get("signals") or [],
+            "ai": decision.get("ai") or {},
+            "behavior": decision.get("behavior") or {},
+            "engine_version": decision.get("engine_version") or SOCIAL_SAFETY_ENGINE_VERSION,
+            "screened_at": now if screening_enabled else None,
+            "enabled": screening_enabled,
+        },
         "action_history": [social_action_history_entry(None, f"{target_type}_auto_published", note)],
     }
 
@@ -38142,19 +38370,48 @@ async def record_social_auto_moderation_event(
         "keyword": decision.get("keyword"),
         "category": decision.get("category") or "custom",
         "scope": decision.get("scope") or "all",
-        "action": "rejected",
+        "action": decision.get("action") or "remove",
+        "risk_score": decision.get("risk_score"),
+        "signals": decision.get("signals") or [],
+        "thresholds": decision.get("thresholds") or {},
+        "ai": decision.get("ai") or {},
+        "behavior": decision.get("behavior") or {},
+        "matching_strategy": decision.get("matching_strategy"),
+        "engine_version": decision.get("engine_version") or SOCIAL_SAFETY_ENGINE_VERSION,
         "content_preview": str(target.get("body") or "")[:280],
         "created_at": now,
     }
     await db.social_auto_moderation_events.insert_one(event)
+    if decision.get("action") == "urgent_lock":
+        lock_hours = max(1, min(168, int(decision.get("auto_lock_hours") or 24)))
+        lock_until = (datetime.now(timezone.utc) + timedelta(hours=lock_hours)).isoformat()
+        reason = f"Temporary automated safety lock: urgent {str(decision.get('category') or 'policy').replace('_', ' ')} signal. Owner review required."
+        await db.users.update_one(
+            {"_id": resolve_user_record_id(user.get("_id") or user.get("id"))},
+            {"$set": {
+                "social_suspended_at": now,
+                "social_suspended_until": lock_until,
+                "social_suspended_reason": reason,
+                "social_suspension_source": "safety_engine",
+                "social_suspension_review_required": True,
+                "updated_at": now,
+            }},
+        )
+        event["temporary_lock_until"] = lock_until
+        await db.social_auto_moderation_events.update_one({"id": event["id"]}, {"$set": {"temporary_lock_until": lock_until}})
     await create_user_notification(
         user_id=str(user.get("_id") or user.get("id") or "") or None,
         user_email=user.get("email"),
-        title=f"Your TRB Today {target_type} was removed",
-        body=f"It matched an automatic safety rule in the {str(decision.get('category') or 'custom').replace('_', ' ')} category. You can review and appeal this decision from your profile.",
+        title=f"Your TRB Today {target_type} was {'held for review' if decision.get('action') == 'review' else 'removed'}",
+        body=f"It triggered the {str(decision.get('category') or 'custom').replace('_', ' ')} safety policy. You can review and appeal this decision from your profile.",
         notification_type="social_moderation",
         link="/social?view=profile",
-        metadata={"source": "trb_today", "target_type": target_type, "target_id": target.get("id"), "event": "auto_removed"},
+        metadata={
+            "source": "trb_today",
+            "target_type": target_type,
+            "target_id": target.get("id"),
+            "event": "auto_held_for_review" if decision.get("action") == "review" else "auto_removed",
+        },
     )
     if decision.get("rule_id"):
         await db.social_blocked_keywords.update_one(
@@ -39374,7 +39631,7 @@ async def create_social_post(payload: SocialPostCreate, request: Request):
             )
 
     now = datetime.now(timezone.utc).isoformat()
-    moderation_decision = await evaluate_social_auto_moderation(body, "post")
+    moderation_decision = await evaluate_social_auto_moderation(body, "post", user=user, media_url=media_url)
     moderation_fields = build_social_publish_moderation_fields(moderation_decision, "post", now)
     post_doc = {
         "id": str(uuid.uuid4()),
@@ -39416,12 +39673,14 @@ async def create_social_post(payload: SocialPostCreate, request: Request):
         decision=moderation_decision,
         now=now,
     )
-    auto_removed = bool(moderation_decision.get("matched"))
+    moderation_action = moderation_decision.get("action") or ("remove" if moderation_decision.get("matched") else "allow")
+    blocked = moderation_action != "allow"
+    auto_removed = moderation_action in {"remove", "urgent_lock"}
     await log_activity_event(
-        action="social_post_auto_removed" if auto_removed else "social_post_published",
+        action=f"social_post_auto_{'held' if moderation_action == 'review' else 'removed'}" if blocked else "social_post_published",
         message=(
-            f'{get_social_display_name(user)} had a social post removed by automatic moderation.'
-            if auto_removed
+            f'{get_social_display_name(user)} had a social post {"held" if moderation_action == "review" else "removed"} by automatic moderation.'
+            if blocked
             else f'{get_social_display_name(user)} published a social post.'
         ),
         actor=user,
@@ -39430,14 +39689,15 @@ async def create_social_post(payload: SocialPostCreate, request: Request):
             "post_id": post_doc["id"],
             "artist_id": post_doc.get("artist_id"),
             "auto_removed": auto_removed,
-            "moderation_category": moderation_decision.get("category") if auto_removed else None,
+            "moderation_category": moderation_decision.get("category") if blocked else None,
+            "moderation_action": moderation_action,
         },
     )
     return {
-        "message": "Post removed by automatic moderation" if auto_removed else "Post published",
-        "published": not auto_removed,
+        "message": "Post held for moderator review" if moderation_action == "review" else ("Post removed by automatic moderation" if auto_removed else "Post published"),
+        "published": not blocked,
         "auto_removed": auto_removed,
-        "moderation_reason": moderation_fields.get("review_note") if auto_removed else None,
+        "moderation_reason": moderation_fields.get("review_note") if blocked else None,
         "post": await serialize_social_post(post_doc, user),
     }
 
@@ -39465,7 +39725,7 @@ async def update_my_social_post(post_id: str, payload: SocialContentUpdate, requ
     if len(body) > limit:
         raise HTTPException(status_code=422, detail=f"Post body exceeds the {limit}-character limit for this account")
     now = datetime.now(timezone.utc).isoformat()
-    decision = await evaluate_social_auto_moderation(body, "post")
+    decision = await evaluate_social_auto_moderation(body, "post", user=user, media_url=post.get("media_url"))
     fields = build_social_publish_moderation_fields(decision, "post", now)
     await db.social_posts.update_one({"id": post_id}, {"$set": {"body": body, "edited_at": now, "updated_at": now, **fields}})
     updated = {**post, "body": body, "edited_at": now, "updated_at": now, **fields}
@@ -39504,7 +39764,7 @@ async def create_social_comment(post_id: str, payload: SocialCommentCreate, requ
         raise HTTPException(status_code=422, detail="Comment body is required")
 
     now = datetime.now(timezone.utc).isoformat()
-    moderation_decision = await evaluate_social_auto_moderation(body, "comment")
+    moderation_decision = await evaluate_social_auto_moderation(body, "comment", user=user)
     moderation_fields = build_social_publish_moderation_fields(moderation_decision, "comment", now)
     comment_doc = {
         "id": str(uuid.uuid4()),
@@ -39532,8 +39792,10 @@ async def create_social_comment(post_id: str, payload: SocialCommentCreate, requ
         decision=moderation_decision,
         now=now,
     )
-    auto_removed = bool(moderation_decision.get("matched"))
-    if not auto_removed:
+    moderation_action = moderation_decision.get("action") or ("remove" if moderation_decision.get("matched") else "allow")
+    blocked = moderation_action != "allow"
+    auto_removed = moderation_action in {"remove", "urgent_lock"}
+    if not blocked:
         await db.social_posts.update_one({"id": post_id}, {"$inc": {"comment_count": 1}})
         await create_social_notification(
             target_user_id=post.get("author_user_id"), actor=user, notification_type="reply",
@@ -39541,10 +39803,10 @@ async def create_social_comment(post_id: str, payload: SocialCommentCreate, requ
             body=body[:160], link=f"/social/posts/{post_id}", metadata={"post_id": post_id, "comment_id": comment_doc["id"]},
         )
     return {
-        "message": "Reply removed by automatic moderation" if auto_removed else "Reply published",
-        "published": not auto_removed,
+        "message": "Reply held for moderator review" if moderation_action == "review" else ("Reply removed by automatic moderation" if auto_removed else "Reply published"),
+        "published": not blocked,
         "auto_removed": auto_removed,
-        "moderation_reason": moderation_fields.get("review_note") if auto_removed else None,
+        "moderation_reason": moderation_fields.get("review_note") if blocked else None,
         "comment": _json_safe_value(comment_doc),
     }
 
@@ -39560,7 +39822,7 @@ async def update_my_social_comment(comment_id: str, payload: SocialContentUpdate
     if len(body) > 280:
         raise HTTPException(status_code=422, detail="Replies can be up to 280 characters")
     now = datetime.now(timezone.utc).isoformat()
-    decision = await evaluate_social_auto_moderation(body, "comment")
+    decision = await evaluate_social_auto_moderation(body, "comment", user=user)
     fields = build_social_publish_moderation_fields(decision, "comment", now)
     await db.social_comments.update_one({"id": comment_id}, {"$set": {"body": body, "edited_at": now, "updated_at": now, **fields}})
     updated = {**comment, "body": body, "edited_at": now, "updated_at": now, **fields}
@@ -40552,6 +40814,12 @@ async def build_admin_social_auto_moderation_payload() -> dict:
         "rules": serialized_rules,
         "keywords": serialized_rules,
         "summary": summary,
+        "engine": {
+            "version": SOCIAL_SAFETY_ENGINE_VERSION,
+            "ai_configured": bool((os.environ.get("OPENAI_API_KEY") or "").strip()),
+            "ai_model": public_settings.get("ai_model"),
+            "layers": ["blocked_rules", "evasion_detection", "ai_classification", "behavioral_risk"],
+        },
     }
 
 
@@ -40568,20 +40836,57 @@ async def update_admin_social_auto_moderation_settings(payload: SocialAutoModera
     require_admin_panel_access(admin, "social")
     await ensure_social_default_blocked_keywords()
     now = datetime.now(timezone.utc).isoformat()
+    fields_set = getattr(payload, "model_fields_set", getattr(payload, "__fields_set__", set()))
+    update = {}
+    for key in ("enabled", "ai_enabled", "evasion_detection_enabled", "behavioral_risk_enabled", "auto_lock_enabled", "review_threshold", "remove_threshold", "urgent_threshold", "auto_lock_hours"):
+        if key in fields_set and getattr(payload, key) is not None:
+            update[key] = getattr(payload, key)
+    if "allowlist_phrases" in fields_set and payload.allowlist_phrases is not None:
+        update["allowlist_phrases"] = list(dict.fromkeys(str(item).strip()[:160] for item in payload.allowlist_phrases if str(item).strip()))[:100]
+    current = await load_social_auto_moderation_settings()
+    proposed = {**current, **update}
+    if not (int(proposed["review_threshold"]) < int(proposed["remove_threshold"]) < int(proposed["urgent_threshold"])):
+        raise HTTPException(status_code=422, detail="Safety thresholds must increase in order: review, remove, then urgent")
+    if not update:
+        return await build_admin_social_auto_moderation_payload()
     await db.site_settings.update_one(
         {"key": SOCIAL_AUTO_MODERATION_SETTINGS_KEY},
         {"$set": {
-            "enabled": bool(payload.enabled),
+            **update,
             "publish_mode": "publish_first",
             "matched_action": "reject",
+            "matching_strategy": "layered_safety_engine",
+            "engine_version": SOCIAL_SAFETY_ENGINE_VERSION,
             "updated_at": now,
             "updated_by": str(admin.get("_id") or admin.get("id") or ""),
         }},
         upsert=True,
     )
-    note = "Automatic keyword enforcement enabled." if payload.enabled else "Automatic keyword enforcement disabled; posts still publish immediately."
+    note = f"TRB Safety Engine settings updated: {', '.join(sorted(update))}."
     await log_audit_event(actor_user=admin, action="social_auto_moderation_settings_updated", subject="social", note=note)
     return await build_admin_social_auto_moderation_payload()
+
+
+@api_router.post("/admin/social/auto-moderation/simulate")
+async def simulate_admin_social_auto_moderation(payload: SocialModerationSimulationRequest, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    media_url = normalize_social_url(payload.media_url, label="Simulation media", allow_social_upload=True) if payload.media_url else None
+    decision = await evaluate_social_auto_moderation(payload.body, payload.target_type, media_url=media_url)
+    now = datetime.now(timezone.utc).isoformat()
+    fields = build_social_publish_moderation_fields(decision, payload.target_type, now)
+    return {
+        "decision": _json_safe_value(decision),
+        "result": {
+            "action": decision.get("action") or "allow",
+            "risk_score": decision.get("risk_score", 0),
+            "category": decision.get("category"),
+            "review_status": fields.get("review_status"),
+            "visibility": fields.get("visibility"),
+            "reason": fields.get("review_note"),
+        },
+        "dry_run": True,
+    }
 
 
 @api_router.get("/admin/social/auto-moderation/events")

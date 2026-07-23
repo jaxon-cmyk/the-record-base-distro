@@ -562,6 +562,67 @@ def test_social_publish_moderation_fields_publish_clean_and_soft_remove_matches(
     assert blocked["action_history"][0]["action"] == "comment_auto_removed"
 
 
+def test_social_safety_engine_normalizes_common_rule_evasion():
+    assert server.normalize_social_evasion_tokens("s e n d   y0ur p@ssw0rd") == ["send", "your", "password"]
+    assert server.social_tokens_contain_phrase(
+        server.normalize_social_evasion_tokens("please b.u.y f4ke streams today"),
+        server.normalize_social_evasion_tokens("buy fake streams"),
+    ) is True
+
+
+def test_social_publish_moderation_fields_hold_uncertain_content_for_review():
+    fields = server.build_social_publish_moderation_fields({
+        "matched": True,
+        "action": "review",
+        "risk_score": 54,
+        "category": "harassment",
+        "signals": ["elevated_posting_velocity"],
+    }, "post", "2026-07-23T12:00:00+00:00")
+
+    assert fields["review_status"] == "pending_review"
+    assert fields["visibility"] == "private"
+    assert fields["auto_removed"] is False
+    assert fields["auto_held_for_review"] is True
+    assert fields["auto_moderation"]["risk_score"] == 54
+
+
+def test_social_safety_engine_only_urgent_locks_severe_categories(monkeypatch):
+    class RuleCursor:
+        def __init__(self, rules):
+            self.rules = rules
+
+        async def to_list(self, _limit):
+            return list(self.rules)
+
+    settings = {
+        **server.default_social_auto_moderation_settings(),
+        "enabled": True,
+        "ai_enabled": True,
+        "evasion_detection_enabled": True,
+        "behavioral_risk_enabled": False,
+        "auto_lock_enabled": True,
+        "review_threshold": 40,
+        "remove_threshold": 70,
+        "urgent_threshold": 90,
+        "auto_lock_hours": 24,
+        "allowlist_phrases": [],
+    }
+    monkeypatch.setattr(server, "load_social_auto_moderation_settings", AsyncMock(return_value=settings))
+    monkeypatch.setattr(server, "db", SimpleNamespace(social_blocked_keywords=SimpleNamespace(find=lambda *_args, **_kwargs: RuleCursor([]))))
+    monkeypatch.setattr(server, "get_social_ai_moderation", AsyncMock(side_effect=[
+        {"available": True, "scores": {"violence": 0.98}, "categories": {"violence": True}},
+        {"available": True, "scores": {"harassment/threatening": 0.98}, "categories": {"harassment/threatening": True}},
+    ]))
+
+    violence = asyncio.run(server.evaluate_social_auto_moderation("A fictional violent scene", "post"))
+    threat = asyncio.run(server.evaluate_social_auto_moderation("I am going to hurt you", "post"))
+
+    assert violence["category"] == "violence"
+    assert violence["action"] == "remove"
+    assert threat["category"] == "threats"
+    assert threat["action"] == "urgent_lock"
+
+
 def test_social_post_creation_is_publish_first_and_returns_safe_removal_state(monkeypatch):
     class InsertCollection:
         def __init__(self):

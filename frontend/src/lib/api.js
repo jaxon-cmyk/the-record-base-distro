@@ -1125,6 +1125,7 @@ export const adminAPI = {
   updateSocialDmcaNotice: (id, data) => api.patch(`/admin/social/dmca-notices/${id}`, data),
   getSocialAutoModerationSettings: () => api.get('/admin/social/auto-moderation/settings'),
   updateSocialAutoModerationSettings: (data) => api.patch('/admin/social/auto-moderation/settings', data),
+  simulateSocialModeration: (data) => api.post('/admin/social/auto-moderation/simulate', data),
   getSocialAutoModerationEvents: (params = {}) => api.get('/admin/social/auto-moderation/events', { params }),
   getSocialBlockedKeywords: (params = {}) => api.get('/admin/social/blocked-keywords', { params }),
   createSocialBlockedKeyword: (data) => api.post('/admin/social/blocked-keywords', data),
