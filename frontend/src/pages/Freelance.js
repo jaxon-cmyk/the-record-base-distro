@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
+  BadgeCheck,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -12,6 +13,7 @@ import {
   Pause,
   Play,
   Send,
+  ShieldCheck,
   Volume2,
   X,
   Youtube,
@@ -471,15 +473,66 @@ const NAV_ITEMS = [
   { to: '/freelance/jaxon', label: 'About' },
 ];
 
-const JAXON_LINKS = [
-  { label: 'YouTube', icon: Youtube, href: 'https://www.youtube.com/@hiJaxonWest' },
-  { label: 'Instagram', icon: Instagram, href: 'https://www.instagram.com/hijaxonwest/' },
-  { label: 'Apple Music', icon: Music2, href: 'https://music.apple.com/us/artist/jaxon-west/1819284825' },
+const VERIFIED_PROFILES = [
+  {
+    platform: 'Instagram',
+    handle: '@hijaxonwest',
+    status: 'Verified on Instagram',
+    icon: Instagram,
+    badgeIcon: BadgeCheck,
+    href: 'https://www.instagram.com/hijaxonwest/',
+    badgeClass: 'instagram',
+  },
+  {
+    platform: 'YouTube',
+    handle: '@hiJaxonWest',
+    status: 'Official Artist Channel',
+    icon: Youtube,
+    badgeIcon: Music2,
+    href: 'https://www.youtube.com/@hiJaxonWest',
+    badgeClass: 'youtube',
+  },
+  {
+    platform: 'TRB Today',
+    handle: '@hijaxonwest',
+    status: 'Blue Check',
+    icon: Music2,
+    badgeIcon: ShieldCheck,
+    href: 'https://therecordbase.com/social',
+    badgeClass: 'trb',
+  },
 ];
+
+const APPLE_MUSIC_PROFILE = 'https://music.apple.com/us/artist/jaxon-west/1819284825';
 
 function PageMeta({ title, description, path }) {
   useDocumentMeta({ title, description, canonicalPath: path });
   return null;
+}
+
+function VerifiedProfiles({ compact = false }) {
+  return (
+    <div className={`freelance-verified-profiles ${compact ? 'is-compact' : ''}`}>
+      <div className="freelance-verified-heading">
+        <div><SectionLabel>Verified profiles</SectionLabel><h2>Find the real Jaxon West.</h2></div>
+        {!compact && <p>These links go to my official profiles. Look for the platform badge shown on each account.</p>}
+      </div>
+      <div className="freelance-verified-grid">
+        {VERIFIED_PROFILES.map((profile) => {
+          const Icon = profile.icon;
+          const BadgeIcon = profile.badgeIcon;
+          return (
+            <a key={profile.platform} href={profile.href} target="_blank" rel="noreferrer" aria-label={`Open Jaxon West on ${profile.platform}`}>
+              <span className="freelance-verified-platform-icon"><Icon size={20} aria-hidden="true" /></span>
+              <span className="freelance-verified-copy"><small>{profile.platform}</small><strong>{profile.handle}</strong></span>
+              <span className={`freelance-verified-badge is-${profile.badgeClass}`}><BadgeIcon size={15} aria-hidden="true" /> {profile.status}</span>
+              <ExternalLink className="freelance-verified-external" size={15} aria-hidden="true" />
+            </a>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 function SiteNavLinks({ onSelect }) {
@@ -609,17 +662,14 @@ function FreelancePricing() {
 function FreelanceWork() {
   return (
     <>
-      <PageMeta title="Work | Jaxon West Creative" description="Listen to public releases from Jaxon West and explore work from Jaxon West Creative." path="/freelance/work" />
+      <PageMeta title="Work | Jaxon West Creative" description="Listen to releases from Jaxon West and visit his verified Instagram, YouTube Official Artist Channel, and TRB Today profile." path="/freelance/work" />
       <SubpageHero tone="work" label="My work" title="Music I’ve released." copy="I’m still building my catalog. These previews link directly to music released under my name." />
       <section className="freelance-section freelance-proof-section">
         <ShowreelPlayer />
         <div className="freelance-ab-note"><div><p>Private examples</p><h3>Atmos comparisons are available when I have permission from the artist.</h3></div><span>Ask for an example if you’re considering an Atmos project.</span><Link to="/freelance/contact">Request an example <ArrowRight size={15} /></Link></div>
-        <div className="freelance-audience-note">
-          <p>Current YouTube audience</p>
-          <a href="https://www.youtube.com/@hiJaxonWest" target="_blank" rel="noreferrer"><span>Jaxon West</span><strong>about 1K</strong><ExternalLink size={14} /></a>
-        </div>
+        <VerifiedProfiles />
         <div className="freelance-release-strip"><span>Selected public catalog</span><div><strong>Perfect Timing</strong><small>Jaxon West · EP</small></div><div><strong>Involved</strong><small>feat. Jeremiah Branham</small></div><div><strong>Involved</strong><small>feat. Hayden Bone</small></div><div><strong>Walk With Him</strong><small>Jaxon West · Single</small></div></div>
-        <p className="freelance-proof-footnote">Audience counts are rounded and will change. Use the linked channels for current numbers.</p>
+        <p className="freelance-proof-footnote">Profile badges are controlled by each platform and may change. Use the linked profiles for the current status.</p>
       </section>
     </>
   );
@@ -631,7 +681,7 @@ function JaxonPage() {
       <PageMeta title="About Jaxon West | Jaxon West Creative" description="Meet Jaxon West, the artist behind Jaxon West Creative, offering independent music, Dolby Atmos, features, advertising audio, and brand work." path="/freelance/jaxon" />
       <section className="freelance-artist-hero freelance-artist-hero-jaxon">
         <div className="freelance-artist-hero-image"><img src="/freelance/jaxon-west.jpg" alt="Jaxon West" /><span>@hijaxonwest</span></div>
-        <div className="freelance-artist-hero-copy"><SectionLabel>Jaxon West Creative · @hijaxonwest</SectionLabel><h1>Jaxon West</h1><p>I’m Jaxon West, the artist behind Jaxon West Creative. I make my own music and take on Dolby Atmos mixes, selected features, company ads, and brand deals. If you send me a project, you’re talking directly to me.</p><div className="freelance-social-links">{JAXON_LINKS.map((link) => { const Icon = link.icon; return <a key={link.label} href={link.href} target="_blank" rel="noreferrer"><Icon size={16} /> {link.label}</a>; })}</div><Link className="freelance-artist-cta" to="/freelance/contact">Ask me about a project <ArrowRight size={16} /></Link></div>
+        <div className="freelance-artist-hero-copy"><SectionLabel>Jaxon West Creative · @hijaxonwest</SectionLabel><h1>Jaxon West</h1><p>I’m Jaxon West, the artist behind Jaxon West Creative. I make my own music and take on Dolby Atmos mixes, selected features, company ads, and brand deals. If you send me a project, you’re talking directly to me.</p><VerifiedProfiles compact /><div className="freelance-social-links"><a href={APPLE_MUSIC_PROFILE} target="_blank" rel="noreferrer"><Music2 size={16} /> Listen on Apple Music</a></div><Link className="freelance-artist-cta" to="/freelance/contact">Ask me about a project <ArrowRight size={16} /></Link></div>
       </section>
       <section className="freelance-section freelance-artist-services"><div className="freelance-section-heading"><SectionLabel>Services</SectionLabel><h2>Dolby Atmos, features, ads + brand deals.</h2><p>These are the projects I’m taking on now. Starting prices and deliverables are listed below.</p></div><div className="freelance-service-list">{SERVICES.map((service) => <ServiceRow key={service.serviceKey} service={service} />)}</div></section>
       <section className="freelance-artist-bottom"><div className="freelance-section"><SectionLabel>Released music</SectionLabel><h2>Listen to my releases.</h2><ShowreelPlayer /></div></section>
