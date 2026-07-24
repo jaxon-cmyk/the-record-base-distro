@@ -4300,6 +4300,29 @@ def test_public_status_overview_marks_outage_as_warning():
     assert overview["headline"] == "Some services need attention"
 
 
+def test_email_status_recognizes_send_only_resend_key(monkeypatch):
+    class RestrictedKeyResponse:
+        status_code = 401
+        ok = False
+
+        @staticmethod
+        def json():
+            return {"name": "restricted_api_key", "message": "This API key is restricted"}
+
+    monkeypatch.setenv("RESEND_API_KEY", "re_send_only_test")
+    monkeypatch.setattr(server.requests, "get", lambda *args, **kwargs: RestrictedKeyResponse())
+
+    result = asyncio.run(server._probe_email_status())
+
+    assert result["status"] == "operational"
+    assert "send-only" in result["description"]
+
+
+def test_status_monitor_defaults_to_hourly_or_slower():
+    assert server.STATUS_PROBE_CACHE_SECONDS >= 3600
+    assert server.STATUS_MONITOR_INTERVAL_SECONDS >= 3600
+
+
 def test_run_audio_qc_check_handles_peak_count_order(monkeypatch):
     monkeypatch.setattr(server, "resolve_media_binary", lambda *args, **kwargs: "/usr/bin/ffmpeg")
 

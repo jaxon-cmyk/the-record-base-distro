@@ -5939,8 +5939,8 @@ def build_public_status_overview(*, maintenance_mode: bool, version: str, help_a
 _status_probe_cache: Optional[list[dict]] = None
 _status_probe_cache_at: Optional[datetime] = None
 _status_probe_lock = asyncio.Lock()
-STATUS_PROBE_CACHE_SECONDS = max(30, int(os.environ.get("STATUS_PROBE_CACHE_SECONDS", "120")))
-STATUS_MONITOR_INTERVAL_SECONDS = max(60, int(os.environ.get("STATUS_MONITOR_INTERVAL_SECONDS", "300")))
+STATUS_PROBE_CACHE_SECONDS = max(3600, int(os.environ.get("STATUS_PROBE_CACHE_SECONDS", "3600")))
+STATUS_MONITOR_INTERVAL_SECONDS = max(3600, int(os.environ.get("STATUS_MONITOR_INTERVAL_SECONDS", "3600")))
 
 
 def _status_component(key: str, label: str, status: str, description: str, started_at: float) -> dict:
@@ -6020,8 +6020,16 @@ async def _probe_email_status() -> dict:
             headers={"Authorization": f"Bearer {api_key}"},
             timeout=5,
         )
-        status = "operational" if response.ok else "degraded"
-        description = "The transactional email provider is reachable." if response.ok else "The email provider responded, but the authenticated health check needs attention."
+        response_payload = {}
+        try:
+            response_payload = response.json()
+        except ValueError:
+            pass
+        restricted_key_confirmed = response.status_code == 401 and response_payload.get("name") == "restricted_api_key"
+        status = "operational" if response.ok or restricted_key_confirmed else "degraded"
+        description = "The transactional email provider is reachable and the send-only API key is recognized." if restricted_key_confirmed else (
+            "The transactional email provider is reachable." if response.ok else "The email provider responded, but the authenticated health check needs attention."
+        )
         return _status_component("email", "Email Delivery", status, description, started_at)
     except Exception:
         logger.warning("Status probe failed for email delivery", exc_info=True)
@@ -6058,6 +6066,20 @@ async def get_live_status_components(*, help_articles_count: int = 0, force: boo
         now = utc_now()
         if not force and _status_probe_cache is not None and _status_probe_cache_at and (now - _status_probe_cache_at).total_seconds() < STATUS_PROBE_CACHE_SECONDS:
             return copy.deepcopy(_status_probe_cache)
+        if not force:
+            try:
+                latest = await db.status_probe_snapshots.find_one({}, {"_id": 0}, sort=[("checked_at", -1)])
+                checked_at = (latest or {}).get("checked_at")
+                if isinstance(checked_at, str):
+                    checked_at = datetime.fromisoformat(checked_at)
+                if checked_at and checked_at.tzinfo is None:
+                    checked_at = checked_at.replace(tzinfo=timezone.utc)
+                if latest and checked_at and (now - checked_at).total_seconds() < STATUS_PROBE_CACHE_SECONDS:
+                    _status_probe_cache = copy.deepcopy(latest.get("components") or [])
+                    _status_probe_cache_at = checked_at
+                    return copy.deepcopy(_status_probe_cache)
+            except Exception:
+                logger.warning("Could not read the shared status probe cache", exc_info=True)
         portal_url = f"{FRONTEND_URL}/status"
         components = list(await asyncio.gather(
             _probe_database_status(),
@@ -65184,7 +65206,7 @@ async def _status_monitor_loop() -> None:
     while not _status_monitor_stop.is_set():
         try:
             help_articles_count = await db.help_articles.count_documents({"published": True})
-            await get_live_status_components(help_articles_count=help_articles_count, force=True)
+            await get_live_status_components(help_articles_count=help_articles_count)
         except asyncio.CancelledError:
             raise
         except Exception:
