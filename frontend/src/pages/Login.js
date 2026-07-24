@@ -4,7 +4,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
-import { Music, Loader2, Eye, EyeOff } from 'lucide-react';
+import { Music, Loader2, Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { getAdminLandingPath, hasAdminHostAccess } from '../components/ProtectedRoute';
@@ -33,6 +33,8 @@ export default function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaRequired, setMfaRequired] = useState(false);
   const [pendingSignupAgeCheck] = useState(() => hasPendingSignupAgeCheck());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -95,7 +97,7 @@ export default function Login() {
     setLoading(true);
 
     try {
-      const user = await login(email, password);
+      const user = await login(email, password, mfaCode);
       if (isAdminHost && !hasAdminHostAccess(user)) {
         await logout();
         setError('Admin access required. Please sign in with an admin account.');
@@ -140,6 +142,11 @@ export default function Login() {
         navigate('/dashboard');
       }
     } catch (err) {
+      if (err.code === 'mfa_required' || err.code === 'mfa_invalid') {
+        setMfaRequired(true);
+        setError(err.message || 'Enter a valid verification code.');
+        return;
+      }
       if (err.code === 'account_banned') {
         const banStatus = {
           ...(err.banStatus || {}),
@@ -271,6 +278,27 @@ export default function Login() {
                 </div>
               </div>
 
+              {mfaRequired && (
+                <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+                  <div className="mb-3 flex items-center gap-2 text-sm text-gray-300">
+                    <ShieldCheck className="h-4 w-4 text-[#66a8ff]" />
+                    Two-step verification
+                  </div>
+                  <Label htmlFor="mfa-code" className="text-gray-300">Authenticator or recovery code</Label>
+                  <Input
+                    id="mfa-code"
+                    value={mfaCode}
+                    onChange={(e) => setMfaCode(e.target.value)}
+                    placeholder="000000"
+                    autoComplete="one-time-code"
+                    autoFocus
+                    required
+                    className="mt-1 bg-surface border-white/10 text-white placeholder:text-gray-500 focus:border-[#0070f3]"
+                    data-testid="login-mfa-code-input"
+                  />
+                </div>
+              )}
+
               <Button
                 type="submit"
                 disabled={loading || portalLoading}
@@ -280,12 +308,12 @@ export default function Login() {
                 {loading ? (
                   <>
                     <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                    Signing in...
+                    {mfaRequired ? 'Verifying...' : 'Signing in...'}
                   </>
                 ) : portalLoading ? (
                   'Loading portal...'
                 ) : (
-                  'Sign In'
+                  mfaRequired ? 'Verify and sign in' : 'Sign In'
                 )}
               </Button>
             </form>

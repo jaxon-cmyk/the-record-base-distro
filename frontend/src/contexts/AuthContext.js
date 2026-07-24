@@ -171,10 +171,10 @@ export function AuthProvider({ children }) {
     return () => window.removeEventListener('pagehide', revokeSupportTokenOnLeave);
   }, []);
 
-  const login = async (email, password) => {
+  const login = async (email, password, mfaCode = '') => {
     setError(null);
     try {
-      const { data } = await axios.post(`${API}/auth/login`, { email, password }, { withCredentials: true });
+      const { data } = await axios.post(`${API}/auth/login`, { email, password, mfa_code: mfaCode || null }, { withCredentials: true });
       const nextUser = requireAuthUserPayload(data);
       setUser(nextUser);
       cacheUser(nextUser);
@@ -184,9 +184,13 @@ export function AuthProvider({ children }) {
       const msg = formatApiErrorDetail(detail);
       setError(msg);
       const error = new Error(msg);
-      if (getApiErrorCode(detail) === 'account_banned') {
+      const code = getApiErrorCode(detail);
+      if (code === 'account_banned') {
         error.code = 'account_banned';
         error.banStatus = detail;
+      }
+      if (code === 'mfa_required' || code === 'mfa_invalid') {
+        error.code = code;
       }
       throw error;
     }

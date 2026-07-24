@@ -987,6 +987,20 @@ export function Layout({ children }) {
                     <CreditCard className="w-4 h-4 mr-2" />
                     Billing
                   </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => navigate('/security')}
+                    className="text-gray-300 hover:text-white cursor-pointer"
+                  >
+                    <ShieldCheck className="w-4 h-4 mr-2" />
+                    Security Center
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => navigate('/privacy-center')}
+                    className="text-gray-300 hover:text-white cursor-pointer"
+                  >
+                    <Lock className="w-4 h-4 mr-2" />
+                    Privacy Center
+                  </DropdownMenuItem>
                   {isAdmin && (
                     <>
                       <DropdownMenuSeparator className="bg-white/10" />

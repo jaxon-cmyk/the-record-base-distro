@@ -17,6 +17,8 @@ const toneStyles = {
 const componentToneStyles = {
   operational: 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200',
   degraded: 'border-amber-500/20 bg-amber-500/10 text-amber-200',
+  outage: 'border-red-500/25 bg-red-500/10 text-red-200',
+  not_configured: 'border-white/10 bg-white/[0.05] text-gray-300',
   not_monitored: 'border-white/10 bg-white/[0.05] text-gray-300',
 };
 
@@ -244,6 +246,10 @@ export default function Status() {
                     </span>
                   </div>
                   <p className="mt-3 text-sm leading-6 text-gray-300">{component.description}</p>
+                  <div className="mt-4 flex items-center justify-between text-[11px] text-gray-500">
+                    <span>{Number.isFinite(component.latency_ms) ? `${component.latency_ms} ms` : 'Latency unavailable'}</span>
+                    <span>{component.checked_at ? `Checked ${new Date(component.checked_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}</span>
+                  </div>
                 </motion.div>
               ))}
               {!loading && components.length === 0 ? (

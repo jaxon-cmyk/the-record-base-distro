@@ -210,6 +210,24 @@ export const userAPI = {
   createRightsAppeal: (data) => api.post('/account/rights-appeals', data),
 };
 
+export const securityAPI = {
+  getCenter: () => api.get('/account/security'),
+  setupMfa: (password) => api.post('/account/security/mfa/setup', { password }),
+  enableMfa: (code) => api.post('/account/security/mfa/enable', { code }),
+  disableMfa: (password, code) => api.post('/account/security/mfa/disable', { password, code }),
+  updateLoginAlerts: (loginAlertsEnabled) => api.patch('/account/security/alerts', { login_alerts_enabled: loginAlertsEnabled }),
+  revokeSession: (sessionId) => api.delete(`/account/security/sessions/${encodeURIComponent(sessionId)}`),
+  signOutOtherSessions: () => api.post('/account/security/sessions/sign-out-others'),
+};
+
+export const privacyAPI = {
+  getCenter: () => api.get('/account/privacy'),
+  updatePreferences: (preferences) => api.patch('/account/privacy/preferences', preferences),
+  exportData: () => api.get('/account/privacy/export', { responseType: 'blob' }),
+  requestDeletion: (payload) => api.post('/account/privacy/deletion-request', payload),
+  cancelDeletion: () => api.post('/account/privacy/deletion-request/cancel'),
+};
+
 export const socialAPI = {
   getFeed: (params = {}) => api.get('/social/feed', { params }),
   search: (params = {}) => api.get('/social/search', { params }),

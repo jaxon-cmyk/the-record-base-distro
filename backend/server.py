@@ -31,6 +31,7 @@ import aiofiles
 import smtplib
 import subprocess
 import base64
+import binascii
 import copy
 import hashlib
 import hmac
@@ -5889,14 +5890,14 @@ def build_public_status_components(*, maintenance_mode: bool, help_articles_coun
     ]
 
 
-def build_public_status_overview(*, maintenance_mode: bool, version: str, help_articles_count: int, announcement: dict) -> dict:
-    components = build_public_status_components(
+def build_public_status_overview(*, maintenance_mode: bool, version: str, help_articles_count: int, announcement: dict, components: Optional[list[dict]] = None) -> dict:
+    components = components or build_public_status_components(
         maintenance_mode=maintenance_mode,
         help_articles_count=help_articles_count,
     )
     operational_components = [component for component in components if component["status"] == "operational"]
-    degraded_components = [component for component in components if component["status"] == "degraded"]
-    unmonitored_components = [component for component in components if component["status"] == "not_monitored"]
+    degraded_components = [component for component in components if component["status"] in {"degraded", "outage"}]
+    unmonitored_components = [component for component in components if component["status"] in {"not_monitored", "not_configured"}]
 
     if maintenance_mode:
         headline = "Maintenance mode is active"
@@ -5913,8 +5914,8 @@ def build_public_status_overview(*, maintenance_mode: bool, version: str, help_a
             for component in degraded_components
         ]
     else:
-        headline = "Core checks are reachable"
-        summary = "The public status API and live support metadata are reachable. Services that this endpoint does not actively probe are labeled separately."
+        headline = "All monitored systems are operational"
+        summary = "The Record Base is actively checking its core systems. Configured services are responding normally."
         watchouts = [
             f"{component['label']} is not actively monitored by this public endpoint."
             for component in unmonitored_components
@@ -5933,6 +5934,159 @@ def build_public_status_overview(*, maintenance_mode: bool, version: str, help_a
         "tone": "warning" if maintenance_mode or degraded_components else "success",
         "components": components,
     }
+
+
+_status_probe_cache: Optional[list[dict]] = None
+_status_probe_cache_at: Optional[datetime] = None
+_status_probe_lock = asyncio.Lock()
+STATUS_PROBE_CACHE_SECONDS = max(30, int(os.environ.get("STATUS_PROBE_CACHE_SECONDS", "120")))
+STATUS_MONITOR_INTERVAL_SECONDS = max(60, int(os.environ.get("STATUS_MONITOR_INTERVAL_SECONDS", "300")))
+
+
+def _status_component(key: str, label: str, status: str, description: str, started_at: float) -> dict:
+    return {
+        "key": key,
+        "label": label,
+        "status": status,
+        "description": description,
+        "latency_ms": max(0, round((time.perf_counter() - started_at) * 1000)),
+        "checked_at": utc_now().isoformat(),
+    }
+
+
+async def _probe_database_status() -> dict:
+    started_at = time.perf_counter()
+    try:
+        await asyncio.wait_for(db.command("ping"), timeout=5)
+        return _status_component("api-database", "API & Database", "operational", "The API can read and write through its primary database connection.", started_at)
+    except Exception:
+        logger.warning("Status probe failed for the database", exc_info=True)
+        return _status_component("api-database", "API & Database", "outage", "The primary data connection is not responding normally.", started_at)
+
+
+async def _probe_http_status(key: str, label: str, url: str, description: str) -> dict:
+    started_at = time.perf_counter()
+    try:
+        response = await asyncio.to_thread(requests.get, url, timeout=5, allow_redirects=True)
+        status = "operational" if response.status_code < 500 else "outage"
+        detail = description if status == "operational" else f"The service returned HTTP {response.status_code}."
+        return _status_component(key, label, status, detail, started_at)
+    except Exception:
+        logger.warning("Status probe failed for %s", label, exc_info=True)
+        return _status_component(key, label, "outage", "The service did not respond before the health-check timeout.", started_at)
+
+
+async def _probe_storage_status() -> dict:
+    started_at = time.perf_counter()
+    probe_path = UPLOADS_ROOT / ".trb-health-check"
+    try:
+        await asyncio.to_thread(UPLOADS_ROOT.mkdir, parents=True, exist_ok=True)
+        await asyncio.to_thread(probe_path.write_text, utc_now().isoformat(), encoding="utf-8")
+        await asyncio.to_thread(probe_path.unlink, missing_ok=True)
+        return _status_component("secure-storage", "Secure Storage", "operational", "The private upload volume passed a read/write availability check.", started_at)
+    except Exception:
+        logger.warning("Status probe failed for secure storage", exc_info=True)
+        return _status_component("secure-storage", "Secure Storage", "outage", "The private upload volume did not pass its availability check.", started_at)
+
+
+async def _probe_billing_status() -> dict:
+    started_at = time.perf_counter()
+    if not STRIPE_API_KEY:
+        return _status_component("billing", "Billing", "not_configured", "Billing monitoring is not configured in this environment.", started_at)
+    try:
+        response = await asyncio.to_thread(
+            requests.get,
+            "https://api.stripe.com/v1/account",
+            headers={"Authorization": f"Bearer {STRIPE_API_KEY}"},
+            timeout=5,
+        )
+        status = "operational" if response.ok else "degraded"
+        description = "The billing provider is reachable and accepting authenticated health checks." if response.ok else "The billing provider responded, but the authenticated health check needs attention."
+        return _status_component("billing", "Billing", status, description, started_at)
+    except Exception:
+        logger.warning("Status probe failed for billing", exc_info=True)
+        return _status_component("billing", "Billing", "degraded", "The billing provider could not be reached during this check.", started_at)
+
+
+async def _probe_email_status() -> dict:
+    started_at = time.perf_counter()
+    api_key = (os.environ.get("RESEND_API_KEY") or "").strip()
+    if not api_key:
+        return _status_component("email", "Email Delivery", "not_configured", "Email delivery monitoring is not configured in this environment.", started_at)
+    try:
+        response = await asyncio.to_thread(
+            requests.get,
+            "https://api.resend.com/domains",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=5,
+        )
+        status = "operational" if response.ok else "degraded"
+        description = "The transactional email provider is reachable." if response.ok else "The email provider responded, but the authenticated health check needs attention."
+        return _status_component("email", "Email Delivery", status, description, started_at)
+    except Exception:
+        logger.warning("Status probe failed for email delivery", exc_info=True)
+        return _status_component("email", "Email Delivery", "degraded", "The email provider could not be reached during this check.", started_at)
+
+
+async def _probe_ai_safety_status() -> dict:
+    started_at = time.perf_counter()
+    api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    if not api_key:
+        return _status_component("ai-safety", "AI Safety", "not_configured", "AI-assisted safety review is not configured in this environment.", started_at)
+    model = (os.environ.get("GEMINI_MODERATION_MODEL") or os.environ.get("GEMINI_MODEL") or "gemini-2.0-flash").strip().removeprefix("models/")
+    try:
+        response = await asyncio.to_thread(
+            requests.get,
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}",
+            params={"key": api_key},
+            timeout=5,
+        )
+        status = "operational" if response.ok else "degraded"
+        description = "Gemini is reachable for AI-assisted moderation." if response.ok else "Gemini responded, but the configured moderation model needs attention."
+        return _status_component("ai-safety", "AI Safety", status, description, started_at)
+    except Exception:
+        logger.warning("Status probe failed for Gemini", exc_info=True)
+        return _status_component("ai-safety", "AI Safety", "degraded", "Gemini could not be reached during this check; rule-based safety remains available.", started_at)
+
+
+async def get_live_status_components(*, help_articles_count: int = 0, force: bool = False) -> list[dict]:
+    global _status_probe_cache, _status_probe_cache_at
+    now = utc_now()
+    if not force and _status_probe_cache is not None and _status_probe_cache_at and (now - _status_probe_cache_at).total_seconds() < STATUS_PROBE_CACHE_SECONDS:
+        return copy.deepcopy(_status_probe_cache)
+    async with _status_probe_lock:
+        now = utc_now()
+        if not force and _status_probe_cache is not None and _status_probe_cache_at and (now - _status_probe_cache_at).total_seconds() < STATUS_PROBE_CACHE_SECONDS:
+            return copy.deepcopy(_status_probe_cache)
+        portal_url = f"{FRONTEND_URL}/status"
+        components = list(await asyncio.gather(
+            _probe_database_status(),
+            _probe_http_status("portal", "Customer Portal", portal_url, "The customer website is reachable."),
+            _probe_storage_status(),
+            _probe_billing_status(),
+            _probe_email_status(),
+            _probe_ai_safety_status(),
+        ))
+        components.append({
+            "key": "support",
+            "label": "Support Center",
+            "status": "operational",
+            "description": f"{help_articles_count} published help article{'s' if help_articles_count != 1 else ''} are available.",
+            "latency_ms": 0,
+            "checked_at": now.isoformat(),
+        })
+        if MAINTENANCE_MODE:
+            for component in components:
+                if component["key"] == "portal":
+                    component["status"] = "degraded"
+                    component["description"] = "The customer portal is intentionally limited during maintenance."
+        _status_probe_cache = copy.deepcopy(components)
+        _status_probe_cache_at = now
+        try:
+            await db.status_probe_snapshots.insert_one({"checked_at": now, "components": components})
+        except Exception:
+            logger.warning("Could not persist status probe snapshot", exc_info=True)
+        return components
 
 
 CURRENT_AGREEMENT_VERSION = 7
@@ -19284,6 +19438,146 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
 
 
+def get_account_security_encryption_key() -> bytes:
+    secret = (os.environ.get("ACCOUNT_SECURITY_ENCRYPTION_SECRET") or get_jwt_secret()).encode("utf-8")
+    return hashlib.sha256(secret).digest()
+
+
+def encrypt_account_security_value(value: str) -> str:
+    nonce = secrets.token_bytes(12)
+    ciphertext = AESGCM(get_account_security_encryption_key()).encrypt(nonce, value.encode("utf-8"), b"trb-account-security")
+    return base64.urlsafe_b64encode(nonce + ciphertext).decode("ascii")
+
+
+def decrypt_account_security_value(value: str) -> str:
+    raw = base64.urlsafe_b64decode(value.encode("ascii"))
+    plaintext = AESGCM(get_account_security_encryption_key()).decrypt(raw[:12], raw[12:], b"trb-account-security")
+    return plaintext.decode("utf-8")
+
+
+def generate_totp_secret() -> str:
+    return base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
+
+
+def get_totp_code(secret: str, at_time: Optional[datetime] = None) -> str:
+    normalized = (secret or "").strip().replace(" ", "").upper()
+    padded = normalized + ("=" * ((8 - len(normalized) % 8) % 8))
+    key = base64.b32decode(padded, casefold=True)
+    moment = at_time or utc_now()
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    counter = int(moment.timestamp()) // 30
+    digest = hmac.new(key, counter.to_bytes(8, "big"), hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    binary = int.from_bytes(digest[offset:offset + 4], "big") & 0x7FFFFFFF
+    return f"{binary % 1_000_000:06d}"
+
+
+def verify_totp_code(secret: str, code: str, at_time: Optional[datetime] = None) -> bool:
+    normalized_code = re.sub(r"\D", "", code or "")
+    if len(normalized_code) != 6:
+        return False
+    moment = at_time or utc_now()
+    return any(
+        hmac.compare_digest(get_totp_code(secret, moment + timedelta(seconds=offset * 30)), normalized_code)
+        for offset in (-1, 0, 1)
+    )
+
+
+def generate_mfa_recovery_codes(count: int = 8) -> tuple[list[str], list[str]]:
+    codes = [f"{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}" for _ in range(count)]
+    hashes = [hash_password(code) for code in codes]
+    return codes, hashes
+
+
+async def verify_user_mfa_code(user: dict, code: str, *, consume_recovery: bool = True) -> bool:
+    encrypted_secret = (user.get("mfa_secret_encrypted") or "").strip()
+    if encrypted_secret:
+        try:
+            if verify_totp_code(decrypt_account_security_value(encrypted_secret), code):
+                return True
+        except (ValueError, InvalidTag, binascii.Error, UnicodeDecodeError):
+            logger.warning("Could not decrypt MFA secret for user %s", user.get("_id"))
+
+    normalized_recovery = (code or "").strip().upper()
+    for stored_hash in user.get("mfa_recovery_code_hashes") or []:
+        try:
+            if verify_password(normalized_recovery, stored_hash):
+                if consume_recovery:
+                    await db.users.update_one(
+                        {"_id": resolve_user_record_id(user.get("_id"))},
+                        {"$pull": {"mfa_recovery_code_hashes": stored_hash}, "$set": {"updated_at": utc_now().isoformat()}},
+                    )
+                return True
+        except (ValueError, TypeError):
+            continue
+    return False
+
+
+def get_request_ip_address(request: Optional[Request]) -> str:
+    if request is None:
+        return "unknown"
+    return request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "unknown")
+
+
+def mask_ip_address(value: str) -> str:
+    ip = (value or "").strip()
+    if ":" in ip:
+        parts = ip.split(":")
+        return ":".join(parts[:3]) + "::/48"
+    parts = ip.split(".")
+    if len(parts) == 4:
+        return ".".join(parts[:3] + ["x"])
+    return "Unknown"
+
+
+def get_session_device_label(user_agent: str, source: str = "web") -> str:
+    text = (user_agent or "").lower()
+    browser = "Browser"
+    if "edg/" in text:
+        browser = "Edge"
+    elif "chrome/" in text:
+        browser = "Chrome"
+    elif "safari/" in text and "chrome/" not in text:
+        browser = "Safari"
+    elif "firefox/" in text:
+        browser = "Firefox"
+    platform = "Mobile" if source == "mobile" or any(token in text for token in ("iphone", "android", "mobile")) else "Computer"
+    if "mac os" in text or "macintosh" in text:
+        platform = "Mac"
+    elif "windows" in text:
+        platform = "Windows"
+    elif "linux" in text and platform != "Mobile":
+        platform = "Linux"
+    return f"{browser} on {platform}"
+
+
+async def send_login_alert_email(user: dict, request: Request, source: str = "web") -> None:
+    if not user.get("login_alerts_enabled") or not user.get("email"):
+        return
+    user_agent = request.headers.get("user-agent", "")[:500]
+    device = get_session_device_label(user_agent, source)
+    ip_display = mask_ip_address(get_request_ip_address(request))
+    security_url = f"{FRONTEND_URL}/security"
+    await send_notification_email(
+        user["email"],
+        "New sign-in to your The Record Base account",
+        f"""
+        <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:560px;margin:0 auto;background:#0a0a0a;padding:32px;border-radius:12px;color:#ffffff;">
+          <h2 style="margin:0 0 14px;">New account sign-in</h2>
+          <p style="color:#9ca3af;line-height:1.6;">A new sign-in was completed for your account.</p>
+          <div style="margin:20px 0;padding:18px;background:#111111;border:1px solid #2a2a2a;border-radius:10px;">
+            <p style="margin:0 0 8px;"><strong>Device:</strong> {escape(device)}</p>
+            <p style="margin:0 0 8px;"><strong>Network:</strong> {escape(ip_display)}</p>
+            <p style="margin:0;"><strong>Time:</strong> {escape(utc_now().strftime('%B %d, %Y at %H:%M UTC'))}</p>
+          </div>
+          <p style="color:#9ca3af;line-height:1.6;">If this was not you, open the Security Center and sign out other sessions immediately.</p>
+          <a href="{security_url}" style="display:inline-block;margin-top:8px;background:#ffffff;color:#0a0a0a;text-decoration:none;font-weight:700;padding:12px 18px;border-radius:8px;">Open Security Center</a>
+        </div>
+        """,
+    )
+
+
 DEMO_ACCOUNT_SECTION_KEYS = {"overview", "releases", "analytics", "fans", "links", "team"}
 
 
@@ -19459,13 +19753,47 @@ async def revoke_refresh_token_id(user_id: Any, refresh_token_id: Optional[str])
         {"_id": resolved_user_id, "refresh_token_jti": token_id},
         {"$unset": {"refresh_token_jti": ""}, "$set": {"updated_at": now}},
     )
+    try:
+        await db.auth_sessions.update_one(
+            {"id": token_id, "user_id": str(user_id)},
+            {"$set": {"revoked_at": now, "last_seen_at": now}},
+        )
+    except Exception:
+        logger.exception("Could not mark auth session %s revoked", token_id)
 
 
-async def issue_auth_tokens(user_id: Any, email: str) -> tuple[str, str]:
+async def issue_auth_tokens(
+    user_id: Any,
+    email: str,
+    *,
+    request: Optional[Request] = None,
+    source: str = "web",
+) -> tuple[str, str]:
     refresh_token_id = uuid.uuid4().hex
     await persist_refresh_token_id(user_id, refresh_token_id)
     access_token = create_access_token(str(user_id), email)
     refresh_token = create_refresh_token(str(user_id), refresh_token_id)
+    now = utc_now().isoformat()
+    user_agent = request.headers.get("user-agent", "")[:500] if request else ""
+    ip_address = get_request_ip_address(request)
+    try:
+        await db.auth_sessions.update_one(
+            {"id": refresh_token_id},
+            {"$set": {
+                "id": refresh_token_id,
+                "user_id": str(user_id),
+                "source": source,
+                "device_label": get_session_device_label(user_agent, source),
+                "user_agent": user_agent,
+                "ip_hash": hmac.new(get_jwt_secret().encode("utf-8"), ip_address.encode("utf-8"), hashlib.sha256).hexdigest(),
+                "ip_display": mask_ip_address(ip_address),
+                "last_seen_at": now,
+                "revoked_at": None,
+            }, "$setOnInsert": {"created_at": now}},
+            upsert=True,
+        )
+    except Exception:
+        logger.exception("Could not persist auth session metadata for user %s", user_id)
     return access_token, refresh_token
 
 
@@ -23181,6 +23509,36 @@ class UserRegister(BaseModel):
 class UserLogin(BaseModel):
     email: EmailStr
     password: str
+    mfa_code: Optional[str] = None
+
+
+class SecurityPasswordConfirmation(BaseModel):
+    password: str
+
+
+class SecurityMfaCode(BaseModel):
+    code: str
+
+
+class SecurityMfaDisable(BaseModel):
+    password: str
+    code: str
+
+
+class SecurityAlertPreferences(BaseModel):
+    login_alerts_enabled: bool
+
+
+class PrivacyPreferencesUpdate(BaseModel):
+    product_updates: bool = True
+    marketing_emails: bool = False
+    research_invites: bool = False
+
+
+class PrivacyDeletionRequest(BaseModel):
+    password: str
+    confirmation: str
+    reason: Optional[str] = None
 
 
 class SignupAgeCheckRequest(BaseModel):
@@ -28283,6 +28641,8 @@ _billing_trial_reminder_task: Optional[asyncio.Task] = None
 _billing_trial_reminder_stop = asyncio.Event()
 _first_release_award_scan_task: Optional[asyncio.Task] = None
 _first_release_award_scan_stop = asyncio.Event()
+_status_monitor_task: Optional[asyncio.Task] = None
+_status_monitor_stop = asyncio.Event()
 _chromaprint_reconciliation_cursor: Optional[str] = None
 _background_worker_lock_file = None
 ensure_upload_dirs()
@@ -28388,6 +28748,10 @@ STARTUP_INDEX_SPECS = [
     ("alarm_contacts", "panel_id", {}),
     ("alarm_notifications", [("panel_id", 1), ("created_at", -1)], {}),
     ("alarm_messages", [("panel_id", 1), ("created_at", -1)], {}),
+    ("auth_sessions", "id", {"unique": True}),
+    ("auth_sessions", [("user_id", 1), ("last_seen_at", -1)], {}),
+    ("account_deletion_requests", [("user_id", 1), ("status", 1)], {}),
+    ("status_probe_snapshots", "checked_at", {}),
 ]
 
 
@@ -28935,6 +29299,13 @@ async def login(credentials: UserLogin, response: Response, request: Request):
         await increment_login_attempts(identifier)
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
+    if user.get("mfa_enabled"):
+        if not (credentials.mfa_code or "").strip():
+            raise HTTPException(status_code=401, detail={"code": "mfa_required", "message": "Enter the code from your authenticator app or a recovery code."})
+        if not await verify_user_mfa_code(user, credentials.mfa_code):
+            await increment_login_attempts(identifier)
+            raise HTTPException(status_code=401, detail={"code": "mfa_invalid", "message": "That verification code is invalid or expired."})
+
     ban_status = get_active_ban_status(user)
     if ban_status.get("active"):
         raise HTTPException(status_code=403, detail=ban_status)
@@ -28943,12 +29314,14 @@ async def login(credentials: UserLogin, response: Response, request: Request):
     await db.login_attempts.delete_one({"identifier": identifier})
     
     user_id = str(user["_id"])
-    access_token, refresh_token = await issue_auth_tokens(user["_id"], email)
+    access_token, refresh_token = await issue_auth_tokens(user["_id"], email, request=request, source="web")
     
     set_auth_cookies(response, access_token, refresh_token)
     subscription = await get_active_paid_subscription_best_effort({"_id": user_id})
     now = datetime.now(timezone.utc).isoformat()
     await db.users.update_one({"_id": user["_id"]}, {"$set": {"last_login_at": now}})
+    if user.get("login_alerts_enabled"):
+        asyncio.create_task(send_login_alert_email(user, request, "web"))
     
     return {
         "id": user_id,
@@ -29031,10 +29404,19 @@ async def mobile_login(credentials: UserLogin, request: Request):
         await increment_login_attempts(identifier)
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
+    if user.get("mfa_enabled"):
+        if not (credentials.mfa_code or "").strip():
+            raise HTTPException(status_code=401, detail={"code": "mfa_required", "message": "Enter the code from your authenticator app or a recovery code."})
+        if not await verify_user_mfa_code(user, credentials.mfa_code):
+            await increment_login_attempts(identifier)
+            raise HTTPException(status_code=401, detail={"code": "mfa_invalid", "message": "That verification code is invalid or expired."})
+
     await db.login_attempts.delete_one({"identifier": identifier})
-    access_token, refresh_token = await issue_auth_tokens(user["_id"], email)
+    access_token, refresh_token = await issue_auth_tokens(user["_id"], email, request=request, source="mobile")
     now = datetime.now(timezone.utc).isoformat()
     await db.users.update_one({"_id": user["_id"]}, {"$set": {"last_login_at": now}})
+    if user.get("login_alerts_enabled"):
+        asyncio.create_task(send_login_alert_email(user, request, "mobile"))
 
     return {
         "access_token": access_token,
@@ -29068,6 +29450,10 @@ async def mobile_refresh_token(payload: MobileRefreshRequest):
             raise HTTPException(status_code=401, detail="User not found")
         if not refresh_token_id_is_valid(decoded, user):
             raise HTTPException(status_code=401, detail="Invalid refresh token")
+        await db.auth_sessions.update_one(
+            {"id": decoded.get("jti"), "user_id": str(user["_id"]), "revoked_at": None},
+            {"$set": {"last_seen_at": utc_now().isoformat()}},
+        )
         access_token = create_access_token(str(user["_id"]), user["email"])
         return {
             "access_token": access_token,
@@ -29555,6 +29941,10 @@ async def refresh_token(request: Request, response: Response):
             raise HTTPException(status_code=401, detail="User not found")
         if not refresh_token_id_is_valid(payload, user):
             raise HTTPException(status_code=401, detail="Invalid refresh token")
+        await db.auth_sessions.update_one(
+            {"id": payload.get("jti"), "user_id": str(user["_id"]), "revoked_at": None},
+            {"$set": {"last_seen_at": utc_now().isoformat()}},
+        )
         access_token = create_access_token(str(user["_id"]), user["email"])
         set_access_cookie(response, access_token)
         return {"message": "Token refreshed"}
@@ -29562,6 +29952,294 @@ async def refresh_token(request: Request, response: Response):
         raise HTTPException(status_code=401, detail="Refresh token expired")
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Invalid refresh token")
+
+
+def get_request_refresh_token_id(request: Request) -> Optional[str]:
+    token = request.cookies.get("refresh_token")
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
+        if payload.get("type") == "refresh":
+            return (payload.get("jti") or "").strip() or None
+    except jwt.InvalidTokenError:
+        return None
+    return None
+
+
+@api_router.get("/account/security")
+async def get_account_security_center(request: Request):
+    user = await get_current_user(request)
+    user_id = str(user.get("_id") or "")
+    current_session_id = get_request_refresh_token_id(request)
+    sessions = await db.auth_sessions.find(
+        {"user_id": user_id, "revoked_at": None},
+        {"_id": 0, "id": 1, "device_label": 1, "source": 1, "ip_display": 1, "created_at": 1, "last_seen_at": 1},
+    ).sort("last_seen_at", -1).to_list(30)
+    return {
+        "mfa_enabled": bool(user.get("mfa_enabled")),
+        "mfa_enabled_at": user.get("mfa_enabled_at"),
+        "recovery_codes_remaining": len(user.get("mfa_recovery_code_hashes") or []),
+        "login_alerts_enabled": bool(user.get("login_alerts_enabled")),
+        "last_login_at": user.get("last_login_at"),
+        "sessions": [{**session, "current": session.get("id") == current_session_id} for session in sessions],
+    }
+
+
+@api_router.post("/account/security/mfa/setup")
+async def setup_account_mfa(payload: SecurityPasswordConfirmation, request: Request):
+    user = await get_current_user(request)
+    stored = await db.users.find_one({"_id": resolve_user_record_id(user.get("_id"))})
+    if not stored or not verify_password(payload.password, stored.get("password_hash") or ""):
+        raise HTTPException(status_code=401, detail="Password confirmation failed")
+    if stored.get("mfa_enabled"):
+        raise HTTPException(status_code=409, detail="Two-factor authentication is already enabled")
+    secret = generate_totp_secret()
+    expires_at = (utc_now() + timedelta(minutes=10)).isoformat()
+    await db.users.update_one(
+        {"_id": stored["_id"]},
+        {"$set": {"mfa_pending_secret_encrypted": encrypt_account_security_value(secret), "mfa_pending_expires_at": expires_at, "updated_at": utc_now().isoformat()}},
+    )
+    issuer = quote_plus("The Record Base")
+    account = quote_plus(stored.get("email") or "account")
+    return {
+        "secret": secret,
+        "otpauth_uri": f"otpauth://totp/{issuer}:{account}?secret={secret}&issuer={issuer}&digits=6&period=30",
+        "expires_at": expires_at,
+    }
+
+
+@api_router.post("/account/security/mfa/enable")
+async def enable_account_mfa(payload: SecurityMfaCode, request: Request):
+    user = await get_current_user(request)
+    stored = await db.users.find_one({"_id": resolve_user_record_id(user.get("_id"))})
+    pending = (stored or {}).get("mfa_pending_secret_encrypted")
+    expires_at = (stored or {}).get("mfa_pending_expires_at")
+    if not pending or not expires_at:
+        raise HTTPException(status_code=400, detail="Start two-factor setup again")
+    try:
+        if datetime.fromisoformat(expires_at) <= utc_now():
+            raise HTTPException(status_code=400, detail="Two-factor setup expired. Start again.")
+        secret = decrypt_account_security_value(pending)
+    except (ValueError, InvalidTag, binascii.Error, UnicodeDecodeError):
+        raise HTTPException(status_code=400, detail="Two-factor setup is invalid. Start again.")
+    if not verify_totp_code(secret, payload.code):
+        raise HTTPException(status_code=400, detail="That authenticator code is invalid or expired")
+    recovery_codes, recovery_hashes = generate_mfa_recovery_codes()
+    now = utc_now().isoformat()
+    await db.users.update_one(
+        {"_id": stored["_id"]},
+        {"$set": {
+            "mfa_enabled": True,
+            "mfa_secret_encrypted": encrypt_account_security_value(secret),
+            "mfa_recovery_code_hashes": recovery_hashes,
+            "mfa_enabled_at": now,
+            "updated_at": now,
+        }, "$unset": {"mfa_pending_secret_encrypted": "", "mfa_pending_expires_at": ""}},
+    )
+    return {"message": "Two-factor authentication enabled", "recovery_codes": recovery_codes}
+
+
+@api_router.post("/account/security/mfa/disable")
+async def disable_account_mfa(payload: SecurityMfaDisable, request: Request):
+    user = await get_current_user(request)
+    stored = await db.users.find_one({"_id": resolve_user_record_id(user.get("_id"))})
+    if not stored or not verify_password(payload.password, stored.get("password_hash") or ""):
+        raise HTTPException(status_code=401, detail="Password confirmation failed")
+    if not stored.get("mfa_enabled"):
+        return {"message": "Two-factor authentication is already disabled"}
+    if not await verify_user_mfa_code(stored, payload.code):
+        raise HTTPException(status_code=400, detail="That authenticator or recovery code is invalid")
+    now = utc_now().isoformat()
+    await db.users.update_one(
+        {"_id": stored["_id"]},
+        {"$set": {"mfa_enabled": False, "mfa_disabled_at": now, "updated_at": now}, "$unset": {
+            "mfa_secret_encrypted": "", "mfa_recovery_code_hashes": "", "mfa_enabled_at": "",
+            "mfa_pending_secret_encrypted": "", "mfa_pending_expires_at": "",
+        }},
+    )
+    return {"message": "Two-factor authentication disabled"}
+
+
+@api_router.patch("/account/security/alerts")
+async def update_account_security_alerts(payload: SecurityAlertPreferences, request: Request):
+    user = await get_current_user(request)
+    now = utc_now().isoformat()
+    await db.users.update_one(
+        {"_id": resolve_user_record_id(user.get("_id"))},
+        {"$set": {"login_alerts_enabled": payload.login_alerts_enabled, "updated_at": now}},
+    )
+    return {"login_alerts_enabled": payload.login_alerts_enabled, "updated_at": now}
+
+
+@api_router.delete("/account/security/sessions/{session_id}")
+async def revoke_account_session(session_id: str, request: Request, response: Response):
+    user = await get_current_user(request)
+    user_id = str(user.get("_id") or "")
+    session = await db.auth_sessions.find_one({"id": session_id, "user_id": user_id, "revoked_at": None}, {"_id": 0})
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    await revoke_refresh_token_id(user_id, session_id)
+    current = get_request_refresh_token_id(request) == session_id
+    if current:
+        response.delete_cookie("access_token", path="/")
+        response.delete_cookie("refresh_token", path="/")
+    return {"message": "Session signed out", "current_session": current}
+
+
+@api_router.post("/account/security/sessions/sign-out-others")
+async def sign_out_other_account_sessions(request: Request):
+    user = await get_current_user(request)
+    user_id = str(user.get("_id") or "")
+    current_session_id = get_request_refresh_token_id(request)
+    if not current_session_id:
+        raise HTTPException(status_code=400, detail="Current session could not be identified")
+    stored = await db.users.find_one({"_id": resolve_user_record_id(user_id)}, {"refresh_token_jtis": 1})
+    other_ids = [token_id for token_id in (stored or {}).get("refresh_token_jtis") or [] if token_id != current_session_id]
+    now = utc_now().isoformat()
+    await db.users.update_one(
+        {"_id": resolve_user_record_id(user_id)},
+        {"$set": {"refresh_token_jti": current_session_id, "refresh_token_jtis": [current_session_id], "updated_at": now}},
+    )
+    await db.auth_sessions.update_many(
+        {"user_id": user_id, "id": {"$ne": current_session_id}, "revoked_at": None},
+        {"$set": {"revoked_at": now, "last_seen_at": now}},
+    )
+    return {"message": "Other sessions signed out", "revoked_count": len(other_ids)}
+
+
+@api_router.get("/account/privacy")
+async def get_account_privacy_center(request: Request):
+    user = await get_current_user(request)
+    user_id = str(user.get("_id") or "")
+    release_query = build_user_id_match_query("user_id", user_id)
+    releases, tickets, posts, deletion_request = await asyncio.gather(
+        db.releases.count_documents(release_query),
+        db.tickets.count_documents(build_user_id_match_query("user_id", user_id)),
+        db.social_posts.count_documents({"author_user_id": user_id}),
+        db.account_deletion_requests.find_one({"user_id": user_id, "status": {"$in": ["pending", "scheduled"]}}, {"_id": 0}),
+    )
+    return {
+        "preferences": {
+            "product_updates": bool(user.get("privacy_product_updates", True)),
+            "marketing_emails": bool(user.get("privacy_marketing_emails", False)),
+            "research_invites": bool(user.get("privacy_research_invites", False)),
+            "essential_service_emails": True,
+            "security_emails": True,
+        },
+        "inventory": {"releases": int(releases or 0), "support_tickets": int(tickets or 0), "social_posts": int(posts or 0)},
+        "deletion_request": _json_safe_value(deletion_request) if deletion_request else None,
+        "export_available": True,
+    }
+
+
+@api_router.patch("/account/privacy/preferences")
+async def update_account_privacy_preferences(payload: PrivacyPreferencesUpdate, request: Request):
+    user = await get_current_user(request)
+    update = {
+        "privacy_product_updates": payload.product_updates,
+        "privacy_marketing_emails": payload.marketing_emails,
+        "privacy_research_invites": payload.research_invites,
+        "privacy_preferences_updated_at": utc_now().isoformat(),
+        "updated_at": utc_now().isoformat(),
+    }
+    await db.users.update_one({"_id": resolve_user_record_id(user.get("_id"))}, {"$set": update})
+    return {"preferences": {
+        "product_updates": payload.product_updates,
+        "marketing_emails": payload.marketing_emails,
+        "research_invites": payload.research_invites,
+        "essential_service_emails": True,
+        "security_emails": True,
+    }}
+
+
+@api_router.get("/account/privacy/export")
+async def export_account_privacy_data(request: Request):
+    user = await get_current_user(request)
+    user_id = str(user.get("_id") or "")
+    release_query = build_user_id_match_query("user_id", user_id)
+    ticket_query = build_user_id_match_query("user_id", user_id)
+    releases, tickets, posts, comments, applications, consents, transactions = await asyncio.gather(
+        db.releases.find(release_query, {"_id": 0}).to_list(5000),
+        db.tickets.find(ticket_query, {"_id": 0}).to_list(1000),
+        db.social_posts.find({"author_user_id": user_id}, {"_id": 0}).to_list(5000),
+        db.social_comments.find({"author_user_id": user_id}, {"_id": 0}).to_list(5000),
+        db.verification_applications.find({"user_id": user_id}, {"_id": 0}).to_list(1000),
+        db.legal_consents.find({"user_id": user_id}, {"_id": 0}).to_list(1000),
+        db.payment_transactions.find(build_user_id_match_query("user_id", user_id), {"_id": 0, "client_secret": 0, "setup_intent_client_secret": 0}).to_list(2000),
+    )
+    profile = {
+        key: user.get(key)
+        for key in (
+            "_id", "email", "name", "legal_name", "artist_name", "label_name", "role", "plan", "created_at",
+            "last_login_at", "verification_status", "verification_type", "compliance_status", "agreement_version_accepted",
+        )
+    }
+    return JSONResponse(
+        content=_json_safe_value({
+            "exported_at": utc_now().isoformat(),
+            "account": profile,
+            "releases": releases,
+            "support_tickets": tickets,
+            "social_posts": posts,
+            "social_comments": comments,
+            "verification_applications": applications,
+            "legal_consents": consents,
+            "payment_history": transactions,
+        }),
+        headers={"Content-Disposition": f'attachment; filename="trb-account-data-{utc_now().date().isoformat()}.json"'},
+    )
+
+
+@api_router.post("/account/privacy/deletion-request")
+async def request_account_deletion(payload: PrivacyDeletionRequest, request: Request):
+    user = await get_current_user(request)
+    stored = await db.users.find_one({"_id": resolve_user_record_id(user.get("_id"))})
+    if get_user_role_key(user) in INTERNAL_ROLES:
+        raise HTTPException(status_code=400, detail="Internal staff accounts require an owner-reviewed offboarding process")
+    if payload.confirmation.strip().upper() != "DELETE":
+        raise HTTPException(status_code=400, detail="Type DELETE to confirm the request")
+    if not stored or not verify_password(payload.password, stored.get("password_hash") or ""):
+        raise HTTPException(status_code=401, detail="Password confirmation failed")
+    user_id = str(user.get("_id") or "")
+    existing = await db.account_deletion_requests.find_one({"user_id": user_id, "status": {"$in": ["pending", "scheduled"]}}, {"_id": 0})
+    if existing:
+        return {"message": "A deletion request is already scheduled", "request": existing}
+    now = utc_now()
+    scheduled_for = now + timedelta(days=14)
+    deletion = {
+        "id": str(uuid.uuid4()),
+        "user_id": user_id,
+        "user_email": user.get("email"),
+        "status": "scheduled",
+        "reason": (payload.reason or "").strip()[:1000] or None,
+        "requested_at": now.isoformat(),
+        "scheduled_for": scheduled_for.isoformat(),
+        "created_at": now.isoformat(),
+        "updated_at": now.isoformat(),
+    }
+    await db.account_deletion_requests.insert_one(deletion)
+    await send_notification_email(
+        user["email"],
+        "Your The Record Base account deletion request",
+        f"<div style='font-family:sans-serif;background:#0a0a0a;color:#fff;padding:28px;border-radius:12px'><h2>Deletion request scheduled</h2><p style='color:#9ca3af;line-height:1.6'>Your request is scheduled for {escape(scheduled_for.strftime('%B %d, %Y'))}. You can cancel it from the Privacy Center before processing begins.</p><a href='{FRONTEND_URL}/privacy-center' style='display:inline-block;background:#fff;color:#000;padding:12px 18px;border-radius:8px;text-decoration:none;font-weight:700'>Open Privacy Center</a></div>",
+    )
+    await send_admin_alert_email(
+        subject=f"Account deletion scheduled: {user.get('email')}",
+        html=f"<p>{escape(user.get('email') or '')} requested account deletion for {escape(scheduled_for.isoformat())}.</p>",
+    )
+    return {"message": "Deletion request scheduled", "request": _json_safe_value(deletion)}
+
+
+@api_router.post("/account/privacy/deletion-request/cancel")
+async def cancel_account_deletion(request: Request):
+    user = await get_current_user(request)
+    now = utc_now().isoformat()
+    result = await db.account_deletion_requests.update_many(
+        {"user_id": str(user.get("_id") or ""), "status": {"$in": ["pending", "scheduled"]}},
+        {"$set": {"status": "canceled", "canceled_at": now, "updated_at": now}},
+    )
+    return {"message": "Deletion request canceled", "canceled": bool(getattr(result, "modified_count", 0))}
 
 # Password Reset
 @api_router.post("/auth/forgot-password")
@@ -64322,11 +65000,22 @@ async def get_public_site_status():
         status_warnings.append("Live site update notice data could not be refreshed and may be temporarily stale.")
         logger.exception("Failed to load public site update notice")
 
+    try:
+        live_components = await get_live_status_components(help_articles_count=help_articles_count)
+    except Exception:
+        live_components = build_public_status_components(
+            maintenance_mode=MAINTENANCE_MODE,
+            help_articles_count=help_articles_count,
+        )
+        status_warnings.append("Live system probes could not be refreshed and fallback status data is being shown.")
+        logger.exception("Failed to refresh live public status probes")
+
     overview = build_public_status_overview(
         maintenance_mode=MAINTENANCE_MODE,
         version=APP_VERSION,
         help_articles_count=help_articles_count,
         announcement=announcement,
+        components=live_components,
     )
     if status_warnings:
         components = [dict(component) for component in overview.get("components") or []]
@@ -64349,13 +65038,15 @@ async def get_public_site_status():
             "tone": "warning",
             "components": components,
         }
+    public_announcement = {key: value for key, value in announcement.items() if key not in {"updated_by", "created_by"}}
+    public_site_update_notice = {key: value for key, value in site_update_notice.items() if key not in {"updated_by", "created_by"}}
     return {
         "maintenance_mode": MAINTENANCE_MODE,
         "message": MAINTENANCE_MESSAGE if MAINTENANCE_MODE else None,
         "version": APP_VERSION,
         "help_articles_count": help_articles_count,
-        "announcement": announcement,
-        "site_update_notice": site_update_notice,
+        "announcement": public_announcement,
+        "site_update_notice": public_site_update_notice,
         "overview": overview,
         "stale": bool(status_warnings),
     }
@@ -64489,14 +65180,30 @@ async def restore_manual_override_queue_releases_to_export_queue():
         logger.info("Restored %s legacy manual override release(s) to the regular export queue.", result.modified_count)
 
 
+async def _status_monitor_loop() -> None:
+    while not _status_monitor_stop.is_set():
+        try:
+            help_articles_count = await db.help_articles.count_documents({"published": True})
+            await get_live_status_components(help_articles_count=help_articles_count, force=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Scheduled system status monitoring failed")
+        try:
+            await asyncio.wait_for(_status_monitor_stop.wait(), timeout=STATUS_MONITOR_INTERVAL_SECONDS)
+        except asyncio.TimeoutError:
+            continue
+
+
 @app.on_event("startup")
 async def startup():
-    global _catalog_reconciliation_task, _acrcloud_queue_task, _admin_queue_rescan_task, _billing_trial_reminder_task, _first_release_award_scan_task
+    global _catalog_reconciliation_task, _acrcloud_queue_task, _admin_queue_rescan_task, _billing_trial_reminder_task, _first_release_award_scan_task, _status_monitor_task
     _catalog_reconciliation_stop.clear()
     _acrcloud_queue_stop.clear()
     _admin_queue_rescan_stop.clear()
     _billing_trial_reminder_stop.clear()
     _first_release_award_scan_stop.clear()
+    _status_monitor_stop.clear()
     ensure_upload_dirs()
     await ensure_startup_indexes()
     await ensure_social_default_blocked_keywords()
@@ -64526,16 +65233,19 @@ async def startup():
             _billing_trial_reminder_task = asyncio.create_task(_billing_trial_reminder_loop())
         if _first_release_award_scan_task is None or _first_release_award_scan_task.done():
             _first_release_award_scan_task = asyncio.create_task(_first_release_award_scan_loop())
+        if _status_monitor_task is None or _status_monitor_task.done():
+            _status_monitor_task = asyncio.create_task(_status_monitor_loop())
     logger.info("The Record Base API started")
 
 @app.on_event("shutdown")
 async def shutdown():
-    global _catalog_reconciliation_task, _acrcloud_queue_task, _admin_queue_rescan_task, _billing_trial_reminder_task, _first_release_award_scan_task
+    global _catalog_reconciliation_task, _acrcloud_queue_task, _admin_queue_rescan_task, _billing_trial_reminder_task, _first_release_award_scan_task, _status_monitor_task
     _catalog_reconciliation_stop.set()
     _acrcloud_queue_stop.set()
     _admin_queue_rescan_stop.set()
     _billing_trial_reminder_stop.set()
     _first_release_award_scan_stop.set()
+    _status_monitor_stop.set()
     if _catalog_reconciliation_task and not _catalog_reconciliation_task.done():
         _catalog_reconciliation_task.cancel()
         try:
@@ -64571,6 +65281,13 @@ async def shutdown():
         except asyncio.CancelledError:
             pass
     _first_release_award_scan_task = None
+    if _status_monitor_task and not _status_monitor_task.done():
+        _status_monitor_task.cancel()
+        try:
+            await _status_monitor_task
+        except asyncio.CancelledError:
+            pass
+    _status_monitor_task = None
     release_background_worker_lock()
     await b2b_api.shutdown_b2b()
     client.close()

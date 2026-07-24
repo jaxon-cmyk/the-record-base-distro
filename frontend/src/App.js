@@ -111,6 +111,8 @@ import Status from "./pages/Status";
 import VerificationPortal from "./pages/VerificationPortal";
 import Account from "./pages/Account";
 import AccountStanding from "./pages/AccountStanding";
+const SecurityCenter = lazy(() => import("./pages/SecurityCenter"));
+const PrivacyCenter = lazy(() => import("./pages/PrivacyCenter"));
 import Awards from "./pages/Awards";
 import Fans from "./pages/Fans";
 import InstantClaim from "./pages/InstantClaim";
@@ -809,6 +811,16 @@ function CoreApp() {
           <Route path="/account-standing" element={
             <ProtectedRoute>
               <AccountStanding />
+            </ProtectedRoute>
+          } />
+          <Route path="/security" element={
+            <ProtectedRoute>
+              <SecurityCenter />
+            </ProtectedRoute>
+          } />
+          <Route path="/privacy-center" element={
+            <ProtectedRoute>
+              <PrivacyCenter />
             </ProtectedRoute>
           } />
           <Route path="/awards" element={

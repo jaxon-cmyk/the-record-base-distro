@@ -4225,7 +4225,7 @@ def test_public_status_overview_sanitizes_and_summarizes_services():
         announcement=announcement,
     )
 
-    assert overview["headline"] == "Core checks are reachable"
+    assert overview["headline"] == "All monitored systems are operational"
     assert "Support Center" in overview["working"]
     assert any(
         component["key"] == "secure-storage" and component["status"] == "not_monitored"
@@ -4251,7 +4251,18 @@ def test_public_site_status_route_includes_overview_data(monkeypatch):
                 "message": "A short maintenance window is in progress.",
             }
 
+    async def fake_live_status_components(**_kwargs):
+        return [{
+            "key": "api-database",
+            "label": "API & Database",
+            "status": "operational",
+            "description": "Live check passed.",
+            "latency_ms": 12,
+            "checked_at": "2026-07-24T12:00:00+00:00",
+        }]
+
     monkeypatch.setattr(server, "db", SimpleNamespace(help_articles=FakeHelpArticles(), site_settings=FakeSiteSettings()))
+    monkeypatch.setattr(server, "get_live_status_components", fake_live_status_components)
 
     result = asyncio.run(server.get_public_site_status())
 
@@ -4260,6 +4271,33 @@ def test_public_site_status_route_includes_overview_data(monkeypatch):
     assert result["announcement"]["enabled"] is True
     assert "overview" in result
     assert result["overview"]["components"]
+
+
+def test_totp_generation_matches_standard_six_digit_vector():
+    secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+    moment = datetime.fromtimestamp(59, tz=timezone.utc)
+
+    assert server.get_totp_code(secret, moment) == "287082"
+    assert server.verify_totp_code(secret, "287082", moment) is True
+    assert server.verify_totp_code(secret, "000000", moment) is False
+
+
+def test_public_status_overview_marks_outage_as_warning():
+    overview = server.build_public_status_overview(
+        maintenance_mode=False,
+        version="dev",
+        help_articles_count=0,
+        announcement=server.serialize_announcement_banner(None),
+        components=[{
+            "key": "secure-storage",
+            "label": "Secure Storage",
+            "status": "outage",
+            "description": "Probe failed.",
+        }],
+    )
+
+    assert overview["tone"] == "warning"
+    assert overview["headline"] == "Some services need attention"
 
 
 def test_run_audio_qc_check_handles_peak_count_order(monkeypatch):
