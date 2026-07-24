@@ -270,6 +270,7 @@ export default function AdminSocial() {
   const [affiliations, setAffiliations] = useState({ organizations: [], items: [] });
   const [affiliationUserId, setAffiliationUserId] = useState('');
   const [affiliationOrganizationId, setAffiliationOrganizationId] = useState('');
+  const [affiliationRelationship, setAffiliationRelationship] = useState('affiliate');
   const [affiliationReason, setAffiliationReason] = useState('');
   const [analytics, setAnalytics] = useState({ summary: {}, daily: [] });
   const [autoSettings, setAutoSettings] = useState(DEFAULT_AUTO_SETTINGS);
@@ -531,6 +532,7 @@ export default function AdminSocial() {
       () => adminAPI.updateSocialAffiliation(affiliationUserId.trim(), {
         organization_user_id: affiliationOrganizationId,
         action: 'assign',
+        relationship: affiliationRelationship,
         reason: affiliationReason,
       }),
       'Organization affiliation assigned.',
@@ -883,6 +885,8 @@ export default function AdminSocial() {
                     setUserId={setAffiliationUserId}
                     organizationId={affiliationOrganizationId}
                     setOrganizationId={setAffiliationOrganizationId}
+                    relationship={affiliationRelationship}
+                    setRelationship={setAffiliationRelationship}
                     reason={affiliationReason}
                     setReason={setAffiliationReason}
                     actionId={actionId}
@@ -1333,10 +1337,11 @@ function PersonRow({ person, actionId, suspensionDays, onVerify, onEligibility, 
   );
 }
 
-function AffiliationsPanel({ data, userId, setUserId, organizationId, setOrganizationId, reason, setReason, actionId, onAssign, onRemove, canManage }) {
+function AffiliationsPanel({ data, userId, setUserId, organizationId, setOrganizationId, relationship, setRelationship, reason, setReason, actionId, onAssign, onRemove, canManage }) {
   const organizations = data?.organizations || [];
   const items = data?.items || [];
   const total = items.reduce((sum, item) => sum + (item.affiliations?.length || 0), 0);
+  const selectedOrganization = organizations.find((organization) => organization.id === organizationId);
   return (
     <div>
       <section className="border-b border-[#2f3336] bg-[#080a0d] p-4 sm:p-5">
@@ -1353,10 +1358,22 @@ function AffiliationsPanel({ data, userId, setUserId, organizationId, setOrganiz
               <Input value={userId} onChange={(event) => setUserId(event.target.value)} placeholder="Paste the person’s user ID" className="mt-1 w-full border-[#2f3336] bg-black text-white" />
             </label>
             <label className="text-xs font-semibold text-[#8b98a5]">Verified organization
-              <Select value={organizationId} onChange={(event) => setOrganizationId(event.target.value)} className="mt-1 w-full rounded-lg">
+              <Select value={organizationId} onChange={(event) => {
+                const nextOrganizationId = event.target.value;
+                setOrganizationId(nextOrganizationId);
+                const nextOrganization = organizations.find((organization) => organization.id === nextOrganizationId);
+                if (!nextOrganization?.staff_eligible && relationship === 'staff') setRelationship('affiliate');
+              }} className="mt-1 w-full rounded-lg">
                 <option value="">Choose an organization</option>
                 {organizations.map((organization) => <option key={organization.id} value={organization.id}>{organization.display_name}{organization.handle ? ` (@${organization.handle})` : ''} · {organization.verification_type}</option>)}
               </Select>
+            </label>
+            <label className="text-xs font-semibold text-[#8b98a5]">Relationship
+              <Select value={relationship} onChange={(event) => setRelationship(event.target.value)} className="mt-1 w-full rounded-lg">
+                <option value="affiliate">Organization affiliation</option>
+                <option value="staff" disabled={!selectedOrganization?.staff_eligible}>TRB Staff</option>
+              </Select>
+              {relationship === 'staff' && <span className="mt-1 block text-[11px] text-[#71767b]">Uses the compact Record Base logo beside the main checkmark, just like an X employee affiliation.</span>}
             </label>
             <label className="text-xs font-semibold text-[#8b98a5] lg:col-span-2">Audit reason
               <Textarea value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Why this account officially represents or belongs to the organization" className="mt-1 min-h-[80px] border-[#2f3336] bg-black text-white" />
@@ -1374,7 +1391,7 @@ function AffiliationsPanel({ data, userId, setUserId, organizationId, setOrganiz
             <Avatar name={item.display_name} src={item.profile_image_url} size="lg" />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2"><p className="truncate font-bold text-white">{item.display_name}</p><VerifiedBadge type={item.verification_type || 'blue'} /><AffiliationBadges affiliations={[affiliation]} /></div>
-              <p className="mt-1 text-sm text-[#71767b]">Affiliated with {affiliation.name}{item.handle ? ` · @${item.handle}` : ''}</p>
+              <p className="mt-1 text-sm text-[#71767b]">{affiliation.relationship === 'staff' ? `TRB Staff · Affiliated with ${affiliation.name}` : `Affiliated with ${affiliation.name}`}{item.handle ? ` · @${item.handle}` : ''}</p>
               <p className="mt-1 truncate text-xs text-[#555]">User ID {item.user_id}</p>
             </div>
             {canManage && <ActionButton disabled={Boolean(actionId) || !reason.trim()} loading={actionId === `affiliation-remove-${item.user_id}-${affiliation.organization_user_id}`} onClick={() => onRemove(item, affiliation)} icon={XCircle} label="Remove affiliation" danger />}
@@ -1575,7 +1592,7 @@ function SafetySettingsPanel({ settings, available, keywordDraft, setKeywordDraf
       <SectionTitle icon={Sparkles} title="Policy simulator" subtitle="Dry run only — it never publishes, removes, warns, or suspends" />
       <section className="border-b border-[#2f3336] bg-[#080a0d] p-4 sm:p-5">
         <form onSubmit={simulate} className="rounded-2xl border border-[#2f3336] bg-[#0f1115] p-4"><Textarea value={simulationText} onChange={(event) => setSimulationText(event.target.value)} placeholder="Paste a sample post to see the decision, score, category, and signals…" className="min-h-28 border-[#2f3336] bg-black text-white" /><Button type="submit" disabled={!available || simulating || !simulationText.trim()} className="mt-3 rounded-full bg-white px-5 font-bold text-black hover:bg-gray-200">{simulating ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Gauge className="mr-2 h-4 w-4" />}Run dry test</Button></form>
-        {simulationResult ? <div className="mt-3 rounded-2xl border border-[#2f3336] bg-black p-4">{simulationResult.error ? <p className="text-sm text-red-300">{simulationResult.error}</p> : <><div className="flex flex-wrap gap-2"><StatusPill label={simulationResult.result?.action || 'allow'} tone={['remove', 'urgent_lock'].includes(simulationResult.result?.action) ? 'red' : simulationResult.result?.action === 'review' ? 'amber' : 'green'} /><StatusPill label={`Risk ${simulationResult.result?.risk_score || 0}`} tone="neutral" /><StatusPill label={simulationResult.result?.category || 'no category'} tone="blue" /></div><p className="mt-3 text-sm text-[#8b98a5]">{simulationResult.result?.reason || 'This sample would publish normally.'}</p><p className="mt-2 break-words text-xs text-[#71767b]">Signals: {(simulationResult.decision?.signals || []).join(', ') || 'none'} · AI: {simulationResult.decision?.ai?.available ? simulationResult.decision.ai.model : 'not configured or unavailable'}</p></>}</div> : null}
+        {simulationResult ? <div className="mt-3 rounded-2xl border border-[#2f3336] bg-black p-4">{simulationResult.error ? <p className="text-sm text-red-300">{simulationResult.error}</p> : <><div className="flex flex-wrap gap-2"><StatusPill label={simulationResult.result?.action || 'allow'} tone={['remove', 'urgent_lock'].includes(simulationResult.result?.action) ? 'red' : simulationResult.result?.action === 'review' ? 'amber' : 'green'} /><StatusPill label={`Risk ${simulationResult.result?.risk_score || 0}`} tone="neutral" /><StatusPill label={simulationResult.result?.category || 'no category'} tone="blue" /></div><p className="mt-3 text-sm text-[#8b98a5]">{simulationResult.result?.reason || 'This sample would publish normally.'}</p><p className="mt-2 break-words text-xs text-[#71767b]">Signals: {(simulationResult.decision?.signals || []).join(', ') || 'none'} · AI: {simulationResult.decision?.ai?.available ? `${simulationResult.decision.ai.provider === 'gemini' ? 'Gemini' : 'OpenAI'} · ${simulationResult.decision.ai.model}` : 'not configured or unavailable'}</p></>}</div> : null}
       </section>
 
       <SectionTitle icon={Check} title="Allowed phrase exceptions" subtitle="One normalized phrase per line; AI safety checks still run" />

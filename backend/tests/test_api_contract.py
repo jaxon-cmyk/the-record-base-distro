@@ -584,6 +584,7 @@ def test_social_author_serializes_organization_affiliation_badges():
             "handle": "therecordbase",
             "profile_image_url": "/uploads/social/trb.png",
             "verification_type": "gray",
+            "relationship": "staff",
         }],
     })
 
@@ -596,6 +597,7 @@ def test_social_author_serializes_organization_affiliation_badges():
         "handle": "therecordbase",
         "profile_image_url": "/uploads/social/trb.png",
         "verification_type": "gray",
+        "relationship": "staff",
         "assigned_at": None,
     }]
 
@@ -646,12 +648,14 @@ def test_owner_can_assign_verified_organization_affiliation(monkeypatch):
         server.SocialAffiliationUpdate(
             organization_user_id=organization_id,
             action="assign",
+            relationship="staff",
             reason="CEO officially represents The Record Base.",
         ),
         SimpleNamespace(),
     ))
 
     assert result["affiliations"][0]["name"] == "The Record Base"
+    assert result["affiliations"][0]["relationship"] == "staff"
     assert users.docs[target_id]["social_affiliations"][0]["organization_user_id"] == organization_id
     assert users.docs[target_id]["social_affiliations"][0]["assigned_by"] == "owner-1"
 
@@ -707,6 +711,63 @@ def test_social_safety_engine_only_urgent_locks_severe_categories(monkeypatch):
     assert violence["action"] == "remove"
     assert threat["category"] == "threats"
     assert threat["action"] == "urgent_lock"
+
+
+def test_social_ai_moderation_supports_gemini_backend_provider(monkeypatch):
+    captured = {}
+
+    class GeminiResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            scores = {category: 0 for category in server.SOCIAL_AI_SOURCE_CATEGORIES}
+            scores["harassment/threatening"] = 0.86
+            return {
+                "candidates": [{
+                    "content": {
+                        "parts": [{"text": server.json.dumps({"flagged": True, "scores": scores})}],
+                    },
+                }],
+            }
+
+    def fake_post(url, *, headers, json, timeout):
+        captured.update({"url": url, "headers": headers, "payload": json, "timeout": timeout})
+        return GeminiResponse()
+
+    monkeypatch.setenv("SOCIAL_AI_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setattr(server.requests, "post", fake_post)
+
+    result = asyncio.run(server.get_social_ai_moderation(
+        "This is a test moderation sample.",
+        None,
+        {"ai_enabled": True, "ai_provider": "gemini", "ai_model": "gemini-2.5-flash-lite"},
+    ))
+
+    assert result["available"] is True
+    assert result["provider"] == "gemini"
+    assert result["scores"]["harassment/threatening"] == 0.86
+    assert result["categories"]["harassment/threatening"] is True
+    assert captured["headers"]["x-goog-api-key"] == "test-gemini-key"
+    assert "test-gemini-key" not in captured["url"]
+    assert captured["url"].endswith("/models/gemini-2.5-flash-lite:generateContent")
+    assert captured["payload"]["generationConfig"]["responseMimeType"] == "application/json"
+
+
+def test_social_ai_moderation_reports_missing_gemini_key(monkeypatch):
+    monkeypatch.setenv("SOCIAL_AI_PROVIDER", "gemini")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    result = asyncio.run(server.get_social_ai_moderation(
+        "Clean sample",
+        None,
+        {"ai_enabled": True, "ai_provider": "gemini", "ai_model": "gemini-2.5-flash-lite"},
+    ))
+
+    assert result["available"] is False
+    assert result["provider"] == "gemini"
+    assert result["error"] == "GEMINI_API_KEY is not configured"
 
 
 def test_social_post_creation_is_publish_first_and_returns_safe_removal_state(monkeypatch):
