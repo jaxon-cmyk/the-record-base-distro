@@ -742,7 +742,7 @@ def test_social_ai_moderation_supports_gemini_backend_provider(monkeypatch):
     result = asyncio.run(server.get_social_ai_moderation(
         "This is a test moderation sample.",
         None,
-        {"ai_enabled": True, "ai_provider": "gemini", "ai_model": "gemini-2.5-flash-lite"},
+        {"ai_enabled": True, "ai_provider": "gemini", "ai_model": "gemini-3.5-flash-lite"},
     ))
 
     assert result["available"] is True
@@ -751,7 +751,7 @@ def test_social_ai_moderation_supports_gemini_backend_provider(monkeypatch):
     assert result["categories"]["harassment/threatening"] is True
     assert captured["headers"]["x-goog-api-key"] == "test-gemini-key"
     assert "test-gemini-key" not in captured["url"]
-    assert captured["url"].endswith("/models/gemini-2.5-flash-lite:generateContent")
+    assert captured["url"].endswith("/models/gemini-3.5-flash-lite:generateContent")
     assert captured["payload"]["generationConfig"]["responseMimeType"] == "application/json"
 
 
@@ -762,12 +762,57 @@ def test_social_ai_moderation_reports_missing_gemini_key(monkeypatch):
     result = asyncio.run(server.get_social_ai_moderation(
         "Clean sample",
         None,
-        {"ai_enabled": True, "ai_provider": "gemini", "ai_model": "gemini-2.5-flash-lite"},
+        {"ai_enabled": True, "ai_provider": "gemini", "ai_model": "gemini-3.5-flash-lite"},
     ))
 
     assert result["available"] is False
     assert result["provider"] == "gemini"
     assert result["error"] == "GEMINI_API_KEY is not configured"
+
+
+def test_social_ai_moderation_falls_back_when_configured_gemini_model_is_retired(monkeypatch):
+    requested_urls = []
+
+    class RetiredModelResponse:
+        status_code = 404
+
+        def raise_for_status(self):
+            raise server.requests.HTTPError("model retired", response=self)
+
+    class CurrentModelResponse:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            scores = {category: 0 for category in server.SOCIAL_AI_SOURCE_CATEGORIES}
+            return {
+                "candidates": [{
+                    "content": {
+                        "parts": [{"text": server.json.dumps({"flagged": False, "scores": scores})}],
+                    },
+                }],
+            }
+
+    def fake_post(url, **_kwargs):
+        requested_urls.append(url)
+        return RetiredModelResponse() if "gemini-2.5-flash-lite" in url else CurrentModelResponse()
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setattr(server.requests, "post", fake_post)
+
+    result = asyncio.run(server.get_social_ai_moderation(
+        "Clean sample",
+        None,
+        {"ai_enabled": True, "ai_provider": "gemini", "ai_model": "gemini-2.5-flash-lite"},
+    ))
+
+    assert result["available"] is True
+    assert result["model"] == "gemini-3.5-flash-lite"
+    assert result["requested_model"] == "gemini-2.5-flash-lite"
+    assert result["model_fallback_used"] is True
+    assert len(requested_urls) == 2
 
 
 def test_social_post_creation_is_publish_first_and_returns_safe_removal_state(monkeypatch):
@@ -2189,6 +2234,70 @@ def test_team_enterprise_grant_detects_enterprise_owner(monkeypatch):
     monkeypatch.setattr(server, "db", SimpleNamespace(users=FakeUsers()))
 
     assert asyncio.run(server.team_grants_enterprise_portal_access("team-1")) is True
+
+
+def test_label_owner_can_remove_member_without_deleting_account(monkeypatch):
+    owner_id = server.ObjectId()
+    member_id = server.ObjectId()
+    owner = {
+        "_id": str(owner_id),
+        "email": "owner@label.test",
+        "name": "Label Owner",
+        "role": "label_owner",
+    }
+    member = {
+        "_id": member_id,
+        "email": "artist@label.test",
+        "name": "Label Artist",
+        "role": "artist",
+        "team_id": str(owner_id),
+        "enterprise_access_enabled": True,
+    }
+
+    class Users:
+        def __init__(self):
+            self.update = None
+
+        async def find_one(self, query, *_args, **_kwargs):
+            return dict(member) if query.get("_id") == member_id else None
+
+        async def update_one(self, query, update):
+            self.update = (query, update)
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+    users = Users()
+    monkeypatch.setattr(server, "db", SimpleNamespace(users=users))
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value=owner))
+    monkeypatch.setattr(server, "log_activity_event", AsyncMock(return_value=None))
+    monkeypatch.setattr(server, "create_user_notification", AsyncMock(return_value=None))
+
+    result = asyncio.run(server.remove_team_member(str(member_id), SimpleNamespace()))
+
+    assert result == {
+        "message": "Team member removed",
+        "member_id": str(member_id),
+        "account_deleted": False,
+    }
+    assert users.update[1]["$set"]["role"] == "artist"
+    assert users.update[1]["$set"]["former_team_id"] == str(owner_id)
+    assert "team_id" in users.update[1]["$unset"]
+    assert "enterprise_access_enabled" in users.update[1]["$unset"]
+
+
+def test_label_manager_cannot_remove_team_member(monkeypatch):
+    manager = {
+        "_id": str(server.ObjectId()),
+        "email": "manager@label.test",
+        "role": "label_manager",
+        "team_id": str(server.ObjectId()),
+    }
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value=manager))
+
+    with pytest.raises(server.HTTPException) as exc:
+        asyncio.run(server.remove_team_member(str(server.ObjectId()), SimpleNamespace()))
+
+    assert exc.value.status_code == 403
+    assert exc.value.detail == "Only the team owner can remove members"
 
 
 def test_public_upload_route_serves_sourceaudio_audio_files(tmp_path, monkeypatch):
@@ -7470,6 +7579,49 @@ def test_music_queue_auto_approves_cleared_release_at_80_percent(monkeypatch):
     assert releases.doc["auto_approval_confidence"] == 0.80
     assert releases.doc["approved_by"] == "system:music-moderation"
     assert {"status": "pending", "moderation_status": "CLEARED"} in releases.update[0]["$and"]
+
+
+def test_music_queue_ai_summary_uses_gemini(monkeypatch):
+    captured = {}
+
+    class GeminiResponse:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "candidates": [{
+                    "content": {"parts": [{"text": "Ready Release is prepared for queue review.\n- Rights certified"}]},
+                }],
+            }
+
+    def fake_post(url, **kwargs):
+        captured["url"] = url
+        captured.update(kwargs)
+        return GeminiResponse()
+
+    monkeypatch.setenv("ADMIN_QUEUE_AI_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("GEMINI_ADMIN_QUEUE_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setattr(server.requests, "post", fake_post)
+
+    result = asyncio.run(server.generate_admin_queue_ai_summary({
+        "id": "release-gemini-summary",
+        "title": "Ready Release",
+        "status": "pending",
+        "distribution_mode": "music",
+        "primary_artists": ["Test Artist"],
+        "rights_certified": True,
+        "tracks": [{"title": "Ready Track"}],
+    }))
+
+    assert result["admin_ai_summary_provider"] == "gemini"
+    assert result["admin_ai_summary_model"] == "gemini-3.5-flash-lite"
+    assert "Ready Release" in result["admin_ai_summary"]
+    assert captured["headers"]["x-goog-api-key"] == "test-gemini-key"
+    assert captured["url"].endswith("/models/gemini-3.5-flash-lite:generateContent")
 
 
 def test_music_queue_keeps_release_below_80_percent_for_human_review(monkeypatch):

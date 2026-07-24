@@ -14,7 +14,7 @@ import {
 } from '../components/ui/dialog';
 import {
   Users, UserPlus, Loader2, Crown, Shield,
-  Music, Eye, Mail, Clock, Lock, Wallet,
+  Music, Eye, Mail, Clock, Lock, Wallet, Trash2,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { hasTeamAccess } from '../lib/entitlements';
@@ -43,6 +43,8 @@ export default function LabelTeam() {
   const [inviteRoleDrafts, setInviteRoleDrafts] = useState({});
   const [updatingMemberId, setUpdatingMemberId] = useState('');
   const [updatingInviteId, setUpdatingInviteId] = useState('');
+  const [removingMemberId, setRemovingMemberId] = useState('');
+  const [success, setSuccess] = useState('');
 
   const isAdmin = user && ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
   const isLabelPlan = hasTeamAccess(user) || isAdmin;
@@ -118,6 +120,28 @@ export default function LabelTeam() {
       setError(err.response?.data?.detail || 'Failed to update team member role');
     } finally {
       setUpdatingMemberId('');
+    }
+  };
+
+  const handleRemoveMember = async (member) => {
+    if (manualReviewLocked) {
+      setError('Your account is under review. Team changes are locked for now.');
+      return;
+    }
+    const memberName = member.name || member.email || 'this team member';
+    if (!window.confirm(`Remove ${memberName} from this team? Their TRB account will not be deleted.`)) return;
+
+    setError('');
+    setSuccess('');
+    setRemovingMemberId(member.id);
+    try {
+      await teamAPI.removeMember(member.id);
+      setSuccess(`${memberName} was removed from the team.`);
+      await loadTeam();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to remove team member.');
+    } finally {
+      setRemovingMemberId('');
     }
   };
 
@@ -317,6 +341,12 @@ export default function LabelTeam() {
 
         {manualReviewLocked && <ManualReviewNotice user={user} className="mb-6" />}
 
+        {(error || success) && (
+          <div className={`mb-6 rounded-lg border px-4 py-3 text-sm ${error ? 'border-red-500/40 bg-red-500/10 text-red-300' : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'}`} role="status">
+            {error || success}
+          </div>
+        )}
+
         {loading && teamData.members.length === 0 && teamData.invites.length === 0 ? (
           <div className="flex items-center justify-center py-20">
             <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
@@ -363,7 +393,7 @@ export default function LabelTeam() {
                             <p className="text-sm text-gray-400">{member.email}</p>
                           </div>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center justify-end gap-2">
                           {canEditMember ? (
                             <>
                               <Select
@@ -388,6 +418,17 @@ export default function LabelTeam() {
                                 disabled={manualReviewLocked || updatingMemberId === member.id || (memberRoleDrafts[member.id] || member.role) === member.role}
                               >
                                 {updatingMemberId === member.id ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save'}
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="border-red-500/30 text-red-300 hover:bg-red-500/10 hover:text-red-200"
+                                onClick={() => handleRemoveMember(member)}
+                                disabled={manualReviewLocked || removingMemberId === member.id}
+                                data-testid={`remove-team-member-${i}`}
+                                aria-label={`Remove ${member.name || member.email || 'team member'}`}
+                              >
+                                {removingMemberId === member.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Trash2 className="mr-2 h-4 w-4" />Remove</>}
                               </Button>
                             </>
                           ) : (

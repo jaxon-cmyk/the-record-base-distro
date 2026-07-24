@@ -26531,8 +26531,26 @@ async def generate_admin_queue_ai_summary(release: dict) -> dict:
     now = datetime.now(timezone.utc).isoformat()
     source = build_admin_queue_ai_summary_source(release)
 
-    model = (os.environ.get("ADMIN_QUEUE_AI_MODEL") or "").strip()
-    api_key = (os.environ.get("OPENAI_API_KEY") or "").strip()
+    provider = (
+        os.environ.get("ADMIN_QUEUE_AI_PROVIDER")
+        or os.environ.get(SOCIAL_AI_PROVIDER_ENV)
+        or ("gemini" if (os.environ.get("GEMINI_API_KEY") or "").strip() else "openai")
+    ).strip().lower()
+    if provider not in {"gemini", "openai"}:
+        provider = "gemini" if (os.environ.get("GEMINI_API_KEY") or "").strip() else "openai"
+
+    configured_model = (os.environ.get("ADMIN_QUEUE_AI_MODEL") or "").strip()
+    if provider == "gemini":
+        model = (
+            os.environ.get("GEMINI_ADMIN_QUEUE_MODEL")
+            or (configured_model if configured_model.startswith("gemini-") else "")
+            or os.environ.get("GEMINI_SOCIAL_MODERATION_MODEL")
+            or SOCIAL_GEMINI_DEFAULT_MODEL
+        ).strip()
+        api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    else:
+        model = configured_model
+        api_key = (os.environ.get("OPENAI_API_KEY") or "").strip()
     enabled = os.environ.get("ADMIN_QUEUE_AI_ENABLED", "true").lower() not in {"0", "false", "no"}
 
     if not enabled:
@@ -26547,19 +26565,17 @@ async def generate_admin_queue_ai_summary(release: dict) -> dict:
 
     if not api_key or not model:
         summary = build_admin_queue_ai_summary_fallback(source)
+        env_name = "GEMINI_API_KEY" if provider == "gemini" else "OPENAI_API_KEY"
         return {
             "admin_ai_summary": normalize_admin_queue_ai_summary_text(summary),
             "admin_ai_summary_provider": "fallback",
             "admin_ai_summary_model": None,
             "admin_ai_summary_updated_at": now,
             "admin_ai_summary_source_version": 1,
-            "admin_ai_summary_note": "Set OPENAI_API_KEY and ADMIN_QUEUE_AI_MODEL to enable LLM summaries.",
+            "admin_ai_summary_note": f"Set {env_name} and the queue AI model to enable LLM summaries.",
         }
 
     try:
-        from openai import OpenAI  # type: ignore
-
-        client = OpenAI(api_key=api_key)
         system_prompt = (
             "Write a concise internal admin summary of a music release queue item based only on the provided JSON.\n"
             "Rules:\n"
@@ -26572,22 +26588,68 @@ async def generate_admin_queue_ai_summary(release: dict) -> dict:
             "Line 2+: short bullets starting with '-'."
         )
         user_prompt = json.dumps(source, ensure_ascii=False)
+        resolved_model = model
+        if provider == "gemini":
+            models_to_try = list(dict.fromkeys((model, *SOCIAL_GEMINI_FALLBACK_MODELS)))
+            last_error: Optional[Exception] = None
+            text = ""
+            for candidate_model in models_to_try:
+                if not re.fullmatch(r"[A-Za-z0-9._-]+", candidate_model or ""):
+                    raise ValueError("Invalid Gemini queue summary model name")
+                try:
+                    response = await asyncio.to_thread(
+                        requests.post,
+                        f"https://generativelanguage.googleapis.com/v1beta/models/{candidate_model}:generateContent",
+                        headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                        json={
+                            "systemInstruction": {"parts": [{"text": system_prompt}]},
+                            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                            "generationConfig": {
+                                "temperature": 0.2,
+                                "maxOutputTokens": 320,
+                            },
+                        },
+                        timeout=15,
+                    )
+                    response.raise_for_status()
+                    payload = response.json()
+                    parts = (((payload.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+                    text = next((part.get("text") for part in parts if isinstance(part, dict) and part.get("text")), "").strip()
+                    if not text:
+                        raise ValueError("Gemini returned no queue summary")
+                    resolved_model = candidate_model
+                    break
+                except requests.HTTPError as exc:
+                    last_error = exc
+                    if getattr(exc.response, "status_code", None) == 404 and candidate_model != models_to_try[-1]:
+                        logger.warning("Admin queue Gemini model %s is unavailable; trying a current fallback model.", candidate_model)
+                        continue
+                    raise
+                except Exception as exc:
+                    last_error = exc
+                    raise
+            if not text:
+                raise last_error or ValueError("Gemini returned no queue summary")
+        else:
+            from openai import OpenAI  # type: ignore
 
-        completion = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            temperature=0.2,
-            max_tokens=260,
-        )
-        text = (completion.choices[0].message.content or "").strip()
+            client = OpenAI(api_key=api_key)
+            completion = await asyncio.to_thread(
+                client.chat.completions.create,
+                model=model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=0.2,
+                max_tokens=260,
+            )
+            text = (completion.choices[0].message.content or "").strip()
         summary = normalize_admin_queue_ai_summary_text(text) or build_admin_queue_ai_summary_fallback(source)
         return {
             "admin_ai_summary": summary,
-            "admin_ai_summary_provider": "openai",
-            "admin_ai_summary_model": model,
+            "admin_ai_summary_provider": provider,
+            "admin_ai_summary_model": resolved_model,
             "admin_ai_summary_updated_at": now,
             "admin_ai_summary_source_version": 1,
         }
@@ -35715,7 +35777,8 @@ SOCIAL_AI_CATEGORY_MAP = {
 }
 SOCIAL_AI_SOURCE_CATEGORIES = tuple(SOCIAL_AI_CATEGORY_MAP)
 SOCIAL_AI_PROVIDER_ENV = "SOCIAL_AI_PROVIDER"
-SOCIAL_GEMINI_DEFAULT_MODEL = "gemini-2.5-flash-lite"
+SOCIAL_GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite"
+SOCIAL_GEMINI_FALLBACK_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest")
 SOCIAL_DEFAULT_BLOCKED_KEYWORDS = (
     {
         "id": "default-send-your-password",
@@ -38466,11 +38529,40 @@ async def get_social_ai_moderation(body: str, media_url: Optional[str], settings
         return {"enabled": True, "available": False, "scores": {}, "categories": {}, "provider": provider, "error": f"{env_name} is not configured"}
     if provider == "gemini":
         model = str(settings.get("ai_model") or SOCIAL_GEMINI_DEFAULT_MODEL)
-        try:
-            return await asyncio.to_thread(call_gemini_social_moderation, body, media_url, api_key, model)
-        except Exception as exc:
-            logger.warning("TRB Today Gemini moderation unavailable: %s", exc)
-            return {"enabled": True, "available": False, "scores": {}, "categories": {}, "provider": provider, "model": model, "error": str(exc)[:500]}
+        models_to_try = list(dict.fromkeys((model, *SOCIAL_GEMINI_FALLBACK_MODELS)))
+        last_error: Optional[Exception] = None
+        for candidate_model in models_to_try:
+            try:
+                result = await asyncio.to_thread(
+                    call_gemini_social_moderation,
+                    body,
+                    media_url,
+                    api_key,
+                    candidate_model,
+                )
+                if candidate_model != model:
+                    result["requested_model"] = model
+                    result["model_fallback_used"] = True
+                return result
+            except requests.HTTPError as exc:
+                last_error = exc
+                if getattr(exc.response, "status_code", None) == 404 and candidate_model != models_to_try[-1]:
+                    logger.warning("TRB Today Gemini model %s is unavailable; trying a current fallback model.", candidate_model)
+                    continue
+                break
+            except Exception as exc:
+                last_error = exc
+                break
+        logger.warning("TRB Today Gemini moderation unavailable: %s", last_error)
+        return {
+            "enabled": True,
+            "available": False,
+            "scores": {},
+            "categories": {},
+            "provider": provider,
+            "model": model,
+            "error": str(last_error)[:500],
+        }
     input_items: List[dict] = [{"type": "text", "text": body}]
     safe_media_url = get_safe_social_url(media_url, allow_social_upload=True)
     if safe_media_url and safe_media_url.startswith(("https://", "http://")):
@@ -45218,6 +45310,78 @@ async def update_team_member(member_id: str, request: Request):
 
     updated_member = await db.users.find_one({"_id": member["_id"]}, {"_id": 0, "password_hash": 0})
     return {"message": "Team member updated", "member": updated_member}
+
+
+@api_router.delete("/team/members/{member_id}")
+async def remove_team_member(member_id: str, request: Request):
+    user = await get_current_user(request)
+    require_not_manual_review(user, "remove team members")
+    if not can_manage_team_members(user):
+        raise HTTPException(status_code=403, detail="You do not have permission to remove team members")
+
+    team_id = user.get("team_id") or user.get("_id")
+    is_team_owner = (
+        user.get("role") == "label_owner"
+        and str(user.get("_id") or "") == str(team_id or "")
+    )
+    if not is_team_owner and user.get("role") not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Only the team owner can remove members")
+
+    try:
+        member_object_id = ObjectId(member_id)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid team member id")
+
+    member = await db.users.find_one({"_id": member_object_id})
+    if not member:
+        raise HTTPException(status_code=404, detail="Team member not found")
+    if str(member.get("team_id") or "") != str(team_id or ""):
+        raise HTTPException(status_code=403, detail="This team member does not belong to your team")
+    if member.get("role") == "label_owner" or str(member.get("_id")) == str(user.get("_id")):
+        raise HTTPException(status_code=400, detail="The team owner cannot be removed")
+
+    removed_at = datetime.now(timezone.utc).isoformat()
+    await db.users.update_one(
+        {"_id": member["_id"], "team_id": member.get("team_id")},
+        {
+            "$set": {
+                "role": "artist",
+                "team_access_enabled": False,
+                "removed_from_team_at": removed_at,
+                "removed_from_team_by": str(user.get("_id") or user.get("email") or "owner"),
+                "former_team_id": str(team_id),
+                "updated_at": removed_at,
+            },
+            "$unset": {
+                "team_id": "",
+                "label_name": "",
+                "enterprise_portal_enabled": "",
+                "enterprise_access_enabled": "",
+            },
+        },
+    )
+    await log_activity_event(
+        action="team_member_removed",
+        message=f'Removed {member.get("email", "a team member")} from the team.',
+        actor=user,
+        team_id=str(team_id),
+        metadata={"member_id": member_id, "member_email": member.get("email")},
+    )
+    if member.get("email"):
+        await create_user_notification(
+            user_email=member["email"],
+            title="Team access removed",
+            body="Your access to this label team has been removed. Your personal TRB account remains available.",
+            notification_type="team_member_removed",
+            link="/dashboard",
+            metadata={"former_team_id": str(team_id)},
+        )
+
+    return {
+        "message": "Team member removed",
+        "member_id": member_id,
+        "account_deleted": False,
+    }
 
 
 @api_router.patch("/team/invites/{invite_id}")

@@ -693,6 +693,7 @@ export const teamAPI = {
   get: () => api.get('/team'),
   invite: (data) => api.post('/team/invite', data),
   updateMember: (id, data) => api.patch(`/team/members/${id}`, data),
+  removeMember: (id) => api.delete(`/team/members/${id}`),
   updateInvite: (id, data) => api.patch(`/team/invites/${id}`, data),
   getInvite: (inviteId) => api.get(`/team/invites/${inviteId}`),
   acceptInvite: (inviteId) => api.post(`/team/invites/${inviteId}/accept`),
