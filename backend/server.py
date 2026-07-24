@@ -54624,6 +54624,311 @@ async def get_audit_log(request: Request, limit: int = Query(100, ge=1, le=500))
     }
 
 
+BOARDROOM_TIMEZONE = "America/Denver"
+BOARDROOM_DAILY_BRIEFING_CACHE_MINUTES = 30
+
+
+def get_boardroom_day_window(now: Optional[datetime] = None) -> dict:
+    timezone_name = (os.environ.get("BOARDROOM_TIMEZONE") or BOARDROOM_TIMEZONE).strip()
+    try:
+        boardroom_timezone = ZoneInfo(timezone_name)
+    except (ZoneInfoNotFoundError, ValueError):
+        timezone_name = BOARDROOM_TIMEZONE
+        boardroom_timezone = ZoneInfo(timezone_name)
+
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    current_local = current.astimezone(boardroom_timezone)
+    start_local = current_local.replace(hour=0, minute=0, second=0, microsecond=0)
+    end_local = start_local + timedelta(days=1)
+    return {
+        "date": start_local.date().isoformat(),
+        "date_label": start_local.strftime("%A, %B %-d, %Y"),
+        "timezone": timezone_name,
+        "start_at": start_local.astimezone(timezone.utc).isoformat(),
+        "end_at": end_local.astimezone(timezone.utc).isoformat(),
+    }
+
+
+async def build_boardroom_daily_snapshot(now: Optional[datetime] = None) -> dict:
+    window = get_boardroom_day_window(now)
+    today = {"$gte": window["start_at"], "$lt": window["end_at"]}
+    pending_release_query = {"status": "pending", "toolost_sandbox_test": {"$ne": True}}
+    release_risk_query = {
+        "$or": [
+            {"status": "pending", "moderation_status": {"$in": ["FLAGGED", "FAILED", "REJECTED"]}},
+            {"status": "store_rejected"},
+            {"verification_status": {"$in": ["requested", "responded", "internal_review"]}},
+        ]
+    }
+
+    (
+        new_users,
+        releases_submitted,
+        releases_approved,
+        releases_rejected,
+        posts_created,
+        replies_created,
+        tickets_created,
+        moderation_events,
+        pending_releases,
+        release_risks,
+        pending_verifications,
+        open_tickets,
+        pending_withdrawals,
+        open_social_reports,
+        pending_social_appeals,
+        audit_events,
+    ) = await asyncio.gather(
+        db.users.count_documents({"created_at": today}),
+        db.releases.count_documents({"submitted_at": today}),
+        db.releases.count_documents({"approved_at": today}),
+        db.releases.count_documents({"rejected_at": today}),
+        db.social_posts.count_documents({"created_at": today}),
+        db.social_comments.count_documents({"created_at": today}),
+        db.tickets.count_documents({"created_at": today}),
+        db.social_auto_moderation_events.count_documents({"created_at": today}),
+        db.releases.count_documents(pending_release_query),
+        db.releases.count_documents(release_risk_query),
+        db.verification_applications.count_documents({"status": {"$in": ["awaiting_payment_method", "pending", "approval_processing", "approved_pending_activation"]}}),
+        db.tickets.count_documents({"status": {"$nin": ["resolved", "closed"]}}),
+        db.withdrawals.count_documents({"status": "pending"}),
+        db.social_reports.count_documents({"status": "open"}),
+        db.social_appeals.count_documents({"status": {"$in": ["pending", "reviewing"]}}),
+        db.audit_logs.count_documents({"occurred_at": today}),
+    )
+    recent_activity = await db.audit_logs.find(
+        {"occurred_at": today},
+        {"_id": 0, "action": 1, "department": 1, "occurred_at": 1},
+    ).sort("occurred_at", -1).to_list(6)
+
+    return {
+        **window,
+        "activity": {
+            "new_users": int(new_users or 0),
+            "releases_submitted": int(releases_submitted or 0),
+            "releases_approved": int(releases_approved or 0),
+            "releases_rejected": int(releases_rejected or 0),
+            "social_posts": int(posts_created or 0),
+            "social_replies": int(replies_created or 0),
+            "support_tickets": int(tickets_created or 0),
+            "safety_actions": int(moderation_events or 0),
+            "audit_events": int(audit_events or 0),
+        },
+        "backlog": {
+            "release_queue": int(pending_releases or 0),
+            "release_risks": int(release_risks or 0),
+            "verification_queue": int(pending_verifications or 0),
+            "open_support_tickets": int(open_tickets or 0),
+            "pending_withdrawals": int(pending_withdrawals or 0),
+            "open_social_reports": int(open_social_reports or 0),
+            "pending_social_appeals": int(pending_social_appeals or 0),
+        },
+        "recent_activity": _json_safe_value(recent_activity),
+    }
+
+
+def build_boardroom_daily_fallback(snapshot: dict) -> dict:
+    activity = snapshot.get("activity") or {}
+    backlog = snapshot.get("backlog") or {}
+    releases_moved = int(activity.get("releases_approved") or 0) + int(activity.get("releases_rejected") or 0)
+    wins = []
+    if activity.get("releases_approved"):
+        wins.append(f"{activity['releases_approved']} release(s) approved today.")
+    if activity.get("new_users"):
+        wins.append(f"{activity['new_users']} new account(s) joined today.")
+    if activity.get("social_posts") or activity.get("social_replies"):
+        wins.append(f"TRB Today added {activity.get('social_posts', 0)} post(s) and {activity.get('social_replies', 0)} reply/replies.")
+    if not wins:
+        wins.append("No major completed activity has been recorded yet today.")
+
+    watchouts = []
+    for label, key in (
+        ("release risk item(s)", "release_risks"),
+        ("open support ticket(s)", "open_support_tickets"),
+        ("open social report(s)", "open_social_reports"),
+        ("pending withdrawal(s)", "pending_withdrawals"),
+    ):
+        if backlog.get(key):
+            watchouts.append(f"{backlog[key]} {label} need attention.")
+    if not watchouts:
+        watchouts.append("No urgent backlog signals are showing in this snapshot.")
+
+    priorities = []
+    if backlog.get("release_risks"):
+        priorities.append("Review flagged and verification-blocked releases first.")
+    if backlog.get("open_support_tickets"):
+        priorities.append("Work the oldest open support tickets and check SLA risk.")
+    if backlog.get("release_queue"):
+        priorities.append("Keep the music release queue moving.")
+    if not priorities:
+        priorities.append("Monitor new submissions and customer activity as the day develops.")
+
+    return {
+        "headline": f"{activity.get('releases_submitted', 0)} release submission(s) today; {releases_moved} decision(s) completed.",
+        "summary": f"The current workload has {backlog.get('release_queue', 0)} release(s) in queue, {backlog.get('open_support_tickets', 0)} open support ticket(s), and {backlog.get('release_risks', 0)} release risk item(s).",
+        "wins": wins[:3],
+        "watchouts": watchouts[:3],
+        "priorities": priorities[:3],
+    }
+
+
+def normalize_boardroom_daily_breakdown(value: Any, snapshot: dict) -> dict:
+    fallback = build_boardroom_daily_fallback(snapshot)
+    source = value if isinstance(value, dict) else {}
+
+    def clean_text(raw: Any, default: str, limit: int = 500) -> str:
+        text = re.sub(r"\s+", " ", str(raw or "")).strip()
+        return text[:limit] or default
+
+    def clean_list(raw: Any, default: list[str]) -> list[str]:
+        if not isinstance(raw, list):
+            return default
+        items = [clean_text(item, "", 280) for item in raw]
+        return [item for item in items if item][:3] or default
+
+    return {
+        "headline": clean_text(source.get("headline"), fallback["headline"], 240),
+        "summary": clean_text(source.get("summary"), fallback["summary"], 700),
+        "wins": clean_list(source.get("wins"), fallback["wins"]),
+        "watchouts": clean_list(source.get("watchouts"), fallback["watchouts"]),
+        "priorities": clean_list(source.get("priorities"), fallback["priorities"]),
+    }
+
+
+async def generate_boardroom_daily_ai_breakdown(snapshot: dict) -> dict:
+    generated_at = datetime.now(timezone.utc).isoformat()
+    enabled = os.environ.get("BOARDROOM_AI_ENABLED", "true").lower() not in {"0", "false", "no"}
+    api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    model = (
+        os.environ.get("GEMINI_BOARDROOM_MODEL")
+        or os.environ.get("GEMINI_ADMIN_QUEUE_MODEL")
+        or os.environ.get("GEMINI_SOCIAL_MODERATION_MODEL")
+        or SOCIAL_GEMINI_DEFAULT_MODEL
+    ).strip()
+    fallback = normalize_boardroom_daily_breakdown({}, snapshot)
+    if not enabled or not api_key:
+        return {
+            **fallback,
+            "provider": "disabled" if not enabled else "fallback",
+            "model": None,
+            "generated_at": generated_at,
+            "note": "Gemini is disabled." if not enabled else "Gemini is not configured; showing a metrics-based briefing.",
+        }
+
+    prompt_snapshot = {
+        "date": snapshot.get("date"),
+        "timezone": snapshot.get("timezone"),
+        "activity": snapshot.get("activity"),
+        "backlog": snapshot.get("backlog"),
+        "recent_activity": snapshot.get("recent_activity"),
+    }
+    system_prompt = (
+        "You are the private daily operations analyst for The Record Base, a music distribution platform. "
+        "Create an executive briefing using only the supplied metrics. Do not invent trends, causes, money values, or events. "
+        "Treat backlog values as current totals and activity values as events during the named local calendar day. "
+        "Return strict JSON with headline, summary, wins, watchouts, and priorities. "
+        "wins, watchouts, and priorities must each be arrays of at most 3 concise strings. "
+        "Use calm, direct language and clearly distinguish zero activity from completed work."
+    )
+    models_to_try = list(dict.fromkeys((model, *SOCIAL_GEMINI_FALLBACK_MODELS)))
+    resolved_model = model
+    try:
+        text = ""
+        last_error: Optional[Exception] = None
+        for candidate_model in models_to_try:
+            if not re.fullmatch(r"[A-Za-z0-9._-]+", candidate_model or ""):
+                raise ValueError("Invalid Gemini boardroom model name")
+            try:
+                response = await asyncio.to_thread(
+                    requests.post,
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{candidate_model}:generateContent",
+                    headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                    json={
+                        "systemInstruction": {"parts": [{"text": system_prompt}]},
+                        "contents": [{"role": "user", "parts": [{"text": json.dumps(prompt_snapshot, ensure_ascii=False)}]}],
+                        "generationConfig": {
+                            "temperature": 0.2,
+                            "maxOutputTokens": 700,
+                            "responseMimeType": "application/json",
+                        },
+                    },
+                    timeout=15,
+                )
+                response.raise_for_status()
+                payload = response.json()
+                parts = (((payload.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+                text = next((part.get("text") for part in parts if isinstance(part, dict) and part.get("text")), "").strip()
+                if not text:
+                    raise ValueError("Gemini returned no boardroom briefing")
+                resolved_model = candidate_model
+                break
+            except requests.HTTPError as exc:
+                last_error = exc
+                if getattr(exc.response, "status_code", None) == 404 and candidate_model != models_to_try[-1]:
+                    logger.warning("Boardroom Gemini model %s is unavailable; trying a fallback model.", candidate_model)
+                    continue
+                raise
+        if not text:
+            raise last_error or ValueError("Gemini returned no boardroom briefing")
+        parsed = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.IGNORECASE).strip())
+        return {
+            **normalize_boardroom_daily_breakdown(parsed, snapshot),
+            "provider": "gemini",
+            "model": resolved_model,
+            "generated_at": generated_at,
+        }
+    except Exception as exc:
+        logger.exception("Unable to generate the Boardroom daily Gemini briefing")
+        return {
+            **fallback,
+            "provider": "fallback_error",
+            "model": model or None,
+            "generated_at": generated_at,
+            "note": "Gemini was unavailable; showing a metrics-based briefing.",
+            "error": str(exc)[:220],
+        }
+
+
+@api_router.get("/admin/boardroom/daily-briefing")
+async def get_boardroom_daily_briefing(request: Request, refresh: bool = Query(False)):
+    user = await get_current_user(request)
+    require_board_access(user)
+    snapshot = await build_boardroom_daily_snapshot()
+    cache_key = f"boardroom-daily:{snapshot['timezone']}:{snapshot['date']}"
+    now = datetime.now(timezone.utc)
+    cached = await db.boardroom_daily_briefings.find_one({"key": cache_key}, {"_id": 0})
+    if cached and not refresh:
+        try:
+            generated_at = datetime.fromisoformat(str(cached.get("generated_at") or "").replace("Z", "+00:00"))
+            if generated_at.tzinfo is None:
+                generated_at = generated_at.replace(tzinfo=timezone.utc)
+            if now - generated_at <= timedelta(minutes=BOARDROOM_DAILY_BRIEFING_CACHE_MINUTES):
+                return {**cached, "cached": True}
+        except (TypeError, ValueError):
+            pass
+
+    breakdown = await generate_boardroom_daily_ai_breakdown(snapshot)
+    briefing = {
+        "key": cache_key,
+        "date": snapshot["date"],
+        "date_label": snapshot["date_label"],
+        "timezone": snapshot["timezone"],
+        "window": {"start_at": snapshot["start_at"], "end_at": snapshot["end_at"]},
+        "metrics": {"activity": snapshot["activity"], "backlog": snapshot["backlog"]},
+        "recent_activity": snapshot["recent_activity"],
+        **breakdown,
+        "cached": False,
+    }
+    await db.boardroom_daily_briefings.update_one(
+        {"key": cache_key},
+        {"$set": {**briefing, "updated_at": now.isoformat()}, "$setOnInsert": {"created_at": now.isoformat()}},
+        upsert=True,
+    )
+    return briefing
+
+
 @api_router.get("/admin/boardroom")
 async def get_boardroom_summary(request: Request):
     user = await get_current_user(request)

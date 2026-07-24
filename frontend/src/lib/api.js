@@ -755,6 +755,7 @@ export const toolsAPI = {
 // Admin
 export const adminAPI = {
   getBoardroom: () => api.get('/admin/boardroom'),
+  getBoardroomDailyBriefing: (refresh = false) => api.get('/admin/boardroom/daily-briefing', { params: { refresh } }),
   getPresaves: () => api.get('/admin/presaves'),
   updatePresaveLinks: (id, data) => api.patch(`/admin/presaves/${id}`, data),
   fetchChromaprintCatalog: () => api.post('/admin/boardroom/chromaprint/fetch'),

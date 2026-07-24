@@ -815,6 +815,76 @@ def test_social_ai_moderation_falls_back_when_configured_gemini_model_is_retired
     assert len(requested_urls) == 2
 
 
+def test_boardroom_day_window_uses_denver_calendar_day():
+    window = server.get_boardroom_day_window(datetime(2026, 7, 24, 3, 30, tzinfo=timezone.utc))
+
+    assert window["date"] == "2026-07-23"
+    assert window["timezone"] == "America/Denver"
+    assert window["start_at"] == "2026-07-23T06:00:00+00:00"
+    assert window["end_at"] == "2026-07-24T06:00:00+00:00"
+
+
+def test_boardroom_daily_breakdown_uses_gemini_structured_json(monkeypatch):
+    class GeminiResponse:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "candidates": [{
+                    "content": {
+                        "parts": [{
+                            "text": '{"headline":"Queue moving steadily","summary":"Two releases were approved today.","wins":["Two approvals completed"],"watchouts":["One release risk remains"],"priorities":["Review the release risk"]}'
+                        }]
+                    }
+                }]
+            }
+
+    captured = {}
+
+    def fake_post(url, **kwargs):
+        captured["url"] = url
+        captured["payload"] = kwargs["json"]
+        return GeminiResponse()
+
+    snapshot = {
+        "date": "2026-07-24",
+        "timezone": "America/Denver",
+        "activity": {"releases_submitted": 3, "releases_approved": 2, "releases_rejected": 0},
+        "backlog": {"release_queue": 4, "release_risks": 1, "open_support_tickets": 2},
+        "recent_activity": [],
+    }
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("GEMINI_BOARDROOM_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setattr(server.requests, "post", fake_post)
+
+    result = asyncio.run(server.generate_boardroom_daily_ai_breakdown(snapshot))
+
+    assert result["provider"] == "gemini"
+    assert result["model"] == "gemini-3.5-flash-lite"
+    assert result["headline"] == "Queue moving steadily"
+    assert result["priorities"] == ["Review the release risk"]
+    assert captured["url"].endswith("/models/gemini-3.5-flash-lite:generateContent")
+    assert captured["payload"]["generationConfig"]["responseMimeType"] == "application/json"
+
+
+def test_boardroom_daily_breakdown_has_explainable_fallback_without_ai(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    snapshot = {
+        "activity": {"releases_submitted": 2, "releases_approved": 1, "releases_rejected": 0, "new_users": 1},
+        "backlog": {"release_queue": 5, "release_risks": 2, "open_support_tickets": 3, "pending_withdrawals": 1},
+    }
+
+    result = asyncio.run(server.generate_boardroom_daily_ai_breakdown(snapshot))
+
+    assert result["provider"] == "fallback"
+    assert "2 release submission(s)" in result["headline"]
+    assert any("release risk" in item for item in result["watchouts"])
+    assert result["priorities"]
+
+
 def test_social_post_creation_is_publish_first_and_returns_safe_removal_state(monkeypatch):
     class InsertCollection:
         def __init__(self):

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
-import { Building2, CheckCircle2, Disc3, Download, FileUp, Loader2, RefreshCw, Shield, TrendingUp, Upload } from 'lucide-react';
+import { AlertTriangle, Building2, CalendarDays, CheckCircle2, Disc3, Download, FileUp, Loader2, RefreshCw, Shield, Sparkles, TrendingUp, Upload } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
@@ -270,6 +270,9 @@ export default function AdminBoardroom() {
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [dailyBriefing, setDailyBriefing] = useState(null);
+  const [dailyBriefingLoading, setDailyBriefingLoading] = useState(true);
+  const [dailyBriefingError, setDailyBriefingError] = useState('');
   const [chromaprintLoading, setChromaprintLoading] = useState(false);
   const [chromaprintResult, setChromaprintResult] = useState(null);
   const [chromaprintCatalog, setChromaprintCatalog] = useState([]);
@@ -299,7 +302,21 @@ export default function AdminBoardroom() {
 
   useEffect(() => {
     loadBoardroom(true);
+    loadDailyBriefing(false);
   }, []);
+
+  const loadDailyBriefing = async (refresh = false) => {
+    setDailyBriefingLoading(true);
+    setDailyBriefingError('');
+    try {
+      const { data: briefing } = await adminAPI.getBoardroomDailyBriefing(refresh);
+      setDailyBriefing(briefing);
+    } catch (err) {
+      setDailyBriefingError(err.response?.data?.detail || 'Failed to load today’s AI briefing.');
+    } finally {
+      setDailyBriefingLoading(false);
+    }
+  };
 
   const loadBoardroom = async (showPageLoading = false) => {
     if (showPageLoading) {
@@ -491,6 +508,18 @@ export default function AdminBoardroom() {
     { label: 'Compliance Verified', value: data?.compliance?.verified || 0, icon: CheckCircle2, tone: 'text-emerald-300' },
   ];
 
+  const briefingMetrics = dailyBriefing?.metrics || {};
+  const dailyMetricCards = [
+    { label: 'Release submissions', value: briefingMetrics.activity?.releases_submitted || 0 },
+    { label: 'Approved today', value: briefingMetrics.activity?.releases_approved || 0 },
+    { label: 'New users', value: briefingMetrics.activity?.new_users || 0 },
+    { label: 'New tickets', value: briefingMetrics.activity?.support_tickets || 0 },
+    { label: 'Release queue', value: briefingMetrics.backlog?.release_queue || 0 },
+    { label: 'Risk items', value: briefingMetrics.backlog?.release_risks || 0 },
+    { label: 'Open support', value: briefingMetrics.backlog?.open_support_tickets || 0 },
+    { label: 'Safety actions', value: briefingMetrics.activity?.safety_actions || 0 },
+  ];
+
   return (
     <Layout>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -512,6 +541,103 @@ export default function AdminBoardroom() {
           </div>
         ) : (
           <>
+            <section className="mb-8 overflow-hidden rounded-2xl border border-white/10 bg-[#0b0b0c] shadow-2xl shadow-black/20">
+              <div className="border-b border-white/10 bg-gradient-to-r from-white/[0.07] via-white/[0.03] to-transparent p-5 sm:p-6">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.06]">
+                      <Sparkles className="h-5 w-5 text-[#8abaff]" />
+                    </div>
+                    <div>
+                      <div className="mb-1 flex flex-wrap items-center gap-2">
+                        <p className="text-xs uppercase tracking-[0.22em] text-[#8abaff]">Daily AI Briefing</p>
+                        {dailyBriefing?.provider && (
+                          <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] uppercase tracking-[0.16em] text-gray-400">
+                            {dailyBriefing.provider === 'gemini' ? 'Gemini' : 'Metrics fallback'}
+                          </span>
+                        )}
+                      </div>
+                      <h2 className="font-unbounded text-xl text-white">Today at The Record Base</h2>
+                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500">
+                        <span className="inline-flex items-center gap-1.5">
+                          <CalendarDays className="h-3.5 w-3.5" />
+                          {dailyBriefing?.date_label || 'Loading today’s business day'}
+                        </span>
+                        {dailyBriefing?.timezone && <span>{dailyBriefing.timezone}</span>}
+                        {dailyBriefing?.generated_at && (
+                          <span>Updated {new Date(dailyBriefing.generated_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <Button
+                    onClick={() => loadDailyBriefing(true)}
+                    disabled={dailyBriefingLoading}
+                    variant="outline"
+                    className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]"
+                  >
+                    {dailyBriefingLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+                    {dailyBriefingLoading ? 'Updating' : 'Refresh briefing'}
+                  </Button>
+                </div>
+              </div>
+
+              {dailyBriefingLoading && !dailyBriefing ? (
+                <div className="flex items-center gap-3 p-6 text-sm text-gray-400">
+                  <Loader2 className="h-5 w-5 animate-spin text-[#8abaff]" />
+                  Building today’s operational breakdown…
+                </div>
+              ) : dailyBriefingError && !dailyBriefing ? (
+                <div className="m-5 flex items-start gap-3 rounded-xl border border-red-400/20 bg-red-400/10 p-4 text-sm text-red-200">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  {dailyBriefingError}
+                </div>
+              ) : dailyBriefing ? (
+                <div className="p-5 sm:p-6">
+                  {dailyBriefingError && (
+                    <div className="mb-4 rounded-lg border border-amber-400/20 bg-amber-400/10 px-4 py-3 text-sm text-amber-200">
+                      {dailyBriefingError}
+                    </div>
+                  )}
+                  <h3 className="max-w-4xl font-unbounded text-lg leading-relaxed text-white">{dailyBriefing.headline}</h3>
+                  <p className="mt-2 max-w-5xl text-sm leading-6 text-gray-400">{dailyBriefing.summary}</p>
+
+                  <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    {dailyMetricCards.map((metric) => (
+                      <div key={metric.label} className="rounded-xl border border-white/10 bg-white/[0.025] px-4 py-3">
+                        <p className="text-[10px] uppercase tracking-[0.18em] text-gray-500">{metric.label}</p>
+                        <p className="mt-1 font-unbounded text-xl text-white">{Number(metric.value).toLocaleString()}</p>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="mt-5 grid gap-4 lg:grid-cols-3">
+                    {[
+                      { title: 'Wins', items: dailyBriefing.wins, tone: 'border-emerald-400/15 bg-emerald-400/[0.04]', dot: 'bg-emerald-300' },
+                      { title: 'Watchouts', items: dailyBriefing.watchouts, tone: 'border-amber-400/15 bg-amber-400/[0.04]', dot: 'bg-amber-300' },
+                      { title: 'Next priorities', items: dailyBriefing.priorities, tone: 'border-[#66a8ff]/20 bg-[#66a8ff]/[0.04]', dot: 'bg-[#66a8ff]' },
+                    ].map((section) => (
+                      <div key={section.title} className={`rounded-xl border p-4 ${section.tone}`}>
+                        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-300">{section.title}</p>
+                        <ul className="mt-3 space-y-2.5">
+                          {(Array.isArray(section.items) ? section.items : []).map((item, index) => (
+                            <li key={`${section.title}-${index}`} className="flex items-start gap-2.5 text-sm leading-5 text-gray-300">
+                              <span className={`mt-2 h-1.5 w-1.5 shrink-0 rounded-full ${section.dot}`} />
+                              {item}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+
+                  {dailyBriefing.note && (
+                    <p className="mt-4 text-xs text-gray-500">{dailyBriefing.note}</p>
+                  )}
+                </div>
+              ) : null}
+            </section>
+
             <div className="rounded-xl border border-white/10 bg-gradient-to-r from-surface via-surface/95 to-[#0f172a] p-5 mb-8">
               <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                 <div>
