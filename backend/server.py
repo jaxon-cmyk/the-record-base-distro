@@ -41,6 +41,7 @@ import tempfile
 import time
 import fcntl
 import unicodedata
+import math
 import requests
 import resend
 import stripe
@@ -19070,6 +19071,50 @@ async def send_earnings_adjustment_email(*, to_email: str, target_user: dict, am
     """
     subject = f"Earnings adjustment on your account ({'credit' if float(amount or 0) > 0 else 'debit'})"
     return await send_notification_email(to_email, subject, html)
+
+
+async def send_balance_credit_email(
+    *,
+    recipient: dict,
+    amount: float,
+    new_balance: float,
+    source: str,
+) -> Optional[dict]:
+    to_email = str(recipient.get("email") or "").strip()
+    if not to_email or amount <= 0:
+        return None
+
+    recipient_name = escape(recipient.get("artist_name") or recipient.get("name") or "there")
+    safe_source = escape(source or "Royalty credit")
+    amount_label = f"${float(amount):.2f}"
+    balance_label = f"${float(new_balance):.2f}"
+    remaining = round(max(0.0, MINIMUM_PAYOUT_AMOUNT - float(new_balance)), 2)
+    payout_message = (
+        f"You are ${remaining:.2f} away from the ${MINIMUM_PAYOUT_AMOUNT:.2f} payout minimum."
+        if remaining > 0
+        else f"You have reached the ${MINIMUM_PAYOUT_AMOUNT:.2f} payout minimum."
+    )
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <h2 style="color: #ffffff; margin: 0 0 10px 0; font-size: 20px;">Money was added to your balance</h2>
+        <p style="color: #9ca3af; font-size: 14px; margin: 0 0 20px 0;">Hi {recipient_name}, new cleared earnings were added to your Record Base Bank balance.</p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 20px;">
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Amount added</p>
+            <p style="color: #34d399; font-size: 18px; font-weight: 700; margin: 0 0 12px 0;">+{amount_label}</p>
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">New available balance</p>
+            <p style="color: #ffffff; font-size: 16px; margin: 0 0 12px 0;">{balance_label}</p>
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Source</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{safe_source}</p>
+            <p style="color: #93c5fd; font-size: 14px; margin: 0;">{escape(payout_message)}</p>
+        </div>
+        <p style="text-align: center; margin: 0;"><a href="{FRONTEND_URL}/bank" style="display: inline-block; background: #0070f3; color: #ffffff; text-decoration: none; padding: 12px 20px; border-radius: 8px; font-weight: 600;">View Bank</a></p>
+    </div>
+    """
+    return await send_notification_email(
+        to_email,
+        f"{amount_label} was added to your Record Base balance",
+        html,
+    )
 
 
 async def send_team_invite_cao_email(*, invite_doc: dict, invited_by: dict) -> dict:
@@ -46304,6 +46349,20 @@ async def download_bank_monthly_statement_csv(request: Request, period: Optional
 
 # Bank/Wallet routes
 ALLOWED_PAYOUT_METHODS = {"bank_transfer", "venmo", "cash_app"}
+MINIMUM_PAYOUT_AMOUNT = 7.0
+
+
+def normalize_payout_amount(value: Any) -> float:
+    try:
+        amount = round(float(value), 2)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Please enter a valid payout amount")
+    if not math.isfinite(amount) or amount < MINIMUM_PAYOUT_AMOUNT:
+        raise HTTPException(
+            status_code=400,
+            detail=f"The minimum payout amount is ${MINIMUM_PAYOUT_AMOUNT:.2f}",
+        )
+    return amount
 
 @api_router.get("/bank/summary")
 async def get_bank_summary(request: Request):
@@ -46344,6 +46403,7 @@ async def get_bank_summary(request: Request):
         "scope_type": scope_type,
         "wallet_balance": display_balance,
         "bank_balance": display_balance,
+        "minimum_payout_amount": MINIMUM_PAYOUT_AMOUNT,
         "can_request_payout": bool(
             user.get("role") in INTERNAL_ROLES
             or (can_manage_artist_earnings(user) and get_compliance_status(user) == "VERIFIED")
@@ -46442,6 +46502,8 @@ async def create_bank_adjustment(payload: BankAdjustmentRequest, request: Reques
         {"_id": target_object_id},
         {"$inc": {"wallet_balance": amount, "bank_balance": amount}},
     )
+    updated_target_user = await db.users.find_one({"_id": target_object_id}) or target_user
+    updated_balance = get_user_available_funds(updated_target_user)
     created_at = datetime.now(timezone.utc).isoformat()
     await create_transaction_entry(
         user_id=str(target_object_id),
@@ -46476,14 +46538,22 @@ async def create_bank_adjustment(payload: BankAdjustmentRequest, request: Reques
     )
     if is_email_delivery_configured() and target_user.get("email"):
         try:
-            await send_earnings_adjustment_email(
-                to_email=target_user.get("email"),
-                target_user=target_user,
-                amount=amount,
-                reason=reason,
-                adjusted_by=user,
-                created_at=created_at,
-            )
+            if amount > 0:
+                await send_balance_credit_email(
+                    recipient=updated_target_user,
+                    amount=amount,
+                    new_balance=updated_balance,
+                    source=f"Manual earnings credit: {reason}",
+                )
+            else:
+                await send_earnings_adjustment_email(
+                    to_email=target_user.get("email"),
+                    target_user=target_user,
+                    amount=amount,
+                    reason=reason,
+                    adjusted_by=user,
+                    created_at=created_at,
+                )
         except Exception as exc:
             logger.warning("Failed to send earnings adjustment email to %s: %s", target_user.get("email"), exc)
 
@@ -46497,8 +46567,9 @@ async def request_withdrawal(withdrawal: WithdrawalRequest, request: Request):
         raise HTTPException(status_code=403, detail="Access denied")
     require_verified_tax_form(user)
     
+    payout_amount = normalize_payout_amount(withdrawal.amount)
     available_funds = get_user_available_funds(user)
-    if withdrawal.amount > available_funds:
+    if payout_amount > available_funds:
         raise HTTPException(status_code=400, detail="Insufficient balance")
 
     payout_profile = user.get("payout_profile") or {}
@@ -46515,7 +46586,7 @@ async def request_withdrawal(withdrawal: WithdrawalRequest, request: Request):
         "user_id": user["_id"],
         "user_name": user.get("name"),
         "user_email": user.get("email"),
-        "amount": withdrawal.amount,
+        "amount": payout_amount,
         "payment_method": payment_method,
         "payment_details": payment_details,
         "status": "pending",
@@ -46525,7 +46596,7 @@ async def request_withdrawal(withdrawal: WithdrawalRequest, request: Request):
     await create_transaction_entry(
         user_id=user["_id"],
         release_id=None,
-        amount=-abs(withdrawal.amount),
+        amount=-payout_amount,
         source="Payout Request",
         entry_type="Withdrawal",
         status="pending",
@@ -46545,7 +46616,7 @@ async def request_withdrawal(withdrawal: WithdrawalRequest, request: Request):
                 <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">User</p>
                 <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{user.get("name")} ({user.get("email")})</p>
                 <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Amount</p>
-                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">${withdrawal.amount:.2f}</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">${payout_amount:.2f}</p>
                 <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Method</p>
                 <p style="color: #ffffff; font-size: 14px; margin: 0;">{withdrawal.payment_method}</p>
             </div>
@@ -46555,7 +46626,7 @@ async def request_withdrawal(withdrawal: WithdrawalRequest, request: Request):
     await send_lifecycle_email_once(
         event_key=f"payout_requested:{withdrawal_doc['id']}",
         recipient=user,
-        subject=f"Payout request received: ${withdrawal.amount:.2f}",
+        subject=f"Payout request received: ${payout_amount:.2f}",
         heading="Your payout request is pending",
         message="We received your payout request. We will email you when its status changes.",
         category="payout_updates",
@@ -46563,7 +46634,7 @@ async def request_withdrawal(withdrawal: WithdrawalRequest, request: Request):
         action_label="View Bank",
         action_url=f"{FRONTEND_URL}/bank",
         details=[
-            ("Amount", f"${withdrawal.amount:.2f}"),
+            ("Amount", f"${payout_amount:.2f}"),
             ("Method", payment_method),
             ("Request ID", withdrawal_doc["id"]),
         ],
@@ -59831,6 +59902,18 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
     collaborator_user_cache: dict[str, Optional[dict]] = {}
     pending_split_email_reminders_sent: set[tuple[str, str]] = set()
     automatic_awards_created: list[dict] = []
+    credited_amounts_by_user: dict[str, float] = {}
+    credited_sources_by_user: dict[str, set[str]] = {}
+
+    def record_balance_credit(user_id: Any, amount: float, source_label: str) -> None:
+        if not user_id or amount <= 0:
+            return
+        user_key = str(user_id)
+        credited_amounts_by_user[user_key] = round(
+            credited_amounts_by_user.get(user_key, 0.0) + float(amount),
+            2,
+        )
+        credited_sources_by_user.setdefault(user_key, set()).add(source_label or "Royalty import")
 
     def record_estimated_artist(user_id: Any, amount: float, stream_count: int, role: str, source_platform: str, gross_amount: float = 0.0, platform_fee_amount: float = 0.0) -> None:
         if not user_id:
@@ -60056,6 +60139,7 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
                     "split_role": "owner",
                 },
             )
+            record_balance_credit(release_user_id, owner_amount, period)
 
         if estimated_owner_amount:
             record_estimated_artist(release_user_id, estimated_owner_amount, stream_count, "owner", platform, usage_estimated_total, estimated_platform_fee_amount)
@@ -60082,7 +60166,6 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
                     "split_role": "owner",
                 },
             )
-
         for index, split in enumerate(accepted_collaborator_splits):
             collaborator_amount = round(net_amount_pool * (float(split.get("share_percent", 0) or 0) / 100.0), 2)
             if index == len(accepted_collaborator_splits) - 1:
@@ -60126,6 +60209,7 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
                     "split_email": split_email,
                 },
             )
+            record_balance_credit(collaborator_user["_id"], collaborator_amount, period)
 
             if estimated_net_pool:
                 collaborator_estimated_amount = round(estimated_net_pool * (float(split.get("share_percent", 0) or 0) / 100.0), 2)
@@ -60194,6 +60278,41 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
                 except Exception as exc:
                     logger.warning("Failed collaborator split earnings reminder for %s on %s: %s", split_email, release_id, exc)
 
+    balance_credit_emails_sent = 0
+    if credited_amounts_by_user:
+        for credited_user_id, credited_amount in credited_amounts_by_user.items():
+            try:
+                credited_user = await db.users.find_one({"_id": resolve_user_record_id(credited_user_id)})
+                if not credited_user:
+                    continue
+                new_balance = get_user_available_funds(credited_user)
+                source_label = ", ".join(sorted(credited_sources_by_user.get(credited_user_id) or {"Royalty import"}))
+                await create_user_notification(
+                    user_id=credited_user_id,
+                    user_email=credited_user.get("email"),
+                    title=f"${credited_amount:.2f} added to your balance",
+                    body=f"Your available balance is now ${new_balance:.2f}.",
+                    notification_type="balance_credit",
+                    link="/bank",
+                    metadata={
+                        "amount": credited_amount,
+                        "new_balance": new_balance,
+                        "minimum_payout_amount": MINIMUM_PAYOUT_AMOUNT,
+                        "source": source_label,
+                    },
+                )
+                if is_email_delivery_configured() and credited_user.get("email"):
+                    email_result = await send_balance_credit_email(
+                        recipient=credited_user,
+                        amount=credited_amount,
+                        new_balance=new_balance,
+                        source=source_label,
+                    )
+                    if email_result:
+                        balance_credit_emails_sent += 1
+            except Exception as exc:
+                logger.warning("Failed balance-credit notification for user %s: %s", credited_user_id, exc)
+
     estimated_artist_breakdown = []
     estimated_user_ids = []
     for user_key in estimated_artist_totals.keys():
@@ -60238,6 +60357,7 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         "platform_breakdown": platform_breakdown,
         "estimated_artist_breakdown": estimated_artist_breakdown,
         "automatic_awards_created": automatic_awards_created,
+        "balance_credit_emails_sent": balance_credit_emails_sent,
         "source_format": f"usage_summary_{usage_summary_platform}" if is_usage_summary_export else ("spotify_stream_export" if is_spotify_stream_export else "royalty_statement"),
     }
 

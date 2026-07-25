@@ -4743,10 +4743,25 @@ def test_bank_summary_scopes_label_manager_to_team_earnings(monkeypatch):
     assert response["scope_type"] == "label_team"
     assert response["bank_balance"] == 200.0
     assert response["wallet_balance"] == 200.0
+    assert response["minimum_payout_amount"] == 7.0
     assert response["pending_withdrawals"] == 15.0
     assert response["net_income"] == 200.0
     assert [item["total_earnings"] for item in response["release_breakdown"]] == [200.0]
     assert response["release_breakdown"][0]["release_title"] == "Team Release • Artist One"
+
+
+@pytest.mark.parametrize("amount", [-10, 0, 6.99, float("inf"), float("nan")])
+def test_payout_amount_rejects_values_below_seven_dollars(amount):
+    with pytest.raises(server.HTTPException) as exc_info:
+        server.normalize_payout_amount(amount)
+
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail == "The minimum payout amount is $7.00"
+
+
+@pytest.mark.parametrize("amount, expected", [(7, 7.0), (7.001, 7.0), (12.345, 12.35)])
+def test_payout_amount_accepts_and_rounds_values_at_or_above_seven_dollars(amount, expected):
+    assert server.normalize_payout_amount(amount) == expected
 
 
 def test_bank_monthly_statement_csv_includes_all_team_earnings_and_transaction_sources(monkeypatch):

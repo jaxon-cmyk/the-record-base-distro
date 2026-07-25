@@ -20,6 +20,10 @@ export default function AdminBank() {
   const [adjustAmount, setAdjustAmount] = useState('');
   const [adjustReason, setAdjustReason] = useState('');
   const [adjusting, setAdjusting] = useState(false);
+  const [bulkAmounts, setBulkAmounts] = useState({});
+  const [bulkReason, setBulkReason] = useState('Royalty balance entry');
+  const [bulkSearch, setBulkSearch] = useState('');
+  const [bulkAdjusting, setBulkAdjusting] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
@@ -105,6 +109,63 @@ export default function AdminBank() {
       setAdjusting(false);
     }
   };
+
+  const handleBulkAdjustment = async () => {
+    const entries = Object.entries(bulkAmounts)
+      .map(([targetUserId, rawAmount]) => ({ targetUserId, amount: Number(rawAmount) }))
+      .filter((entry) => Number.isFinite(entry.amount) && entry.amount !== 0);
+
+    setError('');
+    setSuccess('');
+    if (!entries.length) {
+      setError('Enter an amount for at least one account. Blank rows will be skipped.');
+      return;
+    }
+    if (!bulkReason.trim()) {
+      setError('Add a reason for these balance entries.');
+      return;
+    }
+
+    setBulkAdjusting(true);
+    const results = await Promise.allSettled(
+      entries.map((entry) => adminAPI.adjustEarnings({
+        target_user_id: entry.targetUserId,
+        amount: entry.amount,
+        reason: bulkReason.trim(),
+      }))
+    );
+    const succeededIds = entries
+      .filter((_entry, index) => results[index].status === 'fulfilled')
+      .map((entry) => entry.targetUserId);
+    const failedCount = results.length - succeededIds.length;
+
+    if (succeededIds.length) {
+      setBulkAmounts((current) => {
+        const next = { ...current };
+        succeededIds.forEach((userId) => delete next[userId]);
+        return next;
+      });
+      setSuccess(`${succeededIds.length} balance ${succeededIds.length === 1 ? 'entry was' : 'entries were'} applied and users were notified.`);
+      await loadSummary();
+    }
+    if (failedCount) {
+      const firstFailure = results.find((result) => result.status === 'rejected');
+      setError(`${failedCount} ${failedCount === 1 ? 'entry' : 'entries'} failed. ${firstFailure?.reason?.response?.data?.detail || 'Review the remaining rows and try again.'}`);
+    }
+    setBulkAdjusting(false);
+  };
+
+  const adjustableUsers = summary?.adjustable_users || [];
+  const normalizedBulkSearch = bulkSearch.trim().toLowerCase();
+  const visibleBulkUsers = adjustableUsers.filter((account) => {
+    if (!normalizedBulkSearch) return true;
+    return [account.name, account.artist_name, account.label_name, account.email]
+      .filter(Boolean)
+      .some((value) => String(value).toLowerCase().includes(normalizedBulkSearch));
+  });
+  const enteredBulkCount = Object.values(bulkAmounts)
+    .filter((value) => Number.isFinite(Number(value)) && Number(value) !== 0)
+    .length;
 
   return (
     <Layout>
@@ -244,6 +305,86 @@ export default function AdminBank() {
                   'Apply Earnings Adjustment'
                 )}
               </Button>
+            </motion.div>
+
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="rounded-xl border border-white/10 bg-surface p-6"
+            >
+              <h2 className="font-unbounded text-lg text-white mb-2">Enter Earnings for Multiple Accounts</h2>
+              <p className="text-sm text-gray-400 mb-5">
+                Enter credits or corrections for everyone in one place. Blank rows are skipped; every submitted row keeps its own transaction record and sends that user a balance email.
+              </p>
+
+              <div className="grid gap-4 md:grid-cols-2 mb-5">
+                <div>
+                  <Label className="text-gray-300">Search accounts</Label>
+                  <Input
+                    value={bulkSearch}
+                    onChange={(event) => setBulkSearch(event.target.value)}
+                    placeholder="Name, artist, label, or email"
+                    className="mt-1 bg-surface-elevated border-white/10 text-white"
+                  />
+                </div>
+                <div>
+                  <Label className="text-gray-300">Reason for these entries</Label>
+                  <Input
+                    value={bulkReason}
+                    onChange={(event) => setBulkReason(event.target.value)}
+                    placeholder="July royalties, catalog correction..."
+                    className="mt-1 bg-surface-elevated border-white/10 text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="max-h-[520px] overflow-y-auto rounded-lg border border-white/10">
+                <div className="sticky top-0 z-10 grid grid-cols-[minmax(0,1fr)_140px_140px] gap-3 border-b border-white/10 bg-black px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                  <span>Account</span>
+                  <span>Current balance</span>
+                  <span>Amount to add</span>
+                </div>
+                {visibleBulkUsers.length ? visibleBulkUsers.map((account) => {
+                  const accountName = account.name || account.artist_name || account.label_name || account.email;
+                  const currentBalance = Number(account.bank_balance ?? account.wallet_balance ?? 0);
+                  return (
+                    <div key={account.id} className="grid grid-cols-[minmax(0,1fr)_140px_140px] items-center gap-3 border-b border-white/5 px-4 py-3 last:border-b-0">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-white">{accountName}</p>
+                        <p className="truncate text-xs text-gray-500">{account.email}</p>
+                      </div>
+                      <p className="text-sm text-gray-300">${currentBalance.toFixed(2)}</p>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        value={bulkAmounts[account.id] ?? ''}
+                        onChange={(event) => setBulkAmounts((current) => ({ ...current, [account.id]: event.target.value }))}
+                        placeholder="0.00"
+                        aria-label={`Balance entry for ${accountName}`}
+                        className="h-9 bg-surface-elevated border-white/10 text-white"
+                      />
+                    </div>
+                  );
+                }) : (
+                  <div className="px-4 py-10 text-center text-sm text-gray-500">No matching accounts.</div>
+                )}
+              </div>
+
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm text-gray-400">{enteredBulkCount} {enteredBulkCount === 1 ? 'account' : 'accounts'} ready</p>
+                <Button
+                  type="button"
+                  onClick={handleBulkAdjustment}
+                  disabled={bulkAdjusting || enteredBulkCount === 0}
+                  className="bg-emerald-500 hover:bg-emerald-600 text-white"
+                >
+                  {bulkAdjusting ? (
+                    <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Applying entries...</>
+                  ) : (
+                    `Apply ${enteredBulkCount || ''} ${enteredBulkCount === 1 ? 'Entry' : 'Entries'}`.trim()
+                  )}
+                </Button>
+              </div>
             </motion.div>
 
             <div className="rounded-xl border border-white/10 bg-surface overflow-hidden">

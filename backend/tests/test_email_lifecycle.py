@@ -83,6 +83,26 @@ def test_privacy_preferences_include_lifecycle_categories():
     assert preferences.onboarding_emails is True
 
 
+def test_balance_credit_email_reports_new_balance_and_payout_progress(monkeypatch):
+    send_email = AsyncMock(return_value={"sent": True, "provider": "test"})
+    monkeypatch.setattr(server, "send_notification_email", send_email)
+
+    result = asyncio.run(server.send_balance_credit_email(
+        recipient={"email": "artist@example.com", "name": "Artist"},
+        amount=2.5,
+        new_balance=5.0,
+        source="July royalties",
+    ))
+
+    assert result == {"sent": True, "provider": "test"}
+    to_email, subject, html = send_email.await_args.args
+    assert to_email == "artist@example.com"
+    assert "$2.50 was added" in subject
+    assert "+$2.50" in html
+    assert "$5.00" in html
+    assert "$2.00 away from the $7.00 payout minimum" in html
+
+
 def test_release_date_risk_parser_accepts_date_and_iso_timestamp():
     assert server.parse_release_date_for_risk("2026-08-01").date().isoformat() == "2026-08-01"
     assert server.parse_release_date_for_risk("2026-08-01T12:30:00Z").date().isoformat() == "2026-08-01"

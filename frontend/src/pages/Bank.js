@@ -26,6 +26,7 @@ const payoutMethods = [
   { value: 'venmo', label: 'Venmo', hint: 'Use your Venmo handle for a quick payout request.' },
   { value: 'cash_app', label: 'Cash App', hint: 'Use your Cash App tag if you prefer app-based payouts.' },
 ];
+const DEFAULT_MINIMUM_PAYOUT_AMOUNT = 7;
 
 const usagePlatforms = new Set(['spotify', 'deezer', 'meta', 'tiktok', 'apple music', 'shazam', 'other']);
 const emptyBankTransferDetails = {
@@ -154,6 +155,10 @@ export default function Bank() {
     || ['label_owner', 'label_manager'].includes(user?.role);
   const complianceStatus = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING') || 'PENDING').toUpperCase();
   const canRequestPayout = Boolean(summary?.can_request_payout) && complianceStatus === 'VERIFIED' && canSeePayoutAction && !manualReviewLocked;
+  const minimumPayoutAmount = Number(summary?.minimum_payout_amount || DEFAULT_MINIMUM_PAYOUT_AMOUNT);
+  const availablePayoutBalance = Number(summary?.bank_balance || summary?.wallet_balance || 0);
+  const payoutAmountRemaining = Math.max(0, minimumPayoutAmount - availablePayoutBalance);
+  const payoutProgressPercent = Math.min(100, Math.max(0, (availablePayoutBalance / minimumPayoutAmount) * 100));
   const canManageArtistEarnings = Boolean(summary?.can_manage_artist_earnings);
   const isLabelTeamScope = summary?.scope_type === 'label_team';
   const savedPayoutProfile = summary?.payout_profile || null;
@@ -364,7 +369,11 @@ export default function Bank() {
       setError('Please enter a valid amount');
       return;
     }
-    if (amount > (summary?.bank_balance || summary?.wallet_balance || 0)) {
+    if (amount < minimumPayoutAmount) {
+      setError(`The minimum payout amount is $${minimumPayoutAmount.toFixed(2)}`);
+      return;
+    }
+    if (amount > availablePayoutBalance) {
       setError('Insufficient balance');
       return;
     }
@@ -458,6 +467,7 @@ export default function Bank() {
             </h1>
             <p className="text-gray-400 mt-1">
               {canRequestPayout ? 'Manage your earnings and withdrawal requests' : 'Review your earnings and royalty history'}
+              {canSeePayoutAction && ` · $${minimumPayoutAmount.toFixed(2)} minimum payout`}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -475,7 +485,7 @@ export default function Bank() {
                 <DialogTrigger asChild>
                   <Button
                     className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
-                    disabled={manualReviewLocked || complianceStatus !== 'VERIFIED' || (summary?.bank_balance || summary?.wallet_balance || 0) <= 0}
+                    disabled={manualReviewLocked || complianceStatus !== 'VERIFIED' || availablePayoutBalance < minimumPayoutAmount}
                     data-testid="withdraw-btn"
                   >
                     <ArrowDownToLine className="w-4 h-4 mr-2" />
@@ -500,6 +510,7 @@ export default function Bank() {
                       <Input
                         type="number"
                         step="0.01"
+                        min={minimumPayoutAmount}
                         value={withdrawAmount}
                         onChange={(e) => setWithdrawAmount(e.target.value)}
                         placeholder="0.00"
@@ -508,7 +519,7 @@ export default function Bank() {
                       />
                     </div>
                     <p className="text-xs text-gray-500 mt-1">
-                      Available: ${(summary?.bank_balance || summary?.wallet_balance || 0).toFixed(2)}
+                      Available: ${availablePayoutBalance.toFixed(2)} · Minimum payout: ${minimumPayoutAmount.toFixed(2)}
                     </p>
                   </div>
 
@@ -939,7 +950,18 @@ export default function Bank() {
                   <span className="text-gray-400">Available Funds</span>
                 </div>
                 <p className="font-unbounded text-3xl font-bold text-white">
-                  ${(summary?.bank_balance || summary?.wallet_balance || 0).toFixed(2)}
+                  ${availablePayoutBalance.toFixed(2)}
+                </p>
+                <div className="mt-4 h-2 overflow-hidden rounded-full bg-white/10" aria-label={`${payoutProgressPercent.toFixed(0)}% toward payout minimum`}>
+                  <div
+                    className="h-full rounded-full bg-emerald-400 transition-all"
+                    style={{ width: `${payoutProgressPercent}%` }}
+                  />
+                </div>
+                <p className={`mt-2 text-xs ${payoutAmountRemaining > 0 ? 'text-gray-400' : 'text-emerald-300'}`}>
+                  {payoutAmountRemaining > 0
+                    ? `$${payoutAmountRemaining.toFixed(2)} away from the $${minimumPayoutAmount.toFixed(2)} payout minimum`
+                    : `Payout minimum reached · $${minimumPayoutAmount.toFixed(2)} minimum`}
                 </p>
                 {complianceStatus !== 'VERIFIED' && (
                   <p className="mt-3 text-xs text-amber-300">Pending (Tax Form Required)</p>
