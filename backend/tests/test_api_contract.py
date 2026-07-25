@@ -47,6 +47,52 @@ def test_set_auth_cookies_uses_lax_for_insecure_local_deployments(monkeypatch):
     assert all("Secure" not in header for header in set_cookie_headers)
 
 
+def test_refresh_renews_persistent_access_and_refresh_cookies(monkeypatch):
+    user_id = "507f1f77bcf86cd799439011"
+
+    class FakeUsersCollection:
+        async def find_one(self, query):
+            assert query == {"_id": server.ObjectId(user_id)}
+            return {
+                "_id": server.ObjectId(user_id),
+                "email": "artist@example.com",
+                "refresh_token_jti": "session-1",
+            }
+
+    class FakeSessionsCollection:
+        async def update_one(self, query, update):
+            assert query == {"id": "session-1", "user_id": user_id, "revoked_at": None}
+            assert "$set" in update
+            return SimpleNamespace(matched_count=1)
+
+    monkeypatch.setattr(
+        server,
+        "db",
+        SimpleNamespace(users=FakeUsersCollection(), auth_sessions=FakeSessionsCollection()),
+    )
+    monkeypatch.setattr(
+        server.jwt,
+        "decode",
+        lambda *_args, **_kwargs: {"type": "refresh", "sub": user_id, "jti": "session-1"},
+    )
+    monkeypatch.setattr(server, "create_access_token", lambda *_args, **_kwargs: "renewed-access")
+    monkeypatch.setattr(server, "create_refresh_token", lambda *_args, **_kwargs: "renewed-refresh")
+
+    response = Response()
+    result = asyncio.run(
+        server.refresh_token(
+            SimpleNamespace(cookies={"refresh_token": "existing-refresh"}),
+            response,
+        )
+    )
+
+    set_cookie_headers = response.headers.getlist("set-cookie")
+    assert result == {"message": "Token refreshed"}
+    assert len(set_cookie_headers) == 2
+    assert any("access_token=renewed-access" in header for header in set_cookie_headers)
+    assert any("refresh_token=renewed-refresh" in header for header in set_cookie_headers)
+
+
 def test_serialize_auth_user_exposes_upload_guide_preference(monkeypatch):
     monkeypatch.setattr(server, "get_active_paid_subscription_best_effort", AsyncMock(return_value=None))
 

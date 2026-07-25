@@ -129,7 +129,7 @@ b2b_api.attach_db(db)
 # JWT Config
 JWT_ALGORITHM = "HS256"
 ACCESS_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("ACCESS_TOKEN_TTL_SECONDS", "3600") or 3600))
-REFRESH_TOKEN_TTL_SECONDS = max(60 * 60 * 24, int(os.environ.get("REFRESH_TOKEN_TTL_SECONDS", str(60 * 60 * 24 * 30)) or (60 * 60 * 24 * 30)))
+REFRESH_TOKEN_TTL_SECONDS = max(60 * 60 * 24, int(os.environ.get("REFRESH_TOKEN_TTL_SECONDS", str(60 * 60 * 24 * 365)) or (60 * 60 * 24 * 365)))
 OWNER_VAULT_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("OWNER_VAULT_TOKEN_TTL_SECONDS", "900") or 900))
 OWNER_VAULT_FILE_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("OWNER_VAULT_FILE_TOKEN_TTL_SECONDS", "900") or 900))
 PASSWORD_RESET_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("PASSWORD_RESET_TOKEN_TTL_SECONDS", "3600") or 3600))
@@ -30369,7 +30369,11 @@ async def refresh_token(request: Request, response: Response):
             {"$set": {"last_seen_at": utc_now().isoformat()}},
         )
         access_token = create_access_token(str(user["_id"]), user["email"], user.get("auth_token_version"))
-        set_access_cookie(response, access_token)
+        # Keep an active browser signed in by renewing both the refresh token's
+        # expiration and its persistent cookie on every successful refresh.
+        # The existing session id remains revocable from logout/security tools.
+        renewed_refresh_token = create_refresh_token(str(user["_id"]), payload["jti"])
+        set_auth_cookies(response, access_token, renewed_refresh_token)
         return {"message": "Token refreshed"}
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Refresh token expired")

@@ -1,8 +1,7 @@
 import "@/index.css";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { lazy, Suspense, useEffect, useState } from "react";
-import { AuthProvider } from "./contexts/AuthContext";
-import { useAuth } from "./contexts/AuthContext";
+import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { ProtectedRoute, AdminRoute, adminPanelRoles } from "./components/ProtectedRoute";
 import AppErrorBoundary from "./components/AppErrorBoundary";
 import AgreementModal from "./components/AgreementModal";
@@ -266,6 +265,7 @@ function RouteSeoPolicy() {
 }
 
 function HomeRoute() {
+  const { user, loading: authLoading } = useAuth();
   const hostname = getCurrentHostname();
   const isPortalHost = isPortalSubdomain(hostname);
   const shouldLoadPortalSite = shouldLookupWhiteLabelPortalByHost(hostname);
@@ -311,6 +311,8 @@ function HomeRoute() {
   if (isSupportHost) return <Navigate to="/support" replace />;
   if (isStatusHost) return <Navigate to="/status" replace />;
   if (isStoreHost) return <Navigate to="/store" replace />;
+  if (authLoading) return <RouteLoadingFallback />;
+  if (user && user !== false) return <Navigate to="/account" replace />;
   return <Home />;
 }
 
