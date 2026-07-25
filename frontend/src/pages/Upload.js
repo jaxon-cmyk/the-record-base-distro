@@ -474,7 +474,6 @@ const createEmptyTrack = (trackNumber = 1) => ({
   existingAppleDigitalMasterUrl: '',
   atmosEnabled: false,
   atmosFile: null,
-  atmosSecondaryIsrc: '',
   atmosSourceCertified: false,
   atmosSyncConfirmed: false,
   existingAtmosUrl: '',
@@ -1435,9 +1434,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       const appleMasterReady = !(track.appleDigitalMasterFile || track.existingAppleDigitalMasterUrl)
         || /^\S+@\S+\.\S+$/.test((track.appleDigitalMasterEmail || '').trim());
       const atmosReady = !track.atmosEnabled || Boolean(
-        track.atmosSecondaryIsrc?.trim()
-        && (!track.isrc?.trim() || track.atmosSecondaryIsrc.trim().toUpperCase() !== track.isrc.trim().toUpperCase())
-        && track.atmosSourceCertified
+        track.atmosSourceCertified
         && track.atmosSyncConfirmed
         && (track.atmosFile || track.existingAtmosUrl)
         && (track.atmosFile || track.atmosQcStatus === 'passed')
@@ -1752,7 +1749,6 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               existingAppleDigitalMasterUrl: track.apple_digital_master_url || '',
               atmosEnabled: Boolean(track.dolby_atmos_enabled),
               atmosFile: null,
-              atmosSecondaryIsrc: track.atmos_secondary_isrc || '',
               atmosSourceCertified: Boolean(track.atmos_source_certified),
               atmosSyncConfirmed: Boolean(track.atmos_sync_confirmed),
               existingAtmosUrl: track.atmos_audio_url || '',
@@ -2677,10 +2673,6 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         if (audioValidationError) return failTrackValidation(index, `Track ${index + 1}: ${audioValidationError}`);
       }
       if (track.atmosEnabled) {
-        const stereoIsrc = (track.isrc || '').trim().toUpperCase();
-        const atmosIsrc = (track.atmosSecondaryIsrc || '').trim().toUpperCase();
-        if (!atmosIsrc) return failTrackValidation(index, `Track ${index + 1} needs a secondary ISRC for Dolby Atmos.`);
-        if (stereoIsrc && atmosIsrc === stereoIsrc) return failTrackValidation(index, `Track ${index + 1} Dolby Atmos secondary ISRC must be different from the stereo ISRC.`);
         if (!track.atmosSourceCertified) return failTrackValidation(index, `Track ${index + 1}: confirm the Atmos file was created from multitracks or stems.`);
         if (!track.atmosSyncConfirmed) return failTrackValidation(index, `Track ${index + 1}: confirm the Atmos file is synced to the stereo master.`);
         if (!track.atmosFile && !track.existingAtmosUrl) return failTrackValidation(index, `Track ${index + 1} needs an ADM BWF WAV file for Dolby Atmos.`);
@@ -2852,10 +2844,6 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             if (audioValidationError) return failTrackValidation(index, `Track ${index + 1}: ${audioValidationError}`);
           }
           if (track.atmosEnabled) {
-            const stereoIsrc = (track.isrc || '').trim().toUpperCase();
-            const atmosIsrc = (track.atmosSecondaryIsrc || '').trim().toUpperCase();
-            if (!atmosIsrc) return failTrackValidation(index, `Track ${index + 1} needs a secondary ISRC for Dolby Atmos.`);
-            if (stereoIsrc && atmosIsrc === stereoIsrc) return failTrackValidation(index, `Track ${index + 1} Dolby Atmos secondary ISRC must be different from the stereo ISRC.`);
             if (!track.atmosSourceCertified) return failTrackValidation(index, `Track ${index + 1}: confirm the Atmos file was created from multitracks or stems.`);
             if (!track.atmosSyncConfirmed) return failTrackValidation(index, `Track ${index + 1}: confirm the Atmos file is synced to the stereo master.`);
             if (!track.atmosFile && !track.existingAtmosUrl) return failTrackValidation(index, `Track ${index + 1} needs an ADM BWF WAV file for Dolby Atmos.`);
@@ -3195,7 +3183,6 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           genre: track.inheritedGenre || effectiveGenre || (isDraftSave ? 'Unknown' : effectiveGenre),
           language: track.isInstrumental ? 'Instrumental' : (track.language || language),
           dolby_atmos_enabled: Boolean(track.atmosEnabled),
-          atmos_secondary_isrc: track.atmosEnabled ? (track.atmosSecondaryIsrc || '').trim() || null : null,
           atmos_source_certified: Boolean(track.atmosEnabled && track.atmosSourceCertified),
           atmos_sync_confirmed: Boolean(track.atmosEnabled && track.atmosSyncConfirmed),
           track_number: index + 1,
@@ -5554,7 +5541,6 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                             : {
                               atmosEnabled: false,
                               atmosFile: null,
-                              atmosSecondaryIsrc: '',
                               atmosSourceCertified: false,
                               atmosSyncConfirmed: false,
                             });
@@ -5571,20 +5557,6 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
                     {track.atmosEnabled && (
                       <div className="mt-4 space-y-4">
-                        <div>
-                          <Label className="text-gray-300">Secondary Atmos ISRC *</Label>
-                          <Input
-                            value={track.atmosSecondaryIsrc || ''}
-                            onChange={(event) => updateTrack(trackIndex, 'atmosSecondaryIsrc', event.target.value)}
-                            placeholder="Required, supplied by artist or label"
-                            className="mt-1 bg-surface-elevated border-white/10 text-white"
-                            data-testid={`track-${trackIndex + 1}-atmos-isrc`}
-                          />
-                          <p className="mt-1 text-xs text-gray-400">
-                            The Record Base will not generate this ISRC. It must be different from the stereo ISRC.
-                          </p>
-                        </div>
-
                         <label
                           className={`block relative border-2 border-dashed rounded-lg p-6 cursor-pointer transition-colors ${
                             track.atmosFile ? 'border-[#0070f3]/50' : 'border-white/20 hover:border-white/40'

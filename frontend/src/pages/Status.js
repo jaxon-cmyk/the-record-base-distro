@@ -61,7 +61,7 @@ export default function Status() {
     };
 
     loadStatus();
-    const timer = window.setInterval(loadStatus, 60000);
+    const timer = window.setInterval(loadStatus, 60 * 60 * 1000);
     return () => {
       active = false;
       window.clearInterval(timer);

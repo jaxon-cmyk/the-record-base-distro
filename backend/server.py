@@ -44038,12 +44038,6 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
             if not isinstance(track, dict) or not track.get("dolby_atmos_enabled"):
                 continue
             track_label = f"Track {index + 1}"
-            stereo_isrc = sanitize_export_code(track.get("isrc") or "")
-            atmos_isrc = sanitize_export_code(track.get("atmos_secondary_isrc") or "")
-            if not atmos_isrc:
-                raise HTTPException(status_code=400, detail=f"{track_label} needs a secondary ISRC for Dolby Atmos")
-            if stereo_isrc and atmos_isrc == stereo_isrc:
-                raise HTTPException(status_code=400, detail=f"{track_label} Dolby Atmos secondary ISRC must be different from the stereo ISRC")
             if not track.get("atmos_source_certified"):
                 raise HTTPException(status_code=400, detail=f"{track_label} needs Dolby Atmos source certification")
             if not track.get("atmos_sync_confirmed"):
@@ -44936,12 +44930,6 @@ async def upload_track_atmos_audio(release_id: str, track_number: int, request: 
             raise HTTPException(status_code=400, detail=f"Track {track_number} is invalid")
         if not track_entry.get("dolby_atmos_enabled"):
             raise HTTPException(status_code=400, detail="Enable Dolby Atmos for this track before uploading an Atmos file")
-        secondary_isrc = sanitize_export_code(track_entry.get("atmos_secondary_isrc") or "")
-        stereo_isrc = sanitize_export_code(track_entry.get("isrc") or "")
-        if not secondary_isrc:
-            raise HTTPException(status_code=400, detail="A secondary ISRC is required for Dolby Atmos")
-        if stereo_isrc and secondary_isrc == stereo_isrc:
-            raise HTTPException(status_code=400, detail="The Dolby Atmos secondary ISRC must be different from the stereo ISRC")
         if not track_entry.get("atmos_source_certified") or not track_entry.get("atmos_sync_confirmed"):
             raise HTTPException(status_code=400, detail="Confirm the Atmos source and sync requirements before uploading")
 
