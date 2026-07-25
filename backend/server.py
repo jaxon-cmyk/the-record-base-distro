@@ -17821,6 +17821,28 @@ async def send_release_owner_lifecycle_email_once(*, release: dict, **kwargs) ->
         return {"sent": False, "reason": "owner_lookup_failed", "error": str(exc)}
 
 
+async def send_apple_motion_artwork_access_email(*, recipient: dict, granted_at: str) -> dict:
+    return await send_lifecycle_email_once(
+        event_key=f"apple_motion_artwork_access_granted:{recipient.get('_id') or recipient.get('id')}:{granted_at}",
+        recipient=recipient,
+        subject="You were selected for Apple Music Motion Artwork access",
+        heading="Apple Motion Artwork is now available",
+        message=(
+            "Your Record Base account was selected for access to Apple Music Motion Artwork. "
+            "You can now add the square and mobile Motion Artwork files while preparing an eligible music release."
+        ),
+        category=None,
+        essential=True,
+        action_label="Upload a release",
+        action_url=f"{FRONTEND_URL}/upload",
+        details=[
+            ("Files", "One 1:1 .mov and one 3:4 .mov"),
+            ("Duration", "8-35 seconds"),
+            ("Format", "Apple ProRes 422 or ProRes 4444, with no audio"),
+        ],
+    )
+
+
 def get_payment_receipt_item_label(transaction: dict) -> str:
     purpose = (transaction.get("purpose") or "plan_subscription").strip().lower()
     plan = (transaction.get("plan") or "").strip().lower()
@@ -57906,12 +57928,17 @@ async def update_user(user_id: str, request: Request):
         raise HTTPException(status_code=400, detail="No valid fields to update")
     
     update_fields["updated_at"] = datetime.now(timezone.utc).isoformat()
+    motion_artwork_access_granted = (
+        update_fields.get("apple_motion_artwork_enabled") is True
+        and not has_apple_motion_artwork_access(target)
+    )
     
     result = await db.users.update_one({"_id": ObjectId(user_id)}, {"$set": update_fields})
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
 
     updated_user = await db.users.find_one({"_id": ObjectId(user_id)})
+    motion_artwork_invitation = None
     if updated_user:
         await log_audit_event(
             actor_user=admin,
@@ -57921,8 +57948,30 @@ async def update_user(user_id: str, request: Request):
             department="Boardroom",
             occurred_at=datetime.now(timezone.utc),
         )
+
+        if motion_artwork_access_granted:
+            try:
+                await create_user_notification(
+                    user_id=str(updated_user.get("_id") or user_id),
+                    user_email=updated_user.get("email"),
+                    title="Apple Motion Artwork access enabled",
+                    body="Your account was selected for Apple Music Motion Artwork access. Add both Motion Artwork files from the release uploader.",
+                    notification_type="apple_motion_artwork_access",
+                    link="/upload",
+                    metadata={"granted_at": update_fields["updated_at"], "granted_by": str(admin.get("_id") or "")},
+                )
+            except Exception:
+                logger.warning("Could not create Apple Motion Artwork access notification for %s", updated_user.get("email"), exc_info=True)
+            motion_artwork_invitation = await send_apple_motion_artwork_access_email(
+                recipient=updated_user,
+                granted_at=update_fields["updated_at"],
+            )
     
-    return {"message": "User updated", "updated_fields": list(update_fields.keys())}
+    return {
+        "message": "User updated",
+        "updated_fields": list(update_fields.keys()),
+        "apple_motion_artwork_invitation": motion_artwork_invitation,
+    }
 
 
 @api_router.post("/admin/users/{user_id}/ban")

@@ -143,6 +143,23 @@ def test_auth_me_exposes_apple_motion_artwork_access(monkeypatch):
     assert result["apple_motion_artwork_enabled"] is True
 
 
+def test_apple_motion_artwork_access_email_uses_selected_access_copy(monkeypatch):
+    send_once = AsyncMock(return_value={"sent": True})
+    monkeypatch.setattr(server, "send_lifecycle_email_once", send_once)
+
+    result = asyncio.run(server.send_apple_motion_artwork_access_email(
+        recipient={"_id": "user-1", "email": "artist@example.com", "name": "Artist"},
+        granted_at="2026-07-25T12:00:00+00:00",
+    ))
+
+    assert result == {"sent": True}
+    kwargs = send_once.await_args.kwargs
+    assert kwargs["essential"] is True
+    assert kwargs["recipient"]["email"] == "artist@example.com"
+    assert "selected" in kwargs["subject"].lower()
+    assert kwargs["action_url"].endswith("/upload")
+
+
 @pytest.mark.parametrize("preference", [True, False])
 def test_update_profile_persists_upload_guide_preference(monkeypatch, preference):
     user = {
