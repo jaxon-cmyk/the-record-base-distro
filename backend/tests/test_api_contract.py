@@ -4385,6 +4385,29 @@ def test_totp_generation_matches_standard_six_digit_vector():
     assert server.verify_totp_code(secret, "000000", moment) is False
 
 
+def test_mfa_recovery_code_can_only_be_consumed_once(monkeypatch):
+    recovery_code = "ABCD-EF12"
+    stored_hash = server.hash_password(recovery_code)
+    user = {
+        "_id": "507f1f77bcf86cd799439011",
+        "mfa_recovery_code_hashes": [stored_hash],
+    }
+    users = SimpleNamespace(
+        update_one=AsyncMock(side_effect=[
+            SimpleNamespace(modified_count=1),
+            SimpleNamespace(modified_count=0),
+        ]),
+    )
+    monkeypatch.setattr(server, "db", SimpleNamespace(users=users))
+
+    assert asyncio.run(server.verify_user_mfa_code(user, recovery_code)) is True
+    assert asyncio.run(server.verify_user_mfa_code(user, recovery_code)) is False
+    assert users.update_one.await_args_list[0].args[0] == {
+        "_id": server.ObjectId(user["_id"]),
+        "mfa_recovery_code_hashes": stored_hash,
+    }
+
+
 def test_public_status_overview_marks_outage_as_warning():
     overview = server.build_public_status_overview(
         maintenance_mode=False,

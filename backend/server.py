@@ -19862,10 +19862,15 @@ async def verify_user_mfa_code(user: dict, code: str, *, consume_recovery: bool 
         try:
             if verify_password(normalized_recovery, stored_hash):
                 if consume_recovery:
-                    await db.users.update_one(
-                        {"_id": resolve_user_record_id(user.get("_id"))},
+                    result = await db.users.update_one(
+                        {
+                            "_id": resolve_user_record_id(user.get("_id")),
+                            "mfa_recovery_code_hashes": stored_hash,
+                        },
                         {"$pull": {"mfa_recovery_code_hashes": stored_hash}, "$set": {"updated_at": utc_now().isoformat()}},
                     )
+                    if result.modified_count != 1:
+                        continue
                 return True
         except (ValueError, TypeError):
             continue
