@@ -9116,6 +9116,49 @@ def test_toolost_track_payload_uses_uploaded_file_key_and_writers():
     }]
 
 
+def test_toolost_track_payload_attaches_documented_dolby_file_key():
+    payload = server.build_toolost_track_payload(
+        {
+            "language": "English",
+            "primary_artists": ["Atmos Artist"],
+            "songwriter_names": ["Atmos Writer"],
+        },
+        {"title": "Spatial Track"},
+        "external/tracks/v1/releases/73518/audio/stereo.flac",
+        1,
+        dolby_file_key="external/tracks/v1/releases/73518/dolby/spatial.flac",
+    )
+
+    assert payload["audioFileKey"].endswith("/audio/stereo.flac")
+    assert payload["dolbyFileKey"].endswith("/dolby/spatial.flac")
+
+
+def test_prepare_toolost_dolby_flac_preserves_channels_and_48khz(monkeypatch, tmp_path):
+    source_path = tmp_path / "source-atmos.wav"
+    source_path.write_bytes(b"fake-adm-bwf")
+    command_args = []
+
+    async def run_command(*args):
+        command_args.extend(args)
+        Path(args[-1]).write_bytes(b"fake-dolby-flac")
+        return {"returncode": 0, "stdout": "", "stderr": ""}
+
+    monkeypatch.setattr(server, "resolve_track_atmos_path", lambda *_args: str(source_path))
+    monkeypatch.setattr(server, "resolve_media_binary", lambda *_args: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(server, "run_media_command", run_command)
+
+    output_path = asyncio.run(server.prepare_toolost_dolby_flac(
+        {"id": f"dolby-preparation-{tmp_path.name}"},
+        {"atmos_qc_status": "passed"},
+        1,
+    ))
+
+    assert output_path.suffix == ".flac"
+    assert output_path.read_bytes() == b"fake-dolby-flac"
+    assert command_args[command_args.index("-ar") + 1] == "48000"
+    assert "-ac" not in command_args
+
+
 def test_toolost_writer_payload_keeps_middle_names_with_first_name():
     payload = server.build_toolost_track_payload(
         {
@@ -10298,6 +10341,15 @@ def test_toolost_source_fingerprint_changes_only_for_delivery_relevant_data():
     }) != original
     assert server.build_toolost_source_fingerprint({
         **release,
+        "tracks": [{
+            **release["tracks"][0],
+            "dolby_atmos_enabled": True,
+            "atmos_audio_path": "uploads/spatial.wav",
+            "atmos_qc_status": "passed",
+        }],
+    }) != original
+    assert server.build_toolost_source_fingerprint({
+        **release,
         "preorder_date": "2026-07-20",
         "release_version": "Deluxe",
         "territories": ["US", "CA"],
@@ -10348,6 +10400,27 @@ def test_toolost_supplemental_assets_are_rejected_before_any_remote_call(monkeyp
     remote_request.assert_not_awaited()
     token_request.assert_not_awaited()
     assert server.is_release_waiting_in_admin_export_queue(queued_release) is True
+
+
+def test_toolost_queue_export_allows_dolby_but_keeps_other_supplemental_assets_manual():
+    server.validate_toolost_supplemental_assets(
+        {"tracks": [{"track_number": 1, "atmos_audio_path": "uploads/atmos.wav"}]},
+        allow_dolby=True,
+    )
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        server.validate_toolost_supplemental_assets(
+            {
+                "tracks": [{
+                    "track_number": 1,
+                    "atmos_audio_path": "uploads/atmos.wav",
+                    "apple_digital_master_path": "uploads/apple.wav",
+                }],
+            },
+            allow_dolby=True,
+        )
+
+    assert "Apple Digital Master" in str(exc_info.value.detail)
 
 
 def test_toolost_admin_export_allows_pending_moderation_to_reach_preflight(monkeypatch):
@@ -10915,6 +10988,25 @@ def test_marking_release_draft_clears_current_delivery_flags(monkeypatch):
 def test_toolost_safety_constants_preserve_headroom():
     assert server.TOOLOST_REQUESTS_PER_MINUTE <= 25
     assert server.TOOLOST_REMOTE_CALL_RESERVE >= 500
+
+
+def test_toolost_call_estimate_includes_each_missing_dolby_upload():
+    release = {
+        "tracks": [
+            {"atmos_audio_path": "uploads/one.wav"},
+            {"atmos_audio_path": "uploads/two.wav"},
+        ],
+        "toolost_production_audio_file_keys": {"1": "stereo-1", "2": "stereo-2"},
+        "toolost_production_dolby_file_keys": {"1": "dolby-1"},
+        "toolost_production_platform_lookup": {"platforms": ["Spotify"]},
+        "toolost_production_genre_lookup": ["Rock"],
+        "toolost_production_release_id": "73518",
+        "toolost_production_completed_stages": ["metadata", "delivery", "tracks", "submitted"],
+    }
+
+    # Remote-draft verification reserves two calls; only track two needs a
+    # Dolby upload URL. Every other stage is already checkpointed.
+    assert server.estimate_toolost_export_calls(release) == 3
 
 
 def test_toolost_quota_header_parser_is_conservative():
@@ -11573,6 +11665,126 @@ def test_toolost_export_prepares_draft_without_calling_submit(monkeypatch, submi
     assert releases.doc["is_exported"] is False
     assert releases.doc["exported_at"] is None
     ensure_store.assert_not_awaited()
+
+
+def test_toolost_export_uploads_and_checkpoints_dolby_master(monkeypatch, tmp_path):
+    source_fingerprint = "dolby-source-fingerprint"
+    release = {
+        "id": "dolby-export-release",
+        "status": "approved",
+        "distribution_mode": "music",
+        "is_exported": False,
+        "title": "Spatial Release",
+        "label_name": "The Record Base",
+        "genre": "Rock",
+        "language": "English",
+        "release_date": "2026-08-07",
+        "primary_artists": ["Spatial Artist"],
+        "rights_certified": True,
+        "delivery_store_mode": "all_stores",
+        "tracks": [{
+            "track_number": 1,
+            "title": "Spatial Track",
+            "audio_path": "uploads/stereo.wav",
+            "atmos_audio_path": "uploads/spatial.wav",
+            "atmos_qc_status": "passed",
+            "dolby_atmos_enabled": True,
+            "primary_artists": ["Spatial Artist"],
+            "songwriter_names": ["Spatial Writer"],
+        }],
+        "toolost_production_source_fingerprint": source_fingerprint,
+        "toolost_production_release_id": "73518",
+        "toolost_production_platform_lookup": {"platforms": ["Spotify"]},
+        "toolost_production_genre_lookup": ["Rock"],
+        "toolost_production_completed_stages": [
+            "platform_lookup", "genre_lookup", "draft_created", "metadata", "delivery", "audio_uploaded_1",
+        ],
+        "toolost_production_audio_file_keys": {"1": "stereo-file-key"},
+        "toolost_production_dolby_file_keys": {},
+        "toolost_production_export_status": "failed",
+        "toolost_production_payload_mapping_version": server.TOOLOST_PAYLOAD_MAPPING_VERSION,
+    }
+
+    class ExportCollection:
+        def __init__(self, document):
+            self.doc = dict(document)
+
+        def apply_update(self, update):
+            self.doc.update(update.get("$set") or {})
+            for key in (update.get("$unset") or {}):
+                self.doc.pop(key, None)
+
+        async def find_one(self, _query, _projection=None):
+            return dict(self.doc)
+
+        async def find_one_and_update(self, _query, update, **_kwargs):
+            self.apply_update(update)
+            return dict(self.doc)
+
+        async def update_one(self, _query, update):
+            self.apply_update(update)
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+    releases = ExportCollection(release)
+    remote_calls = []
+
+    async def request_toolost(method, path, payload=None):
+        remote_calls.append((method, path, payload))
+        if method == "GET" and path == "/releases/73518":
+            return {"body": {"data": {"id": 73518, "status": "draft"}}}
+        if method == "POST" and path.endswith("/tracks/upload-url"):
+            assert payload == {
+                "kind": "dolby",
+                "fileName": "Spatial-Track-dolby.flac",
+                "contentType": "audio/flac",
+            }
+            return {"body": {"data": {
+                "uploadUrl": "https://uploads.example.test/dolby",
+                "fileKey": "external/tracks/v1/releases/73518/dolby/spatial.flac",
+                "method": "PUT",
+            }}}
+        if method == "PUT" and path == "/releases/73518/tracks":
+            return {"body": {"data": {"tracks": payload["tracks"]}}}
+        raise AssertionError(f"Unexpected Too Lost request: {method} {path}")
+
+    dolby_flac = tmp_path / "spatial.flac"
+    dolby_flac.write_bytes(b"fake-dolby-flac")
+    upload_file = Mock()
+    monkeypatch.setattr(server, "TOOLOST_ENVIRONMENT", "production")
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases))
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value={"_id": "admin-1"}))
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda *_args: None)
+    monkeypatch.setattr(server, "validate_toolost_release_preflight", lambda *_args: None)
+    monkeypatch.setattr(server, "build_toolost_source_fingerprint", lambda *_args: source_fingerprint)
+    monkeypatch.setattr(server, "enrich_toolost_release_with_saved_artist_preferences", AsyncMock(side_effect=lambda value: value))
+    monkeypatch.setattr(server, "enrich_toolost_release_with_provider_artist_preferences", AsyncMock(side_effect=lambda value: value))
+    monkeypatch.setattr(server, "_ensure_toolost_export_capacity", AsyncMock())
+    monkeypatch.setattr(server, "request_toolost_api", request_toolost)
+    monkeypatch.setattr(server, "prepare_toolost_dolby_flac", AsyncMock(return_value=dolby_flac))
+    monkeypatch.setattr(server, "put_toolost_presigned_file", upload_file)
+    monkeypatch.setattr(server, "create_toolost_export_log", AsyncMock())
+    monkeypatch.setattr(server, "log_activity_event", AsyncMock())
+    monkeypatch.setattr(server, "get_toolost_usage_status_best_effort", AsyncMock(return_value={}))
+
+    response = asyncio.run(server.export_admin_toolost_release(
+        release["id"],
+        server.ToolostProductionExportRequest(),
+        SimpleNamespace(),
+    ))
+
+    track_request = next(payload for method, path, payload in remote_calls if method == "PUT" and path.endswith("/tracks"))
+    assert response["draft_ready"] is True
+    assert track_request["tracks"][0]["audioFileKey"] == "stereo-file-key"
+    assert track_request["tracks"][0]["dolbyFileKey"].endswith("/dolby/spatial.flac")
+    assert releases.doc["toolost_production_dolby_file_keys"] == {
+        "1": "external/tracks/v1/releases/73518/dolby/spatial.flac",
+    }
+    upload_file.assert_called_once_with(
+        "https://uploads.example.test/dolby",
+        dolby_flac,
+        {},
+        "PUT",
+    )
 
 
 @pytest.mark.parametrize(

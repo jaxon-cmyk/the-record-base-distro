@@ -2501,7 +2501,7 @@ TOOLOST_ADDITIONAL_DELIVERY_KEYS = {
     "lyricfind": "lyricfind",
 }
 TOOLOST_API_DISABLED_ADDITIONAL_DELIVERY_SERVICES = {"lyricfind"}
-TOOLOST_PAYLOAD_MAPPING_VERSION = 9
+TOOLOST_PAYLOAD_MAPPING_VERSION = 10
 
 
 def _toolost_name_list(value: Any) -> list[str]:
@@ -3352,6 +3352,7 @@ def build_toolost_missing_remote_draft_reset_fields(completed_stages: Any) -> di
         "toolost_production_release_id": None,
         "toolost_production_completed_stages": reusable_stages,
         "toolost_production_audio_file_keys": {},
+        "toolost_production_dolby_file_keys": {},
         "toolost_production_export_stage": "remote_draft_missing",
         "toolost_production_export_error": None,
         "toolost_production_remote_draft_recreated_at": datetime.now(timezone.utc).isoformat(),
@@ -3387,6 +3388,7 @@ def build_toolost_writer_role_draft_reset_fields(completed_stages: Any) -> dict:
         "toolost_production_release_id": None,
         "toolost_production_completed_stages": reusable_stages,
         "toolost_production_audio_file_keys": {},
+        "toolost_production_dolby_file_keys": {},
         "toolost_production_export_stage": "writer_role_draft_rebuild",
         "toolost_production_export_error": None,
         "toolost_production_writer_role_draft_rebuilt_at": datetime.now(timezone.utc).isoformat(),
@@ -3447,15 +3449,20 @@ def toolost_error_indicates_missing_composer(error: Any) -> bool:
 
 
 def build_toolost_expired_upload_key_reset_fields(completed_stages: Any) -> dict:
-    """Discard only stale audio checkpoints so the existing draft can resume."""
+    """Discard stale stereo and Dolby file checkpoints so the draft can resume."""
     reusable_stages = sorted(
         stage
         for stage in set(completed_stages or [])
-        if stage != "tracks" and not str(stage).startswith("audio_uploaded_")
+        if (
+            stage != "tracks"
+            and not str(stage).startswith("audio_uploaded_")
+            and not str(stage).startswith("dolby_uploaded_")
+        )
     )
     return {
         "toolost_production_completed_stages": reusable_stages,
         "toolost_production_audio_file_keys": {},
+        "toolost_production_dolby_file_keys": {},
         "toolost_production_export_stage": "audio_upload_key_refresh",
         "toolost_production_export_error": None,
         "toolost_production_upload_keys_refreshed_at": datetime.now(timezone.utc).isoformat(),
@@ -3505,6 +3512,7 @@ def build_toolost_track_payload(
     audio_file_key: str,
     index: int,
     *,
+    dolby_file_key: Optional[str] = None,
     force_composer_instrumentalist: bool = False,
 ) -> dict:
     primary_profiles, has_track_primary_profiles = _toolost_artist_profiles_from_aliases(
@@ -3586,6 +3594,7 @@ def build_toolost_track_payload(
         "isrc": sanitize_export_code(track.get("isrc") or (release.get("isrc") if index == 1 else None)) or None,
         "language": _toolost_language_code(track_language).lower() or None,
         "audioFileKey": audio_file_key,
+        "dolbyFileKey": dolby_file_key,
         "tiktokStartTime": track.get("tiktok_start_time") or "00:30",
         "lyrics": {
             "explicit": track_explicit,
@@ -3628,6 +3637,8 @@ def build_toolost_source_fingerprint(release: dict) -> str:
         "featured_artists", "featured_artists_full", "producers", "remixers", "remixers_full",
         "songwriter_names", "credits", "ai_usage", "is_instrumental", "instrumental",
         "is_explicit", "explicit", "clean_version", "tiktok_start_time",
+        "dolby_atmos_enabled", "atmos_audio_path", "atmos_qc_status",
+        "atmos_source_certified", "atmos_sync_confirmed",
     )
     payload = {
         "release": {key: release.get(key) for key in relevant_release_fields},
@@ -3719,6 +3730,14 @@ def validate_toolost_release_preflight(release: dict) -> None:
             errors.append(f"track {index} is missing its local audio file")
         elif Path(audio_path).suffix.lower() != ".flac" and not resolve_media_binary("ffmpeg", FFMPEG_BINARY_PATH):
             errors.append("FFmpeg is required before non-FLAC audio can be sent to Too Lost")
+        atmos_path = resolve_track_atmos_path(source_release_id, track)
+        if str(track.get("atmos_audio_path") or "").strip() or track.get("dolby_atmos_enabled"):
+            if track.get("atmos_qc_status") != "passed":
+                errors.append(f"track {index} Dolby Atmos QC must pass before Too Lost export")
+            if not atmos_path or not Path(atmos_path).is_file():
+                errors.append(f"track {index} is missing its local Dolby Atmos master")
+            elif not resolve_media_binary("ffmpeg", FFMPEG_BINARY_PATH):
+                errors.append("FFmpeg is required before Dolby Atmos audio can be sent to Too Lost")
     if errors:
         raise HTTPException(status_code=400, detail="Too Lost preflight failed: " + "; ".join(dict.fromkeys(errors)))
 
@@ -3853,6 +3872,41 @@ async def prepare_toolost_flac(release: dict, track: dict, index: int) -> Path:
         remove_file_if_exists(temp_path)
         detail = (result.get("stderr") or result.get("stdout") or "FFmpeg conversion failed").strip()
         raise HTTPException(status_code=500, detail=f"Could not convert track {index} to FLAC: {detail[:300]}")
+    temp_path.replace(output_path)
+    return output_path
+
+
+async def prepare_toolost_dolby_flac(release: dict, track: dict, index: int) -> Path:
+    """Create the FLAC asset required by Too Lost's documented Dolby upload API."""
+    source_release_id = str(release.get("toolost_sandbox_source_release_id") or release.get("id") or "")
+    source_value = resolve_track_atmos_path(source_release_id, track)
+    source_path = Path(source_value or "")
+    if not source_value or not source_path.exists() or not source_path.is_file():
+        raise HTTPException(status_code=400, detail=f"Track {index} is missing a local Dolby Atmos master for Too Lost upload")
+    if track.get("atmos_qc_status") != "passed":
+        raise HTTPException(status_code=400, detail=f"Track {index} Dolby Atmos QC must pass before Too Lost upload")
+    ffmpeg_path = resolve_media_binary("ffmpeg", FFMPEG_BINARY_PATH)
+    if not ffmpeg_path:
+        raise HTTPException(status_code=500, detail="FFmpeg is required to prepare Too Lost Dolby audio as FLAC")
+    cache_dir = Path(tempfile.gettempdir()) / "trb-toolost-dolby-flac"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    output_path = cache_dir / f"{release.get('id')}-track-{index}-dolby.flac"
+    if output_path.exists() and output_path.stat().st_size > 0 and output_path.stat().st_mtime >= source_path.stat().st_mtime:
+        return output_path
+    temp_path = output_path.with_suffix(".flac.part")
+    remove_file_if_exists(temp_path)
+    # Too Lost's current API contract only accepts audio/flac for kind=dolby.
+    # Preserve all channels and the 48 kHz delivery rate; never fold the ADM
+    # master down to stereo on this path.
+    result = await run_media_command(
+        ffmpeg_path,
+        "-y", "-i", str(source_path), "-vn", "-map", "0:a:0", "-map_metadata", "0",
+        "-codec:a", "flac", "-ar", "48000", "-f", "flac", str(temp_path),
+    )
+    if result["returncode"] != 0:
+        remove_file_if_exists(temp_path)
+        detail = (result.get("stderr") or result.get("stdout") or "FFmpeg conversion failed").strip()
+        raise HTTPException(status_code=500, detail=f"Could not prepare track {index} Dolby audio for Too Lost: {detail[:300]}")
     temp_path.replace(output_path)
     return output_path
 
@@ -33816,6 +33870,7 @@ def _apply_toolost_code_overrides(release: dict, payload: ToolostProductionExpor
 def estimate_toolost_export_calls(release: dict, *, include_submit: bool = True) -> int:
     stages = set(release.get("toolost_production_completed_stages") or [])
     file_keys = release.get("toolost_production_audio_file_keys") or {}
+    dolby_file_keys = release.get("toolost_production_dolby_file_keys") or {}
     tracks = release.get("tracks") or [{}]
     required_calls = 0
     if not release.get("toolost_production_platform_lookup"):
@@ -33833,6 +33888,13 @@ def estimate_toolost_export_calls(release: dict, *, include_submit: bool = True)
     if "delivery" not in stages:
         required_calls += 1
     required_calls += sum(1 for index, _track in enumerate(tracks, start=1) if not file_keys.get(str(index)))
+    required_calls += sum(
+        1
+        for index, track in enumerate(tracks, start=1)
+        if isinstance(track, dict)
+        and (str(track.get("atmos_audio_path") or "").strip() or track.get("dolby_atmos_enabled"))
+        and not dolby_file_keys.get(str(index))
+    )
     if "tracks" not in stages:
         required_calls += 1
     if include_submit and "submitted" not in stages:
@@ -33855,13 +33917,14 @@ async def _ensure_toolost_export_capacity(release: dict, *, include_submit: bool
         raise HTTPException(status_code=429, detail=f"This export would enter the protected {TOOLOST_REMOTE_CALL_RESERVE}-call Too Lost reserve.")
 
 
-def validate_toolost_supplemental_assets(release: dict) -> None:
+def validate_toolost_supplemental_assets(release: dict, *, allow_dolby: bool = False) -> None:
     """Fail before any API work when Too Lost needs manual asset completion."""
-    supplemental_fields = (
-        ("atmos_audio_path", "Dolby Atmos master"),
+    supplemental_fields = [
         ("instrumental_alternate_path", "instrumental alternate master"),
         ("apple_digital_master_path", "Apple Digital Master"),
-    )
+    ]
+    if not allow_dolby:
+        supplemental_fields.insert(0, ("atmos_audio_path", "Dolby Atmos master"))
     pending_assets: list[str] = []
     for index, track in enumerate(release.get("tracks") or [], start=1):
         if not isinstance(track, dict):
@@ -34120,7 +34183,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         raise HTTPException(status_code=400, detail="The release must be waiting in the admin export queue before it can be sent to Too Lost")
     if cover_song_license_requires_payment(source_release):
         raise HTTPException(status_code=402, detail=COVER_SONG_LICENSE_PAYMENT_REQUIRED_MESSAGE)
-    validate_toolost_supplemental_assets(source_release)
+    validate_toolost_supplemental_assets(source_release, allow_dolby=True)
 
     now = datetime.now(timezone.utc)
     now_iso = now.isoformat()
@@ -34153,6 +34216,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
     lock_lost = asyncio.Event()
     stages: set[str] = set()
     file_keys: dict[str, str] = {}
+    dolby_file_keys: dict[str, str] = {}
     latest_response = None
     current_stage = "starting"
     submission_accepted = False
@@ -34243,7 +34307,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         # The atomic claim above returns the newest source document. Rebuild
         # overrides and preflight from that snapshot so an edit immediately
         # before the claim is never overwritten by stale form data.
-        validate_toolost_supplemental_assets(source_release)
+        validate_toolost_supplemental_assets(source_release, allow_dolby=True)
         source_release = _apply_toolost_code_overrides(source_release, payload)
         source_additional_services, source_additional_confirmations = normalize_additional_delivery_services(
             source_release.get("additional_delivery_services") or [],
@@ -34483,6 +34547,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         release = claimed
         stages = set(release.get("toolost_production_completed_stages") or [])
         file_keys = dict(release.get("toolost_production_audio_file_keys") or {})
+        dolby_file_keys = dict(release.get("toolost_production_dolby_file_keys") or {})
         heartbeat_task = asyncio.create_task(heartbeat_job_lock())
 
         current_stage = "capacity_check"
@@ -34540,6 +34605,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 release.update(reset_fields)
                 stages = set(reset_fields["toolost_production_completed_stages"])
                 file_keys = {}
+                dolby_file_keys = {}
                 toolost_release_id = None
 
         if not toolost_release_id:
@@ -34582,34 +34648,66 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             nonlocal current_stage, latest_response
             for index, track in enumerate(tracks, start=1):
                 key = str(index)
-                if file_keys.get(key):
-                    continue
-                current_stage = f"audio_upload_{index}"
-                await assert_job_lock()
-                flac_path = await prepare_toolost_flac(release, track, index)
-                await assert_job_lock()
                 safe_title = re.sub(r"[^A-Za-z0-9._-]+", "-", str(track.get("title") or f"track-{index}")).strip("-.") or f"track-{index}"
-                latest_response = await request_toolost_api("POST", f"/releases/{toolost_release_id}/tracks/upload-url", {
-                    "kind": "audio",
-                    "fileName": f"{safe_title[:200]}.flac",
-                    "contentType": "audio/flac",
-                })
-                upload_data = toolost_response_data(latest_response)
-                upload_url = upload_data.get("uploadUrl")
-                file_key = upload_data.get("fileKey")
-                if not upload_url or not file_key:
-                    raise HTTPException(status_code=502, detail=f"Too Lost did not return upload details for track {index}")
-                await assert_job_lock()
-                await asyncio.to_thread(
-                    put_toolost_presigned_file,
-                    upload_url,
-                    flac_path,
-                    upload_data.get("headers") or {},
-                    upload_data.get("method") or "PUT",
-                )
-                await assert_job_lock()
-                file_keys[key] = file_key
-                await complete_stage(f"audio_uploaded_{index}", {"toolost_production_audio_file_keys": file_keys})
+                if not file_keys.get(key):
+                    current_stage = f"audio_upload_{index}"
+                    await assert_job_lock()
+                    flac_path = await prepare_toolost_flac(release, track, index)
+                    await assert_job_lock()
+                    latest_response = await request_toolost_api("POST", f"/releases/{toolost_release_id}/tracks/upload-url", {
+                        "kind": "audio",
+                        "fileName": f"{safe_title[:200]}.flac",
+                        "contentType": "audio/flac",
+                    })
+                    upload_data = toolost_response_data(latest_response)
+                    upload_url = upload_data.get("uploadUrl")
+                    file_key = upload_data.get("fileKey")
+                    if not upload_url or not file_key:
+                        raise HTTPException(status_code=502, detail=f"Too Lost did not return stereo upload details for track {index}")
+                    await assert_job_lock()
+                    await asyncio.to_thread(
+                        put_toolost_presigned_file,
+                        upload_url,
+                        flac_path,
+                        upload_data.get("headers") or {},
+                        upload_data.get("method") or "PUT",
+                    )
+                    await assert_job_lock()
+                    file_keys[key] = file_key
+                    await complete_stage(f"audio_uploaded_{index}", {"toolost_production_audio_file_keys": dict(file_keys)})
+
+                if (
+                    str(track.get("atmos_audio_path") or "").strip()
+                    or track.get("dolby_atmos_enabled")
+                ) and not dolby_file_keys.get(key):
+                    current_stage = f"dolby_upload_{index}"
+                    await assert_job_lock()
+                    dolby_flac_path = await prepare_toolost_dolby_flac(release, track, index)
+                    await assert_job_lock()
+                    latest_response = await request_toolost_api("POST", f"/releases/{toolost_release_id}/tracks/upload-url", {
+                        "kind": "dolby",
+                        "fileName": f"{safe_title[:194]}-dolby.flac",
+                        "contentType": "audio/flac",
+                    })
+                    upload_data = toolost_response_data(latest_response)
+                    upload_url = upload_data.get("uploadUrl")
+                    dolby_file_key = upload_data.get("fileKey")
+                    if not upload_url or not dolby_file_key:
+                        raise HTTPException(status_code=502, detail=f"Too Lost did not return Dolby upload details for track {index}")
+                    await assert_job_lock()
+                    await asyncio.to_thread(
+                        put_toolost_presigned_file,
+                        upload_url,
+                        dolby_flac_path,
+                        upload_data.get("headers") or {},
+                        upload_data.get("method") or "PUT",
+                    )
+                    await assert_job_lock()
+                    dolby_file_keys[key] = dolby_file_key
+                    await complete_stage(
+                        f"dolby_uploaded_{index}",
+                        {"toolost_production_dolby_file_keys": dict(dolby_file_keys)},
+                    )
 
         async def register_toolost_tracks(*, force_composer_instrumentalist: bool = False) -> None:
             nonlocal current_stage, latest_response
@@ -34620,6 +34718,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                     track,
                     file_keys[str(index)],
                     index,
+                    dolby_file_key=dolby_file_keys.get(str(index)),
                     force_composer_instrumentalist=force_composer_instrumentalist,
                 )
                 for index, track in enumerate(tracks, start=1)
@@ -34632,7 +34731,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             )
 
         async def refresh_expired_upload_keys() -> None:
-            nonlocal current_stage, expired_upload_recovery_attempted, file_keys, stages
+            nonlocal current_stage, expired_upload_recovery_attempted, file_keys, dolby_file_keys, stages
             expired_upload_recovery_attempted = True
             current_stage = "audio_upload_key_refresh"
             reset_fields = build_toolost_expired_upload_key_reset_fields(stages)
@@ -34656,7 +34755,8 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             release.update(reset_fields)
             stages = set(reset_fields["toolost_production_completed_stages"])
             file_keys = {}
-            logger.info("Refreshing expired Too Lost audio upload keys for release %s", source_release_id)
+            dolby_file_keys = {}
+            logger.info("Refreshing expired Too Lost stereo and Dolby upload keys for release %s", source_release_id)
             await upload_missing_track_audio()
             await register_toolost_tracks()
             await complete_stage("tracks")
@@ -34676,7 +34776,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             })
 
         async def rebuild_writer_role_draft() -> str:
-            nonlocal current_stage, latest_response, toolost_release_id, file_keys, stages
+            nonlocal current_stage, latest_response, toolost_release_id, file_keys, dolby_file_keys, stages
             nonlocal writer_role_draft_rebuild_attempted, draft_created_this_run
             writer_role_draft_rebuild_attempted = True
             previous_release_id = str(toolost_release_id)
@@ -34700,6 +34800,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             release.update(reset_fields)
             stages = set(reset_fields["toolost_production_completed_stages"])
             file_keys = {}
+            dolby_file_keys = {}
             toolost_release_id = None
 
             create_payload = {
