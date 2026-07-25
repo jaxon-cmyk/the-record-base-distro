@@ -974,6 +974,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const [successMessage, setSuccessMessage] = useState(location.state?.successMessage || '');
   const [, setReleaseId] = useState(null);
   const [existingRelease, setExistingRelease] = useState(null);
+  const isCatalogMigration = searchParams.get('migration') === '1' || Boolean(existingRelease?.is_catalog_migration);
   const [initializingEdit, setInitializingEdit] = useState(false);
   const isViewer = user?.role === 'viewer';
   const manualReviewLocked = !adminEditMode && isManualReviewActive(user);
@@ -7156,6 +7157,20 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           {successMessage && (
             <div className="p-3 rounded bg-emerald-500/10 border border-emerald-500/40 text-emerald-300 text-sm mb-6" data-testid="upload-success" role="status" aria-live="polite">
               {successMessage}
+            </div>
+          )}
+
+          {isCatalogMigration && (
+            <div className="mb-6 rounded-xl border border-[#0070f3]/30 bg-[#0070f3]/10 p-4" data-testid="catalog-migration-required-fields" role="status">
+              <div className="flex items-start gap-3">
+                <Disc3 className="mt-0.5 h-5 w-5 shrink-0 text-[#66a8ff]" />
+                <div>
+                  <p className="font-semibold text-white">Complete the full migration package</p>
+                  <p className="mt-1 text-sm leading-6 text-blue-100/75">
+                    A catalog link does not transfer your files or credits. Add the final artwork, an original master for every track, artist profiles, songwriter and production credits, licensing, delivery stores, disclosures, and rights certification. The migration cannot enter QC until all required sections pass.
+                  </p>
+                </div>
+              </div>
             </div>
           )}
 

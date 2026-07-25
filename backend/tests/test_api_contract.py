@@ -12206,3 +12206,34 @@ def test_run_media_command_reports_spawn_failure():
 
     assert result["returncode"] == 127
     assert "Could not start media tool" in result["stderr"]
+
+
+def test_catalog_migration_submission_requires_full_metadata_and_credits():
+    release = {
+        "is_catalog_migration": True,
+        "title": "Existing Release",
+        "genre": "Pop",
+        "language": "English",
+        "release_date": "2026-09-01",
+        "release_format": "Single",
+        "release_timezone": "America/Denver",
+        "license_type": "Copyright",
+        "territories": "Worldwide",
+        "catalog_migration_current_distributor": "Previous Distributor",
+        "original_release_date": "2025-01-01",
+        "original_upc": "123456789012",
+        "original_isrc": "USABC1234567",
+        "primary_artists_full": [{"name": "Example Artist", "isNewArtist": False}],
+        "tracks": [{"title": "Example Track", "isrc": "USABC1234567", "language": "English", "credits": []}],
+        "delivery_store_mode": "all_stores",
+    }
+
+    errors = server.get_catalog_migration_submission_errors(release)
+
+    assert "artist mapping is incomplete for Example Artist" in errors
+    assert "track 1 needs a songwriter credit with a Composer or Lyricist role" in errors
+
+    release["primary_artists_full"][0]["spotifyUri"] = "spotify:artist:123"
+    release["tracks"][0]["credits"] = [{"name": "Legal Writer", "roles": ["Composer"]}]
+
+    assert server.get_catalog_migration_submission_errors(release) == []

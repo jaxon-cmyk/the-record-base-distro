@@ -44580,6 +44580,65 @@ def get_missing_release_audio_track_numbers(release: dict) -> List[int]:
     return missing
 
 
+def get_catalog_migration_submission_errors(release: dict) -> List[str]:
+    """Return migration-only blockers that must be resolved in the full release editor."""
+    errors: List[str] = []
+    required_release_fields = (
+        ("title", "release title"),
+        ("genre", "genre"),
+        ("language", "language"),
+        ("release_date", "target release date"),
+        ("release_format", "release format"),
+        ("release_timezone", "release timezone"),
+        ("license_type", "license type"),
+        ("territories", "territories"),
+        ("catalog_migration_current_distributor", "current distributor"),
+        ("original_release_date", "original release date"),
+        ("original_upc", "original UPC"),
+        ("original_isrc", "original ISRC"),
+    )
+    for field, label in required_release_fields:
+        if not str(release.get(field) or "").strip():
+            errors.append(f"{label} is missing")
+
+    primary_artists = [
+        artist for artist in (release.get("primary_artists_full") or [])
+        if isinstance(artist, dict) and str(artist.get("name") or "").strip()
+    ]
+    if not primary_artists:
+        errors.append("at least one primary artist is required")
+    else:
+        for artist in primary_artists:
+            if not (
+                artist.get("isNewArtist")
+                or str(artist.get("spotifyUri") or "").strip()
+                or str(artist.get("appleId") or "").strip()
+            ):
+                errors.append(f'artist mapping is incomplete for {artist.get("name")}')
+
+    tracks = release.get("tracks") if isinstance(release.get("tracks"), list) else []
+    if not tracks:
+        errors.append("at least one track is required")
+    for index, track in enumerate(tracks, start=1):
+        if not isinstance(track, dict):
+            errors.append(f"track {index} metadata is invalid")
+            continue
+        if not str(track.get("title") or "").strip():
+            errors.append(f"track {index} title is missing")
+        if len(sanitize_export_code(track.get("isrc"))) != 12:
+            errors.append(f"track {index} needs its original 12-character ISRC")
+        track_language = "Instrumental" if track.get("is_instrumental") else (track.get("language") or release.get("language"))
+        if not str(track_language or "").strip():
+            errors.append(f"track {index} language is missing")
+        if not build_toolost_track_writers(release, track):
+            errors.append(f"track {index} needs a songwriter credit with a Composer or Lyricist role")
+
+    delivery_mode = str(release.get("delivery_store_mode") or "all_stores").strip().lower()
+    if delivery_mode == "manual" and not (release.get("selected_delivery_stores") or []):
+        errors.append("choose at least one delivery store")
+    return list(dict.fromkeys(errors))
+
+
 @api_router.post("/releases/{release_id}/submit")
 async def submit_release(release_id: str, request: Request, background_tasks: BackgroundTasks):
     user = await get_current_user(request)
@@ -44635,6 +44694,14 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
                 raise HTTPException(status_code=400, detail=f"{track_label} needs an uploaded Dolby Atmos ADM BWF file")
             if (track.get("atmos_qc_status") or "").strip().lower() != "passed":
                 raise HTTPException(status_code=400, detail=f"{track_label} Dolby Atmos QC must pass before submission")
+
+        if release.get("is_catalog_migration"):
+            migration_errors = get_catalog_migration_submission_errors(release)
+            if migration_errors:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Catalog migration is incomplete: " + "; ".join(migration_errors),
+                )
 
     if cover_song_license_requires_payment(release):
         blocked_at = datetime.now(timezone.utc).isoformat()

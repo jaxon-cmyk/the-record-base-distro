@@ -149,9 +149,9 @@ export default function CatalogMigration() {
           is_instrumental: track.isInstrumental,
         })),
       });
-      navigate(`/upload?releaseId=${encodeURIComponent(data.id)}`, {
+      navigate(`/upload?releaseId=${encodeURIComponent(data.id)}&migration=1`, {
         state: {
-          successMessage: 'Migration draft created. Upload the original masters and artwork, then finish the credits before submitting it for QC.',
+          successMessage: 'Migration draft created. The transfer is not finished yet—complete every section below, including artwork, original masters, artist mapping, credits, licensing, stores, disclosures, and rights certification.',
         },
       });
     } catch (err) {
@@ -345,7 +345,7 @@ export default function CatalogMigration() {
                   <ShieldCheck className="h-4 w-4 text-[#66a8ff]" />
                   I can upload the exact original masters and artwork.
                 </span>
-                <span className="mt-1 block text-xs leading-5 text-blue-100/70">The draft will remain editable. It cannot be submitted to QC until its assets, credits, rights confirmation, and other required fields are complete.</span>
+                <span className="mt-1 block text-xs leading-5 text-blue-100/70">Next, the full release editor will require the artwork, one original master per track, artist mappings, songwriter and production credits, licensing, stores, disclosures, and rights confirmation before QC submission.</span>
               </span>
             </label>
           </section>
@@ -357,7 +357,7 @@ export default function CatalogMigration() {
             </div>
             <Button type="submit" disabled={submitting || manualReviewLocked} className="bg-[#0070f3] px-6 text-white hover:bg-[#328bf6]">
               {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ArrowRight className="mr-2 h-4 w-4" />}
-              {submitting ? 'Creating draft...' : 'Create migration draft'}
+              {submitting ? 'Preparing full upload...' : 'Continue to assets and credits'}
             </Button>
           </div>
         </form>
