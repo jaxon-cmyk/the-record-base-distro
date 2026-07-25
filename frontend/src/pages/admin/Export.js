@@ -1502,10 +1502,21 @@ export default function AdminExport() {
                       This exact queued version passed the Too Lost sandbox{selectedRelease.toolost_sandbox_tested_at ? ` on ${formatDateTime(selectedRelease.toolost_sandbox_tested_at)}` : ''}.
                     </p>
                   )}
-                  {isTooLostDraftReady(selectedRelease, toolostStatus?.is_sandbox) && (
+                  {isTooLostDraftReady(selectedRelease, toolostStatus?.is_sandbox)
+                    && !(selectedRelease.toolost_production_manual_completion_checklist || []).length && (
                     <p className="mt-2 text-xs text-emerald-200">
                       The complete Too Lost draft is ready with its metadata and audio. It has not been published; review it, then use the publish button below when ready.
                     </p>
+                  )}
+                  {(selectedRelease.toolost_production_manual_completion_checklist || []).length > 0 && (
+                    <div className="mt-3 rounded-lg border border-amber-400/25 bg-amber-400/10 p-3 text-amber-100">
+                      <p className="text-xs font-semibold uppercase tracking-[0.14em]">Before publishing Dolby Atmos</p>
+                      <ol className="mt-2 list-decimal space-y-1 pl-5 text-xs text-amber-100/85">
+                        {selectedRelease.toolost_production_manual_completion_checklist.map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ol>
+                    </div>
                   )}
                 </div>
 

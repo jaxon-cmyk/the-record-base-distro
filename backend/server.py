@@ -33925,6 +33925,7 @@ def estimate_toolost_export_calls(release: dict, *, include_submit: bool = True)
     stages = set(release.get("toolost_production_completed_stages") or [])
     file_keys = release.get("toolost_production_audio_file_keys") or {}
     dolby_file_keys = release.get("toolost_production_dolby_file_keys") or {}
+    dolby_manual_completion = release.get("toolost_production_dolby_manual_completion") or {}
     tracks = release.get("tracks") or [{}]
     required_calls = 0
     if not release.get("toolost_production_platform_lookup"):
@@ -33948,12 +33949,23 @@ def estimate_toolost_export_calls(release: dict, *, include_submit: bool = True)
         if isinstance(track, dict)
         and (str(track.get("atmos_audio_path") or "").strip() or track.get("dolby_atmos_enabled"))
         and not dolby_file_keys.get(str(index))
+        and not dolby_manual_completion.get(str(index))
     )
     if "tracks" not in stages:
         required_calls += 1
     if include_submit and "submitted" not in stages:
         required_calls += 1
     return required_calls
+
+
+def build_toolost_dolby_manual_checklist(toolost_release_id: Any, pending_track_numbers: list[int]) -> list[str]:
+    track_labels = ", ".join(str(number) for number in pending_track_numbers)
+    return [
+        f"Open Too Lost draft {toolost_release_id} and go to track(s) {track_labels}.",
+        "Upload each original ADM BWF WAV in Too Lost's Dolby Atmos or Spatial Audio field; do not use a stereo conversion.",
+        "Save the track and confirm Too Lost shows the Dolby file as attached.",
+        "Return to The Record Base and click Publish again. TRB will verify Too Lost's dolbyFileKey before submitting.",
+    ]
 
 
 async def _ensure_toolost_export_capacity(release: dict, *, include_submit: bool = True) -> None:
@@ -34271,6 +34283,9 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
     stages: set[str] = set()
     file_keys: dict[str, str] = {}
     dolby_file_keys: dict[str, str] = {}
+    dolby_manual_completion: dict[str, dict] = {}
+    pending_dolby_track_numbers: list[int] = []
+    manual_completion_checklist: list[str] = []
     latest_response = None
     current_stage = "starting"
     submission_accepted = False
@@ -34602,6 +34617,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         stages = set(release.get("toolost_production_completed_stages") or [])
         file_keys = dict(release.get("toolost_production_audio_file_keys") or {})
         dolby_file_keys = dict(release.get("toolost_production_dolby_file_keys") or {})
+        dolby_manual_completion = dict(release.get("toolost_production_dolby_manual_completion") or {})
         heartbeat_task = asyncio.create_task(heartbeat_job_lock())
 
         current_stage = "capacity_check"
@@ -34661,6 +34677,22 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 file_keys = {}
                 dolby_file_keys = {}
                 toolost_release_id = None
+            else:
+                remote_tracks = toolost_response_data(latest_response).get("tracks") or []
+                synced_dolby_keys = {
+                    str(index): str(remote_track.get("dolbyFileKey"))
+                    for index, remote_track in enumerate(remote_tracks, start=1)
+                    if isinstance(remote_track, dict) and str(remote_track.get("dolbyFileKey") or "").strip()
+                }
+                if synced_dolby_keys:
+                    dolby_file_keys.update(synced_dolby_keys)
+                    for key in synced_dolby_keys:
+                        dolby_manual_completion.pop(key, None)
+                    await complete_stage("dolby_synced_from_provider", {
+                        "toolost_production_dolby_file_keys": dict(dolby_file_keys),
+                        "toolost_production_dolby_manual_completion": dict(dolby_manual_completion),
+                        "toolost_production_manual_completion_checklist": [],
+                    })
 
         if not toolost_release_id:
             current_stage = "create_draft"
@@ -34733,10 +34765,30 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 if (
                     str(track.get("atmos_audio_path") or "").strip()
                     or track.get("dolby_atmos_enabled")
-                ) and not dolby_file_keys.get(key):
+                ) and not dolby_file_keys.get(key) and not dolby_manual_completion.get(key):
                     current_stage = f"dolby_upload_{index}"
                     await assert_job_lock()
-                    dolby_flac_path = await prepare_toolost_dolby_flac(release, track, index)
+                    try:
+                        dolby_flac_path = await prepare_toolost_dolby_flac(release, track, index)
+                    except HTTPException as exc:
+                        manual_entry = {
+                            "track_number": int(track.get("track_number") or index),
+                            "track_title": str(track.get("title") or f"Track {index}"),
+                            "reason": str(exc.detail),
+                            "required_action": "Attach the original ADM BWF WAV directly to this track in the Too Lost draft.",
+                            "created_at": datetime.now(timezone.utc).isoformat(),
+                        }
+                        dolby_manual_completion[key] = manual_entry
+                        await complete_stage(f"dolby_manual_{index}", {
+                            "toolost_production_dolby_manual_completion": dict(dolby_manual_completion),
+                        })
+                        logger.warning(
+                            "Skipping automatic Too Lost Dolby conversion for release %s track %s: %s",
+                            source_release_id,
+                            index,
+                            exc.detail,
+                        )
+                        continue
                     await assert_job_lock()
                     latest_response = await request_toolost_api("POST", f"/releases/{toolost_release_id}/tracks/upload-url", {
                         "kind": "dolby",
@@ -34912,7 +34964,20 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             else:
                 await complete_stage("tracks")
 
-        if not submit_this_run or draft_created_this_run:
+        pending_dolby_track_numbers = [
+            int(track.get("track_number") or index)
+            for index, track in enumerate(tracks, start=1)
+            if isinstance(track, dict)
+            and (str(track.get("atmos_audio_path") or "").strip() or track.get("dolby_atmos_enabled"))
+            and not dolby_file_keys.get(str(index))
+        ]
+        manual_completion_checklist = (
+            build_toolost_dolby_manual_checklist(toolost_release_id, pending_dolby_track_numbers)
+            if pending_dolby_track_numbers
+            else []
+        )
+
+        if not submit_this_run or draft_created_this_run or pending_dolby_track_numbers:
             draft_ready_at = (
                 datetime.now(timezone.utc).isoformat()
                 if draft_created_this_run
@@ -34924,6 +34989,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 "toolost_production_export_error": None,
                 "toolost_production_last_response": latest_response,
                 "toolost_production_export_locked_at": None,
+                "toolost_production_manual_completion_checklist": manual_completion_checklist,
             })
         elif "submitted" not in stages:
             current_stage = "submit"
@@ -35175,6 +35241,8 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             if provider_submitted and TOOLOST_ENVIRONMENT == "sandbox"
             else "Release submitted to Too Lost and moved to pending distribution"
             if provider_submitted
+            else "Too Lost draft prepared with stereo audio; Dolby Atmos must be attached manually before publishing"
+            if pending_dolby_track_numbers
             else "Too Lost sandbox draft prepared with metadata and audio; it has not been submitted"
             if TOOLOST_ENVIRONMENT == "sandbox"
             else "Too Lost draft prepared with metadata and audio; it has not been published"
@@ -35185,6 +35253,8 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         "response": latest_response,
         "draft_ready": not provider_submitted,
         "provider_submitted": provider_submitted,
+        "manual_completion_required": bool(pending_dolby_track_numbers),
+        "manual_completion_checklist": manual_completion_checklist,
         "usage": await get_toolost_usage_status_best_effort(),
         "environment": TOOLOST_ENVIRONMENT,
     }
