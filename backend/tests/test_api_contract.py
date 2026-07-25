@@ -401,6 +401,7 @@ def test_social_and_verification_routes_are_exposed_in_openapi():
         "/api/admin/verification/applications/{application_id}": {"PATCH"},
         "/api/admin/users/{user_id}/verification-eligibility": {"PATCH"},
         "/api/admin/users/{user_id}/verification-status": {"PATCH"},
+        "/api/admin/users/{user_id}/mfa/reset": {"POST"},
     }
 
     missing = []

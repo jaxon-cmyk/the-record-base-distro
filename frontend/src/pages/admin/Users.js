@@ -12,7 +12,7 @@ import {
 } from '../../components/ui/dialog';
 import {
   Users2, Search, Loader2, Check, Shield, Crown, Mic2, Eye, 
-  Building2, Headphones, UserCog, ChevronDown, Ban, DollarSign, Trash2, FileSignature, Clock3, MailCheck, ShieldAlert, LogIn
+  Building2, Headphones, UserCog, ChevronDown, Ban, DollarSign, Trash2, FileSignature, Clock3, MailCheck, ShieldAlert, LogIn, KeyRound
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -206,6 +206,8 @@ export default function AdminUsers() {
   const [ageStatusResult, setAgeStatusResult] = useState(null);
   const [impersonatingId, setImpersonatingId] = useState(null);
   const [impersonationResult, setImpersonationResult] = useState(null);
+  const [mfaResettingId, setMfaResettingId] = useState(null);
+  const [mfaResetResult, setMfaResetResult] = useState(null);
 
   useEffect(() => {
     loadUsers();
@@ -522,6 +524,29 @@ export default function AdminUsers() {
     }
   };
 
+  const handleResetMfa = async (user) => {
+    if (!user?.id || !user?.mfa_enabled) return;
+    const displayName = user.name || user.artist_name || user.label_name || user.email;
+    const confirmed = window.confirm(
+      `Reset the authenticator for ${displayName}?\n\nThis clears their authenticator and recovery codes and signs them out on every device. They can sign in with their password, then set up a new authenticator in Security Center.`
+    );
+    if (!confirmed) return;
+    setMfaResettingId(user.id);
+    setMfaResetResult(null);
+    try {
+      const { data } = await adminAPI.resetUserMfa(user.id);
+      setMfaResetResult({ message: data?.message || 'Authenticator reset completed.' });
+      await loadUsers();
+    } catch (err) {
+      console.error('Failed to reset authenticator:', err);
+      setMfaResetResult({
+        error: err.response?.data?.detail || 'Failed to reset the authenticator.',
+      });
+    } finally {
+      setMfaResettingId(null);
+    }
+  };
+
   const canCancelSubscription = Boolean(
     editUser?.has_paid_subscription &&
     ['manager', 'growth', 'label'].includes((editUser?.active_paid_plan || editUser?.plan || '').toLowerCase())
@@ -649,6 +674,16 @@ export default function AdminUsers() {
             {impersonationResult.error}
           </div>
         )}
+        {mfaResetResult?.message && (
+          <div className="mb-6 rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+            {mfaResetResult.message}
+          </div>
+        )}
+        {mfaResetResult?.error && (
+          <div className="mb-6 rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+            {mfaResetResult.error}
+          </div>
+        )}
 
         {/* Stats Bar */}
         <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-10 gap-3 mb-6">
@@ -721,6 +756,11 @@ export default function AdminUsers() {
                           {accountPriorityBadge(u.account_priority_level)}
                           {manualReviewBadge(u)}
                           {ageCheckBadge(u)}
+                          {u.mfa_enabled && (
+                            <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-200 border border-emerald-400/20">
+                              Authenticator on
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="px-4 py-3 hidden md:table-cell">{roleBadge(u.role)}</td>
@@ -757,6 +797,20 @@ export default function AdminUsers() {
                             >
                               {impersonatingId === u.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
                               <span className="sr-only sm:not-sr-only sm:ml-1">Act as user</span>
+                            </Button>
+                          )}
+                          {u.mfa_enabled && u.admin_mfa_reset_allowed && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleResetMfa(u)}
+                              disabled={mfaResettingId === u.id}
+                              className="whitespace-nowrap text-amber-200 hover:bg-amber-500/10"
+                              title="Clear this user's authenticator and recovery codes"
+                              data-testid={`reset-mfa-${u.id}`}
+                            >
+                              {mfaResettingId === u.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
+                              <span className="sr-only sm:not-sr-only sm:ml-1">Reset authenticator</span>
                             </Button>
                           )}
                           {u.banned_at ? (

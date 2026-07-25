@@ -1005,6 +1005,7 @@ export const adminAPI = {
   getUserTosSigning: (id) => api.get(`/admin/users/${id}/tos-signing`),
   updateUserTosSigning: (id, data) => api.patch(`/admin/users/${id}/tos-signing`, data),
   impersonateUser: (id) => api.post(`/admin/users/${id}/impersonate`),
+  resetUserMfa: (id) => api.post(`/admin/users/${id}/mfa/reset`),
   updateEnterpriseAccessProfile: (id, data) => api.patch(`/admin/enterprise-access/${id}`, data),
   uploadEnterpriseAccessImage: (file) => {
     const formData = new FormData();

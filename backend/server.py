@@ -19980,8 +19980,10 @@ IMPERSONATOR_REFRESH_COOKIE = "impersonator_refresh_token"
 IMPERSONATION_TTL_SECONDS = min(ACCESS_TOKEN_TTL_SECONDS, 4 * 60 * 60)
 
 
-def create_access_token(user_id: str, email: str) -> str:
+def create_access_token(user_id: str, email: str, auth_token_version: Optional[str] = None) -> str:
     payload = {"sub": user_id, "email": email, "type": "access"}
+    if auth_token_version:
+        payload["authv"] = auth_token_version
     return create_signed_token(payload, ttl_seconds=ACCESS_TOKEN_TTL_SECONDS)
 
 
@@ -20126,10 +20128,11 @@ async def issue_auth_tokens(
     *,
     request: Optional[Request] = None,
     source: str = "web",
+    auth_token_version: Optional[str] = None,
 ) -> tuple[str, str]:
     refresh_token_id = uuid.uuid4().hex
     await persist_refresh_token_id(user_id, refresh_token_id)
-    access_token = create_access_token(str(user_id), email)
+    access_token = create_access_token(str(user_id), email, auth_token_version)
     refresh_token = create_refresh_token(str(user_id), refresh_token_id)
     now = utc_now().isoformat()
     user_agent = request.headers.get("user-agent", "")[:500] if request else ""
@@ -20752,6 +20755,8 @@ async def get_current_user(request: Request) -> dict:
         user = await db.users.find_one({"_id": get_token_subject_object_id(payload)})
         if not user:
             raise HTTPException(status_code=401, detail="User not found")
+        if user.get("auth_token_version") and payload.get("authv") != user.get("auth_token_version"):
+            raise HTTPException(status_code=401, detail="Session expired. Sign in again.")
         ban_status = get_active_ban_status(user)
         if ban_status.get("active"):
             raise HTTPException(status_code=403, detail=ban_status)
@@ -29554,7 +29559,11 @@ async def complete_register_age_check(payload: SignupAgeCheckRequest, response: 
         existing_user = await db.users.find_one({"_id": resolve_user_record_id(attempt["completed_user_id"])})
         if not existing_user:
             raise HTTPException(status_code=409, detail="Signup attempt was already completed")
-        access_token, refresh_token = await issue_auth_tokens(existing_user["_id"], existing_user["email"])
+        access_token, refresh_token = await issue_auth_tokens(
+            existing_user["_id"],
+            existing_user["email"],
+            auth_token_version=existing_user.get("auth_token_version"),
+        )
         set_auth_cookies(response, access_token, refresh_token)
         existing_user["_id"] = str(existing_user["_id"])
         return await serialize_auth_user(existing_user)
@@ -29711,7 +29720,13 @@ async def login(credentials: UserLogin, response: Response, request: Request):
     await db.login_attempts.delete_one({"identifier": identifier})
     
     user_id = str(user["_id"])
-    access_token, refresh_token = await issue_auth_tokens(user["_id"], email, request=request, source="web")
+    access_token, refresh_token = await issue_auth_tokens(
+        user["_id"],
+        email,
+        request=request,
+        source="web",
+        auth_token_version=user.get("auth_token_version"),
+    )
     
     set_auth_cookies(response, access_token, refresh_token)
     subscription = await get_active_paid_subscription_best_effort({"_id": user_id})
@@ -29809,7 +29824,13 @@ async def mobile_login(credentials: UserLogin, request: Request):
             raise HTTPException(status_code=401, detail={"code": "mfa_invalid", "message": "That verification code is invalid or expired."})
 
     await db.login_attempts.delete_one({"identifier": identifier})
-    access_token, refresh_token = await issue_auth_tokens(user["_id"], email, request=request, source="mobile")
+    access_token, refresh_token = await issue_auth_tokens(
+        user["_id"],
+        email,
+        request=request,
+        source="mobile",
+        auth_token_version=user.get("auth_token_version"),
+    )
     now = datetime.now(timezone.utc).isoformat()
     await db.users.update_one({"_id": user["_id"]}, {"$set": {"last_login_at": now}})
     if user.get("login_alerts_enabled"):
@@ -29851,7 +29872,7 @@ async def mobile_refresh_token(payload: MobileRefreshRequest):
             {"id": decoded.get("jti"), "user_id": str(user["_id"]), "revoked_at": None},
             {"$set": {"last_seen_at": utc_now().isoformat()}},
         )
-        access_token = create_access_token(str(user["_id"]), user["email"])
+        access_token = create_access_token(str(user["_id"]), user["email"], user.get("auth_token_version"))
         return {
             "access_token": access_token,
             "refresh_token": refresh_tok,
@@ -30342,7 +30363,7 @@ async def refresh_token(request: Request, response: Response):
             {"id": payload.get("jti"), "user_id": str(user["_id"]), "revoked_at": None},
             {"$set": {"last_seen_at": utc_now().isoformat()}},
         )
-        access_token = create_access_token(str(user["_id"]), user["email"])
+        access_token = create_access_token(str(user["_id"]), user["email"], user.get("auth_token_version"))
         set_access_cookie(response, access_token)
         return {"message": "Token refreshed"}
     except jwt.ExpiredSignatureError:
@@ -55070,7 +55091,16 @@ async def get_all_users(request: Request):
     if not (has_admin_panel_access(user, "users_admin") or has_admin_panel_access(user, "billing")):
         raise HTTPException(status_code=403, detail="Admin access required")
     
-    users_cursor = await db.users.find({}, {"password_hash": 0}).sort("created_at", -1).to_list(500)
+    users_cursor = await db.users.find({}, {
+        "password_hash": 0,
+        "mfa_secret_encrypted": 0,
+        "mfa_pending_secret_encrypted": 0,
+        "mfa_recovery_code_hashes": 0,
+        "refresh_token_jti": 0,
+        "refresh_token_jtis": 0,
+        "password_reset_token": 0,
+        "password_reset_token_hash": 0,
+    }).sort("created_at", -1).to_list(500)
     users_list = []
     for u in users_cursor:
         subscription = await get_active_paid_subscription(u)
@@ -55085,9 +55115,98 @@ async def get_all_users(request: Request):
         u["account_manager_assignment_source"] = account_manager_assignment.get("source")
         u["account_manager"] = account_manager_assignment.get("manager")
         u["signup_kyc_required"] = user_signup_kyc_required(u)
+        u["admin_mfa_reset_allowed"] = (
+            get_user_role_key(user) == "owner" and str(u.get("_id") or "") != str(user.get("_id") or "")
+        )
         u["id"] = str(u.pop("_id"))
         users_list.append(u)
     return users_list
+
+
+@api_router.post("/admin/users/{user_id}/mfa/reset")
+async def reset_user_mfa_by_admin(user_id: str, request: Request):
+    admin = await get_current_user(request)
+    if get_user_role_key(admin) != "owner":
+        raise HTTPException(status_code=403, detail="Only the owner can reset an account authenticator")
+    if not ObjectId.is_valid(user_id):
+        raise HTTPException(status_code=400, detail="Invalid user id")
+    if str(admin.get("_id") or "") == user_id:
+        raise HTTPException(status_code=400, detail="Use your Security Center to manage your own authenticator")
+
+    target_id = ObjectId(user_id)
+    target = await db.users.find_one({"_id": target_id}, {"password_hash": 0})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    if not target.get("mfa_enabled") and not target.get("mfa_pending_secret_encrypted"):
+        return {"message": "This account does not have an authenticator to reset", "mfa_enabled": False}
+
+    now = utc_now().isoformat()
+    admin_id = str(admin.get("_id") or "")
+    await db.users.update_one(
+        {"_id": target_id},
+        {
+            "$set": {
+                "mfa_enabled": False,
+                "mfa_reset_at": now,
+                "mfa_reset_by": admin_id,
+                "auth_token_version": uuid.uuid4().hex,
+                "updated_at": now,
+            },
+            "$unset": {
+                "mfa_secret_encrypted": "",
+                "mfa_recovery_code_hashes": "",
+                "mfa_enabled_at": "",
+                "mfa_pending_secret_encrypted": "",
+                "mfa_pending_expires_at": "",
+                "refresh_token_jti": "",
+                "refresh_token_jtis": "",
+            },
+        },
+    )
+    await db.auth_sessions.update_many(
+        {"user_id": user_id, "revoked_at": None},
+        {"$set": {"revoked_at": now, "last_seen_at": now, "revoked_reason": "admin_mfa_reset"}},
+    )
+
+    target_name = target.get("name") or target.get("artist_name") or target.get("label_name") or target.get("email") or user_id
+    await log_audit_event(
+        actor_user=admin,
+        action="account_mfa_reset",
+        subject=user_id,
+        note=f"Authenticator reset for {target.get('email') or target_name}; all sessions revoked",
+        department="Security",
+    )
+    await log_activity_event(
+        action="account_mfa_reset",
+        message=f"{admin.get('name') or admin.get('email')} reset the authenticator for {target_name}",
+        actor=admin,
+        metadata={"target_user_id": user_id, "target_email": target.get("email")},
+    )
+    await create_user_notification(
+        user_id=user_id,
+        title="Your authenticator was reset",
+        body="An account administrator reset your authenticator and signed out your devices. Sign in with your password, then set up a new authenticator in Security Center.",
+        notification_type="account_mfa_reset",
+        link="/security",
+        metadata={"reset_at": now},
+    )
+    email_result = await send_lifecycle_email_once(
+        event_key=f"account-mfa-reset:{user_id}:{now}",
+        recipient=target,
+        subject="Your The Record Base authenticator was reset",
+        heading="Your authenticator was reset",
+        message="An account administrator cleared your authenticator and recovery codes. All devices were signed out. Sign in with your password, then set up a new authenticator in Security Center. If you did not request this, contact The Record Base immediately.",
+        category=None,
+        essential=True,
+        action_label="Open Security Center",
+        action_url=f"{FRONTEND_URL}/security",
+        details=[("Reset time", now)],
+    )
+    return {
+        "message": "Authenticator reset. The user was signed out and notified.",
+        "mfa_enabled": False,
+        "email_sent": bool(email_result.get("sent")),
+    }
 
 
 @api_router.post("/admin/users/{user_id}/impersonate")
@@ -55112,9 +55231,9 @@ async def impersonate_user(user_id: str, request: Request, response: Response):
     if ban_status.get("active"):
         raise HTTPException(status_code=403, detail="Cannot impersonate an account while it is banned")
 
-    current_owner_access_token = create_access_token(str(owner["_id"]), owner["email"])
+    current_owner_access_token = create_access_token(str(owner["_id"]), owner["email"], owner.get("auth_token_version"))
     current_owner_refresh_token = request.cookies.get("refresh_token")
-    target_access_token = create_access_token(str(target["_id"]), target["email"])
+    target_access_token = create_access_token(str(target["_id"]), target["email"], target.get("auth_token_version"))
     session_id = str(uuid.uuid4())
     context_token = create_impersonation_context_token(owner, target, session_id)
 
