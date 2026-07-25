@@ -14632,8 +14632,13 @@ async def run_dolby_atmos_preflight_check(atmos_path: str, stereo_path: Optional
             stereo_stream = next((stream for stream in stereo_streams if stream.get("codec_type") == "audio"), stereo_streams[0] if stereo_streams else {})
             stereo_duration = float((stereo_stream.get("duration") or (stereo_payload.get("format") or {}).get("duration") or 0) or 0)
             details["stereo_duration_seconds"] = stereo_duration
-            if stereo_duration and duration and abs(stereo_duration - duration) > 0.05:
-                findings.append("Atmos audio duration must match the stereo master within 50 ms.")
+            if stereo_duration and duration:
+                duration_difference = abs(stereo_duration - duration)
+                details["stereo_duration_difference_seconds"] = duration_difference
+                if duration_difference > 0.05:
+                    warnings.append(
+                        f"Atmos and stereo durations differ by {duration_difference:.3f} seconds; delivery remains allowed."
+                    )
         else:
             warnings.append("Stereo master duration could not be inspected for sync.")
     else:

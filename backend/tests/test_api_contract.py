@@ -1997,6 +1997,44 @@ def test_atmos_preflight_accepts_renderer_bw64_metadata_chunks(monkeypatch, tmp_
     assert {"RF64", "WAVE", "ds64", "axml", "chna"}.issubset(result["wav_chunks_detected"])
 
 
+def test_atmos_preflight_allows_stereo_duration_difference_as_warning(monkeypatch, tmp_path):
+    atmos_path = tmp_path / "duration-difference.wav"
+    atmos_path.write_bytes(b"RIFF\x00\x00\x00\x00WAVE")
+
+    def probe_payload(duration, channels):
+        return {"passed": True, "payload": {
+            "streams": [{
+                "codec_type": "audio",
+                "sample_rate": "48000",
+                "codec_name": "pcm_s24le",
+                "bits_per_sample": 24,
+                "channels": channels,
+                "duration": str(duration),
+            }],
+            "format": {"duration": str(duration)},
+        }}
+
+    monkeypatch.setattr(
+        server,
+        "run_ffprobe_json",
+        AsyncMock(side_effect=[probe_payload(180.0, 10), probe_payload(181.25, 2)]),
+    )
+    monkeypatch.setattr(
+        server,
+        "inspect_wav_chunk_ids",
+        lambda *_args, **_kwargs: {"RIFF", "WAVE", "fmt", "data", "axml", "chna"},
+    )
+
+    result = asyncio.run(server.run_dolby_atmos_preflight_check(
+        str(atmos_path),
+        str(tmp_path / "stereo.wav"),
+    ))
+
+    assert result["passed"] is True
+    assert result["stereo_duration_difference_seconds"] == pytest.approx(1.25)
+    assert any("delivery remains allowed" in warning for warning in result["warnings"])
+
+
 def test_preserve_legacy_release_audio_fallback_uses_release_id():
     merged = server.preserve_existing_track_audio_metadata(
         [{"track_number": 1, "title": "Legacy Song", "audio_path": None}],
