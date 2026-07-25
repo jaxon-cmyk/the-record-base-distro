@@ -925,6 +925,7 @@ export const adminAPI = {
   search: (query, limit = 6) => api.get('/admin/search', { params: { q: query, limit } }),
   getBankSummary: () => api.get('/admin/bank/summary'),
   completeWithdrawal: (id) => api.post(`/admin/withdrawals/${id}/complete`),
+  updateWithdrawalStatus: (id, data) => api.patch(`/admin/withdrawals/${id}/status`, data),
   adjustEarnings: (data) => api.post('/bank/adjustments', data),
   uploadBoardroomRoyaltyReport: (file) => {
     const formData = new FormData();

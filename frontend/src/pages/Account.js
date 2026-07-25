@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Layout } from '../components/Layout';
 import { useAuth } from '../contexts/AuthContext';
-import { authAPI, billingAPI, planInquiryAPI, releasesAPI } from '../lib/api';
+import { authAPI, billingAPI, planInquiryAPI, privacyAPI, releasesAPI } from '../lib/api';
 import { formatPlanName, getEffectivePlan, hasBrandingAccess } from '../lib/entitlements';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
-import { Loader2, Shield, User2, Building2, CheckCircle2, KeyRound, Sparkles, Percent, Copy, RefreshCw, Trash2, ExternalLink } from 'lucide-react';
+import { Loader2, Shield, User2, Building2, CheckCircle2, KeyRound, Sparkles, Percent, Copy, RefreshCw, Trash2, ExternalLink, Mail } from 'lucide-react';
 import ManualReviewNotice from '../components/ManualReviewNotice';
 import { isManualReviewActive } from '../lib/manualReview';
 
@@ -36,6 +36,20 @@ export default function Account() {
   const [supportTokenMessage, setSupportTokenMessage] = useState('');
   const [supportTokenError, setSupportTokenError] = useState('');
   const [supportTokenCopied, setSupportTokenCopied] = useState(false);
+  const [emailPreferences, setEmailPreferences] = useState({
+    product_updates: true,
+    marketing_emails: false,
+    research_invites: false,
+    release_updates: true,
+    payout_updates: true,
+    team_updates: true,
+    collaborator_updates: true,
+    onboarding_emails: true,
+  });
+  const [emailPreferencesLoading, setEmailPreferencesLoading] = useState(true);
+  const [emailPreferencesSaving, setEmailPreferencesSaving] = useState(false);
+  const [emailPreferencesMessage, setEmailPreferencesMessage] = useState('');
+  const [emailPreferencesError, setEmailPreferencesError] = useState('');
 
   useEffect(() => {
     setForm({
@@ -56,6 +70,33 @@ export default function Account() {
     };
 
     loadInquiries();
+  }, []);
+
+  useEffect(() => {
+    const loadEmailPreferences = async () => {
+      setEmailPreferencesLoading(true);
+      try {
+        const { data } = await privacyAPI.getCenter();
+        const preferences = data?.preferences || {};
+        setEmailPreferences({
+          product_updates: preferences.product_updates !== false,
+          marketing_emails: Boolean(preferences.marketing_emails),
+          research_invites: Boolean(preferences.research_invites),
+          release_updates: preferences.release_updates !== false,
+          payout_updates: preferences.payout_updates !== false,
+          team_updates: preferences.team_updates !== false,
+          collaborator_updates: preferences.collaborator_updates !== false,
+          onboarding_emails: preferences.onboarding_emails !== false,
+        });
+        setEmailPreferencesError('');
+      } catch (err) {
+        setEmailPreferencesError(err.response?.data?.detail || 'Email preferences could not be loaded.');
+      } finally {
+        setEmailPreferencesLoading(false);
+      }
+    };
+
+    loadEmailPreferences();
   }, []);
 
   useEffect(() => {
@@ -197,6 +238,20 @@ export default function Account() {
     }
   };
 
+  const saveEmailPreferences = async () => {
+    setEmailPreferencesSaving(true);
+    setEmailPreferencesMessage('');
+    setEmailPreferencesError('');
+    try {
+      await privacyAPI.updatePreferences(emailPreferences);
+      setEmailPreferencesMessage('Email preferences saved.');
+    } catch (err) {
+      setEmailPreferencesError(err.response?.data?.detail || 'Email preferences could not be saved.');
+    } finally {
+      setEmailPreferencesSaving(false);
+    }
+  };
+
   const handleSplitResponse = async (releaseId, status) => {
     const actionKey = `${releaseId}:${status}`;
     setSplitActionKey(actionKey);
@@ -294,6 +349,58 @@ export default function Account() {
           </section>
 
           <div className="space-y-6">
+            <section className="rounded-xl border border-white/10 bg-surface p-6">
+              <div className="flex items-center gap-3 mb-5">
+                <div className="w-11 h-11 rounded-lg bg-white/10 flex items-center justify-center">
+                  <Mail className="w-5 h-5 text-white" />
+                </div>
+                <div>
+                  <h2 className="font-unbounded text-lg text-white">Email Preferences</h2>
+                  <p className="text-sm text-gray-400">Choose which optional TRB emails you receive.</p>
+                </div>
+              </div>
+
+              {emailPreferencesLoading ? (
+                <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-surface-elevated p-4 text-sm text-gray-400">
+                  <Loader2 className="w-4 h-4 animate-spin" /> Loading email preferences...
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {[
+                    ['release_updates', 'Release updates', 'Queue, draft, distribution, store, and release-date milestones.'],
+                    ['payout_updates', 'Payout updates', 'Payout progress and completion notices.'],
+                    ['team_updates', 'Team updates', 'Label role and team-access changes.'],
+                    ['collaborator_updates', 'Royalty split updates', 'Split invitations, changes, and responses.'],
+                    ['onboarding_emails', 'Getting started', 'Welcome and account setup guidance.'],
+                    ['product_updates', 'Product updates', 'Important feature and platform news.'],
+                    ['marketing_emails', 'Marketing emails', 'Optional offers and announcements.'],
+                    ['research_invites', 'Research invitations', 'Optional feedback opportunities.'],
+                  ].map(([key, label, copy]) => (
+                    <label key={key} className="flex cursor-pointer items-center justify-between gap-4 rounded-lg border border-white/10 bg-surface-elevated p-4">
+                      <span>
+                        <span className="block text-sm font-medium text-white">{label}</span>
+                        <span className="mt-1 block text-xs leading-5 text-gray-500">{copy}</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(emailPreferences[key])}
+                        onChange={(event) => setEmailPreferences((current) => ({ ...current, [key]: event.target.checked }))}
+                        className="h-5 w-5 shrink-0 accent-gray-200"
+                      />
+                    </label>
+                  ))}
+                  <p className="rounded-lg border border-white/10 bg-black/30 p-3 text-xs leading-5 text-gray-500">
+                    Security, legal, action-required, and transactional billing emails cannot be disabled.
+                  </p>
+                  {emailPreferencesMessage && <p className="text-sm text-emerald-300">{emailPreferencesMessage}</p>}
+                  {emailPreferencesError && <p className="text-sm text-red-300">{String(emailPreferencesError)}</p>}
+                  <Button type="button" onClick={saveEmailPreferences} disabled={emailPreferencesSaving} className="bg-gray-200 text-black hover:bg-white">
+                    {emailPreferencesSaving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Saving...</> : 'Save Email Preferences'}
+                  </Button>
+                </div>
+              )}
+            </section>
+
             <section className="rounded-xl border border-white/10 bg-surface p-6">
               <div className="flex items-center gap-3 mb-5">
                 <div className="w-11 h-11 rounded-lg bg-emerald-500/15 flex items-center justify-center">

@@ -11,7 +11,16 @@ const detail = (error, fallback) => error?.response?.data?.detail?.message || er
 
 export default function PrivacyCenter() {
   const [data, setData] = useState(null);
-  const [preferences, setPreferences] = useState({ product_updates: true, marketing_emails: false, research_invites: false });
+  const [preferences, setPreferences] = useState({
+    product_updates: true,
+    marketing_emails: false,
+    research_invites: false,
+    release_updates: true,
+    payout_updates: true,
+    team_updates: true,
+    collaborator_updates: true,
+    onboarding_emails: true,
+  });
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [reason, setReason] = useState('');
@@ -27,6 +36,11 @@ export default function PrivacyCenter() {
         product_updates: Boolean(next.preferences?.product_updates),
         marketing_emails: Boolean(next.preferences?.marketing_emails),
         research_invites: Boolean(next.preferences?.research_invites),
+        release_updates: next.preferences?.release_updates !== false,
+        payout_updates: next.preferences?.payout_updates !== false,
+        team_updates: next.preferences?.team_updates !== false,
+        collaborator_updates: next.preferences?.collaborator_updates !== false,
+        onboarding_emails: next.preferences?.onboarding_emails !== false,
       });
       setError('');
     } catch (err) { setError(detail(err, 'Privacy settings could not be loaded.')); }
@@ -69,7 +83,12 @@ export default function PrivacyCenter() {
             ['product_updates', 'Product updates', 'Important feature and platform news.'],
             ['marketing_emails', 'Marketing emails', 'Offers, announcements, and promotions.'],
             ['research_invites', 'Research invitations', 'Optional product feedback opportunities.'],
-          ].map(([key, label, copy]) => <label key={key} className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-black/40 p-4"><div><p className="text-sm font-medium text-white">{label}</p><p className="mt-1 text-xs text-gray-500">{copy}</p></div><input type="checkbox" checked={preferences[key]} onChange={(e) => setPreferences((old) => ({ ...old, [key]: e.target.checked }))} className="h-5 w-5 accent-gray-200" /></label>)}<div className="rounded-xl border border-white/10 p-4 text-xs text-gray-500"><Lock className="mr-2 inline h-4 w-4" />Security, billing, release, and other essential service emails always remain on.</div></div><Button onClick={() => run('preferences', () => privacyAPI.updatePreferences(preferences), 'Communication choices saved.')} disabled={busy === 'preferences'} className="mt-5 bg-gray-200 text-black hover:bg-white">Save choices</Button></section>
+            ['release_updates', 'Release updates', 'Queue, distribution, store, takedown, and release-date alerts.'],
+            ['payout_updates', 'Payout updates', 'Payout requests, processing updates, and completion notices.'],
+            ['team_updates', 'Team updates', 'Changes to your label role or team access.'],
+            ['collaborator_updates', 'Royalty split updates', 'Split invitations, changes, responses, and removals.'],
+            ['onboarding_emails', 'Getting started', 'Welcome email and account setup guidance.'],
+          ].map(([key, label, copy]) => <label key={key} className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-black/40 p-4"><div><p className="text-sm font-medium text-white">{label}</p><p className="mt-1 text-xs text-gray-500">{copy}</p></div><input type="checkbox" checked={preferences[key]} onChange={(e) => setPreferences((old) => ({ ...old, [key]: e.target.checked }))} className="h-5 w-5 accent-gray-200" /></label>)}<div className="rounded-xl border border-white/10 p-4 text-xs text-gray-500"><Lock className="mr-2 inline h-4 w-4" />Security, legal, action-required, and transactional billing emails always remain on. These choices control optional progress and milestone emails.</div></div><Button onClick={() => run('preferences', () => privacyAPI.updatePreferences(preferences), 'Communication choices saved.')} disabled={busy === 'preferences'} className="mt-5 bg-gray-200 text-black hover:bg-white">Save choices</Button></section>
 
           <section className="rounded-2xl border border-white/10 bg-surface p-6"><div className="flex items-center gap-3"><span className="rounded-xl bg-red-500/10 p-3"><Trash2 className="h-5 w-5 text-red-300" /></span><div><h2 className="font-unbounded text-lg text-white">Delete account</h2><p className="text-sm text-gray-500">A 14-day cancellation window applies</p></div></div>{deletion ? <div className="mt-5 rounded-xl border border-amber-500/25 bg-amber-500/10 p-4"><p className="font-medium text-amber-100">Deletion scheduled</p><p className="mt-2 text-sm text-amber-200/80">Scheduled for {deletion.scheduled_for ? new Date(deletion.scheduled_for).toLocaleString() : 'review'}.</p><Button variant="outline" onClick={() => run('cancel', () => privacyAPI.cancelDeletion())} className="mt-4 border-white/10 bg-black text-white">Cancel deletion request</Button></div> : <div className="mt-5 space-y-3"><p className="text-sm leading-6 text-gray-400">This schedules account deletion for 14 days from now. Distribution, royalty, legal, fraud-prevention, and tax records may still be retained where required.</p><Label className="text-gray-300">Current password</Label><Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="border-white/10 bg-black text-white" /><Label className="text-gray-300">Type DELETE</Label><Input value={confirmation} onChange={(e) => setConfirmation(e.target.value)} className="border-white/10 bg-black text-white" /><Label className="text-gray-300">Reason (optional)</Label><Input value={reason} onChange={(e) => setReason(e.target.value)} className="border-white/10 bg-black text-white" /><Button variant="outline" onClick={async () => { const result = await run('delete', () => privacyAPI.requestDeletion({ password, confirmation, reason })); if (result) { setPassword(''); setConfirmation(''); setReason(''); } }} disabled={!password || confirmation !== 'DELETE' || busy === 'delete'} className="border-red-500/30 bg-red-500/10 text-red-200">Request account deletion</Button></div>}</section>
         </div>

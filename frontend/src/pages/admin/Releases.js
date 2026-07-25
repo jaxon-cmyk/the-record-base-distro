@@ -268,13 +268,15 @@ export default function AdminReleases() {
   }, [searchParams]);
 
   const handleMarkStoreRejected = async (release) => {
+    const storeName = window.prompt('Which store rejected this release?', release.store_rejection_store || '');
+    if (storeName === null) return;
     const reason = window.prompt('Why was this rejected by stores?', release.store_rejection_reason || 'Rejected by stores');
     if (reason === null) return;
 
     setActionLoadingId(release.id);
     setError('');
     try {
-      await adminAPI.markStoreRejected(release.id, { reason });
+      await adminAPI.markStoreRejected(release.id, { reason, store_name: storeName.trim() || null });
       await loadLibrary();
     } catch (err) {
       console.error('Failed to mark release as store rejected:', err);

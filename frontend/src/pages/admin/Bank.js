@@ -15,6 +15,7 @@ export default function AdminBank() {
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [completingWithdrawalId, setCompletingWithdrawalId] = useState(null);
+  const [updatingWithdrawalId, setUpdatingWithdrawalId] = useState(null);
   const [adjustUserId, setAdjustUserId] = useState('');
   const [adjustAmount, setAdjustAmount] = useState('');
   const [adjustReason, setAdjustReason] = useState('');
@@ -49,6 +50,23 @@ export default function AdminBank() {
       setError(err.response?.data?.detail || 'Failed to mark payout as completed.');
     } finally {
       setCompletingWithdrawalId(null);
+    }
+  };
+
+  const handleWithdrawalStatus = async (withdrawalId, status) => {
+    const reason = status === 'processing' ? '' : window.prompt(`Reason for marking this payout ${status}:`)?.trim();
+    if (status !== 'processing' && reason === undefined) return;
+    setUpdatingWithdrawalId(withdrawalId);
+    setError('');
+    setSuccess('');
+    try {
+      const { data } = await adminAPI.updateWithdrawalStatus(withdrawalId, { status, reason: reason || null });
+      setSuccess(`${data?.message || 'Payout status updated'}. The user was notified.`);
+      await loadSummary();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to update payout status.');
+    } finally {
+      setUpdatingWithdrawalId(null);
     }
   };
 
@@ -265,6 +283,21 @@ export default function AdminBank() {
                             'Mark Paid + Email'
                           )}
                         </Button>
+                        <Select
+                          value=""
+                          onValueChange={(status) => handleWithdrawalStatus(withdrawal.id, status)}
+                          disabled={updatingWithdrawalId === withdrawal.id}
+                        >
+                          <SelectTrigger className="w-52 border-white/10 bg-black text-white">
+                            <SelectValue placeholder={updatingWithdrawalId === withdrawal.id ? 'Updating...' : 'Other status + email'} />
+                          </SelectTrigger>
+                          <SelectContent className="border-white/10 bg-surface text-white">
+                            <SelectItem value="processing">Processing</SelectItem>
+                            <SelectItem value="failed">Failed</SelectItem>
+                            <SelectItem value="returned">Returned</SelectItem>
+                            <SelectItem value="canceled">Canceled</SelectItem>
+                          </SelectContent>
+                        </Select>
                       </div>
                     </div>
                   ))}

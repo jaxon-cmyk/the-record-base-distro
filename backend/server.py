@@ -9974,6 +9974,7 @@ def build_release_asset_mutation_review_fields(release: dict, updated_at: str) -
         "rejected_at": None,
         "rejected_by": None,
         "store_rejection_reason": None,
+        "store_rejection_store": None,
         "store_rejected_at": None,
         "store_rejected_by": None,
         "moderation_status": "PENDING" if next_status == "owner_review" else "PROCESSING",
@@ -10568,6 +10569,26 @@ async def notify_collaborator_split_invites(*, release: dict, actor: dict, previ
         for split in (previous_splits or [])
         if normalize_split_email(split.get("email"))
     }
+    current_emails = {
+        normalize_split_email(split.get("email"))
+        for split in (release.get("collaborator_splits", []) or [])
+        if normalize_split_email(split.get("email"))
+    }
+    for removed_email, previous in previous_by_email.items():
+        if removed_email in current_emails:
+            continue
+        removed_user = await db.users.find_one({"email": removed_email}) or {"email": removed_email}
+        await send_lifecycle_email_once(
+            event_key=f"collaborator_split_removed:{release.get('id')}:{removed_email}:{release.get('updated_at')}",
+            recipient=removed_user,
+            subject=f"Royalty split removed for {release.get('title') or 'a release'}",
+            heading="A royalty split was removed",
+            message=f"Your collaborator split for {release.get('title') or 'this release'} is no longer active.",
+            category="collaborator_updates",
+            action_label="Review Your Splits",
+            action_url=f"{FRONTEND_URL}/account",
+            details=[("Previous share", f"{round(float(previous.get('share_percent', 0) or 0), 2):.2f}%")],
+        )
     for split in release.get("collaborator_splits", []) or []:
         email = normalize_split_email(split.get("email"))
         if not email:
@@ -10586,7 +10607,8 @@ async def notify_collaborator_split_invites(*, release: dict, actor: dict, previ
             link="/account",
             metadata={"release_id": release.get("id"), "split_email": email},
         )
-        if is_email_delivery_configured():
+        invited_user = await db.users.find_one({"email": email}) or {"email": email}
+        if is_email_delivery_configured() and user_allows_email_category(invited_user, "collaborator_updates"):
             await send_collaborator_split_invite_email(email=email, release=release, split=current, invited_by=actor)
 
 
@@ -15773,6 +15795,7 @@ async def drain_admin_queue_rescan_queue(limit: int = 1) -> int:
         release_id = str(release.get("id") or "").strip()
         if not release_id:
             continue
+
         completed_at = datetime.now(timezone.utc).isoformat()
         update_doc = {
             "admin_queue_rescan_status": "completed",
@@ -15792,6 +15815,82 @@ async def drain_admin_queue_rescan_queue(limit: int = 1) -> int:
         await db.releases.update_one({"id": release_id}, {"$set": update_doc})
         processed += 1
     return processed
+
+
+RELEASE_DATE_RISK_INTERVAL_SECONDS = read_int_env(
+    "RELEASE_DATE_RISK_INTERVAL_SECONDS",
+    3600,
+    minimum=300,
+    maximum=86400,
+)
+
+
+def parse_release_date_for_risk(value: Any) -> Optional[datetime]:
+    raw_value = str(value or "").strip()
+    if not raw_value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw_value.replace("Z", "+00:00"))
+    except ValueError:
+        try:
+            parsed = datetime.strptime(raw_value[:10], "%Y-%m-%d")
+        except ValueError:
+            return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+async def send_release_date_risk_emails() -> int:
+    risky_statuses = ["draft", "owner_review", "pending", "processing", "approved", "dummy_store_accepted"]
+    releases = await db.releases.find(
+        {"status": {"$in": risky_statuses}, "release_date": {"$exists": True, "$nin": [None, ""]}},
+        {"_id": 0},
+    ).to_list(1000)
+    today = utc_now().date()
+    sent_count = 0
+    for release in releases:
+        parsed_date = parse_release_date_for_risk(release.get("release_date"))
+        if not parsed_date:
+            continue
+        days_left = (parsed_date.date() - today).days
+        if days_left < 0 or days_left > 7:
+            continue
+        bucket = "48_hours" if days_left <= 2 else "7_days"
+        result = await send_release_owner_lifecycle_email_once(
+            release=release,
+            event_key=f"release_date_risk:{release.get('id')}:{parsed_date.date().isoformat()}:{bucket}",
+            subject=f"Release-date risk: {release.get('title', 'Untitled Release')}",
+            heading="This release may miss its planned date",
+            message="The planned release date is approaching, but this release has not reached distribution yet. Review its status and resolve any remaining steps.",
+            category="release_updates",
+            essential=True,
+            action_label="Review Release",
+            action_url=f"{FRONTEND_URL}/music/{release.get('id')}/command-center",
+            details=[
+                ("Release", release.get("title") or "Untitled Release"),
+                ("Planned date", parsed_date.date().isoformat()),
+                ("Current status", str(release.get("status") or "draft").replace("_", " ").title()),
+                ("Time remaining", "Today" if days_left == 0 else f"{days_left} day(s)"),
+            ],
+        )
+        if result.get("sent"):
+            sent_count += 1
+    return sent_count
+
+
+async def _release_date_risk_email_loop() -> None:
+    while not _release_date_risk_email_stop.is_set():
+        try:
+            await send_release_date_risk_emails()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Scheduled release-date risk email scan failed")
+        try:
+            await asyncio.wait_for(_release_date_risk_email_stop.wait(), timeout=RELEASE_DATE_RISK_INTERVAL_SECONDS)
+        except asyncio.TimeoutError:
+            continue
 
 
 async def _admin_queue_rescan_loop() -> None:
@@ -17463,6 +17562,135 @@ async def send_notification_email(
     except Exception as e:
         logger.error(f"Failed to send email to {to_email}: {e}")
         return None
+
+
+EMAIL_PREFERENCE_FIELDS = {
+    "release_updates": "privacy_release_updates",
+    "payout_updates": "privacy_payout_updates",
+    "team_updates": "privacy_team_updates",
+    "collaborator_updates": "privacy_collaborator_updates",
+    "onboarding_emails": "privacy_onboarding_emails",
+}
+
+
+def user_allows_email_category(user: Optional[dict], category: Optional[str], *, essential: bool = False) -> bool:
+    if essential or not category:
+        return True
+    preference_field = EMAIL_PREFERENCE_FIELDS.get(category)
+    if not preference_field:
+        return True
+    return bool((user or {}).get(preference_field, True))
+
+
+def render_lifecycle_email_html(
+    *,
+    heading: str,
+    message: str,
+    action_label: Optional[str] = None,
+    action_url: Optional[str] = None,
+    details: Optional[List[tuple[str, str]]] = None,
+) -> str:
+    detail_rows = "".join(
+        f'<p style="color:#6b7280;font-size:12px;margin:0 0 4px 0;">{escape(str(label))}</p>'
+        f'<p style="color:#ffffff;font-size:14px;margin:0 0 14px 0;">{escape(str(value))}</p>'
+        for label, value in (details or [])
+        if value not in (None, "")
+    )
+    details_html = (
+        f'<div style="background:#111111;border:1px solid #262626;border-radius:10px;padding:20px;margin:20px 0;">{detail_rows}</div>'
+        if detail_rows else ""
+    )
+    action_html = (
+        f'<p style="text-align:center;margin:24px 0 0 0;"><a href="{escape(action_url, quote=True)}" '
+        f'style="display:inline-block;background:#f3f4f6;color:#050505;text-decoration:none;padding:12px 20px;border-radius:8px;font-weight:700;">'
+        f'{escape(action_label or "Open The Record Base")}</a></p>'
+        if action_url else ""
+    )
+    return f"""
+    <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:560px;margin:0 auto;background:#0a0a0a;padding:32px;border-radius:12px;">
+        <h2 style="color:#ffffff;margin:0 0 12px 0;font-size:22px;">{escape(heading)}</h2>
+        <p style="color:#a3a3a3;font-size:14px;line-height:1.65;margin:0;">{escape(message)}</p>
+        {details_html}
+        {action_html}
+    </div>
+    """
+
+
+async def send_lifecycle_email_once(
+    *,
+    event_key: str,
+    recipient: Optional[dict],
+    subject: str,
+    heading: str,
+    message: str,
+    category: Optional[str],
+    essential: bool = False,
+    action_label: Optional[str] = None,
+    action_url: Optional[str] = None,
+    details: Optional[List[tuple[str, str]]] = None,
+) -> dict:
+    recipient = recipient or {}
+    to_email = str(recipient.get("email") or "").strip().lower()
+    if not to_email:
+        return {"sent": False, "reason": "missing_recipient"}
+    if not user_allows_email_category(recipient, category, essential=essential):
+        return {"sent": False, "reason": "preference_disabled"}
+
+    normalized_key = hashlib.sha256(f"{event_key}:{to_email}".encode("utf-8")).hexdigest()
+    event_doc = {
+        "_id": normalized_key,
+        "event_key": event_key,
+        "recipient_email": to_email,
+        "category": category,
+        "status": "processing",
+        "created_at": utc_now().isoformat(),
+    }
+    delivery_events = getattr(db, "email_delivery_events", None)
+    if delivery_events is not None:
+        try:
+            await delivery_events.insert_one(event_doc)
+        except DuplicateKeyError:
+            return {"sent": False, "reason": "already_sent_or_processing"}
+        except Exception as exc:
+            logger.warning("Could not reserve lifecycle email event %s: %s", event_key, exc)
+            delivery_events = None
+
+    try:
+        result = await send_notification_email(
+            to_email,
+            subject,
+            render_lifecycle_email_html(
+                heading=heading,
+                message=message,
+                action_label=action_label,
+                action_url=action_url,
+                details=details,
+            ),
+        )
+        if not result:
+            raise RuntimeError("Email delivery is not configured or the provider rejected the message")
+        if delivery_events is not None:
+            await delivery_events.update_one(
+                {"_id": normalized_key},
+                {"$set": {"status": "sent", "sent_at": utc_now().isoformat()}},
+            )
+        return {"sent": True}
+    except Exception as exc:
+        if delivery_events is not None:
+            await delivery_events.delete_one({"_id": normalized_key})
+        logger.warning("Lifecycle email %s failed for %s: %s", event_key, to_email, exc)
+        return {"sent": False, "reason": "delivery_failed", "error": str(exc)}
+
+
+async def send_release_owner_lifecycle_email_once(*, release: dict, **kwargs) -> dict:
+    try:
+        owner = await get_release_owner(release)
+        if not owner:
+            return {"sent": False, "reason": "missing_release_owner"}
+        return await send_lifecycle_email_once(recipient=owner, **kwargs)
+    except Exception as exc:
+        logger.warning("Could not prepare release-owner lifecycle email for %s: %s", release.get("id"), exc)
+        return {"sent": False, "reason": "owner_lookup_failed", "error": str(exc)}
 
 
 def get_payment_receipt_item_label(transaction: dict) -> str:
@@ -23663,6 +23891,11 @@ class PrivacyPreferencesUpdate(BaseModel):
     product_updates: bool = True
     marketing_emails: bool = False
     research_invites: bool = False
+    release_updates: bool = True
+    payout_updates: bool = True
+    team_updates: bool = True
+    collaborator_updates: bool = True
+    onboarding_emails: bool = True
 
 
 class PrivacyDeletionRequest(BaseModel):
@@ -25903,6 +26136,7 @@ class RejectReleaseRequest(BaseModel):
 
 class MarkStoreRejectedRequest(BaseModel):
     reason: Optional[str] = None
+    store_name: Optional[str] = Field(default=None, max_length=120)
 
 
 class AdminDdexTestTrackCreate(BaseModel):
@@ -28751,6 +28985,11 @@ class BankAdjustmentRequest(BaseModel):
     amount: float
     reason: str
 
+
+class WithdrawalStatusUpdate(BaseModel):
+    status: Literal["processing", "failed", "returned", "canceled"]
+    reason: Optional[str] = None
+
 class ForgotPasswordRequest(BaseModel):
     email: EmailStr
 
@@ -28773,6 +29012,8 @@ _first_release_award_scan_task: Optional[asyncio.Task] = None
 _first_release_award_scan_stop = asyncio.Event()
 _status_monitor_task: Optional[asyncio.Task] = None
 _status_monitor_stop = asyncio.Event()
+_release_date_risk_email_task: Optional[asyncio.Task] = None
+_release_date_risk_email_stop = asyncio.Event()
 _chromaprint_reconciliation_cursor: Optional[str] = None
 _background_worker_lock_file = None
 ensure_upload_dirs()
@@ -28833,6 +29074,7 @@ STARTUP_INDEX_SPECS = [
     ("support_access_tokens", [("user_id", 1), ("revoked_at", 1)], {}),
     ("support_access_tokens", "expires_at", {}),
     ("notifications", [("user_id", 1), ("created_at", -1)], {}),
+    ("email_delivery_events", [("recipient_email", 1), ("created_at", -1)], {}),
     ("label_sites", "custom_portal_domain", {}),
     ("artist_profiles", "user_id", {}),
     ("artist_profiles", "public_slug", {}),
@@ -29229,6 +29471,21 @@ async def register(user_data: UserRegister, response: Response, request: Request
         guardian_name=guardian_name,
         dob=user_data.dob,
     )
+    await send_lifecycle_email_once(
+        event_key=f"welcome:{user_id}",
+        recipient=user_doc,
+        subject="Welcome to The Record Base",
+        heading=f"Welcome, {user_data.name}",
+        message="Your account is ready. Start with your profile, payout details, and first release when you are ready.",
+        category="onboarding_emails",
+        action_label="Open Your Dashboard",
+        action_url=f"{FRONTEND_URL}/dashboard",
+        details=[
+            ("First step", "Complete your artist or label profile"),
+            ("Before uploading", "Prepare lossless audio, square artwork, credits, and release metadata"),
+            ("Need help", "Use the Support area from your dashboard"),
+        ],
+    )
     
     return {
         "id": user_id,
@@ -29372,6 +29629,16 @@ async def complete_register_age_check(payload: SignupAgeCheckRequest, response: 
     )
 
     user_doc["_id"] = user_id
+    await send_lifecycle_email_once(
+        event_key=f"welcome:{user_id}",
+        recipient=user_doc,
+        subject="Welcome to The Record Base",
+        heading=f"Welcome, {user_doc.get('name') or 'there'}",
+        message="Your account and signup verification are complete. You can now finish your profile and prepare your first release.",
+        category="onboarding_emails",
+        action_label="Open Your Dashboard",
+        action_url=f"{FRONTEND_URL}/dashboard",
+    )
     return {
         "id": user_id,
         "email": email,
@@ -30254,6 +30521,11 @@ async def get_account_privacy_center(request: Request):
             "product_updates": bool(user.get("privacy_product_updates", True)),
             "marketing_emails": bool(user.get("privacy_marketing_emails", False)),
             "research_invites": bool(user.get("privacy_research_invites", False)),
+            "release_updates": bool(user.get("privacy_release_updates", True)),
+            "payout_updates": bool(user.get("privacy_payout_updates", True)),
+            "team_updates": bool(user.get("privacy_team_updates", True)),
+            "collaborator_updates": bool(user.get("privacy_collaborator_updates", True)),
+            "onboarding_emails": bool(user.get("privacy_onboarding_emails", True)),
             "essential_service_emails": True,
             "security_emails": True,
         },
@@ -30270,6 +30542,11 @@ async def update_account_privacy_preferences(payload: PrivacyPreferencesUpdate, 
         "privacy_product_updates": payload.product_updates,
         "privacy_marketing_emails": payload.marketing_emails,
         "privacy_research_invites": payload.research_invites,
+        "privacy_release_updates": payload.release_updates,
+        "privacy_payout_updates": payload.payout_updates,
+        "privacy_team_updates": payload.team_updates,
+        "privacy_collaborator_updates": payload.collaborator_updates,
+        "privacy_onboarding_emails": payload.onboarding_emails,
         "privacy_preferences_updated_at": utc_now().isoformat(),
         "updated_at": utc_now().isoformat(),
     }
@@ -30278,6 +30555,11 @@ async def update_account_privacy_preferences(payload: PrivacyPreferencesUpdate, 
         "product_updates": payload.product_updates,
         "marketing_emails": payload.marketing_emails,
         "research_invites": payload.research_invites,
+        "release_updates": payload.release_updates,
+        "payout_updates": payload.payout_updates,
+        "team_updates": payload.team_updates,
+        "collaborator_updates": payload.collaborator_updates,
+        "onboarding_emails": payload.onboarding_emails,
         "essential_service_emails": True,
         "security_emails": True,
     }}
@@ -35235,6 +35517,47 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
     except Exception as exc:
         logger.warning("Failed Too Lost activity log for %s: %s", source_release_id, exc)
 
+    if TOOLOST_ENVIRONMENT == "production":
+        if provider_submitted:
+            await send_release_owner_lifecycle_email_once(
+                release=response_release,
+                event_key=f"sent_to_distributor:{source_release_id}:{updated_job.get('toolost_production_submitted_at')}",
+                subject=f"Sent to distribution: {response_release.get('title', 'Untitled Release')}",
+                heading="Your release was sent to our distributor",
+                message="The release is now awaiting processing by Too Lost and the selected stores. Store delivery times can vary.",
+                category="release_updates",
+                action_label="Track Release Status",
+                action_url=f"{FRONTEND_URL}/music/{source_release_id}/command-center",
+                details=[
+                    ("Release", response_release.get("title") or "Untitled Release"),
+                    ("Distributor", "Too Lost"),
+                    ("Provider draft ID", str(updated_job.get("toolost_production_release_id") or "")),
+                    ("UPC", str(response_release.get("upc") or "Pending assignment")),
+                ],
+            )
+        else:
+            manual_note = (
+                "Dolby Atmos files still need to be attached manually before the draft is published."
+                if pending_dolby_track_numbers else
+                "The draft is ready for final admin review before publishing."
+            )
+            await send_release_owner_lifecycle_email_once(
+                release=response_release,
+                event_key=f"distribution_draft_ready:{source_release_id}:{updated_job.get('toolost_production_draft_ready_at')}",
+                subject=f"Distribution draft prepared: {response_release.get('title', 'Untitled Release')}",
+                heading="Artwork and audio have been verified",
+                message=f"TRB prepared the distributor draft after successfully checking the release artwork and stereo audio files. {manual_note}",
+                category="release_updates",
+                action_label="View Release Status",
+                action_url=f"{FRONTEND_URL}/music/{source_release_id}/command-center",
+                details=[
+                    ("Artwork", "Verified for draft preparation"),
+                    ("Stereo audio", f"Verified for {len(response_release.get('tracks') or []) or 1} track(s)"),
+                    ("Provider draft ID", str(updated_job.get("toolost_production_release_id") or "")),
+                    ("Dolby Atmos", "Manual attachment required" if pending_dolby_track_numbers else "No manual attachment pending"),
+                ],
+            )
+
     return {
         "message": (
             "Sandbox test passed; the original release remains in the export queue"
@@ -35407,7 +35730,7 @@ async def respond_to_collaborator_split(release_id: str, payload: CollaboratorSp
         })
 
     owner_user_id = resolve_user_record_id(release.get("user_id"))
-    owner = await db.users.find_one({"_id": owner_user_id}, {"email": 1, "name": 1}) if owner_user_id else None
+    owner = await db.users.find_one({"_id": owner_user_id}) if owner_user_id else None
 
     await db.releases.update_one(
         {"id": release_id},
@@ -35430,6 +35753,21 @@ async def respond_to_collaborator_split(release_id: str, payload: CollaboratorSp
             notification_type="collaborator_split_response",
             link=f'/music/{release_id}/command-center',
             metadata={"release_id": release_id, "split_email": email, "status": next_status},
+        )
+        await send_lifecycle_email_once(
+            event_key=f"collaborator_split_response:{release_id}:{email}:{next_status}:{now}",
+            recipient=owner,
+            subject=f"Royalty split {next_status}: {updated_release.get('title') or 'your release'}",
+            heading=f"A collaborator {next_status} their split",
+            message=f"{email} {next_status} the royalty split for {updated_release.get('title') or 'your release'}.",
+            category="collaborator_updates",
+            action_label="Open Release Command Center",
+            action_url=f"{FRONTEND_URL}/music/{release_id}/command-center",
+            details=[
+                ("Collaborator", email),
+                ("Status", next_status.title()),
+                ("Share", f"{round(float(target_split.get('share_percent', 0) or 0), 2):.2f}%"),
+            ],
         )
 
     return {
@@ -44302,6 +44640,7 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
         "submitted_at": now,
         "updated_at": now,
         "store_rejection_reason": None,
+        "store_rejection_store": None,
         "store_rejected_at": None,
         "store_rejected_by": None,
         "rejection_reason": None,
@@ -44337,6 +44676,24 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
         release=updated_release,
         metadata={"status": next_status},
     )
+    release_owner = await get_release_owner(updated_release)
+    if release_owner:
+        await send_lifecycle_email_once(
+            event_key=f"release_submitted:{release_id}:{now}",
+            recipient=release_owner,
+            subject=f"Release received: {release.get('title', 'Untitled Release')}",
+            heading="Your release is in the review queue",
+            message="The Record Base received your submission. We will email you again if action is required or when it moves to distribution.",
+            category="release_updates",
+            action_label="View Release",
+            action_url=f"{FRONTEND_URL}/music/{release_id}/command-center",
+            details=[
+                ("Release", release.get("title") or "Untitled Release"),
+                ("Release ID", release_id),
+                ("Queue", "Owner review" if next_status == "owner_review" else "TRB review"),
+                ("Submitted", now),
+            ],
+        )
     content_id_application_count = await ensure_release_additional_content_id_applications(
         updated_release,
         user,
@@ -44490,6 +44847,20 @@ async def request_takedown(release_id: str, request: Request):
     )
     ensure_toolost_safe_release_mutation(takedown_result)
     await send_takedown_requested_email(release)
+    release_owner = await get_release_owner(release)
+    if release_owner:
+        await send_lifecycle_email_once(
+            event_key=f"takedown_requested:{release_id}:{request_date}",
+            recipient=release_owner,
+            subject=f"Takedown request received: {release.get('title', 'Untitled Release')}",
+            heading="Your takedown request is in the queue",
+            message="The Record Base recorded your request. Distribution records may remain visible while stores process the removal.",
+            category="release_updates",
+            essential=True,
+            action_label="View Release",
+            action_url=f"{FRONTEND_URL}/music",
+            details=[("Release", release.get("title") or "Untitled Release"), ("Requested", request_date)],
+        )
     return {"message": "Takedown requested", "status": "takedown_requested", "takedown_date": request_date}
 
 # File upload routes
@@ -46084,6 +46455,22 @@ async def request_withdrawal(withdrawal: WithdrawalRequest, request: Request):
         </div>
         """
     )
+    await send_lifecycle_email_once(
+        event_key=f"payout_requested:{withdrawal_doc['id']}",
+        recipient=user,
+        subject=f"Payout request received: ${withdrawal.amount:.2f}",
+        heading="Your payout request is pending",
+        message="We received your payout request. We will email you when its status changes.",
+        category="payout_updates",
+        essential=True,
+        action_label="View Bank",
+        action_url=f"{FRONTEND_URL}/bank",
+        details=[
+            ("Amount", f"${withdrawal.amount:.2f}"),
+            ("Method", payment_method),
+            ("Request ID", withdrawal_doc["id"]),
+        ],
+    )
     return {"message": "Withdrawal requested", "id": withdrawal_doc["id"]}
 
 # Team routes
@@ -46222,6 +46609,21 @@ async def update_team_member(member_id: str, request: Request):
     )
 
     updated_member = await db.users.find_one({"_id": member["_id"]}, {"_id": 0, "password_hash": 0})
+    if member.get("email"):
+        await send_lifecycle_email_once(
+            event_key=f"team_role_changed:{team_id}:{member_id}:{new_role}:{update_fields['updated_at']}",
+            recipient=member,
+            subject="Your team role changed on The Record Base",
+            heading="Your label team role was updated",
+            message=f"Your role is now {new_role.replace('_', ' ')}. Sign in to review the access available to you.",
+            category="team_updates",
+            action_label="Open Team",
+            action_url=f"{FRONTEND_URL}/team",
+            details=[
+                ("Previous role", str(member.get("role") or "member").replace("_", " ").title()),
+                ("New role", new_role.replace("_", " ").title()),
+            ],
+        )
     return {"message": "Team member updated", "member": updated_member}
 
 
@@ -46288,6 +46690,17 @@ async def remove_team_member(member_id: str, request: Request):
             notification_type="team_member_removed",
             link="/dashboard",
             metadata={"former_team_id": str(team_id)},
+        )
+        await send_lifecycle_email_once(
+            event_key=f"team_member_removed:{team_id}:{member_id}:{removed_at}",
+            recipient=member,
+            subject="Your label team access was removed",
+            heading="Team access removed",
+            message="Your access to this label team has been removed. Your personal The Record Base account remains available.",
+            category="team_updates",
+            essential=True,
+            action_label="Open Your Dashboard",
+            action_url=f"{FRONTEND_URL}/dashboard",
         )
 
     return {
@@ -53415,6 +53828,18 @@ async def purge_release(release_id: str, request: Request):
     ensure_toolost_safe_release_mutation(purge_result)
     await _delete_internal_approved_catalog_entries(release_id)
     await _delete_chromaprint_catalog_entries(release_id)
+    await send_release_owner_lifecycle_email_once(
+        release={**release, "status": "takedown_completed", "takedown_completed_at": completed_at},
+        event_key=f"takedown_completed:{release_id}:{completed_at}",
+        subject=f"Takedown completed: {release.get('title', 'Untitled Release')}",
+        heading="Your release takedown is complete",
+        message="The Record Base marked the release as taken down. Some stores and search results may need additional time to refresh.",
+        category="release_updates",
+        essential=True,
+        action_label="View Music",
+        action_url=f"{FRONTEND_URL}/music",
+        details=[("Release", release.get("title") or "Untitled Release"), ("Completed", completed_at)],
+    )
     return {"message": "Release marked as taken down", "status": "takedown_completed", "takedown_completed_at": completed_at}
 
 @api_router.post("/admin/releases/{release_id}/approve")
@@ -58697,6 +59122,17 @@ async def dummy_store_reject_delivery(delivery_id: str, payload: RejectReleaseRe
             release={**release, "status": "store_rejected", "store_rejection_reason": reason},
             metadata={"delivery_id": delivery_id, "status": "rejected", "reason": reason},
         )
+        await send_release_owner_lifecycle_email_once(
+            release={**release, "status": "store_rejected", "store_rejection_reason": reason},
+            event_key=f"store_rejected:{release_id}:{now}",
+            subject=f"Store action required: {release.get('title', 'Untitled Release')}",
+            heading="A store rejected this release",
+            message=reason,
+            category="release_updates",
+            essential=True,
+            action_label="Fix Release",
+            action_url=f"{FRONTEND_URL}/upload?releaseId={release_id}",
+        )
 
     updated_delivery = {**delivery, **update_fields}
     return {"message": "Dummy store delivery rejected", "delivery": serialize_dummy_store_delivery(updated_delivery, include_snapshots=True)}
@@ -58857,6 +59293,21 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
         department="Distribution",
         occurred_at=datetime.now(timezone.utc),
     )
+    await send_release_owner_lifecycle_email_once(
+        release=updated_release,
+        event_key=f"sent_to_distributor:{release_id}:{exported_at}",
+        subject=f"Sent to distribution: {release.get('title', 'Untitled Release')}",
+        heading="Your release was sent to distribution",
+        message="The Record Base marked this release as sent without API. It is now awaiting distributor and store processing.",
+        category="release_updates",
+        action_label="Track Release Status",
+        action_url=f"{FRONTEND_URL}/music/{release_id}/command-center",
+        details=[
+            ("Release", release.get("title") or "Untitled Release"),
+            ("UPC", str(final_upc or "Pending assignment")),
+            ("Sent", exported_at),
+        ],
+    )
     first_release_award = None
     if owner:
         try:
@@ -58958,12 +59409,14 @@ async def mark_release_store_rejected(release_id: str, payload: MarkStoreRejecte
 
     rejected_at = datetime.now(timezone.utc).isoformat()
     rejection_reason = (payload.reason or "").strip() or "Rejected by stores."
+    store_name = (payload.store_name or "").strip() or "Selected store"
     store_rejection_result = await db.releases.update_one(
         toolost_release_unlocked_query(release_id),
         {
             "$set": {
                 "status": "store_rejected",
                 "store_rejection_reason": rejection_reason,
+                "store_rejection_store": store_name,
                 "store_rejected_at": rejected_at,
                 "store_rejected_by": user.get("_id"),
                 "updated_at": rejected_at,
@@ -58973,6 +59426,22 @@ async def mark_release_store_rejected(release_id: str, payload: MarkStoreRejecte
     ensure_toolost_safe_release_mutation(store_rejection_result)
     await _delete_internal_approved_catalog_entries(release_id)
     await _delete_chromaprint_catalog_entries(release_id)
+    await send_release_owner_lifecycle_email_once(
+        release={**release, "status": "store_rejected", "store_rejection_reason": rejection_reason},
+        event_key=f"store_rejected:{release_id}:{rejected_at}",
+        subject=f"Store action required: {release.get('title', 'Untitled Release')}",
+        heading="A store rejected this release",
+        message=f"{store_name} reported a problem with this release: {rejection_reason}",
+        category="release_updates",
+        essential=True,
+        action_label="Fix Release",
+        action_url=f"{FRONTEND_URL}/upload?releaseId={release_id}",
+        details=[
+            ("Release", release.get("title") or "Untitled Release"),
+            ("Store", store_name),
+            ("Status", "Store rejected"),
+        ],
+    )
     return {"message": "Release marked as rejected by stores", "rejected_at": rejected_at}
 
 
@@ -58994,6 +59463,7 @@ async def mark_release_store_accepted(release_id: str, request: Request):
         "is_exported": True,
         "exported_at": release.get("exported_at") or accepted_at,
         "store_rejection_reason": None,
+        "store_rejection_store": None,
         "store_rejected_at": None,
         "store_rejected_by": None,
         "updated_at": accepted_at,
@@ -59633,7 +60103,7 @@ async def get_admin_bank_summary(request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "bank")
 
-    pending_withdrawals = await db.withdrawals.find({"status": "pending"}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    pending_withdrawals = await db.withdrawals.find({"status": {"$in": ["pending", "processing"]}}, {"_id": 0}).sort("created_at", -1).to_list(100)
     total_funds = await db.users.aggregate([
         {"$project": {"effective_balance": {"$ifNull": ["$bank_balance", "$wallet_balance"]}}},
         {"$group": {"_id": None, "total": {"$sum": "$effective_balance"}}}
@@ -59660,7 +60130,7 @@ async def complete_withdrawal(withdrawal_id: str, request: Request):
     withdrawal = await db.withdrawals.find_one({"id": withdrawal_id})
     if not withdrawal:
         raise HTTPException(status_code=404, detail="Withdrawal not found")
-    if withdrawal.get("status") != "pending":
+    if withdrawal.get("status") not in {"pending", "processing"}:
         raise HTTPException(status_code=400, detail="Withdrawal has already been processed")
 
     completed_at = datetime.now(timezone.utc).isoformat()
@@ -59688,7 +60158,7 @@ async def complete_withdrawal(withdrawal_id: str, request: Request):
         "user_id": withdrawal["user_id"],
         "source": "Payout Request",
         "type": "Withdrawal",
-        "status": "pending",
+        "status": {"$in": ["pending", "processing"]},
         "amount": -abs(amount),
     }
     await db.transactions.update_many(withdrawal_transaction_query, {"$set": {"status": "completed"}})
@@ -59711,6 +60181,79 @@ async def complete_withdrawal(withdrawal_id: str, request: Request):
     )
 
     return {"message": "Withdrawal marked as completed"}
+
+
+@api_router.patch("/admin/withdrawals/{withdrawal_id}/status")
+async def update_withdrawal_status(withdrawal_id: str, payload: WithdrawalStatusUpdate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "bank")
+    withdrawal = await db.withdrawals.find_one({"id": withdrawal_id})
+    if not withdrawal:
+        raise HTTPException(status_code=404, detail="Withdrawal not found")
+    current_status = str(withdrawal.get("status") or "pending").strip().lower()
+    if current_status == "completed":
+        raise HTTPException(status_code=400, detail="Completed withdrawals cannot be changed")
+
+    next_status = payload.status
+    now = utc_now().isoformat()
+    reason = (payload.reason or "").strip()
+    await db.withdrawals.update_one(
+        {"id": withdrawal_id},
+        {"$set": {
+            "status": next_status,
+            "status_reason": reason or None,
+            "status_updated_at": now,
+            "status_updated_by": user.get("email") or user.get("name") or "admin",
+        }},
+    )
+    await db.transactions.update_many(
+        {"user_id": withdrawal.get("user_id"), "source": "Payout Request", "status": current_status},
+        {"$set": {"status": next_status}},
+    )
+    await db.transaction_history.update_many(
+        {"user_id": withdrawal.get("user_id"), "source": "Payout Request", "status": current_status},
+        {"$set": {"status": next_status}},
+    )
+
+    heading_by_status = {
+        "processing": "Your payout is processing",
+        "failed": "Your payout could not be completed",
+        "returned": "Your payout was returned",
+        "canceled": "Your payout was canceled",
+    }
+    payout_recipient = None
+    if withdrawal.get("user_id"):
+        payout_recipient = await db.users.find_one({"_id": resolve_user_record_id(withdrawal.get("user_id"))})
+    payout_recipient = payout_recipient or {
+        "email": withdrawal.get("user_email"),
+        "name": withdrawal.get("user_name"),
+    }
+    await send_lifecycle_email_once(
+        event_key=f"payout_status:{withdrawal_id}:{next_status}:{now}",
+        recipient=payout_recipient,
+        subject=f"Payout update: {next_status}",
+        heading=heading_by_status[next_status],
+        message=reason or "The status of your payout request changed. Open your Bank dashboard for the latest details.",
+        category="payout_updates",
+        essential=next_status in {"failed", "returned", "canceled"},
+        action_label="View Bank",
+        action_url=f"{FRONTEND_URL}/bank",
+        details=[
+            ("Amount", f"${float(withdrawal.get('amount', 0) or 0):.2f}"),
+            ("Status", next_status.title()),
+            ("Request ID", withdrawal_id),
+        ],
+    )
+    await create_user_notification(
+        user_id=withdrawal.get("user_id"),
+        user_email=withdrawal.get("user_email"),
+        title=heading_by_status[next_status],
+        body=reason or f"Your payout is now {next_status}.",
+        notification_type=f"payout_{next_status}",
+        link="/bank",
+        metadata={"withdrawal_id": withdrawal_id, "status": next_status},
+    )
+    return {"message": f"Withdrawal marked as {next_status}", "status": next_status}
 
 @api_router.get("/admin/export/csv")
 async def export_csv(request: Request):
@@ -62548,6 +63091,7 @@ async def update_admin_release_status(release_id: str, payload: AdminReleaseStat
             "rejected_at": None,
             "rejected_by": None,
             "store_rejection_reason": None,
+            "store_rejection_store": None,
             "store_rejected_at": None,
             "store_rejected_by": None,
         })
@@ -62614,6 +63158,42 @@ async def update_admin_release_status(release_id: str, payload: AdminReleaseStat
         release=updated_release,
         metadata={"previous_status": release.get("status"), "status": status},
     )
+    if status != str(release.get("status") or "").strip().lower():
+        if status == "pending_distribution":
+            await send_release_owner_lifecycle_email_once(
+                release=updated_release,
+                event_key=f"sent_to_distributor:{release_id}:{updated_release.get('exported_at') or now}",
+                subject=f"Sent to distribution: {updated_release.get('title', 'Untitled Release')}",
+                heading="Your release was sent to distribution",
+                message="The release is now awaiting distributor and store processing.",
+                category="release_updates",
+                action_label="Track Release Status",
+                action_url=f"{FRONTEND_URL}/music/{release_id}/command-center",
+            )
+        elif status == "store_rejected":
+            await send_release_owner_lifecycle_email_once(
+                release=updated_release,
+                event_key=f"store_rejected:{release_id}:{updated_release.get('store_rejected_at') or now}",
+                subject=f"Store action required: {updated_release.get('title', 'Untitled Release')}",
+                heading="A store rejected this release",
+                message=updated_release.get("store_rejection_reason") or "A store rejected this release. Open it to review the required changes.",
+                category="release_updates",
+                essential=True,
+                action_label="Fix Release",
+                action_url=f"{FRONTEND_URL}/upload?releaseId={release_id}",
+            )
+        elif status == "takedown_completed":
+            await send_release_owner_lifecycle_email_once(
+                release=updated_release,
+                event_key=f"takedown_completed:{release_id}:{updated_release.get('takedown_completed_at') or now}",
+                subject=f"Takedown completed: {updated_release.get('title', 'Untitled Release')}",
+                heading="Your release takedown is complete",
+                message="The Record Base marked the release as taken down. Stores may need additional time to remove cached pages.",
+                category="release_updates",
+                essential=True,
+                action_label="View Music",
+                action_url=f"{FRONTEND_URL}/music",
+            )
     return {"message": "Release status updated", "release": serialize_release(updated_release), "store_sync": store_sync}
 
 
@@ -65432,13 +66012,14 @@ async def _status_monitor_loop() -> None:
 
 @app.on_event("startup")
 async def startup():
-    global _catalog_reconciliation_task, _acrcloud_queue_task, _admin_queue_rescan_task, _billing_trial_reminder_task, _first_release_award_scan_task, _status_monitor_task
+    global _catalog_reconciliation_task, _acrcloud_queue_task, _admin_queue_rescan_task, _billing_trial_reminder_task, _first_release_award_scan_task, _status_monitor_task, _release_date_risk_email_task
     _catalog_reconciliation_stop.clear()
     _acrcloud_queue_stop.clear()
     _admin_queue_rescan_stop.clear()
     _billing_trial_reminder_stop.clear()
     _first_release_award_scan_stop.clear()
     _status_monitor_stop.clear()
+    _release_date_risk_email_stop.clear()
     ensure_upload_dirs()
     await ensure_startup_indexes()
     await ensure_social_default_blocked_keywords()
@@ -65470,17 +66051,20 @@ async def startup():
             _first_release_award_scan_task = asyncio.create_task(_first_release_award_scan_loop())
         if _status_monitor_task is None or _status_monitor_task.done():
             _status_monitor_task = asyncio.create_task(_status_monitor_loop())
+        if _release_date_risk_email_task is None or _release_date_risk_email_task.done():
+            _release_date_risk_email_task = asyncio.create_task(_release_date_risk_email_loop())
     logger.info("The Record Base API started")
 
 @app.on_event("shutdown")
 async def shutdown():
-    global _catalog_reconciliation_task, _acrcloud_queue_task, _admin_queue_rescan_task, _billing_trial_reminder_task, _first_release_award_scan_task, _status_monitor_task
+    global _catalog_reconciliation_task, _acrcloud_queue_task, _admin_queue_rescan_task, _billing_trial_reminder_task, _first_release_award_scan_task, _status_monitor_task, _release_date_risk_email_task
     _catalog_reconciliation_stop.set()
     _acrcloud_queue_stop.set()
     _admin_queue_rescan_stop.set()
     _billing_trial_reminder_stop.set()
     _first_release_award_scan_stop.set()
     _status_monitor_stop.set()
+    _release_date_risk_email_stop.set()
     if _catalog_reconciliation_task and not _catalog_reconciliation_task.done():
         _catalog_reconciliation_task.cancel()
         try:
@@ -65523,6 +66107,13 @@ async def shutdown():
         except asyncio.CancelledError:
             pass
     _status_monitor_task = None
+    if _release_date_risk_email_task and not _release_date_risk_email_task.done():
+        _release_date_risk_email_task.cancel()
+        try:
+            await _release_date_risk_email_task
+        except asyncio.CancelledError:
+            pass
+    _release_date_risk_email_task = None
     release_background_worker_lock()
     await b2b_api.shutdown_b2b()
     client.close()
