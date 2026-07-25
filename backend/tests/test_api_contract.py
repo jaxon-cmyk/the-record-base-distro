@@ -123,6 +123,26 @@ def test_auth_me_exposes_upload_guide_preference(monkeypatch):
     assert result["upload_guide_do_not_ask_again"] is True
 
 
+def test_auth_me_exposes_apple_motion_artwork_access(monkeypatch):
+    user = {
+        "_id": "507f1f77bcf86cd799439011",
+        "email": "artist@example.com",
+        "name": "Artist",
+        "role": "artist",
+        "apple_motion_artwork_enabled": True,
+    }
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value=user))
+    monkeypatch.setattr(
+        server,
+        "get_account_manager_assignment_for_user",
+        AsyncMock(return_value={"eligible": False, "source": None, "manager": None}),
+    )
+
+    result = asyncio.run(server.get_me(SimpleNamespace()))
+
+    assert result["apple_motion_artwork_enabled"] is True
+
+
 @pytest.mark.parametrize("preference", [True, False])
 def test_update_profile_persists_upload_guide_preference(monkeypatch, preference):
     user = {
