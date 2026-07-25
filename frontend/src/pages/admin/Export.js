@@ -729,6 +729,8 @@ export default function AdminExport() {
       ['Collaborator Splits', buildSplitSummary(selectedRelease)],
       ['Audio URL', buildUploadUrl(selectedRelease, 'audio')],
       ['Artwork URL', buildUploadUrl(selectedRelease, 'artwork')],
+      ['Apple Motion Artwork 1:1', selectedRelease.apple_motion_artwork?.['1x1']?.url],
+      ['Apple Motion Artwork 3:4', selectedRelease.apple_motion_artwork?.['3x4']?.url],
       ['License Document URL', buildUploadUrl(selectedRelease, 'agreement')],
     ];
   }, [selectedRelease]);
@@ -827,6 +829,8 @@ export default function AdminExport() {
         rows: [
           ['Audio URL', buildUploadUrl(selectedRelease, 'audio')],
           ['Artwork URL', buildUploadUrl(selectedRelease, 'artwork')],
+          ['Apple Motion Artwork 1:1', selectedRelease.apple_motion_artwork?.['1x1']?.url],
+          ['Apple Motion Artwork 3:4', selectedRelease.apple_motion_artwork?.['3x4']?.url],
           ['License Document URL', buildUploadUrl(selectedRelease, 'agreement')],
           ['Artwork Path', selectedRelease.artwork_path],
           ['Exported', selectedRelease.is_exported ? 'YES' : 'NO'],

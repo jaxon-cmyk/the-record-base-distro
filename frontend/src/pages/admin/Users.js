@@ -170,6 +170,7 @@ export default function AdminUsers() {
   const [editSeatStatus, setEditSeatStatus] = useState('active');
   const [teamAccessEnabled, setTeamAccessEnabled] = useState(false);
   const [bulkUploadEnabled, setBulkUploadEnabled] = useState(false);
+  const [appleMotionArtworkEnabled, setAppleMotionArtworkEnabled] = useState(false);
   const [w9Verified, setW9Verified] = useState(false);
   const [partnerRecordLabelName, setPartnerRecordLabelName] = useState('');
   const [partnerArtistType, setPartnerArtistType] = useState('artist');
@@ -236,6 +237,7 @@ export default function AdminUsers() {
     setEditSeatStatus(user.seat_status || 'active');
     setTeamAccessEnabled(!!user.team_access_enabled);
     setBulkUploadEnabled(!!user.bulk_upload_enabled);
+    setAppleMotionArtworkEnabled(!!user.apple_motion_artwork_enabled);
     setW9Verified(!!user.w9_verified);
     setPartnerRecordLabelName(user.label_name || '');
     setPartnerArtistType(
@@ -258,16 +260,22 @@ export default function AdminUsers() {
     setSaving(true);
     try {
       const payload = {
-        role: editRole,
-        power_level: editPowerLevel,
-        seat_title: editSeatTitle,
-        seat_department: editSeatDepartment,
-        seat_status: editSeatStatus,
         team_access_enabled: teamAccessEnabled,
         bulk_upload_enabled: bulkUploadEnabled,
+        apple_motion_artwork_enabled: appleMotionArtworkEnabled,
         w9_verified: w9Verified,
         account_priority_level: accountPriorityLevel,
       };
+      const originalDefaults = roleDefaults[editUser.role] || roleDefaults.artist;
+      const originalPowerLevel = Number.isFinite(Number(editUser.power_level)) ? Number(editUser.power_level) : originalDefaults.power_level;
+      const originalSeatTitle = editUser.seat_title || originalDefaults.seat_title;
+      const originalSeatDepartment = editUser.seat_department || originalDefaults.seat_department;
+      const originalSeatStatus = editUser.seat_status || 'active';
+      if (editRole !== (editUser.role || 'artist')) payload.role = editRole;
+      if (editPowerLevel !== originalPowerLevel) payload.power_level = editPowerLevel;
+      if (editSeatTitle !== originalSeatTitle) payload.seat_title = editSeatTitle;
+      if (editSeatDepartment !== originalSeatDepartment) payload.seat_department = editSeatDepartment;
+      if (editSeatStatus !== originalSeatStatus) payload.seat_status = editSeatStatus;
       if (editPlanTouched) {
         payload.plan = editPlan;
       }
@@ -1127,6 +1135,19 @@ export default function AdminUsers() {
                     onCheckedChange={setBulkUploadEnabled}
                     className="data-[state=checked]:bg-[#0070f3]"
                     data-testid="edit-bulk-upload-switch"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between rounded-lg bg-surface-elevated border border-white/10 px-4 py-3">
+                  <div className="pr-4">
+                    <p className="text-sm text-white font-medium">Apple Motion Artwork</p>
+                    <p className="text-xs text-gray-400">Shows the gated 1:1 and 3:4 Motion Artwork upload workflow for this account.</p>
+                  </div>
+                  <Switch
+                    checked={appleMotionArtworkEnabled}
+                    onCheckedChange={setAppleMotionArtworkEnabled}
+                    className="data-[state=checked]:bg-[#0070f3]"
+                    data-testid="edit-apple-motion-artwork-switch"
                   />
                 </div>
 

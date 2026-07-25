@@ -1053,6 +1053,7 @@ def get_podcasting_addon_config(interval: str) -> dict:
 UPLOADS_ROOT = Path(os.environ.get("UPLOADS_DIR", "uploads"))
 AUDIO_UPLOAD_DIR = UPLOADS_ROOT / "audio"
 ATMOS_UPLOAD_DIR = UPLOADS_ROOT / "atmos"
+MOTION_ARTWORK_UPLOAD_DIR = UPLOADS_ROOT / "motion-artwork"
 TRACK_VARIANT_UPLOAD_DIR = UPLOADS_ROOT / "track-variants"
 ARTWORK_UPLOAD_DIR = UPLOADS_ROOT / "artwork"
 VIDEO_UPLOAD_DIR = UPLOADS_ROOT / "video"
@@ -1273,6 +1274,7 @@ def resolve_checkout_origin(origin_url: Optional[str]) -> str:
 def ensure_upload_dirs() -> None:
     AUDIO_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     ATMOS_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    MOTION_ARTWORK_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     TRACK_VARIANT_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     ARTWORK_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     VIDEO_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -4482,6 +4484,10 @@ def has_bulk_upload_access(user: dict) -> bool:
     return bool(user.get("bulk_upload_enabled"))
 
 
+def has_apple_motion_artwork_access(user: Optional[dict]) -> bool:
+    return bool((user or {}).get("apple_motion_artwork_enabled"))
+
+
 def is_portal_super_admin(user: Optional[dict]) -> bool:
     return str((user or {}).get("email") or "").strip().lower() in PORTAL_SUPER_ADMIN_EMAILS
 
@@ -5023,6 +5029,23 @@ def get_track_atmos_file_candidates(release_id: str, track_number: int) -> List[
     if track_number <= 0:
         return []
     return sorted(ATMOS_UPLOAD_DIR.glob(f"{release_id}_track_{track_number}_atmos.*"))
+
+
+def normalize_motion_artwork_aspect(aspect: str) -> str:
+    normalized = str(aspect or "").strip().lower().replace(":", "x")
+    if normalized not in {"1x1", "3x4"}:
+        raise HTTPException(status_code=400, detail="Motion Artwork aspect must be 1:1 or 3:4")
+    return normalized
+
+
+def get_motion_artwork_file_path(release_id: str, aspect: str) -> Path:
+    normalized = normalize_motion_artwork_aspect(aspect)
+    return MOTION_ARTWORK_UPLOAD_DIR / f"{release_id}_apple_motion_{normalized}.mov"
+
+
+def get_motion_artwork_file_candidates(release_id: str, aspect: str) -> List[Path]:
+    normalized = normalize_motion_artwork_aspect(aspect)
+    return sorted(MOTION_ARTWORK_UPLOAD_DIR.glob(f"{release_id}_apple_motion_{normalized}.*"))
 
 
 def get_track_instrumental_alternate_file_candidates(release_id: str, track_number: int) -> List[Path]:
@@ -14530,6 +14553,110 @@ async def run_ffprobe_json(audio_path: str) -> dict:
         return {"passed": False, "reason": "ffprobe returned invalid JSON.", "raw_error": result["stdout"]}
 
 
+APPLE_MOTION_ARTWORK_SPECS = {
+    "1x1": {"label": "1:1", "width": 3840, "height": 3840},
+    "3x4": {"label": "3:4", "width": 2048, "height": 2732},
+}
+APPLE_MOTION_ARTWORK_FRAME_RATES = (23.976, 24.0, 25.0, 29.97, 30.0)
+APPLE_MOTION_ARTWORK_MIN_SECONDS = 15.0
+APPLE_MOTION_ARTWORK_MAX_SECONDS = 35.0
+
+
+def parse_ffprobe_frame_rate(value: Any) -> float:
+    raw = str(value or "").strip()
+    if not raw or raw in {"0/0", "N/A"}:
+        return 0.0
+    try:
+        if "/" in raw:
+            numerator, denominator = raw.split("/", 1)
+            denominator_value = float(denominator)
+            return float(numerator) / denominator_value if denominator_value else 0.0
+        return float(raw)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return 0.0
+
+
+async def run_apple_motion_artwork_preflight_check(video_path: str, aspect: str) -> dict:
+    normalized_aspect = normalize_motion_artwork_aspect(aspect)
+    spec = APPLE_MOTION_ARTWORK_SPECS[normalized_aspect]
+    findings: list[str] = []
+    warnings: list[str] = []
+    path = Path(video_path)
+    details = {
+        "checker": "apple_motion_artwork_preflight",
+        "aspect": normalized_aspect,
+        "aspect_label": spec["label"],
+        "expected_resolution": f'{spec["width"]}x{spec["height"]}',
+        "expected_duration_seconds": [APPLE_MOTION_ARTWORK_MIN_SECONDS, APPLE_MOTION_ARTWORK_MAX_SECONDS],
+    }
+    if not path.exists() or not path.is_file():
+        return {"passed": False, "reason": "Motion Artwork file was not found.", "findings": ["Motion Artwork file was not found."], **details}
+    if path.suffix.lower() != ".mov":
+        findings.append("Apple Motion Artwork must use a .mov container.")
+
+    probe_result = await run_ffprobe_json(video_path)
+    if not probe_result.get("passed"):
+        findings.append(probe_result.get("reason") or "Motion Artwork could not be inspected.")
+        return {"passed": False, "reason": findings[0], "findings": findings, "warnings": warnings, **details}
+
+    payload = probe_result.get("payload") or {}
+    streams = payload.get("streams") or []
+    video_streams = [stream for stream in streams if stream.get("codec_type") == "video"]
+    audio_streams = [stream for stream in streams if stream.get("codec_type") == "audio"]
+    if len(video_streams) != 1:
+        findings.append("Motion Artwork must contain exactly one video stream.")
+    video_stream = video_streams[0] if video_streams else {}
+    width = int(video_stream.get("width") or 0)
+    height = int(video_stream.get("height") or 0)
+    codec_name = str(video_stream.get("codec_name") or "").strip().lower()
+    codec_tag = str(video_stream.get("codec_tag_string") or "").strip().lower()
+    profile = str(video_stream.get("profile") or "").strip()
+    frame_rate = parse_ffprobe_frame_rate(video_stream.get("avg_frame_rate") or video_stream.get("r_frame_rate"))
+    duration = float(video_stream.get("duration") or (payload.get("format") or {}).get("duration") or 0)
+    color_space = str(video_stream.get("color_space") or "").strip().lower()
+    color_primaries = str(video_stream.get("color_primaries") or "").strip().lower()
+    color_transfer = str(video_stream.get("color_transfer") or "").strip().lower()
+    details.update({
+        "width": width,
+        "height": height,
+        "duration_seconds": duration,
+        "frame_rate": frame_rate,
+        "codec_name": codec_name,
+        "codec_tag": codec_tag,
+        "profile": profile,
+        "color_space": color_space or None,
+        "color_primaries": color_primaries or None,
+        "color_transfer": color_transfer or None,
+        "audio_stream_count": len(audio_streams),
+    })
+
+    if (width, height) != (spec["width"], spec["height"]):
+        findings.append(f'{spec["label"]} Motion Artwork must be exactly {spec["width"]} x {spec["height"]}.')
+    if codec_name != "prores" or codec_tag not in {"apco", "apcs", "apcn", "apch", "ap4h", "ap4x"}:
+        findings.append("Video codec must be Apple ProRes 422 or Apple ProRes 4444.")
+    if not any(abs(frame_rate - allowed) <= 0.02 for allowed in APPLE_MOTION_ARTWORK_FRAME_RATES):
+        findings.append("Frame rate must be 23.976, 24, 25, 29.97, or 30 FPS.")
+    if duration < APPLE_MOTION_ARTWORK_MIN_SECONDS or duration > APPLE_MOTION_ARTWORK_MAX_SECONDS:
+        findings.append("Duration must be between 15 and 35 seconds.")
+    if audio_streams:
+        findings.append("Motion Artwork cannot contain an audio track.")
+
+    color_values = {value for value in (color_space, color_primaries, color_transfer) if value}
+    accepted_color_values = {"bt709", "rgb", "iec61966-2-1"}
+    if not color_values:
+        findings.append("Color space metadata must identify Rec. 709 or sRGB.")
+    elif any(value not in accepted_color_values for value in color_values):
+        findings.append("Color space must be Rec. 709 or sRGB.")
+
+    return {
+        "passed": len(findings) == 0,
+        "reason": findings[0] if findings else None,
+        "findings": findings,
+        "warnings": warnings,
+        **details,
+    }
+
+
 def inspect_wav_chunk_ids(audio_path: str, *, fallback_scan_bytes: int = 16 * 1024 * 1024) -> set[str]:
     """Read RIFF/RF64/BW64 chunk headers without loading the audio payload."""
     chunk_ids: set[str] = set()
@@ -20759,6 +20886,7 @@ async def serialize_auth_user(user: dict) -> dict:
         "team_id": user.get("team_id"),
         "team_access_enabled": user.get("team_access_enabled", False),
         "bulk_upload_enabled": user.get("bulk_upload_enabled", False),
+        "apple_motion_artwork_enabled": has_apple_motion_artwork_access(user),
         "enterprise_portal_enabled": user.get("enterprise_portal_enabled", False),
         "enterprise_access_enabled": user.get("enterprise_access_enabled", False),
         "enterprise_partner": user.get("enterprise_partner", False),
@@ -25961,6 +26089,7 @@ class ReleaseCreate(BaseModel):
     vevo_channel_reference: Optional[str] = None
     vevo_channel_review_status: Optional[str] = None
     video_beta_acknowledged: Optional[bool] = None
+    apple_motion_artwork_enabled: Optional[bool] = False
     delivery_store_mode: Optional[str] = None
     selected_delivery_stores: Optional[List[str]] = []
     additional_delivery_services: Optional[List[str]] = []
@@ -26053,6 +26182,7 @@ class ReleaseUpdate(BaseModel):
     vevo_channel_action: Optional[str] = None
     vevo_channel_reference: Optional[str] = None
     video_beta_acknowledged: Optional[bool] = None
+    apple_motion_artwork_enabled: Optional[bool] = None
     delivery_store_mode: Optional[str] = None
     selected_delivery_stores: Optional[List[str]] = None
     additional_delivery_services: Optional[List[str]] = None
@@ -26695,6 +26825,14 @@ def serialize_release(release: dict) -> dict:
     serialized["download_audio_url"] = build_release_audio_url(serialized.get("id")) if serialized.get("audio_path") else None
     serialized["download_artwork_url"] = build_public_upload_url(serialized.get("artwork_path"))
     serialized["download_video_url"] = build_release_video_url(serialized.get("id")) if serialized.get("video_path") else None
+    serialized["apple_motion_artwork"] = {
+        aspect: {
+            **_json_safe_value(asset),
+            "url": f'/api/releases/{serialized.get("id")}/motion-artwork/{aspect}',
+        }
+        for aspect, asset in (serialized.get("apple_motion_artwork") or {}).items()
+        if aspect in APPLE_MOTION_ARTWORK_SPECS and isinstance(asset, dict) and asset.get("path")
+    }
     serialized["agreement_document_url"] = (
         f"/api/releases/{serialized['id']}/agreement-document"
         if serialized.get("id") and serialized.get("agreement_document_path")
@@ -33654,6 +33792,11 @@ async def create_release_for_user(
 ):
     require_non_viewer(user, "Viewer accounts cannot create releases")
     distribution_mode = (release_data.distribution_mode or "music").strip().lower()
+    motion_artwork_enabled = bool(release_data.apple_motion_artwork_enabled)
+    if motion_artwork_enabled and distribution_mode == "video":
+        raise HTTPException(status_code=400, detail="Apple Motion Artwork cannot be added to music video releases")
+    if motion_artwork_enabled and not has_apple_motion_artwork_access(user):
+        raise HTTPException(status_code=403, detail="Apple Motion Artwork access must be enabled by an admin")
     import_source = (release_data.import_source or "").strip().lower() or None
     if import_source == "bulk_upload" and not has_bulk_upload_access(user):
         raise HTTPException(status_code=403, detail="Bulk upload access must be enabled by an admin")
@@ -33834,6 +33977,8 @@ async def create_release_for_user(
         "vevo_channel_price_id": None,
         "vevo_channel_product_id": None,
         "video_beta_acknowledged": bool(release_data.video_beta_acknowledged) if distribution_mode == "video" else None,
+        "apple_motion_artwork_enabled": motion_artwork_enabled,
+        "apple_motion_artwork": {},
         "video_distribution_payment_status": "included" if distribution_mode == "video" else None,
         "video_distribution_paid_at": None,
         "video_distribution_checkout_session_id": None,
@@ -44144,6 +44289,15 @@ async def update_release(
     update_dict["updated_at"] = now
     plan_rules = get_plan_compliance_rules(get_user_entitlement_plan(user))
     distribution_mode = (update_dict.get("distribution_mode") or release.get("distribution_mode") or "music").strip().lower()
+    if "apple_motion_artwork_enabled" in update_dict:
+        requested_motion_artwork = bool(update_dict.get("apple_motion_artwork_enabled"))
+        if requested_motion_artwork and distribution_mode == "video":
+            raise HTTPException(status_code=400, detail="Apple Motion Artwork cannot be added to music video releases")
+        if requested_motion_artwork and not has_apple_motion_artwork_access(user):
+            raise HTTPException(status_code=403, detail="Apple Motion Artwork access must be enabled by an admin")
+        update_dict["apple_motion_artwork_enabled"] = requested_motion_artwork
+    elif distribution_mode == "video":
+        update_dict["apple_motion_artwork_enabled"] = False
     legacy_free_delivery = plan_rules.get("distribution_target") == "limited" and not release.get("delivery_store_policy")
     if legacy_free_delivery:
         legacy_stores = release.get("selected_delivery_stores") or release.get("limited_distribution_stores") or LEGACY_LIMITED_DISTRIBUTION_STORES
@@ -44744,6 +44898,17 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
             if (track.get("atmos_qc_status") or "").strip().lower() != "passed":
                 raise HTTPException(status_code=400, detail=f"{track_label} Dolby Atmos QC must pass before submission")
 
+        if release.get("apple_motion_artwork_enabled"):
+            if not has_apple_motion_artwork_access(user):
+                raise HTTPException(status_code=403, detail="Apple Motion Artwork access is no longer enabled for this account")
+            motion_assets = release.get("apple_motion_artwork") or {}
+            for aspect, spec in APPLE_MOTION_ARTWORK_SPECS.items():
+                asset = motion_assets.get(aspect) or {}
+                if not asset.get("path"):
+                    raise HTTPException(status_code=400, detail=f'{spec["label"]} Apple Motion Artwork is required')
+                if (asset.get("qc_status") or "").strip().lower() != "passed":
+                    raise HTTPException(status_code=400, detail=f'{spec["label"]} Apple Motion Artwork QC must pass before submission')
+
         if release.get("is_catalog_migration"):
             migration_errors = get_catalog_migration_submission_errors(release)
             if migration_errors:
@@ -45077,6 +45242,134 @@ async def upload_artwork(release_id: str, request: Request, file: UploadFile = F
 @api_router.post("/mobile/releases/{release_id}/artwork")
 async def mobile_upload_artwork(release_id: str, request: Request, file: UploadFile = File(...)):
     return await upload_artwork(release_id, request, file)
+
+
+@api_router.get("/releases/{release_id}/motion-artwork/{aspect}")
+async def download_release_motion_artwork(release_id: str, aspect: str, request: Request):
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+    normalized_aspect = normalize_motion_artwork_aspect(aspect)
+    asset = (release.get("apple_motion_artwork") or {}).get(normalized_aspect) or {}
+    stored_path = str(asset.get("path") or "").strip()
+    path = Path(stored_path) if stored_path else None
+    if not path or not path.exists() or not path.is_file():
+        raise HTTPException(status_code=404, detail="Motion Artwork file not found")
+    return FileResponse(
+        path,
+        media_type="video/quicktime",
+        filename=asset.get("original_filename") or path.name,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
+
+
+@api_router.post("/releases/{release_id}/motion-artwork/{aspect}")
+async def upload_release_motion_artwork(release_id: str, aspect: str, request: Request, file: UploadFile = File(...)):
+    mutation_lock_id: Optional[str] = None
+    path: Optional[Path] = None
+    committed = False
+    normalized_aspect = normalize_motion_artwork_aspect(aspect)
+    try:
+        user = await get_current_user(request)
+        require_non_viewer(user, "Viewer accounts cannot upload Motion Artwork")
+        require_not_manual_review(user, "upload Motion Artwork")
+        if not has_apple_motion_artwork_access(user):
+            raise HTTPException(status_code=403, detail="Apple Motion Artwork access must be enabled by an admin")
+        release = await db.releases.find_one({"id": release_id})
+        if not release:
+            raise HTTPException(status_code=404, detail="Release not found")
+        if not can_access_release(user, release):
+            raise HTTPException(status_code=403, detail="Access denied")
+        if (release.get("distribution_mode") or "music").strip().lower() == "video":
+            raise HTTPException(status_code=400, detail="Apple Motion Artwork cannot be added to music video releases")
+        if not release.get("apple_motion_artwork_enabled"):
+            raise HTTPException(status_code=400, detail="Enable Apple Motion Artwork on this release before uploading")
+        require_release_primary_assets_mutable(release)
+        mutation_lock_id, release = await claim_toolost_source_file_mutation(release_id)
+        review_fields = build_release_asset_mutation_review_fields(release, datetime.now(timezone.utc).isoformat())
+
+        extension = validate_upload_file(
+            file,
+            allowed_extensions={"mov"},
+            max_bytes=5 * 1024 * 1024 * 1024,
+            label=f'Apple Motion Artwork {APPLE_MOTION_ARTWORK_SPECS[normalized_aspect]["label"]}',
+        )
+        base_path = get_motion_artwork_file_path(release_id, normalized_aspect)
+        path = base_path.with_name(f"{base_path.stem}.{mutation_lock_id}.{extension}")
+        temp_path = path.with_name(f"{path.name}.part")
+        try:
+            bytes_written = await stream_upload_file_to_path(
+                file,
+                temp_path,
+                max_bytes=5 * 1024 * 1024 * 1024,
+                chunk_size=UPLOAD_STREAM_CHUNK_SIZE_BYTES,
+                size_error_detail="Motion Artwork exceeds the 5GB upload limit",
+                extension=extension,
+                label="Apple Motion Artwork",
+            )
+            os.replace(temp_path, path)
+        except Exception:
+            remove_file_if_exists(temp_path)
+            raise
+
+        qc_result = await run_apple_motion_artwork_preflight_check(str(path), normalized_aspect)
+        if not qc_result.get("passed"):
+            remove_file_if_exists(path)
+            findings = qc_result.get("findings") or [qc_result.get("reason") or "Motion Artwork did not pass QC"]
+            raise HTTPException(status_code=400, detail=" ".join(str(item) for item in findings if item))
+
+        uploaded_at = datetime.now(timezone.utc).isoformat()
+        asset_key = f"apple_motion_artwork.{normalized_aspect}"
+        other_aspect = "3x4" if normalized_aspect == "1x1" else "1x1"
+        other_asset_ready = bool(((release.get("apple_motion_artwork") or {}).get(other_aspect) or {}).get("path"))
+        asset_doc = {
+            "aspect": normalized_aspect,
+            "path": str(path),
+            "url": f"/api/releases/{release_id}/motion-artwork/{normalized_aspect}",
+            "original_filename": file.filename,
+            "size_bytes": bytes_written,
+            "uploaded_at": uploaded_at,
+            "qc_status": "passed",
+            "qc_details": qc_result,
+        }
+        update_result = await db.releases.update_one(
+            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
+            {"$set": {
+                asset_key: asset_doc,
+                "apple_motion_artwork_status": "ready" if other_asset_ready else "partial",
+                "updated_at": uploaded_at,
+                **review_fields,
+            }},
+        )
+        if not toolost_safe_release_mutation_matched(update_result):
+            raise HTTPException(status_code=409, detail="Motion Artwork changed while the release was being locked; please retry")
+        committed = True
+        for candidate in get_motion_artwork_file_candidates(release_id, normalized_aspect):
+            if candidate != path:
+                remove_file_if_exists(candidate)
+        await finalize_release_asset_mutation_review(release_id, review_fields, mutation_lock_id)
+        return {
+            "message": f'{APPLE_MOTION_ARTWORK_SPECS[normalized_aspect]["label"]} Motion Artwork uploaded and QC passed',
+            "asset": asset_doc,
+            "qc_status": "passed",
+            "qc_details": qc_result,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Motion Artwork upload failed for release %s aspect %s", release_id, normalized_aspect)
+        raise HTTPException(status_code=500, detail=f"Motion Artwork upload failed: {exc}")
+    finally:
+        if path and not committed:
+            remove_file_if_exists(path)
+        if mutation_lock_id:
+            try:
+                await release_toolost_source_file_mutation(release_id, mutation_lock_id)
+            except Exception as exc:
+                logger.error("Could not release Motion Artwork lock for %s: %s", release_id, exc)
 
 
 @api_router.post("/releases/{release_id}/video")
@@ -54133,6 +54426,12 @@ async def admin_resubmit_release(release_id: str, request: Request, background_t
                 status_code=400,
                 detail=f"Audio upload could not be confirmed for track(s) {track_list}. Upload them again before resubmitting.",
             )
+        if release.get("apple_motion_artwork_enabled"):
+            motion_assets = release.get("apple_motion_artwork") or {}
+            for aspect, spec in APPLE_MOTION_ARTWORK_SPECS.items():
+                asset = motion_assets.get(aspect) or {}
+                if not asset.get("path") or (asset.get("qc_status") or "").strip().lower() != "passed":
+                    raise HTTPException(status_code=400, detail=f'{spec["label"]} Apple Motion Artwork must be uploaded and pass QC before resubmitting')
 
     now = datetime.now(timezone.utc).isoformat()
     update_fields = {
@@ -57534,6 +57833,8 @@ async def update_user(user_id: str, request: Request):
         update_fields["team_access_enabled"] = bool(body["team_access_enabled"])
     if "bulk_upload_enabled" in body:
         update_fields["bulk_upload_enabled"] = bool(body["bulk_upload_enabled"])
+    if "apple_motion_artwork_enabled" in body:
+        update_fields["apple_motion_artwork_enabled"] = bool(body["apple_motion_artwork_enabled"])
     if "enterprise_portal_enabled" in body:
         update_fields["enterprise_portal_enabled"] = bool(body["enterprise_portal_enabled"])
     if "enterprise_access_enabled" in body:
@@ -59773,6 +60074,11 @@ async def download_release_assets_zip(release_id: str, request: Request):
         artwork_path = release.get("artwork_path")
         if artwork_path and Path(artwork_path).exists():
             archive.write(artwork_path, arcname=Path(artwork_path).name)
+
+        for aspect, asset in (release.get("apple_motion_artwork") or {}).items():
+            motion_path = str((asset or {}).get("path") or "").strip() if isinstance(asset, dict) else ""
+            if aspect in APPLE_MOTION_ARTWORK_SPECS and motion_path and Path(motion_path).exists():
+                archive.write(motion_path, arcname=f"apple_motion_{aspect}.mov")
 
         agreement_document_path = release.get("agreement_document_path")
         if agreement_document_path and Path(agreement_document_path).exists():

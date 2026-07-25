@@ -1137,6 +1137,11 @@ export default function AdminQueue({ sandboxMode = false }) {
                           {release.cover_song_license_payment_status === 'paid' ? 'Cover License Paid' : 'Cover Payment Missing'}
                         </span>
                       )}
+                      {release.apple_motion_artwork_enabled && (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] uppercase tracking-[0.18em] bg-white/10 text-gray-200 border border-white/15">
+                          Apple Motion Art
+                        </span>
+                      )}
                       {isPartnerOwner(release.owner) && (
                         <span className="px-2 py-0.5 rounded-full text-[11px] uppercase tracking-[0.18em] bg-purple-500/15 text-purple-200 border border-purple-400/20">
                           Partner
@@ -1219,6 +1224,41 @@ export default function AdminQueue({ sandboxMode = false }) {
                         {release.p_line} • {release.c_line}
                       </p>
                     </div>
+
+                    {release.apple_motion_artwork_enabled && (
+                      <div className="mt-3 rounded bg-surface-elevated border border-white/5 p-3">
+                        <div className="flex items-center gap-2 mb-3">
+                          <Play className="w-4 h-4 text-gray-200" />
+                          <p className="text-xs text-gray-500 uppercase tracking-[0.2em]">Apple Motion Artwork QC</p>
+                        </div>
+                        <div className="grid gap-3 lg:grid-cols-2">
+                          {[
+                            { aspect: '1x1', label: '1:1 Desktop / TV' },
+                            { aspect: '3x4', label: '3:4 Mobile' },
+                          ].map((item) => {
+                            const asset = release.apple_motion_artwork?.[item.aspect];
+                            return (
+                              <div key={item.aspect} className="rounded-lg border border-white/10 bg-black/20 p-3">
+                                <div className="flex items-center justify-between gap-3">
+                                  <p className="text-sm font-medium text-white">{item.label}</p>
+                                  <span className={`text-[11px] uppercase tracking-[0.16em] ${asset?.qc_status === 'passed' ? 'text-emerald-300' : 'text-red-300'}`}>
+                                    {asset?.qc_status || 'Missing'}
+                                  </span>
+                                </div>
+                                {asset?.url ? (
+                                  <>
+                                    <video controls muted loop playsInline preload="metadata" src={asset.url} className={`mt-3 w-full rounded border border-white/10 bg-black ${item.aspect === '1x1' ? 'aspect-square' : 'aspect-[3/4] max-h-80'}`} />
+                                    <p className="mt-2 truncate text-xs text-gray-400">{asset.original_filename}</p>
+                                  </>
+                                ) : (
+                                  <p className="mt-3 text-xs text-red-300">Required file is not attached.</p>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
 
                     {isVideoRelease && videoPreviewUrl ? (
                       <div className="mt-3 p-3 rounded bg-surface-elevated border border-white/5">

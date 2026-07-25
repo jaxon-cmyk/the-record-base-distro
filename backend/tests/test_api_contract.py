@@ -2082,6 +2082,68 @@ def test_atmos_preflight_allows_stereo_duration_difference_as_warning(monkeypatc
     assert any("delivery remains allowed" in warning for warning in result["warnings"])
 
 
+def test_apple_motion_artwork_preflight_accepts_square_prores(monkeypatch, tmp_path):
+    motion_path = tmp_path / "motion.mov"
+    motion_path.write_bytes(b"test")
+    monkeypatch.setattr(
+        server,
+        "run_ffprobe_json",
+        AsyncMock(return_value={"passed": True, "payload": {
+            "streams": [{
+                "codec_type": "video",
+                "codec_name": "prores",
+                "codec_tag_string": "apcn",
+                "profile": "Standard",
+                "width": 3840,
+                "height": 3840,
+                "avg_frame_rate": "24000/1001",
+                "duration": "20.0",
+                "color_space": "bt709",
+                "color_primaries": "bt709",
+                "color_transfer": "bt709",
+            }],
+            "format": {"duration": "20.0"},
+        }}),
+    )
+
+    result = asyncio.run(server.run_apple_motion_artwork_preflight_check(str(motion_path), "1x1"))
+
+    assert result["passed"] is True
+    assert result["frame_rate"] == pytest.approx(23.976, abs=0.001)
+    assert result["expected_resolution"] == "3840x3840"
+
+
+def test_apple_motion_artwork_preflight_rejects_audio_and_short_duration(monkeypatch, tmp_path):
+    motion_path = tmp_path / "motion.mov"
+    motion_path.write_bytes(b"test")
+    monkeypatch.setattr(
+        server,
+        "run_ffprobe_json",
+        AsyncMock(return_value={"passed": True, "payload": {
+            "streams": [
+                {
+                    "codec_type": "video",
+                    "codec_name": "prores",
+                    "codec_tag_string": "ap4h",
+                    "width": 2048,
+                    "height": 2732,
+                    "avg_frame_rate": "30/1",
+                    "duration": "10.0",
+                    "color_space": "bt709",
+                },
+                {"codec_type": "audio", "codec_name": "pcm_s16le"},
+            ],
+            "format": {"duration": "10.0"},
+        }}),
+    )
+
+    result = asyncio.run(server.run_apple_motion_artwork_preflight_check(str(motion_path), "3x4"))
+
+    assert result["passed"] is False
+    assert any("15 and 35" in finding for finding in result["findings"])
+    assert any("audio track" in finding for finding in result["findings"])
+
+
 def test_preserve_legacy_release_audio_fallback_uses_release_id():
     merged = server.preserve_existing_track_audio_metadata(
         [{"track_number": 1, "title": "Legacy Song", "audio_path": None}],

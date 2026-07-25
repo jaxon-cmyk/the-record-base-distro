@@ -594,6 +594,14 @@ export const releasesAPI = {
       onUploadProgress: createUploadProgressHandler(onProgress),
     });
   },
+  uploadMotionArtwork: (id, aspect, file, onProgress) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post(`/releases/${id}/motion-artwork/${aspect}`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress: createUploadProgressHandler(onProgress),
+    });
+  },
   uploadVideo: (id, file, onProgress) => {
     const formData = new FormData();
     formData.append('file', file);

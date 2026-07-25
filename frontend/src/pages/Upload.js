@@ -130,6 +130,23 @@ const videoAudioSpecs = [
   'Bit rate: 320 kbps CBR.',
 ];
 
+const motionArtworkSpecs = [
+  'Apple ProRes 422 or ProRes 4444 in a .MOV container.',
+  '1:1 file: exactly 3840 x 3840.',
+  '3:4 file: exactly 2048 x 2732.',
+  '23.976, 24, 25, 29.97, or 30 FPS.',
+  'Rec. 709 or sRGB color space.',
+  '15–35 seconds with no audio track.',
+];
+
+const validateMotionArtworkFile = (file) => {
+  if (!file) return 'Choose a Motion Artwork file.';
+  const extension = String(file.name || '').split('.').pop()?.toLowerCase();
+  if (extension !== 'mov') return 'Apple Motion Artwork must be a .mov file.';
+  if (file.size > 5 * 1024 * 1024 * 1024) return 'Motion Artwork must be 5GB or smaller.';
+  return '';
+};
+
 const ASAP_RELEASE_INCLUDED_PLANS = new Set(['trb_grow', 'trb_select', 'musician_pro', 'label', 'api_portal', 'enterprise']);
 const ASAP_RELEASE_24_HOUR_PLANS = new Set(['label', 'api_portal', 'enterprise']);
 
@@ -1039,6 +1056,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const modeVideoLabel = 'TRB Video Coming Soon';
   const bulkUploadLabel = isEnterprisePortal ? 'Enterprise Bulk Import' : 'Bulk Upload';
   const canAccessBulkUpload = hasBulkUploadAccess(user);
+  const canAccessAppleMotionArtwork = Boolean(user?.apple_motion_artwork_enabled);
 
   useEffect(() => {
     if (refreshedEntitlementsRef.current) return;
@@ -1098,6 +1116,9 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const [artworkFile, setArtworkFile] = useState(null);
   const [artworkPreview, setArtworkPreview] = useState(null);
   const [artworkDetails, setArtworkDetails] = useState(null);
+  const [motionArtworkEnabled, setMotionArtworkEnabled] = useState(false);
+  const [motionArtworkFiles, setMotionArtworkFiles] = useState({ '1x1': null, '3x4': null });
+  const [motionArtworkUploadStatus, setMotionArtworkUploadStatus] = useState({});
   const [agreementFile, setAgreementFile] = useState(null);
   const [submissionNotes, setSubmissionNotes] = useState('');
   const [submissionAttachmentFile, setSubmissionAttachmentFile] = useState(null);
@@ -1113,6 +1134,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const [audioProcessingTaskIds, setAudioProcessingTaskIds] = useState([]);
   const [audioProcessingMessage, setAudioProcessingMessage] = useState('');
   const artworkRef = useRef(null);
+  const motionArtworkRefs = useRef({});
   const bulkAudioRef = useRef(null);
   const audioPollingRef = useRef(null);
   const mobileWorkspaceSectionRefs = useRef({});
@@ -1427,8 +1449,17 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     const splitReady = collaboratorTotal <= 100 && collaboratorSplits.every((split) => (
       Boolean(split.email.trim()) && Number(split.sharePercent) > 0
     ));
+    const motionArtworkReady = !motionArtworkEnabled || Boolean(
+      canAccessAppleMotionArtwork
+      && ['1x1', '3x4'].every((aspect) => {
+        const file = motionArtworkFiles[aspect];
+        const existingAsset = existingRelease?.apple_motion_artwork?.[aspect];
+        return (file && !validateMotionArtworkFile(file)) || (!file && existingAsset?.path && existingAsset?.qc_status === 'passed');
+      })
+    );
     const artworkReady = Boolean(artworkFile || existingRelease?.artwork_path)
-      && (!artworkFile || !validateArtworkFile(artworkFile));
+      && (!artworkFile || !validateArtworkFile(artworkFile))
+      && motionArtworkReady;
     const trackAssetsReady = tracks.length > 0 && tracks.every((track, index) => {
       const trackLanguage = track.language || track.inheritedLanguage || language;
       const tiktokStartReady = !track.tiktokStartTime || /^\d{1,3}:[0-5]\d$/.test(track.tiktokStartTime.trim());
@@ -1500,7 +1531,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         : true,
       videoDistributionPaid,
     });
-  }, [additionalDeliveryRights, additionalDeliveryServices, aiDisclosureReady, artworkFile, collaboratorSplits, collaboratorTotal, deliveryStoreMode, effectiveGenre, existingRelease?.artwork_path, existingRelease?.video_path, hasLimitedDeliveryPlan, isTransfer, isVideoDistribution, language, licenseType, originalIsrc, originalReleaseDate, originalUpc, preorderDate, primaryArtists, releaseDate, releaseFormat, releaseTimezone, rightsCertified, selectedDeliveryStores.length, territories, title, tracks, vevoChannelReady, videoBetaAcknowledged, videoDistributionPaid, videoFile]);
+  }, [additionalDeliveryRights, additionalDeliveryServices, aiDisclosureReady, artworkFile, canAccessAppleMotionArtwork, collaboratorSplits, collaboratorTotal, deliveryStoreMode, effectiveGenre, existingRelease?.apple_motion_artwork, existingRelease?.artwork_path, existingRelease?.video_path, hasLimitedDeliveryPlan, isTransfer, isVideoDistribution, language, licenseType, motionArtworkEnabled, motionArtworkFiles, originalIsrc, originalReleaseDate, originalUpc, preorderDate, primaryArtists, releaseDate, releaseFormat, releaseTimezone, rightsCertified, selectedDeliveryStores.length, territories, title, tracks, vevoChannelReady, videoBetaAcknowledged, videoDistributionPaid, videoFile]);
   const audioProgressItems = useMemo(() => tracks.map((track, trackIndex) => {
     const status = trackUploadStatus[trackIndex];
     if (!status || !['uploading', 'retrying', 'processing', 'done', 'error'].includes(status.state)) {
@@ -1620,6 +1651,16 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           ? await adminAPI.getReleaseForEdit(editingReleaseId)
           : await releasesAPI.getOne(editingReleaseId);
         setExistingRelease(data);
+        setMotionArtworkEnabled(Boolean(data.apple_motion_artwork_enabled));
+        setMotionArtworkFiles({ '1x1': null, '3x4': null });
+        setMotionArtworkUploadStatus(Object.fromEntries(
+          ['1x1', '3x4'].map((aspect) => {
+            const asset = data.apple_motion_artwork?.[aspect];
+            return [aspect, asset?.original_filename
+              ? { state: asset.qc_status === 'passed' ? 'done' : 'error', message: `${asset.original_filename} (${asset.qc_status || 'attached'})` }
+              : { state: 'idle', message: '' }];
+          })
+        ));
         setTitle(data.title || '');
         setGenre(data.genre || '');
         setCustomGenre(genres.includes(data.genre || '') ? '' : (data.genre || ''));
@@ -1964,6 +2005,43 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       setArtworkUploadStatus({ state: 'error', message: err.message || 'Invalid artwork file.' });
       setError(err.message || 'Invalid artwork file.');
     }
+  };
+
+  const handleMotionArtworkChange = (aspect, file) => {
+    if (!file) return;
+    setError('');
+    const validationError = validateMotionArtworkFile(file);
+    if (validationError) {
+      setMotionArtworkFiles((current) => ({ ...current, [aspect]: null }));
+      setMotionArtworkUploadStatus((current) => ({
+        ...current,
+        [aspect]: { state: 'error', message: validationError },
+      }));
+      setError(validationError);
+      return;
+    }
+    setMotionArtworkFiles((current) => ({ ...current, [aspect]: file }));
+    setMotionArtworkUploadStatus((current) => ({
+      ...current,
+      [aspect]: { state: 'ready', message: `${file.name} ready for technical QC.` },
+    }));
+  };
+
+  const getMotionArtworkValidationError = () => {
+    if (!motionArtworkEnabled) return '';
+    if (!canAccessAppleMotionArtwork) return 'Apple Motion Artwork access is not enabled for this account.';
+    for (const aspect of ['1x1', '3x4']) {
+      const file = motionArtworkFiles[aspect];
+      const existingAsset = existingRelease?.apple_motion_artwork?.[aspect];
+      if (!file && !existingAsset?.path) return `${aspect === '1x1' ? '1:1' : '3:4'} Apple Motion Artwork is required.`;
+      if (file) {
+        const validationError = validateMotionArtworkFile(file);
+        if (validationError) return `${aspect === '1x1' ? '1:1' : '3:4'}: ${validationError}`;
+      } else if (existingAsset?.qc_status !== 'passed') {
+        return `${aspect === '1x1' ? '1:1' : '3:4'} Apple Motion Artwork must pass QC.`;
+      }
+    }
+    return '';
   };
 
   const handleVideoChange = (file) => {
@@ -2646,6 +2724,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       const artworkValidationError = validateArtworkFile(artworkFile);
       if (artworkValidationError) return failReleaseValidation(5, artworkValidationError);
     }
+    const motionArtworkValidationError = getMotionArtworkValidationError();
+    if (motionArtworkValidationError) return failReleaseValidation(5, motionArtworkValidationError);
     for (const [index, track] of tracks.entries()) {
       if (!track.title.trim()) return failTrackValidation(index, `Track ${index + 1} title is required`);
       const trackTitleError = getMetadataValidationError(`Track ${index + 1} title`, track.title);
@@ -2813,6 +2893,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             const artworkValidationError = validateArtworkFile(artworkFile);
             if (artworkValidationError) { setError(artworkValidationError); return false; }
           }
+          const motionArtworkValidationError = getMotionArtworkValidationError();
+          if (motionArtworkValidationError) { setError(motionArtworkValidationError); return false; }
           break;
         }
         for (const [index, track] of tracks.entries()) {
@@ -3255,6 +3337,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         is_cover_song: isCoverSong,
         cover_song_license_requested: isCoverSong,
         priority_release_requested: priorityReleaseSelected,
+        apple_motion_artwork_enabled: Boolean(canAccessAppleMotionArtwork && motionArtworkEnabled && !isVideoDistribution),
         ...releaseAiDisclosure,
         collaborator_splits: collaboratorSplits
           .filter((split) => split.email.trim() && Number(split.sharePercent) > 0)
@@ -3334,6 +3417,44 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           (attempt) => setArtworkUploadStatus({ state: 'retrying', message: `Retrying artwork upload (attempt ${attempt + 1}/3)...` }),
         );
         setArtworkUploadStatus({ state: 'done', message: 'Artwork uploaded.' });
+      }
+
+      if (canAccessAppleMotionArtwork && motionArtworkEnabled && !isVideoDistribution) {
+        for (const aspect of ['1x1', '3x4']) {
+          const motionFile = motionArtworkFiles[aspect];
+          if (!motionFile) continue;
+          const aspectLabel = aspect === '1x1' ? '1:1' : '3:4';
+          setUploadPhase(`Uploading ${aspectLabel} Apple Motion Artwork...`);
+          setMotionArtworkUploadStatus((current) => ({
+            ...current,
+            [aspect]: { state: 'uploading', message: `Uploading ${aspectLabel} file...` },
+          }));
+          try {
+            const { data: motionResult } = await uploadWithRetry(
+              (attempt) => releasesAPI.uploadMotionArtwork(releaseId, aspect, motionFile, (progress) => {
+                setMotionArtworkUploadStatus((current) => ({
+                  ...current,
+                  [aspect]: { state: 'uploading', message: `${progress}% uploaded${attempt > 1 ? ` on attempt ${attempt}` : ''}` },
+                }));
+              }),
+              (attempt) => setMotionArtworkUploadStatus((current) => ({
+                ...current,
+                [aspect]: { state: 'retrying', message: `Retrying upload (${attempt + 1}/3)...` },
+              })),
+            );
+            setMotionArtworkUploadStatus((current) => ({
+              ...current,
+              [aspect]: { state: 'done', message: motionResult?.message || `${aspectLabel} Motion Artwork passed QC.` },
+            }));
+          } catch (motionError) {
+            const message = motionError.response?.data?.detail || motionError.message || `${aspectLabel} Motion Artwork failed QC.`;
+            setMotionArtworkUploadStatus((current) => ({
+              ...current,
+              [aspect]: { state: 'error', message },
+            }));
+            throw new Error(`${aspectLabel} Motion Artwork: ${message}`);
+          }
+        }
       }
 
       if (isVideoDistribution && videoFile) {
@@ -3718,7 +3839,16 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           ]),
         ));
       }
-      if (uploadPhase.toLowerCase().includes('artwork')) {
+      if (uploadPhase.toLowerCase().includes('motion artwork')) {
+        setMotionArtworkUploadStatus((current) => Object.fromEntries(
+          Object.entries(current).map(([key, value]) => [
+            key,
+            value?.state === 'uploading' || value?.state === 'retrying'
+              ? { state: 'error', message: apiMessage }
+              : value,
+          ]),
+        ));
+      } else if (uploadPhase.toLowerCase().includes('artwork')) {
         setArtworkUploadStatus({ state: 'error', message: apiMessage });
       }
       if (uploadPhase.toLowerCase().includes('agreement')) {
@@ -5079,6 +5209,89 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   {artworkUploadStatus.message}
                 </p>
               )}
+
+              {canAccessAppleMotionArtwork && (
+                <div className="mt-6 rounded-xl border border-white/10 bg-black/20 p-4" data-testid="apple-motion-artwork-panel">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <Video className="h-4 w-4 text-gray-200" />
+                        <p className="font-semibold text-white">Apple Music Motion Artwork</p>
+                      </div>
+                      <p className="mt-1 text-xs leading-5 text-gray-400">
+                        Optional animated album artwork. Both aspect ratios are required when enabled and will be checked before the release enters review.
+                      </p>
+                    </div>
+                    <Switch
+                      checked={motionArtworkEnabled}
+                      onCheckedChange={(checked) => setMotionArtworkEnabled(Boolean(checked))}
+                      disabled={primaryAssetFilesLocked}
+                      className="data-[state=checked]:bg-white data-[state=checked]:text-black"
+                      data-testid="apple-motion-artwork-toggle"
+                    />
+                  </div>
+
+                  {motionArtworkEnabled && (
+                    <div className="mt-4 space-y-4">
+                      <div className="grid gap-2 text-xs text-gray-400 sm:grid-cols-2">
+                        {motionArtworkSpecs.map((spec) => (
+                          <div key={spec} className="flex gap-2"><Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gray-300" /><span>{spec}</span></div>
+                        ))}
+                      </div>
+                      <div className="grid gap-3 md:grid-cols-2">
+                        {[
+                          { aspect: '1x1', label: '1:1 Desktop / TV', resolution: '3840 x 3840' },
+                          { aspect: '3x4', label: '3:4 Mobile', resolution: '2048 x 2732' },
+                        ].map((item) => {
+                          const file = motionArtworkFiles[item.aspect];
+                          const existingAsset = existingRelease?.apple_motion_artwork?.[item.aspect];
+                          const status = motionArtworkUploadStatus[item.aspect];
+                          return (
+                            <div key={item.aspect} className="rounded-lg border border-white/10 bg-surface p-4">
+                              <input
+                                ref={(node) => { motionArtworkRefs.current[item.aspect] = node; }}
+                                type="file"
+                                accept="video/quicktime,.mov"
+                                onChange={(event) => handleMotionArtworkChange(item.aspect, event.target.files?.[0])}
+                                disabled={primaryAssetFilesLocked}
+                                className="hidden"
+                                data-testid={`apple-motion-artwork-${item.aspect}-file`}
+                              />
+                              <div className="flex items-start justify-between gap-3">
+                                <div>
+                                  <p className="text-sm font-medium text-white">{item.label}</p>
+                                  <p className="mt-1 text-xs text-gray-500">{item.resolution} ProRes .mov</p>
+                                </div>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={primaryAssetFilesLocked}
+                                  onClick={() => motionArtworkRefs.current[item.aspect]?.click()}
+                                  className="border-white/15 bg-gray-800 text-white hover:bg-gray-700"
+                                >
+                                  {file || existingAsset?.path ? 'Replace' : 'Choose file'}
+                                </Button>
+                              </div>
+                              <p className="mt-3 truncate text-xs text-gray-300">
+                                {file?.name || existingAsset?.original_filename || 'No file selected'}
+                              </p>
+                              {status?.message && (
+                                <p className={`mt-2 text-xs ${status.state === 'error' ? 'text-red-300' : status.state === 'done' ? 'text-emerald-300' : 'text-gray-400'}`}>
+                                  {status.message}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs leading-5 text-amber-100/90">
+                        Motion Artwork cannot be used for music video releases. Apple schedules it for the release or pre-order date, and it cannot be removed after delivery; later changes require an edit request.
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className={stepFiveView === 'tracks' ? 'space-y-4' : 'hidden'}>
@@ -6347,6 +6560,9 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 <p className="text-gray-400">Agreement: <span className="text-white">{agreementFile?.name || existingRelease?.agreement_document_original_filename || 'Not attached'}</span></p>
                 {!isVideoDistribution && (
                   <p className="text-gray-400">AI Disclosure: <span className="text-white">{releaseAiDisclosure.ai_usage === 'none' ? 'No AI disclosed' : `${releaseAiDisclosure.ai_track_count} track${releaseAiDisclosure.ai_track_count === 1 ? '' : 's'} disclosed`}</span></p>
+                )}
+                {!isVideoDistribution && canAccessAppleMotionArtwork && (
+                  <p className="text-gray-400">Apple Motion Artwork: <span className="text-white">{motionArtworkEnabled ? `1:1 ${motionArtworkFiles['1x1']?.name || existingRelease?.apple_motion_artwork?.['1x1']?.original_filename || 'missing'} · 3:4 ${motionArtworkFiles['3x4']?.name || existingRelease?.apple_motion_artwork?.['3x4']?.original_filename || 'missing'}` : 'Not selected'}</span></p>
                 )}
                 {isVideoDistribution && (
                   <p className="text-gray-400">Video File: <span className="text-white">{videoFile?.name || existingRelease?.video_original_filename || (existingRelease?.video_path ? 'Existing video attached' : 'Missing file')}</span></p>
