@@ -1933,6 +1933,70 @@ def test_audio_asset_resolvers_handle_malformed_legacy_track_numbers():
     }) == [1]
 
 
+def test_atmos_chunk_parser_reads_bw64_adm_chunks_after_audio_data(tmp_path):
+    atmos_path = tmp_path / "renderer-export.wav"
+    data_payload = b"\x00" * 32
+    ds64_payload = (
+        (0).to_bytes(8, "little")
+        + len(data_payload).to_bytes(8, "little")
+        + (0).to_bytes(8, "little")
+        + (0).to_bytes(4, "little")
+    )
+    with atmos_path.open("wb") as handle:
+        handle.write(b"BW64" + (0xFFFFFFFF).to_bytes(4, "little") + b"WAVE")
+        handle.write(b"ds64" + len(ds64_payload).to_bytes(4, "little") + ds64_payload)
+        handle.write(b"fmt " + (4).to_bytes(4, "little") + b"fmt!")
+        handle.write(b"data" + (0xFFFFFFFF).to_bytes(4, "little") + data_payload)
+        handle.write(b"axml" + (4).to_bytes(4, "little") + b"<adm")
+        handle.write(b"chna" + (4).to_bytes(4, "little") + b"meta")
+
+    assert {"BW64", "WAVE", "ds64", "fmt", "data", "axml", "chna"}.issubset(
+        server.inspect_wav_chunk_ids(str(atmos_path))
+    )
+
+
+def test_atmos_preflight_accepts_renderer_bw64_metadata_chunks(monkeypatch, tmp_path):
+    atmos_path = tmp_path / "renderer-export.wav"
+    data_payload = b"\x00" * 8
+    ds64_payload = (
+        (0).to_bytes(8, "little")
+        + len(data_payload).to_bytes(8, "little")
+        + (0).to_bytes(8, "little")
+        + (0).to_bytes(4, "little")
+    )
+    with atmos_path.open("wb") as handle:
+        handle.write(b"RF64" + (0xFFFFFFFF).to_bytes(4, "little") + b"WAVE")
+        handle.write(b"ds64" + len(ds64_payload).to_bytes(4, "little") + ds64_payload)
+        handle.write(b"data" + (0xFFFFFFFF).to_bytes(4, "little") + data_payload)
+        handle.write(b"axml" + (4).to_bytes(4, "little") + b"<adm")
+        handle.write(b"chna" + (4).to_bytes(4, "little") + b"meta")
+
+    probe_payload = {
+        "streams": [{
+            "codec_type": "audio",
+            "sample_rate": "48000",
+            "codec_name": "pcm_s24le",
+            "bits_per_sample": 24,
+            "channels": 10,
+            "duration": "180.0",
+        }],
+        "format": {"duration": "180.0"},
+    }
+    monkeypatch.setattr(
+        server,
+        "run_ffprobe_json",
+        AsyncMock(return_value={"passed": True, "payload": probe_payload}),
+    )
+
+    result = asyncio.run(server.run_dolby_atmos_preflight_check(
+        str(atmos_path),
+        str(tmp_path / "stereo.wav"),
+    ))
+
+    assert result["passed"] is True
+    assert {"RF64", "WAVE", "ds64", "axml", "chna"}.issubset(result["wav_chunks_detected"])
+
+
 def test_preserve_legacy_release_audio_fallback_uses_release_id():
     merged = server.preserve_existing_track_audio_metadata(
         [{"track_number": 1, "title": "Legacy Song", "audio_path": None}],

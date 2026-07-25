@@ -14507,19 +14507,68 @@ async def run_ffprobe_json(audio_path: str) -> dict:
         return {"passed": False, "reason": "ffprobe returned invalid JSON.", "raw_error": result["stdout"]}
 
 
-def inspect_wav_chunk_ids(audio_path: str, *, max_bytes: int = 16 * 1024 * 1024) -> set[str]:
-    chunk_ids = set()
+def inspect_wav_chunk_ids(audio_path: str, *, fallback_scan_bytes: int = 16 * 1024 * 1024) -> set[str]:
+    """Read RIFF/RF64/BW64 chunk headers without loading the audio payload."""
+    chunk_ids: set[str] = set()
     try:
+        file_size = Path(audio_path).stat().st_size
         with open(audio_path, "rb") as handle:
-            data = handle.read(max_bytes)
+            header = handle.read(12)
+            if len(header) < 12:
+                return chunk_ids
+            container_id = header[:4].decode("ascii", errors="ignore").strip().upper()
+            form_id = header[8:12].decode("ascii", errors="ignore").strip().upper()
+            if container_id:
+                chunk_ids.add(container_id)
+            if form_id:
+                chunk_ids.add(form_id)
+
+            data_size_64: Optional[int] = None
+            position = 12
+            chunks_seen = 0
+            while position + 8 <= file_size and chunks_seen < 10000:
+                handle.seek(position)
+                chunk_header = handle.read(8)
+                if len(chunk_header) < 8:
+                    break
+                raw_chunk_id = chunk_header[:4]
+                chunk_id = raw_chunk_id.decode("ascii", errors="ignore").strip(" \x00")
+                normalized_chunk_id = chunk_id.lower()
+                if chunk_id:
+                    chunk_ids.add(normalized_chunk_id if normalized_chunk_id in {"fmt", "data", "bext", "chna", "axml", "ds64"} else chunk_id)
+                chunk_size_32 = int.from_bytes(chunk_header[4:8], "little", signed=False)
+                payload_position = position + 8
+
+                if normalized_chunk_id == "ds64" and chunk_size_32 >= 28:
+                    handle.seek(payload_position)
+                    ds64_header = handle.read(28)
+                    if len(ds64_header) >= 16:
+                        data_size_64 = int.from_bytes(ds64_header[8:16], "little", signed=False)
+
+                chunk_size = chunk_size_32
+                if normalized_chunk_id == "data" and chunk_size_32 == 0xFFFFFFFF and data_size_64 is not None:
+                    chunk_size = data_size_64
+                if chunk_size == 0xFFFFFFFF:
+                    break
+                next_position = payload_position + chunk_size + (chunk_size % 2)
+                if next_position <= position or next_position > file_size:
+                    break
+                position = next_position
+                chunks_seen += 1
+
+            # Some non-standard encoders omit or damage RF64 size metadata.
+            # A small tail scan still finds the two standardized ADM chunk IDs
+            # without reading a multi-gigabyte audio payload into memory.
+            if not ({"axml", "chna"} & chunk_ids) and fallback_scan_bytes > 0:
+                tail_size = min(file_size, fallback_scan_bytes)
+                handle.seek(max(0, file_size - tail_size))
+                tail = handle.read(tail_size).lower()
+                for adm_chunk_id in (b"axml", b"chna"):
+                    if adm_chunk_id in tail:
+                        chunk_ids.add(adm_chunk_id.decode("ascii"))
     except OSError:
         return chunk_ids
-    for match in re.finditer(rb"[A-Za-z0-9_ -]{4}", data):
-        try:
-            chunk_ids.add(match.group(0).decode("ascii", errors="ignore").strip())
-        except Exception:
-            continue
-    return {chunk_id for chunk_id in chunk_ids if chunk_id}
+    return chunk_ids
 
 
 async def run_dolby_atmos_preflight_check(atmos_path: str, stereo_path: Optional[str] = None) -> dict:
@@ -14569,8 +14618,8 @@ async def run_dolby_atmos_preflight_check(atmos_path: str, stereo_path: Optional
         findings.append("Atmos audio should not be a stereo-only WAV.")
 
     chunk_ids = inspect_wav_chunk_ids(atmos_path)
-    details["wav_chunks_detected"] = sorted(chunk_ids.intersection({"RIFF", "WAVE", "fmt", "data", "bext", "chna", "axml"}))
-    if "RIFF" not in chunk_ids or "WAVE" not in chunk_ids:
+    details["wav_chunks_detected"] = sorted(chunk_ids.intersection({"RIFF", "RF64", "BW64", "WAVE", "fmt", "data", "bext", "chna", "axml", "ds64"}))
+    if not ({"RIFF", "RF64", "BW64"} & chunk_ids) or "WAVE" not in chunk_ids:
         findings.append("Atmos audio must be a valid WAV/BWF container.")
     if not ({"axml", "chna"} & chunk_ids):
         findings.append("ADM metadata chunks were not detected; upload an ADM BWF export from Dolby Atmos Renderer or a compatible DAW.")
