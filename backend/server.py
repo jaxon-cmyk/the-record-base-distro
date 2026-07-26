@@ -25746,6 +25746,19 @@ def build_content_id_rescan_fields(*, actor_id: str = "") -> dict:
     }
 
 
+def normalize_content_id_bulk_rescan_case_ids(case_ids: Any, *, limit: int = 50) -> List[str]:
+    normalized = list(dict.fromkeys(
+        str(case_id or "").strip()
+        for case_id in (case_ids or [])
+        if str(case_id or "").strip()
+    ))
+    if not normalized:
+        raise HTTPException(status_code=400, detail="Choose at least one Content ID song to rescan.")
+    if len(normalized) > limit:
+        raise HTTPException(status_code=400, detail=f"Bulk Content ID rescans are limited to {limit} songs at a time.")
+    return normalized
+
+
 def _content_id_track_payload(release: dict, track: dict) -> dict:
     return {
         "track_number": track.get("track_number") or 1,
@@ -51965,6 +51978,10 @@ class SourceAudioBulkImportRequest(BaseModel):
     notes: Optional[str] = None
 
 
+class ContentIdBulkRescanRequest(BaseModel):
+    case_ids: List[str]
+
+
 class SourceAudioWhitelistChannelItem(BaseModel):
     channel_id: str
     release_claims: Optional[int] = 1
@@ -53713,6 +53730,46 @@ async def rescan_admin_content_id_application(
     return {
         "message": "Content ID rescan queued",
         "item": serialize_youtube_resolution_case({**case_doc, **rescan_fields}),
+    }
+
+
+@api_router.post("/admin/youtube-resolution/bulk-rescan")
+async def bulk_rescan_admin_content_id_applications(
+    data: ContentIdBulkRescanRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "content_id")
+
+    case_ids = normalize_content_id_bulk_rescan_case_ids(data.case_ids)
+
+    rescan_fields = build_content_id_rescan_fields(actor_id=str(user.get("_id") or user.get("email") or ""))
+    update_result = await db.youtube_content_id_cases.update_many(
+        {
+            "id": {"$in": case_ids},
+            "type": "application",
+            "content_id_acrcloud_status": {"$nin": ["queued", "scanning"]},
+        },
+        {"$set": rescan_fields},
+    )
+    queued_count = int(getattr(update_result, "modified_count", 0) or 0)
+    skipped_count = max(0, len(case_ids) - queued_count)
+    if queued_count:
+        background_tasks.add_task(drain_content_id_acrcloud_queue, 1)
+
+    await log_audit_event(
+        actor_user=user,
+        action="ADMIN_BULK_RESCAN_CONTENT_ID_APPLICATIONS",
+        subject=f"Bulk rescanned {queued_count} Content ID song(s)",
+        note=f"Requested {len(case_ids)}; queued {queued_count}; skipped {skipped_count} already queued, scanning, or unavailable case(s).",
+        department="Content ID",
+    )
+    return {
+        "message": f"Queued {queued_count} Content ID song(s) for rescanning",
+        "requested_count": len(case_ids),
+        "queued_count": queued_count,
+        "skipped_count": skipped_count,
     }
 
 

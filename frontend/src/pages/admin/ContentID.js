@@ -474,6 +474,7 @@ export default function AdminContentID() {
   const [manualImportWorking, setManualImportWorking] = useState(false);
   const [bulkSelectedIds, setBulkSelectedIds] = useState([]);
   const [bulkWorking, setBulkWorking] = useState(false);
+  const [bulkRescanWorking, setBulkRescanWorking] = useState(false);
 
   const loadCenter = useCallback(async () => {
     setLoading(true);
@@ -648,6 +649,30 @@ export default function AdminContentID() {
       toast.error(extractErrorDetail(err, 'Could not run the bulk SourceAudio import.'));
     } finally {
       setBulkWorking(false);
+    }
+  };
+
+  const runBulkContentIdRescan = async () => {
+    if (!bulkSelectedIds.length) {
+      toast.error('Choose at least one Content ID song to rescan.');
+      return;
+    }
+    setBulkRescanWorking(true);
+    try {
+      const { data } = await adminAPI.bulkRescanYoutubeResolutionCases(bulkSelectedIds);
+      const queued = Number(data?.queued_count || 0);
+      const skipped = Number(data?.skipped_count || 0);
+      if (queued > 0) {
+        toast.success(`Queued ${queued} Content ID song${queued === 1 ? '' : 's'} for rescanning${skipped ? `; ${skipped} already queued or scanning` : ''}.`);
+      } else {
+        toast.error('Every selected song is already queued or scanning.');
+      }
+      setBulkSelectedIds([]);
+      await loadCenter();
+    } catch (err) {
+      toast.error(extractErrorDetail(err, 'Could not queue the bulk Content ID rescan.'));
+    } finally {
+      setBulkRescanWorking(false);
     }
   };
 
@@ -1269,8 +1294,17 @@ export default function AdminContentID() {
                   Select all
                 </label>
                 <Button
+                  onClick={runBulkContentIdRescan}
+                  disabled={bulkRescanWorking || bulkWorking || selectedBulkItems.length === 0 || Boolean(workingId)}
+                  variant="outline"
+                  className="border-sky-400/30 text-sky-200 hover:bg-sky-500/10"
+                >
+                  {bulkRescanWorking ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
+                  Bulk Rescan {selectedBulkItems.length > 0 ? `(${selectedBulkItems.length})` : ''}
+                </Button>
+                <Button
                   onClick={runBulkSourceAudioImport}
-                  disabled={bulkWorking || selectedBulkItems.length === 0 || Boolean(workingId)}
+                  disabled={bulkWorking || bulkRescanWorking || selectedBulkItems.length === 0 || Boolean(workingId)}
                   className="bg-emerald-600 text-white hover:bg-emerald-500"
                 >
                   {bulkWorking ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <UploadCloud className="mr-2 h-4 w-4" />}
