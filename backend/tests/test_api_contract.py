@@ -160,6 +160,68 @@ def test_apple_motion_artwork_access_email_uses_selected_access_copy(monkeypatch
     assert kwargs["action_url"].endswith("/upload")
 
 
+def test_mastering_filter_changes_intensity_and_eq_without_unsafe_shell_text():
+    neutral = server.build_mastering_audio_filter("low", "neutral")
+    warmer = server.build_mastering_audio_filter("high", "warmer")
+
+    assert "loudnorm=I=-14" in neutral
+    assert "ratio=1.8" in neutral
+    assert "ratio=4" in warmer
+    assert "equalizer=f=180" in warmer
+    assert ";" not in warmer
+
+
+def test_mastering_ffmpeg_is_single_threaded_and_noninteractive():
+    prefix = server.mastering_ffmpeg_prefix("/usr/bin/ffmpeg")
+
+    assert prefix[0] == "/usr/bin/ffmpeg"
+    assert "-nostdin" in prefix
+    assert prefix[prefix.index("-threads") + 1] == "1"
+    assert prefix[prefix.index("-filter_threads") + 1] == "1"
+    assert server.MASTERING_MAX_QUEUE_DEPTH <= 100
+    assert server.MASTERING_PROCESS_TIMEOUT_SECONDS <= 3600
+    assert server.MASTERING_MAX_CONCURRENT_JOBS == 1
+    assert 256 <= server.MASTERING_MEMORY_LIMIT_MB <= 1024
+    assert server.UPLOAD_STREAM_CHUNK_SIZE_BYTES <= 1024 * 1024
+
+
+def test_mastering_unlimited_access_honors_status_and_expiration():
+    future = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
+    past = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+
+    assert server.user_has_mastering_unlimited({
+        "mastering_unlimited_active": True,
+        "mastering_unlimited_status": "active",
+        "mastering_unlimited_current_period_end": future,
+    }) is True
+    assert server.user_has_mastering_unlimited({
+        "mastering_unlimited_active": True,
+        "mastering_unlimited_status": "active",
+        "mastering_unlimited_current_period_end": past,
+    }) is False
+    assert server.user_has_mastering_unlimited({
+        "mastering_unlimited_active": True,
+        "mastering_unlimited_status": "past_due",
+        "mastering_unlimited_current_period_end": future,
+    }) is False
+
+
+def test_mastering_job_serializer_never_exposes_server_file_paths():
+    payload = server.serialize_mastering_job({
+        "id": "job-1",
+        "status": "ready",
+        "source_path": "/private/source.wav",
+        "mastered_path": "/private/master.wav",
+        "original_preview_path": "/private/original.mp3",
+        "mastered_preview_path": "/private/mastered.mp3",
+    })
+
+    assert "source_path" not in payload
+    assert "mastered_path" not in payload
+    assert payload["mastered_preview_url"].endswith("version=mastered")
+    assert payload["download_url"] is None
+
+
 @pytest.mark.parametrize("preference", [True, False])
 def test_update_profile_persists_upload_guide_preference(monkeypatch, preference):
     user = {

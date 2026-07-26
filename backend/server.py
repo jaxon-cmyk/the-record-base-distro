@@ -36,6 +36,7 @@ import copy
 import hashlib
 import hmac
 import shutil
+import signal
 import traceback
 import tempfile
 import time
@@ -47,6 +48,7 @@ import resend
 import stripe
 from http import HTTPStatus
 from functools import lru_cache
+from contextlib import asynccontextmanager
 from email.message import EmailMessage
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
@@ -345,6 +347,14 @@ PODCASTING_ADDON_CONFIG = {
     "monthly_amount_cents": max(500, int(os.environ.get("STRIPE_PODCASTING_MONTHLY_AMOUNT_CENTS", "500") or 500)),
     "yearly_amount_cents": max(5000, int(os.environ.get("STRIPE_PODCASTING_YEARLY_AMOUNT_CENTS", "5000") or 5000)),
     "display_name": (os.environ.get("STRIPE_PODCASTING_DISPLAY_NAME") or "Podcasting Add-on").strip() or "Podcasting Add-on",
+}
+
+MASTERING_CONFIG = {
+    "annual_price_id": (os.environ.get("STRIPE_MASTERING_ANNUAL_PRICE_ID") or "").strip() or None,
+    "per_song_price_id": (os.environ.get("STRIPE_MASTERING_PER_SONG_PRICE_ID") or "").strip() or None,
+    "annual_amount_cents": max(100, int(os.environ.get("STRIPE_MASTERING_ANNUAL_AMOUNT_CENTS", "1000") or 1000)),
+    "per_song_amount_cents": max(100, int(os.environ.get("STRIPE_MASTERING_PER_SONG_AMOUNT_CENTS", "500") or 500)),
+    "display_name": (os.environ.get("MASTERING_DISPLAY_NAME") or "TRB Mastering").strip() or "TRB Mastering",
 }
 
 # Social memberships are deliberately separate from the distribution-plan
@@ -1070,6 +1080,7 @@ ACCOUNT_MANAGER_UPLOAD_DIR = UPLOADS_ROOT / "account-managers"
 MAFA_UPLOAD_DIR = UPLOADS_ROOT / "mafa"
 CHROMAPRINT_IMPORT_DIR = UPLOADS_ROOT / "chromaprint-imports"
 ACRCLOUD_SCAN_UPLOAD_DIR = UPLOADS_ROOT / "acrcloud-scans"
+MASTERING_UPLOAD_DIR = UPLOADS_ROOT / "mastering"
 SECURE_DOCS_ROOT = Path(os.environ.get("SECURE_DOCS_DIR", "secure_docs"))
 COMPLIANCE_UPLOAD_DIR = SECURE_DOCS_ROOT / "compliance"
 AWARD_ASSET_DIR = Path(__file__).resolve().parent / "award_assets"
@@ -1290,6 +1301,7 @@ def ensure_upload_dirs() -> None:
     MAFA_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     CHROMAPRINT_IMPORT_DIR.mkdir(parents=True, exist_ok=True)
     ACRCLOUD_SCAN_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    MASTERING_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     SECURE_DOCS_ROOT.mkdir(parents=True, exist_ok=True)
     COMPLIANCE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -14531,6 +14543,314 @@ async def run_media_command(*args: str) -> dict:
     }
 
 
+MASTERING_ALLOWED_EXTENSIONS = {"wav", "flac", "mp3", "m4a", "aif", "aiff"}
+MASTERING_LOSSLESS_EXTENSIONS = {"wav", "flac", "aif", "aiff"}
+MASTERING_MAX_LOSSLESS_BYTES = 250 * 1024 * 1024
+MASTERING_MAX_LOSSY_BYTES = 50 * 1024 * 1024
+MASTERING_PREVIEW_SECONDS = 30
+MASTERING_INTENSITIES = {"low", "medium", "high"}
+MASTERING_EQ_OPTIONS = {"brighter", "bright", "neutral", "warm", "warmer"}
+MASTERING_MAX_CONCURRENT_JOBS = 1
+MASTERING_MAX_QUEUE_DEPTH = max(2, min(100, int(os.environ.get("MASTERING_MAX_QUEUE_DEPTH", "20") or 20)))
+MASTERING_FFMPEG_THREADS = 1
+MASTERING_PROCESS_TIMEOUT_SECONDS = max(120, min(3600, int(os.environ.get("MASTERING_PROCESS_TIMEOUT_SECONDS", "1200") or 1200)))
+MASTERING_MAX_TRACK_SECONDS = max(60, min(7200, int(os.environ.get("MASTERING_MAX_TRACK_SECONDS", "1800") or 1800)))
+MASTERING_NICE_LEVEL = max(0, min(19, int(os.environ.get("MASTERING_NICE_LEVEL", "15") or 15)))
+MASTERING_MEMORY_LIMIT_MB = max(256, min(1024, int(os.environ.get("MASTERING_MEMORY_LIMIT_MB", "512") or 512)))
+MASTERING_MEMORY_LIMIT_BYTES = MASTERING_MEMORY_LIMIT_MB * 1024 * 1024
+_mastering_worker_semaphore = asyncio.Semaphore(MASTERING_MAX_CONCURRENT_JOBS)
+MASTERING_WORKER_LOCK_PATH = Path(os.environ.get("MASTERING_WORKER_LOCK_PATH", "/tmp/trb-mastering-worker.lock"))
+
+
+@asynccontextmanager
+async def mastering_worker_slot():
+    """Allow one mastering process across every Uvicorn worker on this host."""
+    async with _mastering_worker_semaphore:
+        lock_handle = await asyncio.to_thread(open, MASTERING_WORKER_LOCK_PATH, "a+")
+        try:
+            await asyncio.to_thread(fcntl.flock, lock_handle.fileno(), fcntl.LOCK_EX)
+            yield
+        finally:
+            try:
+                await asyncio.to_thread(fcntl.flock, lock_handle.fileno(), fcntl.LOCK_UN)
+            finally:
+                lock_handle.close()
+
+
+async def run_mastering_media_command(*args: str, capture_stdout: bool = False) -> dict:
+    """Run FFmpeg with strict CPU, memory, output-buffer, and time limits."""
+    command = list(args)
+    prlimit_path = shutil.which("prlimit")
+    if not prlimit_path:
+        return {
+            "returncode": 127,
+            "stdout": "",
+            "stderr": "The mastering memory limiter (prlimit) is not installed.",
+        }
+    command = [prlimit_path, f"--as={MASTERING_MEMORY_LIMIT_BYTES}", "--", *command]
+    nice_path = shutil.which("nice")
+    if nice_path and MASTERING_NICE_LEVEL:
+        command = [nice_path, "-n", str(MASTERING_NICE_LEVEL), *command]
+
+    async def read_bounded_error_tail(stream: asyncio.StreamReader) -> bytes:
+        tail = bytearray()
+        while True:
+            chunk = await stream.read(4096)
+            if not chunk:
+                return bytes(tail)
+            tail.extend(chunk)
+            if len(tail) > 8000:
+                del tail[:-8000]
+
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *command,
+            stdout=asyncio.subprocess.PIPE if capture_stdout else asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
+        )
+    except OSError as exc:
+        return {"returncode": 127, "stdout": "", "stderr": f"Could not start mastering tool: {exc}"}
+    stderr_task = asyncio.create_task(read_bounded_error_tail(process.stderr))
+    stdout_task = asyncio.create_task(read_bounded_error_tail(process.stdout)) if capture_stdout else None
+    try:
+        await asyncio.wait_for(process.wait(), timeout=MASTERING_PROCESS_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            process.kill()
+        await process.wait()
+        await stderr_task
+        if stdout_task:
+            await stdout_task
+        return {
+            "returncode": 124,
+            "stdout": "",
+            "stderr": f"Mastering exceeded the {MASTERING_PROCESS_TIMEOUT_SECONDS}-second processing limit.",
+        }
+    except asyncio.CancelledError:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            process.kill()
+        await process.wait()
+        await stderr_task
+        if stdout_task:
+            await stdout_task
+        raise
+    stderr = await stderr_task
+    stdout = await stdout_task if stdout_task else b""
+    return {
+        "returncode": process.returncode,
+        "stdout": stdout.decode(errors="ignore"),
+        "stderr": stderr.decode(errors="ignore"),
+    }
+
+
+async def get_mastering_source_duration(source_path: Path) -> float:
+    ffprobe_path = resolve_media_binary("ffprobe", FFPROBE_BINARY_PATH)
+    if not ffprobe_path:
+        raise RuntimeError("ffprobe is not installed on the mastering server.")
+    result = await run_mastering_media_command(
+        ffprobe_path,
+        "-v", "error",
+        "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1",
+        str(source_path),
+        capture_stdout=True,
+    )
+    if result["returncode"] != 0:
+        raise RuntimeError("The uploaded audio could not be inspected. Try a standard stereo audio export.")
+    try:
+        duration = float((result.get("stdout") or "").strip())
+    except (TypeError, ValueError):
+        duration = 0
+    if not math.isfinite(duration) or duration <= 0:
+        raise RuntimeError("The uploaded audio does not have a valid duration.")
+    return duration
+
+
+def mastering_ffmpeg_prefix(ffmpeg_path: str) -> list[str]:
+    return [
+        ffmpeg_path,
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel", "error",
+        "-threads", str(MASTERING_FFMPEG_THREADS),
+        "-filter_threads", str(MASTERING_FFMPEG_THREADS),
+        "-filter_complex_threads", str(MASTERING_FFMPEG_THREADS),
+        "-y",
+    ]
+
+
+def user_has_mastering_unlimited(user: Optional[dict]) -> bool:
+    user = user or {}
+    if not user.get("mastering_unlimited_active"):
+        return False
+    status = str(user.get("mastering_unlimited_status") or "active").strip().lower()
+    if status not in {"active", "trialing", "canceling"}:
+        return False
+    period_end = user.get("mastering_unlimited_current_period_end")
+    if period_end:
+        try:
+            parsed = datetime.fromisoformat(str(period_end).replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            if parsed <= datetime.now(timezone.utc):
+                return False
+        except (TypeError, ValueError):
+            return False
+    return True
+
+
+def normalize_mastering_settings(intensity: Optional[str], eq: Optional[str]) -> tuple[str, str]:
+    normalized_intensity = str(intensity or "medium").strip().lower()
+    normalized_eq = str(eq or "neutral").strip().lower()
+    if normalized_intensity not in MASTERING_INTENSITIES:
+        raise HTTPException(status_code=400, detail="Mastering intensity must be low, medium, or high")
+    if normalized_eq not in MASTERING_EQ_OPTIONS:
+        raise HTTPException(status_code=400, detail="Mastering EQ must be brighter, bright, neutral, warm, or warmer")
+    return normalized_intensity, normalized_eq
+
+
+def build_mastering_audio_filter(intensity: str, eq: str) -> str:
+    normalized_intensity, normalized_eq = normalize_mastering_settings(intensity, eq)
+    compressor = {
+        "low": "acompressor=threshold=0.126:ratio=1.8:attack=25:release=250:makeup=1.122",
+        "medium": "acompressor=threshold=0.1:ratio=2.5:attack=18:release=220:makeup=1.259",
+        "high": "acompressor=threshold=0.063:ratio=4:attack=10:release=180:makeup=1.413",
+    }[normalized_intensity]
+    eq_filters = {
+        "brighter": ["equalizer=f=9000:t=q:w=0.8:g=3", "equalizer=f=220:t=q:w=1:g=-1"],
+        "bright": ["equalizer=f=8500:t=q:w=0.9:g=1.5"],
+        "neutral": [],
+        "warm": ["equalizer=f=180:t=q:w=1:g=1.5", "equalizer=f=9500:t=q:w=1:g=-0.5"],
+        "warmer": ["equalizer=f=180:t=q:w=1:g=3", "equalizer=f=9500:t=q:w=1:g=-1"],
+    }[normalized_eq]
+    return ",".join([
+        "highpass=f=25",
+        "lowpass=f=20000",
+        *eq_filters,
+        compressor,
+        "loudnorm=I=-14:LRA=11:TP=-1",
+        "alimiter=limit=0.95",
+    ])
+
+
+def serialize_mastering_job(job: dict, *, unlimited_access: bool = False) -> dict:
+    job_id = str(job.get("id") or "")
+    can_download = bool(unlimited_access or job.get("paid"))
+    return {
+        "id": job_id,
+        "filename": job.get("original_filename"),
+        "status": job.get("status") or "processing",
+        "intensity": job.get("intensity") or "medium",
+        "eq": job.get("eq") or "neutral",
+        "error": job.get("error"),
+        "duration_seconds": job.get("duration_seconds"),
+        "created_at": job.get("created_at"),
+        "updated_at": job.get("updated_at"),
+        "paid": bool(job.get("paid")),
+        "can_download": can_download,
+        "purchase_type": job.get("purchase_type"),
+        "original_preview_url": f"/api/mastering/jobs/{job_id}/audio?version=original" if job.get("status") == "ready" else None,
+        "mastered_preview_url": f"/api/mastering/jobs/{job_id}/audio?version=mastered" if job.get("status") == "ready" else None,
+        "download_url": f"/api/mastering/jobs/{job_id}/download" if job.get("status") == "ready" and can_download else None,
+    }
+
+
+async def process_mastering_job(job_id: str) -> None:
+    async with mastering_worker_slot():
+        job = await db.mastering_jobs.find_one({"id": job_id})
+        if not job or job.get("status") not in {"queued", "processing"}:
+            return
+        ffmpeg_path = resolve_media_binary("ffmpeg", FFMPEG_BINARY_PATH)
+        if not ffmpeg_path:
+            source_path = Path(str(job.get("source_path") or ""))
+            if source_path.is_file():
+                remove_file_if_exists(source_path)
+            await db.mastering_jobs.update_one(
+                {"id": job_id},
+                {
+                    "$set": {"status": "failed", "error": "FFmpeg is not installed on the mastering server.", "updated_at": utc_now().isoformat()},
+                    "$unset": {"source_path": ""},
+                },
+            )
+            return
+
+        source_path = Path(str(job.get("source_path") or ""))
+        job_dir = (MASTERING_UPLOAD_DIR / job_id).resolve()
+        if MASTERING_UPLOAD_DIR.resolve() not in job_dir.parents or not source_path.is_file():
+            await db.mastering_jobs.update_one(
+                {"id": job_id},
+                {"$set": {"status": "failed", "error": "The uploaded source file is unavailable.", "updated_at": utc_now().isoformat()}},
+            )
+            return
+
+        mastered_path = job_dir / "mastered-24bit-48khz.wav"
+        original_preview_path = job_dir / "original-preview.mp3"
+        mastered_preview_path = job_dir / "mastered-preview.mp3"
+        audio_filter = build_mastering_audio_filter(job.get("intensity"), job.get("eq"))
+        await db.mastering_jobs.update_one(
+            {"id": job_id},
+            {"$set": {"status": "processing", "processing_started_at": utc_now().isoformat(), "updated_at": utc_now().isoformat()}},
+        )
+        try:
+            source_duration = await get_mastering_source_duration(source_path)
+            if source_duration > MASTERING_MAX_TRACK_SECONDS:
+                raise RuntimeError(f"Mastering supports tracks up to {MASTERING_MAX_TRACK_SECONDS // 60} minutes long.")
+
+            master_result = await run_mastering_media_command(
+                *mastering_ffmpeg_prefix(ffmpeg_path),
+                "-i", str(source_path), "-vn", "-af", audio_filter,
+                "-ar", "48000", "-ac", "2", "-c:a", "pcm_s24le", str(mastered_path),
+            )
+            if master_result["returncode"] != 0 or not mastered_path.is_file():
+                logger.error("FFmpeg mastering failed for %s: %s", job_id, (master_result.get("stderr") or "")[-2000:])
+                raise RuntimeError("The audio could not be mastered. Try a standard stereo audio export.")
+            original_preview_result = await run_mastering_media_command(
+                *mastering_ffmpeg_prefix(ffmpeg_path),
+                "-i", str(source_path), "-vn", "-t", str(MASTERING_PREVIEW_SECONDS),
+                "-c:a", "libmp3lame", "-b:a", "192k", str(original_preview_path),
+            )
+            mastered_preview_result = await run_mastering_media_command(
+                *mastering_ffmpeg_prefix(ffmpeg_path),
+                "-i", str(mastered_path), "-vn", "-t", str(MASTERING_PREVIEW_SECONDS),
+                "-c:a", "libmp3lame", "-b:a", "192k", str(mastered_preview_path),
+            )
+            if original_preview_result["returncode"] != 0 or mastered_preview_result["returncode"] != 0:
+                raise RuntimeError("The mastering previews could not be encoded.")
+
+            await db.mastering_jobs.update_one(
+                {"id": job_id},
+                {"$set": {
+                    "status": "ready",
+                    "mastered_path": str(mastered_path),
+                    "original_preview_path": str(original_preview_path),
+                    "mastered_preview_path": str(mastered_preview_path),
+                    "duration_seconds": round(source_duration, 2),
+                    "error": None,
+                    "completed_at": utc_now().isoformat(),
+                    "updated_at": utc_now().isoformat(),
+                }, "$unset": {"source_path": ""}},
+            )
+            remove_file_if_exists(source_path)
+        except Exception as exc:
+            logger.exception("Mastering job %s failed", job_id)
+            remove_file_if_exists(mastered_path)
+            remove_file_if_exists(original_preview_path)
+            remove_file_if_exists(mastered_preview_path)
+            remove_file_if_exists(source_path)
+            await db.mastering_jobs.update_one(
+                {"id": job_id},
+                {
+                    "$set": {"status": "failed", "error": str(exc)[:1200], "updated_at": utc_now().isoformat()},
+                    "$unset": {"source_path": ""},
+                },
+            )
+
+
 async def run_ffprobe_json(audio_path: str) -> dict:
     ffprobe_path = resolve_media_binary("ffprobe", FFPROBE_BINARY_PATH)
     if not ffprobe_path:
@@ -17870,6 +18190,10 @@ def get_payment_receipt_item_label(transaction: dict) -> str:
         verification_plan = VERIFICATION_SUBSCRIPTION_CATALOG.get(plan)
         if verification_plan:
             return f'TRB Today {verification_plan["display_name"]} Membership'
+    if purpose == "mastering_unlimited":
+        return "TRB Unlimited Mastering - Annual"
+    if purpose == "mastering_song":
+        return "TRB Mastered Track"
     plan_config = PAID_PLAN_CONFIG.get(plan)
     if plan_config:
         return f'{plan_config["display_name"]} Plan Subscription'
@@ -22669,7 +22993,75 @@ async def sync_user_subscription_from_stripe_event(event: dict) -> Optional[dict
         invoice_status = "incomplete_expired"
         payment_status = "failed"
 
-    if (txn.get("purpose") or "").strip().lower() == "podcasting_addon":
+    transaction_purpose = (txn.get("purpose") or "").strip().lower()
+    if transaction_purpose in {"mastering_song", "mastering_unlimited"}:
+        checkout_paid = (
+            event_type in {"checkout.session.completed", "checkout.session.async_payment_succeeded"}
+            and str(data_object.get("payment_status") or "").strip().lower() in {"paid", "no_payment_required"}
+        )
+        effective_paid = payment_status == "paid" or checkout_paid
+        mastering_txn_update = {
+            "stripe_event_type": event_type,
+            "stripe_last_event_at": now,
+            "updated_at": now,
+        }
+        if subscription_id:
+            mastering_txn_update["subscription_id"] = subscription_id
+        if effective_paid:
+            mastering_txn_update["payment_status"] = "paid"
+        elif payment_status:
+            mastering_txn_update["payment_status"] = payment_status
+
+        if transaction_purpose == "mastering_song":
+            job_id = (txn.get("mastering_job_id") or "").strip()
+            if effective_paid and job_id:
+                await db.mastering_jobs.update_one(
+                    {"id": job_id, "user_id": user_id},
+                    {"$set": {
+                        "paid": True,
+                        "purchase_type": "song",
+                        "paid_at": now,
+                        "checkout_session_id": session_id or txn.get("session_id"),
+                        "updated_at": now,
+                    }},
+                )
+            await db.payment_transactions.update_one({"id": txn.get("id")}, {"$set": mastering_txn_update})
+            return {**txn, **mastering_txn_update}
+
+        mastering_status = status or invoice_status or txn.get("subscription_status") or "active"
+        if event_type in {"checkout.session.completed", "checkout.session.async_payment_succeeded", "invoice.paid"} and effective_paid:
+            mastering_status = "active"
+        if event_type in {"invoice.payment_failed", "invoice.payment_action_required"}:
+            mastering_status = "past_due"
+        if event_type == "customer.subscription.deleted" or mastering_status == "canceled":
+            mastering_status = "canceled"
+        if cancel_at_period_end and mastering_status in {"active", "trialing"}:
+            mastering_status = "canceling"
+        if not current_period_end and mastering_status in {"active", "trialing", "canceling"}:
+            current_period_end = datetime.now(timezone.utc) + timedelta(days=365)
+        mastering_active = mastering_status in {"active", "trialing", "canceling"}
+        user_update = {
+            "mastering_unlimited_active": mastering_active,
+            "mastering_unlimited_status": mastering_status,
+            "mastering_unlimited_cancel_at_period_end": cancel_at_period_end,
+            "mastering_unlimited_current_period_end": current_period_end.isoformat() if current_period_end else None,
+            "mastering_unlimited_updated_at": now,
+            "updated_at": now,
+        }
+        if subscription_id:
+            user_update["mastering_unlimited_subscription_id"] = subscription_id
+        if session_id:
+            user_update["mastering_unlimited_session_id"] = session_id
+        mastering_txn_update.update({
+            "subscription_status": mastering_status,
+            "subscription_cancel_at_period_end": cancel_at_period_end,
+            "subscription_current_period_end": user_update["mastering_unlimited_current_period_end"],
+        })
+        await db.users.update_one({"_id": resolve_user_record_id(user_id)}, {"$set": user_update})
+        await db.payment_transactions.update_one({"id": txn.get("id")}, {"$set": mastering_txn_update})
+        return {**txn, **mastering_txn_update}
+
+    if transaction_purpose == "podcasting_addon":
         await db.payment_transactions.update_one(
             {"id": txn.get("id")},
             {"$set": {
@@ -29294,6 +29686,10 @@ STARTUP_INDEX_SPECS = [
     ("artist_profiles", "user_id", {}),
     ("artist_profiles", "public_slug", {}),
     ("payment_transactions", [("user_id", 1), ("created_at", -1)], {}),
+    ("mastering_jobs", "id", {"unique": True}),
+    ("mastering_jobs", [("user_id", 1), ("created_at", -1)], {}),
+    ("mastering_jobs", [("user_id", 1), ("status", 1), ("created_at", -1)], {}),
+    ("mastering_jobs", [("status", 1), ("created_at", 1)], {}),
     ("withdrawals", [("user_id", 1), ("status", 1), ("created_at", -1)], {}),
     ("store_releases", "id", {}),
     ("store_releases", "artist_id", {}),
@@ -30985,6 +31381,249 @@ async def reset_password(data: ResetPasswordRequest):
     
     return {"message": "Password reset successfully. You can now log in."}
 
+
+@api_router.get("/mastering")
+async def get_mastering_dashboard(request: Request):
+    user = await get_current_user(request)
+    user_id = str(user.get("_id") or "")
+    jobs = await db.mastering_jobs.find(
+        {"user_id": user_id},
+        {"_id": 0},
+    ).sort("created_at", -1).to_list(100)
+    unlimited = user_has_mastering_unlimited(user)
+    return {
+        "unlimited_active": unlimited,
+        "unlimited_status": user.get("mastering_unlimited_status"),
+        "unlimited_current_period_end": user.get("mastering_unlimited_current_period_end"),
+        "annual_price_cents": MASTERING_CONFIG["annual_amount_cents"],
+        "per_song_price_cents": MASTERING_CONFIG["per_song_amount_cents"],
+        "supported_extensions": sorted(MASTERING_ALLOWED_EXTENSIONS),
+        "jobs": [serialize_mastering_job(job, unlimited_access=unlimited) for job in jobs],
+    }
+
+
+@api_router.post("/mastering/jobs")
+async def create_mastering_job(
+    background_tasks: BackgroundTasks,
+    request: Request,
+    file: UploadFile = File(...),
+    intensity: str = Form("medium"),
+    eq: str = Form("neutral"),
+):
+    user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot master audio")
+    require_not_manual_review(user, "master audio")
+    user_id = str(user.get("_id") or "")
+    unlimited = user_has_mastering_unlimited(user)
+    active_jobs = await db.mastering_jobs.count_documents({"user_id": user_id, "status": {"$in": ["queued", "processing"]}})
+    if active_jobs >= 2:
+        raise HTTPException(status_code=429, detail="Wait for one of your current mastering jobs to finish")
+    queued_jobs = await db.mastering_jobs.count_documents({"status": {"$in": ["queued", "processing"]}})
+    if queued_jobs >= MASTERING_MAX_QUEUE_DEPTH:
+        raise HTTPException(
+            status_code=503,
+            detail="Mastering is at capacity right now. Please try again after the current tracks finish.",
+            headers={"Retry-After": "300"},
+        )
+    today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    daily_jobs = await db.mastering_jobs.count_documents({"user_id": user_id, "created_at": {"$gte": today_start}})
+    daily_limit = 100 if unlimited else 10
+    if daily_jobs >= daily_limit:
+        raise HTTPException(status_code=429, detail=f"This account has reached its {daily_limit}-song mastering limit for today")
+    normalized_intensity, normalized_eq = normalize_mastering_settings(intensity, eq)
+    original_filename = Path(file.filename or "track.wav").name
+    extension = validate_upload_file(
+        file,
+        allowed_extensions=MASTERING_ALLOWED_EXTENSIONS,
+        max_bytes=MASTERING_MAX_LOSSLESS_BYTES,
+        label="Mastering audio",
+    )
+    max_bytes = MASTERING_MAX_LOSSLESS_BYTES if extension in MASTERING_LOSSLESS_EXTENSIONS else MASTERING_MAX_LOSSY_BYTES
+    job_id = str(uuid.uuid4())
+    job_dir = MASTERING_UPLOAD_DIR / job_id
+    source_path = job_dir / f"source.{extension}"
+    try:
+        size_bytes = await stream_upload_file_to_path(
+            file,
+            source_path,
+            max_bytes=max_bytes,
+            extension=extension,
+            label="Mastering audio",
+            size_error_detail=(
+                "Lossless mastering files must be 250MB or smaller"
+                if extension in MASTERING_LOSSLESS_EXTENSIONS
+                else "Compressed mastering files must be 50MB or smaller"
+            ),
+        )
+    except Exception:
+        remove_file_if_exists(source_path)
+        raise
+
+    now = utc_now().isoformat()
+    job_doc = {
+        "id": job_id,
+        "user_id": user_id,
+        "user_email": user.get("email"),
+        "original_filename": original_filename,
+        "source_path": str(source_path),
+        "source_extension": extension,
+        "size_bytes": size_bytes,
+        "intensity": normalized_intensity,
+        "eq": normalized_eq,
+        "status": "queued",
+        "paid": False,
+        "purchase_type": "unlimited" if unlimited else None,
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.mastering_jobs.insert_one(job_doc)
+    background_tasks.add_task(process_mastering_job, job_id)
+    return {
+        "message": "Your mastering job is queued",
+        "job": serialize_mastering_job(job_doc, unlimited_access=unlimited),
+    }
+
+
+async def get_owned_mastering_job(job_id: str, user: dict) -> dict:
+    job = await db.mastering_jobs.find_one({"id": job_id}, {"_id": 0})
+    if not job:
+        raise HTTPException(status_code=404, detail="Mastering job not found")
+    if str(job.get("user_id") or "") != str(user.get("_id") or "") and user.get("role") not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Access denied")
+    return job
+
+
+@api_router.get("/mastering/jobs/{job_id}")
+async def get_mastering_job(job_id: str, request: Request):
+    user = await get_current_user(request)
+    job = await get_owned_mastering_job(job_id, user)
+    return serialize_mastering_job(job, unlimited_access=user_has_mastering_unlimited(user))
+
+
+@api_router.get("/mastering/jobs/{job_id}/audio")
+async def stream_mastering_preview(job_id: str, request: Request, version: str = Query("mastered")):
+    user = await get_current_user(request)
+    job = await get_owned_mastering_job(job_id, user)
+    if job.get("status") != "ready":
+        raise HTTPException(status_code=409, detail="Mastering preview is not ready")
+    normalized_version = (version or "mastered").strip().lower()
+    if normalized_version not in {"original", "mastered"}:
+        raise HTTPException(status_code=400, detail="Choose the original or mastered preview")
+    path_key = "original_preview_path" if normalized_version == "original" else "mastered_preview_path"
+    path = Path(str(job.get(path_key) or ""))
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Mastering preview file not found")
+    return FileResponse(path, media_type="audio/mpeg")
+
+
+@api_router.get("/mastering/jobs/{job_id}/download")
+async def download_mastered_track(job_id: str, request: Request):
+    user = await get_current_user(request)
+    job = await get_owned_mastering_job(job_id, user)
+    if job.get("status") != "ready":
+        raise HTTPException(status_code=409, detail="Mastered track is not ready")
+    if not (job.get("paid") or user_has_mastering_unlimited(user) or user.get("role") in INTERNAL_ROLES):
+        raise HTTPException(status_code=402, detail="Purchase this master or activate unlimited mastering to download it")
+    path = Path(str(job.get("mastered_path") or ""))
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Mastered track file not found")
+    safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(job.get("original_filename") or "track").stem).strip("._") or "track"
+    return FileResponse(path, media_type="audio/wav", filename=f"{safe_stem}_TRB_Master.wav")
+
+
+@api_router.post("/payments/create-mastering-checkout")
+async def create_mastering_checkout(request: Request):
+    user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot purchase mastering")
+    require_not_manual_review(user, "purchase mastering")
+    if not STRIPE_API_KEY:
+        raise HTTPException(status_code=500, detail="Stripe not configured")
+    body = await request.json()
+    origin_url = resolve_checkout_origin(body.get("origin_url", ""))
+    purchase_type = str(body.get("purchase_type") or "song").strip().lower()
+    if purchase_type not in {"song", "annual"}:
+        raise HTTPException(status_code=400, detail="Choose per-song or annual mastering")
+
+    job = None
+    job_id = str(body.get("job_id") or "").strip()
+    if purchase_type == "song":
+        if not job_id:
+            raise HTTPException(status_code=400, detail="Choose a mastered song")
+        job = await get_owned_mastering_job(job_id, user)
+        if job.get("status") != "ready":
+            raise HTTPException(status_code=409, detail="Wait for the mastering preview before purchasing")
+        if user_has_mastering_unlimited(user):
+            return {"url": f"{origin_url}/mastering?job={quote_plus(job_id)}&already_active=1", "job_id": job_id}
+        if job.get("paid"):
+            return {"url": f"{origin_url}/mastering?job={quote_plus(job_id)}&already_paid=1", "job_id": job_id}
+    elif user_has_mastering_unlimited(user):
+        return {"url": f"{origin_url}/mastering?already_active=1"}
+
+    amount_cents = MASTERING_CONFIG["per_song_amount_cents"] if purchase_type == "song" else MASTERING_CONFIG["annual_amount_cents"]
+    configured_price_id = MASTERING_CONFIG["per_song_price_id"] if purchase_type == "song" else MASTERING_CONFIG["annual_price_id"]
+    purpose = "mastering_song" if purchase_type == "song" else "mastering_unlimited"
+    metadata = build_stripe_metadata({
+        "user_id": str(user.get("_id") or ""),
+        "user_email": user.get("email") or "",
+        "purpose": purpose,
+        "purchase_type": purchase_type,
+        "mastering_job_id": job_id,
+        "checkout_amount_cents": amount_cents,
+    })
+    if configured_price_id:
+        line_item = {"price": configured_price_id, "quantity": 1}
+    else:
+        price_data = {
+            "currency": "usd",
+            "unit_amount": amount_cents,
+            "product_data": {
+                "name": "TRB Unlimited Mastering" if purchase_type == "annual" else "TRB Mastered Track",
+                "description": "Unlimited automated mastering for one year" if purchase_type == "annual" else (job or {}).get("original_filename") or "One mastered track",
+            },
+        }
+        if purchase_type == "annual":
+            price_data["recurring"] = {"interval": "year"}
+        line_item = {"price_data": price_data, "quantity": 1}
+
+    session_kwargs = {
+        "mode": "subscription" if purchase_type == "annual" else "payment",
+        "payment_method_types": ["card"],
+        "line_items": [line_item],
+        "success_url": f"{origin_url}/mastering?session_id={{CHECKOUT_SESSION_ID}}&purchase={purchase_type}&job={quote_plus(job_id)}",
+        "cancel_url": f"{origin_url}/mastering?checkout=canceled&job={quote_plus(job_id)}",
+        "metadata": metadata,
+        "customer_email": user.get("email"),
+    }
+    if purchase_type == "annual":
+        session_kwargs["subscription_data"] = {"metadata": metadata}
+    else:
+        session_kwargs["payment_intent_data"] = {"metadata": metadata}
+    session = await asyncio.to_thread(stripe.checkout.Session.create, **session_kwargs)
+
+    now = utc_now().isoformat()
+    transaction = {
+        "id": str(uuid.uuid4()),
+        "session_id": session.id,
+        "user_id": str(user.get("_id") or ""),
+        "user_email": user.get("email"),
+        "purpose": purpose,
+        "purchase_type": purchase_type,
+        "mastering_job_id": job_id or None,
+        "amount": amount_cents,
+        "currency": "usd",
+        "payment_status": "pending",
+        "subscription_status": "pending" if purchase_type == "annual" else None,
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.payment_transactions.insert_one(transaction)
+    if job:
+        await db.mastering_jobs.update_one(
+            {"id": job_id},
+            {"$set": {"checkout_session_id": session.id, "updated_at": now}},
+        )
+    return {"url": session.url, "session_id": session.id, "purchase_type": purchase_type, "job_id": job_id or None}
+
 @api_router.post("/payments/create-checkout")
 async def create_checkout(request: Request):
     user = await get_current_user(request)
@@ -32033,6 +32672,13 @@ async def check_payment_status(session_id: str, request: Request):
             event_type="checkout.session.completed",
             data_object=session,
         )
+    elif txn and status == "complete" and purpose in {"mastering_song", "mastering_unlimited"}:
+        session_payload = session.to_dict_recursive() if hasattr(session, "to_dict_recursive") else dict(session)
+        await sync_user_subscription_from_stripe_event({
+            "type": "checkout.session.completed",
+            "data": {"object": session_payload},
+        })
+        txn = await db.payment_transactions.find_one({"session_id": session_id}) or txn
     
     return {
         "status": status,
@@ -32062,6 +32708,8 @@ async def check_payment_status(session_id: str, request: Request):
         "signup_id": txn.get("signup_id") if txn else None,
         "distribution_mode": txn.get("distribution_mode") if txn else None,
         "artist_site_slug": txn.get("artist_site_slug") if txn else None,
+        "mastering_job_id": txn.get("mastering_job_id") if txn else None,
+        "purchase_type": txn.get("purchase_type") if txn else None,
     }
 
 
@@ -32937,6 +33585,11 @@ async def stripe_webhook(request: Request, background_tasks: BackgroundTasks):
             elif purpose == "verification_subscription":
                 # TRB Today state is reconciled once below from the signed raw
                 # Stripe event so event id/created ordering is never bypassed.
+                pass
+            elif purpose in {"mastering_song", "mastering_unlimited"}:
+                # Mastering access is reconciled from the signed raw Stripe
+                # event below so subscription renewals and cancellations use
+                # the same purpose-aware path as the initial checkout.
                 pass
             elif purpose == "podcasting_addon":
                 await db.payment_transactions.update_one(
@@ -66693,21 +67346,24 @@ async def startup():
     _status_monitor_stop.clear()
     _release_date_risk_email_stop.clear()
     ensure_upload_dirs()
-    await ensure_startup_indexes()
-    await ensure_social_default_blocked_keywords()
-    await db.career_applications.update_many(
-        {"$or": [
-            {"status": "new"},
-            {"status": {"$exists": False}},
-            {"status": ""},
-        ]},
-        {"$set": {"status": "submitted"}},
-    )
-    await restore_manual_override_queue_releases_to_export_queue()
-    await seed_admin()
-    await seed_help_articles()
-    await b2b_api.startup_b2b()
     if acquire_background_worker_lock():
+        # Run mutable startup maintenance and all recurring loops once across
+        # the Uvicorn worker pool. The remaining workers become ready quickly
+        # and stay dedicated to API traffic.
+        await ensure_startup_indexes()
+        await ensure_social_default_blocked_keywords()
+        await db.career_applications.update_many(
+            {"$or": [
+                {"status": "new"},
+                {"status": {"$exists": False}},
+                {"status": ""},
+            ]},
+            {"$set": {"status": "submitted"}},
+        )
+        await restore_manual_override_queue_releases_to_export_queue()
+        await seed_admin()
+        await seed_help_articles()
+        await b2b_api.startup_b2b()
         if CHROMAPRINT_ENABLE_AUTO_RECONCILIATION and (_catalog_reconciliation_task is None or _catalog_reconciliation_task.done()):
             _catalog_reconciliation_task = asyncio.create_task(_catalog_reconciliation_loop())
         elif not CHROMAPRINT_ENABLE_AUTO_RECONCILIATION:

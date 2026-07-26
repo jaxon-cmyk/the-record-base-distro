@@ -533,7 +533,27 @@ export const paymentsAPI = {
     origin_url: originUrl,
     site_slug: siteSlug || undefined,
   }),
+  createMasteringCheckout: (originUrl, purchaseType, jobId = '') => api.post('/payments/create-mastering-checkout', {
+    origin_url: originUrl,
+    purchase_type: purchaseType,
+    job_id: jobId || undefined,
+  }),
   checkStatus: (sessionId) => api.get(`/payments/status/${sessionId}`),
+};
+
+export const masteringAPI = {
+  getDashboard: () => api.get('/mastering'),
+  getJob: (jobId) => api.get(`/mastering/jobs/${encodeURIComponent(jobId)}`),
+  createJob: (file, intensity = 'medium', eq = 'neutral', onUploadProgress) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('intensity', intensity);
+    formData.append('eq', eq);
+    return api.post('/mastering/jobs', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress,
+    });
+  },
 };
 
 export const vevoAPI = {

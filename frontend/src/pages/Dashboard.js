@@ -110,8 +110,8 @@ export default function Dashboard() {
   useEffect(() => {
     loadStats(true);
     const refreshTimer = window.setInterval(() => {
-      loadStats(false);
-    }, 20000);
+      if (document.visibilityState === 'visible') loadStats(false);
+    }, 60000);
 
     return () => window.clearInterval(refreshTimer);
   }, []);

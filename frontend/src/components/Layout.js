@@ -5,7 +5,7 @@ import { adminPanelRoles, getAdminLandingPath, getAdminHomeLabel } from './Prote
 import { Badge } from './ui/badge';
 import { 
   LayoutDashboard, Music, Wallet, Users,
-  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, ShieldCheck, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent, FileText, Video, Youtube, Sparkles, FileSearch, Phone, CalendarDays, UserRound, ShieldAlert, Search, AlertTriangle, Rocket, MessageSquare, Award, KeyRound, RefreshCw, Store, BadgeCheck, Loader2
+  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, ShieldCheck, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent, FileText, Video, Youtube, Sparkles, FileSearch, Phone, CalendarDays, UserRound, ShieldAlert, Search, AlertTriangle, Rocket, MessageSquare, Award, KeyRound, RefreshCw, Store, BadgeCheck, Loader2, AudioWaveform
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from './ui/button';
@@ -468,6 +468,7 @@ export function Layout({ children }) {
       ...(hasApiPortalAccess(user) ? [{ path: '/api-portal', label: 'API Portal', icon: KeyRound }] : []),
       ...(isEnterpriseAccount ? [{ path: '/enterprise/qc', label: 'QC Queue', icon: ShieldCheck }] : []),
       { path: '/music', label: 'Music', icon: Music },
+      { path: '/mastering', label: 'Mastering', icon: AudioWaveform },
       { path: '/content-id', label: 'Content ID', icon: Youtube },
       { path: '/bank', label: 'Bank', icon: Wallet, requiresBank: true },
       { path: '/social', label: SOCIAL_PRODUCT_NAME, icon: MessageSquare },

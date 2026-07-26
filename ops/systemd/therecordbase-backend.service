@@ -10,9 +10,25 @@ WorkingDirectory=/home/ubuntu/the-record-base-distro
 EnvironmentFile=/etc/therecordbase/backend.env
 EnvironmentFile=-/etc/therecordbase/deploy.env
 Environment=PATH=/home/ubuntu/the-record-base-distro/.venv/bin:/usr/local/bin:/usr/bin:/bin
+Environment=MALLOC_ARENA_MAX=2
+Environment=PYTHONUNBUFFERED=1
 ExecStart=/home/ubuntu/the-record-base-distro/ops/pm2/start-backend.sh
 Restart=always
 RestartSec=5
+KillMode=control-group
+TimeoutStopSec=30
+
+# Keep enough headroom on the 24 GB server for Linux, Nginx, and filesystem
+# cache while allowing the complete API process tree to use up to 18 GB.
+# MemoryHigh starts reclaim/throttling before MemoryMax becomes an emergency
+# stop. systemd restarts the service if the hard limit is ever reached.
+MemoryAccounting=true
+MemoryHigh=15G
+MemoryMax=18G
+MemorySwapMax=0
+OOMPolicy=stop
+TasksMax=1024
+LimitNOFILE=65535
 
 [Install]
 WantedBy=multi-user.target

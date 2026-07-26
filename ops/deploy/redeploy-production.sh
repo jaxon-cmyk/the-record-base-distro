@@ -108,6 +108,18 @@ if ! sudo systemctl enable --now therecordbase-backend; then
 fi
 sudo systemctl restart therecordbase-backend
 
+BACKEND_MEMORY_MAX=$(sudo systemctl show therecordbase-backend --property=MemoryMax --value)
+BACKEND_MEMORY_HIGH=$(sudo systemctl show therecordbase-backend --property=MemoryHigh --value)
+EXPECTED_MEMORY_MAX=$((18 * 1024 * 1024 * 1024))
+if [[ ! "$BACKEND_MEMORY_MAX" =~ ^[0-9]+$ ]] || (( BACKEND_MEMORY_MAX <= 0 || BACKEND_MEMORY_MAX > EXPECTED_MEMORY_MAX )); then
+  echo "Backend memory ceiling is not safely applied (MemoryMax=$BACKEND_MEMORY_MAX)." >&2
+  exit 1
+fi
+if [[ ! "$BACKEND_MEMORY_HIGH" =~ ^[0-9]+$ ]] || (( BACKEND_MEMORY_HIGH <= 0 || BACKEND_MEMORY_HIGH >= BACKEND_MEMORY_MAX )); then
+  echo "Backend memory pressure threshold is not safely applied (MemoryHigh=$BACKEND_MEMORY_HIGH, MemoryMax=$BACKEND_MEMORY_MAX)." >&2
+  exit 1
+fi
+
 for _ in {1..30}; do
   if curl -fsS --connect-timeout 1 --max-time 2 http://127.0.0.1:8001/api/ | grep -q '"message"'; then
     BACKEND_READY=1

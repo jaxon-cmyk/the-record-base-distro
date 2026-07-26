@@ -52,8 +52,15 @@ export default function SocialAccessBoundary({ children }) {
 
   useEffect(() => {
     if (!userId) return undefined;
-    const timer = window.setInterval(() => checkAccess({ quiet: true }), 30000);
-    return () => window.clearInterval(timer);
+    const refreshVisibleAccess = () => {
+      if (document.visibilityState === 'visible') checkAccess({ quiet: true });
+    };
+    const timer = window.setInterval(refreshVisibleAccess, 5 * 60 * 1000);
+    document.addEventListener('visibilitychange', refreshVisibleAccess);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshVisibleAccess);
+    };
   }, [checkAccess, userId]);
 
   const acknowledge = async () => {
