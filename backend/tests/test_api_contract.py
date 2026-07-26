@@ -1594,6 +1594,16 @@ def test_content_id_bulk_rescan_ids_are_deduplicated_and_limited():
     assert "50 songs" in exc_info.value.detail
 
 
+def test_content_id_bulk_reject_ids_are_deduplicated_and_limited():
+    assert server.normalize_content_id_bulk_reject_case_ids([" case-1 ", "case-2", "case-1", ""]) == ["case-1", "case-2"]
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        server.normalize_content_id_bulk_reject_case_ids([f"case-{index}" for index in range(51)])
+
+    assert exc_info.value.status_code == 400
+    assert "50 applications" in exc_info.value.detail
+
+
 def test_admin_takedown_panel_includes_unexported_requested_releases(monkeypatch):
     class FakeCursor:
         def __init__(self, docs):

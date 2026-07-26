@@ -475,6 +475,7 @@ export default function AdminContentID() {
   const [bulkSelectedIds, setBulkSelectedIds] = useState([]);
   const [bulkWorking, setBulkWorking] = useState(false);
   const [bulkRescanWorking, setBulkRescanWorking] = useState(false);
+  const [bulkRejectWorking, setBulkRejectWorking] = useState(false);
 
   const loadCenter = useCallback(async () => {
     setLoading(true);
@@ -673,6 +674,45 @@ export default function AdminContentID() {
       toast.error(extractErrorDetail(err, 'Could not queue the bulk Content ID rescan.'));
     } finally {
       setBulkRescanWorking(false);
+    }
+  };
+
+  const runBulkContentIdReject = async () => {
+    if (!bulkSelectedIds.length) {
+      toast.error('Choose at least one Content ID application to reject.');
+      return;
+    }
+    if (bulkSelectedIds.length > 50) {
+      toast.error('Bulk Reject supports up to 50 applications at a time.');
+      return;
+    }
+    const reason = window.prompt(
+      `Why are you rejecting ${bulkSelectedIds.length} selected Content ID application${bulkSelectedIds.length === 1 ? '' : 's'}? This reason will be shown on each application.`
+    );
+    if (reason === null) return;
+    const cleanReason = reason.trim();
+    if (!cleanReason) {
+      toast.error('Enter a rejection reason before continuing.');
+      return;
+    }
+    if (cleanReason.length > 1500) {
+      toast.error('The rejection reason must be 1,500 characters or fewer.');
+      return;
+    }
+    if (!window.confirm(`Reject ${bulkSelectedIds.length} selected Content ID application${bulkSelectedIds.length === 1 ? '' : 's'}?`)) return;
+
+    setBulkRejectWorking(true);
+    try {
+      const { data } = await adminAPI.bulkRejectYoutubeResolutionCases(bulkSelectedIds, cleanReason);
+      const rejected = Number(data?.rejected_count || 0);
+      const skipped = Number(data?.skipped_count || 0);
+      toast.success(`Rejected ${rejected} Content ID application${rejected === 1 ? '' : 's'}${skipped ? `; ${skipped} already processed or unavailable` : ''}.`);
+      setBulkSelectedIds([]);
+      await loadCenter();
+    } catch (err) {
+      toast.error(extractErrorDetail(err, 'Could not reject the selected Content ID applications.'));
+    } finally {
+      setBulkRejectWorking(false);
     }
   };
 
@@ -1282,10 +1322,10 @@ export default function AdminContentID() {
                 <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Acceptance Queue</p>
                 <h2 className="mt-1 font-unbounded text-lg text-white">Applications To Review</h2>
                 <p className="mt-1 text-sm text-gray-500">
-                  Select multiple applications to upload them to SourceAudio in one sequential import job.
+                  Select up to 50 applications to rescan, reject with one shared reason, or upload to SourceAudio.
                 </p>
               </div>
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
                 <label className="flex items-center gap-2 rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-sm text-gray-300">
                   <Checkbox
                     checked={acceptanceQueueItems.length > 0 && selectedBulkItems.length === acceptanceQueueItems.length}
@@ -1295,7 +1335,7 @@ export default function AdminContentID() {
                 </label>
                 <Button
                   onClick={runBulkContentIdRescan}
-                  disabled={bulkRescanWorking || bulkWorking || selectedBulkItems.length === 0 || Boolean(workingId)}
+                  disabled={bulkRescanWorking || bulkRejectWorking || bulkWorking || selectedBulkItems.length === 0 || Boolean(workingId)}
                   variant="outline"
                   className="border-sky-400/30 text-sky-200 hover:bg-sky-500/10"
                 >
@@ -1303,8 +1343,17 @@ export default function AdminContentID() {
                   Bulk Rescan {selectedBulkItems.length > 0 ? `(${selectedBulkItems.length})` : ''}
                 </Button>
                 <Button
+                  onClick={runBulkContentIdReject}
+                  disabled={bulkRejectWorking || bulkRescanWorking || bulkWorking || selectedBulkItems.length === 0 || Boolean(workingId)}
+                  variant="outline"
+                  className="border-red-500/30 text-red-300 hover:bg-red-500/10"
+                >
+                  {bulkRejectWorking ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <XCircle className="mr-2 h-4 w-4" />}
+                  Bulk Reject {selectedBulkItems.length > 0 ? `(${selectedBulkItems.length})` : ''}
+                </Button>
+                <Button
                   onClick={runBulkSourceAudioImport}
-                  disabled={bulkWorking || bulkRescanWorking || selectedBulkItems.length === 0 || Boolean(workingId)}
+                  disabled={bulkWorking || bulkRescanWorking || bulkRejectWorking || selectedBulkItems.length === 0 || Boolean(workingId)}
                   className="bg-emerald-600 text-white hover:bg-emerald-500"
                 >
                   {bulkWorking ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <UploadCloud className="mr-2 h-4 w-4" />}

@@ -1150,6 +1150,7 @@ export const adminAPI = {
   resolveYoutubeResolutionCase: (caseId, data) => api.post(`/admin/youtube-resolution/${caseId}/resolve`, data),
   rescanYoutubeResolutionCase: (caseId) => api.post(`/admin/youtube-resolution/${caseId}/rescan`),
   bulkRescanYoutubeResolutionCases: (caseIds) => api.post('/admin/youtube-resolution/bulk-rescan', { case_ids: caseIds }),
+  bulkRejectYoutubeResolutionCases: (caseIds, notes) => api.post('/admin/youtube-resolution/bulk-reject', { case_ids: caseIds, notes }),
   deleteYoutubeResolutionCase: (caseId) => api.delete(`/admin/youtube-resolution/${caseId}`),
   querySourceAudioWhitelist: (data) => api.post('/admin/sourceaudio/whitelist/query', data),
   addSourceAudioWhitelist: (data) => api.post('/admin/sourceaudio/whitelist', data),

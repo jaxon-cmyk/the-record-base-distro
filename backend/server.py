@@ -25759,6 +25759,19 @@ def normalize_content_id_bulk_rescan_case_ids(case_ids: Any, *, limit: int = 50)
     return normalized
 
 
+def normalize_content_id_bulk_reject_case_ids(case_ids: Any, *, limit: int = 50) -> List[str]:
+    normalized = list(dict.fromkeys(
+        str(case_id or "").strip()
+        for case_id in (case_ids or [])
+        if str(case_id or "").strip()
+    ))
+    if not normalized:
+        raise HTTPException(status_code=400, detail="Choose at least one Content ID application to reject.")
+    if len(normalized) > limit:
+        raise HTTPException(status_code=400, detail=f"Bulk Content ID rejection is limited to {limit} applications at a time.")
+    return normalized
+
+
 def _content_id_track_payload(release: dict, track: dict) -> dict:
     return {
         "track_number": track.get("track_number") or 1,
@@ -51982,6 +51995,11 @@ class ContentIdBulkRescanRequest(BaseModel):
     case_ids: List[str]
 
 
+class ContentIdBulkRejectRequest(BaseModel):
+    case_ids: List[str]
+    notes: str
+
+
 class SourceAudioWhitelistChannelItem(BaseModel):
     channel_id: str
     release_claims: Optional[int] = 1
@@ -53769,6 +53787,58 @@ async def bulk_rescan_admin_content_id_applications(
         "message": f"Queued {queued_count} Content ID song(s) for rescanning",
         "requested_count": len(case_ids),
         "queued_count": queued_count,
+        "skipped_count": skipped_count,
+    }
+
+
+@api_router.post("/admin/youtube-resolution/bulk-reject")
+async def bulk_reject_admin_content_id_applications(
+    data: ContentIdBulkRejectRequest,
+    request: Request,
+):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "content_id")
+
+    case_ids = normalize_content_id_bulk_reject_case_ids(data.case_ids)
+    rejection_reason = (data.notes or "").strip()
+    if not rejection_reason:
+        raise HTTPException(status_code=400, detail="Enter a reason for rejecting the selected applications.")
+    if len(rejection_reason) > 1500:
+        raise HTTPException(status_code=400, detail="The bulk rejection reason must be 1,500 characters or fewer.")
+
+    now = datetime.now(timezone.utc).isoformat()
+    resolved_by_name = (user.get("name") or user.get("email") or "Admin").strip()
+    update_result = await db.youtube_content_id_cases.update_many(
+        {
+            "id": {"$in": case_ids},
+            "type": "application",
+            "status": {"$in": ["CLEARING", "CONTENT_ID_ACCEPTED"]},
+        },
+        {"$set": {
+            "status": "REJECTED",
+            "resolution_notes": rejection_reason,
+            "resolved_at": now,
+            "resolved_by_name": resolved_by_name,
+            "resolved_by_email": user.get("email"),
+            "updated_at": now,
+        }},
+    )
+    rejected_count = int(getattr(update_result, "modified_count", 0) or 0)
+    skipped_count = max(0, len(case_ids) - rejected_count)
+    if not rejected_count:
+        raise HTTPException(status_code=400, detail="No eligible pending Content ID applications were found.")
+
+    await log_audit_event(
+        actor_user=user,
+        action="ADMIN_BULK_REJECT_CONTENT_ID_APPLICATIONS",
+        subject=f"Bulk rejected {rejected_count} Content ID application(s)",
+        note=f"{rejection_reason}\nRequested {len(case_ids)}; rejected {rejected_count}; skipped {skipped_count} unavailable or already processed case(s).",
+        department="Content ID",
+    )
+    return {
+        "message": f"Rejected {rejected_count} Content ID application(s)",
+        "requested_count": len(case_ids),
+        "rejected_count": rejected_count,
         "skipped_count": skipped_count,
     }
 
