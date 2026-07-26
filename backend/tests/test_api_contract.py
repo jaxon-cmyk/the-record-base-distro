@@ -3,6 +3,7 @@ import csv
 import importlib
 import pytest
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +20,143 @@ os.environ.setdefault("DB_NAME", "test_db")
 os.environ.setdefault("JWT_SECRET", "test-secret")
 
 server = importlib.import_module("backend.server")
+
+
+def test_alarm_demo_login_is_retired_without_database_access(monkeypatch):
+    class FailOnAccess:
+        def __getattr__(self, name):
+            raise AssertionError(f"Retired demo login touched the database: {name}")
+
+    monkeypatch.setattr(server, "db", FailOnAccess())
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.alarm_demo_login())
+
+    assert exc_info.value.status_code == 404
+    assert "/api/alarm/auth/demo" not in server.app.openapi().get("paths", {})
+
+
+def test_alarm_password_setup_request_is_generic_and_stores_only_a_token_hash(monkeypatch):
+    user_id = server.ObjectId()
+    user = {"_id": user_id, "email": server.ALARM_SUPER_ADMIN_EMAIL, "password_setup_required": True}
+    alarm_users = SimpleNamespace(find_one_and_update=AsyncMock(return_value=user))
+    monkeypatch.setattr(server, "db", SimpleNamespace(alarm_users=alarm_users))
+    monkeypatch.setattr(server, "ensure_alarm_super_admin_user", AsyncMock(return_value=user))
+    sent = {}
+
+    async def fake_send_alarm_email(to_email, subject, html):
+        sent.update({"to": to_email, "subject": subject, "html": html})
+        return {"sent": True}
+
+    monkeypatch.setattr(server, "send_alarm_email", fake_send_alarm_email)
+
+    result = asyncio.run(server.alarm_password_setup_check(
+        server.AlarmPasswordSetupCheckRequest(email=server.ALARM_SUPER_ADMIN_EMAIL)
+    ))
+
+    assert result == {"message": server.ALARM_PASSWORD_SETUP_GENERIC_MESSAGE}
+    assert sent["to"] == server.ALARM_SUPER_ADMIN_EMAIL
+    token_match = re.search(r"monospace;\">([^<]+)</p>", sent["html"])
+    assert token_match
+    plain_token = token_match.group(1)
+    update = alarm_users.find_one_and_update.await_args.args[1]
+    assert update["$set"]["password_setup_token_hash"] == server.hash_alarm_password_setup_token(plain_token)
+    assert update["$set"]["password_setup_token_hash"] != plain_token
+    assert plain_token not in str(result)
+
+
+def test_alarm_password_setup_request_does_not_disclose_wrong_email(monkeypatch):
+    ensure_user = AsyncMock()
+    monkeypatch.setattr(server, "ensure_alarm_super_admin_user", ensure_user)
+
+    result = asyncio.run(server.alarm_password_setup_check(
+        server.AlarmPasswordSetupCheckRequest(email="someone@example.com")
+    ))
+
+    assert result == {"message": server.ALARM_PASSWORD_SETUP_GENERIC_MESSAGE}
+    ensure_user.assert_not_awaited()
+
+
+def test_alarm_password_setup_rejects_invalid_token_without_minting_session(monkeypatch):
+    alarm_users = SimpleNamespace(find_one_and_update=AsyncMock(return_value=None))
+    monkeypatch.setattr(server, "db", SimpleNamespace(alarm_users=alarm_users))
+    response = Response()
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.alarm_complete_password_setup(
+            server.AlarmPasswordSetupRequest(
+                email=server.ALARM_SUPER_ADMIN_EMAIL,
+                setup_token="x" * 48,
+                new_password="A-secure-new-password",
+            ),
+            response,
+        ))
+
+    assert exc_info.value.status_code == 404
+    assert response.headers.getlist("set-cookie") == []
+    query = alarm_users.find_one_and_update.await_args.args[0]
+    assert query["password_setup_required"] is True
+    assert query["password_setup_token_hash"] == server.hash_alarm_password_setup_token("x" * 48)
+    assert query["password_setup_token_expires_at"].get("$gt") is not None
+
+
+def test_alarm_password_setup_atomically_consumes_token_and_mints_session(monkeypatch):
+    user_id = server.ObjectId()
+    user = {
+        "_id": user_id,
+        "email": server.ALARM_SUPER_ADMIN_EMAIL,
+        "name": "Alarm Owner",
+        "role": "super_admin",
+        "active": True,
+        "panel_id": server.ObjectId(),
+        "password_setup_required": False,
+        "password_setup_completed_at": datetime.now(timezone.utc),
+    }
+    alarm_users = SimpleNamespace(find_one_and_update=AsyncMock(return_value=user))
+    monkeypatch.setattr(server, "db", SimpleNamespace(alarm_users=alarm_users))
+    monkeypatch.setattr(server, "ensure_alarm_panel_for_user", AsyncMock(return_value={"_id": user["panel_id"]}))
+    monkeypatch.setattr(server, "create_alarm_event", AsyncMock(return_value={}))
+    monkeypatch.setattr(server, "get_alarm_state_payload", AsyncMock(return_value={"user": {"email": user["email"]}}))
+    response = Response()
+    setup_token = "valid-token-" + "a" * 48
+
+    result = asyncio.run(server.alarm_complete_password_setup(
+        server.AlarmPasswordSetupRequest(
+            email=server.ALARM_SUPER_ADMIN_EMAIL,
+            setup_token=setup_token,
+            new_password="A-secure-new-password",
+        ),
+        response,
+    ))
+
+    assert result["user"]["email"] == server.ALARM_SUPER_ADMIN_EMAIL
+    assert any(header.startswith(f"{server.ALARM_ACCESS_COOKIE}=") for header in response.headers.getlist("set-cookie"))
+    update = alarm_users.find_one_and_update.await_args.args[1]
+    assert update["$set"]["password_setup_required"] is False
+    assert update["$set"]["password_login_disabled"] is False
+    assert "password_setup_token_hash" in update["$unset"]
+
+
+def test_alarm_super_admin_login_fails_closed_for_legacy_uninitialized_record(monkeypatch):
+    user = {
+        "_id": server.ObjectId(),
+        "email": server.ALARM_SUPER_ADMIN_EMAIL,
+        "password_hash": server.hash_password("known-old-password"),
+        "active": True,
+        "role": "super_admin",
+    }
+    alarm_users = SimpleNamespace(find_one=AsyncMock(return_value=user))
+    monkeypatch.setattr(server, "db", SimpleNamespace(alarm_users=alarm_users))
+    response = Response()
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.alarm_login(
+            server.AlarmLoginRequest(email=server.ALARM_SUPER_ADMIN_EMAIL, password="known-old-password"),
+            response,
+        ))
+
+    assert exc_info.value.status_code == 401
+    assert response.headers.getlist("set-cookie") == []
 
 
 def test_set_auth_cookies_uses_none_for_secure_deployments(monkeypatch):
@@ -1373,6 +1511,77 @@ def test_content_id_applications_scope_active_references_to_current_account(monk
     assert result["active_track_titles"] == ["owned song"]
     assert "OTHER999" not in result["active_isrcs"]
     assert "other song" not in result["active_track_titles"]
+
+
+def test_content_id_album_preflight_rejects_duplicate_isrcs(monkeypatch):
+    class EmptyCases:
+        async def find_one(self, _query, _projection=None):
+            return None
+
+    async def no_library_duplicate(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(youtube_content_id_cases=EmptyCases()))
+    monkeypatch.setattr(server, "_find_existing_content_id_library_case", no_library_duplicate)
+    release = {
+        "id": "duplicate-isrc-album",
+        "title": "Duplicate Album",
+        "tracks": [
+            {"track_number": 1, "title": "First", "isrc": "TRB000000001"},
+            {"track_number": 2, "title": "Second", "isrc": "TRB000000001"},
+        ],
+    }
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.validate_content_id_album_tracks(release))
+
+    assert exc_info.value.status_code == 409
+    assert "same ISRC" in exc_info.value.detail
+
+
+def test_content_id_album_preflight_rejects_duplicate_audio(monkeypatch, tmp_path):
+    class EmptyCases:
+        async def find_one(self, _query, _projection=None):
+            return None
+
+    async def no_library_duplicate(*_args, **_kwargs):
+        return None
+
+    audio_one = tmp_path / "one.wav"
+    audio_two = tmp_path / "two.wav"
+    audio_one.write_bytes(b"same-content-id-audio")
+    audio_two.write_bytes(b"same-content-id-audio")
+    paths = {1: str(audio_one), 2: str(audio_two)}
+    monkeypatch.setattr(server, "db", SimpleNamespace(youtube_content_id_cases=EmptyCases()))
+    monkeypatch.setattr(server, "_find_existing_content_id_library_case", no_library_duplicate)
+    monkeypatch.setattr(server, "_sourceaudio_track_audio_path", lambda _release, track: paths[int(track["track_number"])])
+    monkeypatch.setattr(server, "_content_id_existing_release_audio", lambda _release, track_number: (f"/audio/{track_number}", f"{track_number}.wav"))
+    release = {
+        "id": "duplicate-audio-album",
+        "title": "Duplicate Audio Album",
+        "tracks": [
+            {"track_number": 1, "title": "First", "isrc": "TRB000000001"},
+            {"track_number": 2, "title": "Second", "isrc": "TRB000000002"},
+        ],
+    }
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        asyncio.run(server.validate_content_id_album_tracks(release))
+
+    assert exc_info.value.status_code == 409
+    assert "same audio" in exc_info.value.detail
+
+
+def test_content_id_rescan_fields_clear_old_matches_and_queue_a_fresh_scan():
+    fields = server.build_content_id_rescan_fields(actor_id="user-1")
+
+    assert fields["content_id_acrcloud_status"] == "queued"
+    assert fields["content_id_acrcloud_matches"] == []
+    assert fields["content_id_acrcloud_warnings"] == []
+    assert fields["content_id_acrcloud_confidence"] == 0.0
+    assert fields["content_id_acrcloud_scanned_at"] is None
+    assert fields["content_id_acrcloud_rescan_requested_by"] == "user-1"
+    assert fields["content_id_acrcloud_rescan_requested_at"]
 
 
 def test_admin_takedown_panel_includes_unexported_requested_releases(monkeypatch):
@@ -4457,13 +4666,101 @@ def test_build_cors_allow_origins_normalizes_and_deduplicates(monkeypatch):
     assert "" not in origins
 
 
-def test_portal_custom_domains_are_allowed_origins(monkeypatch):
+def test_custom_portal_origins_require_an_exact_active_label_site(monkeypatch):
+    class FakeLabelSitesCollection:
+        def __init__(self):
+            self.calls = []
+
+        async def find_one(self, query, projection):
+            self.calls.append((query, projection))
+            if query == {"custom_portal_domain": "artists.mennengarecords.com", "active": {"$ne": False}}:
+                return {"_id": "site-1"}
+            return None
+
+    label_sites = FakeLabelSitesCollection()
+    monkeypatch.setattr(server, "db", SimpleNamespace(label_sites=label_sites))
     monkeypatch.setenv("CORS_ORIGINS", "")
 
-    assert server.is_allowed_request_origin("https://portal.mennengarecords.com") is True
-    assert server.is_allowed_request_origin("https://portal.mennengarecords.com/") is True
-    assert server.is_allowed_request_origin("http://portal.mennengarecords.com") is False
-    assert server.is_allowed_request_origin("https://app.mennengarecords.com") is False
+    assert asyncio.run(server.is_allowed_request_origin("https://artists.mennengarecords.com")) is True
+    assert asyncio.run(server.is_allowed_request_origin("https://artists.mennengarecords.com/")) is True
+    assert asyncio.run(server.is_allowed_request_origin("https://portal.unconfigured-label.com")) is False
+    assert asyncio.run(server.is_allowed_request_origin("https://inactive.mennengarecords.com")) is False
+    assert asyncio.run(server.is_allowed_request_origin("http://artists.mennengarecords.com")) is False
+    assert asyncio.run(server.is_allowed_request_origin("https://artists.mennengarecords.com:444")) is False
+
+    assert [query["custom_portal_domain"] for query, _ in label_sites.calls] == [
+        "artists.mennengarecords.com",
+        "artists.mennengarecords.com",
+        "portal.unconfigured-label.com",
+        "inactive.mennengarecords.com",
+    ]
+    assert all(query["active"] == {"$ne": False} for query, _ in label_sites.calls)
+    assert all(projection == {"_id": 1} for _, projection in label_sites.calls)
+
+
+def test_configured_cors_origin_does_not_require_a_label_site_lookup(monkeypatch):
+    find_one = AsyncMock()
+    monkeypatch.setattr(server, "db", SimpleNamespace(label_sites=SimpleNamespace(find_one=find_one)))
+    monkeypatch.setenv("CORS_ORIGINS", "https://configured.example")
+
+    assert asyncio.run(server.is_allowed_request_origin("https://configured.example")) is True
+    find_one.assert_not_awaited()
+
+
+def test_label_site_cors_middleware_reflects_only_authorized_origins():
+    authorized_origin = "https://artists.mennengarecords.com"
+
+    async def exercise(origin):
+        async def app(scope, receive, send):
+            raise AssertionError("CORS preflight should not reach the application")
+
+        async def authorize(candidate):
+            return candidate == authorized_origin
+
+        middleware = server.LabelSiteCORSMiddleware(
+            app,
+            allow_origins=["https://therecordbase.com"],
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+            origin_authorizer=authorize,
+        )
+        messages = []
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            messages.append(message)
+
+        await middleware(
+            {
+                "type": "http",
+                "method": "OPTIONS",
+                "path": "/api/auth/me",
+                "headers": [
+                    (b"origin", origin.encode("ascii")),
+                    (b"access-control-request-method", b"GET"),
+                ],
+            },
+            receive,
+            send,
+        )
+        response_start = next(message for message in messages if message["type"] == "http.response.start")
+        headers = {
+            key.decode("latin-1"): value.decode("latin-1")
+            for key, value in response_start["headers"]
+        }
+        return response_start["status"], headers
+
+    allowed_status, allowed_headers = asyncio.run(exercise(authorized_origin))
+    denied_status, denied_headers = asyncio.run(exercise("https://unknown.example"))
+
+    assert allowed_status == 200
+    assert allowed_headers["access-control-allow-origin"] == authorized_origin
+    assert allowed_headers["access-control-allow-credentials"] == "true"
+    assert denied_status == 400
+    assert "access-control-allow-origin" not in denied_headers
 
 
 def test_startup_does_not_wait_on_chromaprint_backfill(monkeypatch):
@@ -10589,6 +10886,46 @@ def test_toolost_delivery_payload_ignores_legacy_roblox_request():
     assert payload == {"delivery": {"platforms": ["Spotify", "Apple Music"]}}
 
 
+def test_toolost_delivery_payload_keeps_content_id_in_house():
+    payload = server.build_toolost_delivery_payload(
+        {
+            "delivery_store_mode": "all_stores",
+            "additional_delivery_services": ["youtube_content_id", "soundexchange"],
+            "additional_delivery_rights_confirmations": {
+                "youtube_content_id": True,
+                "soundexchange": True,
+            },
+        },
+        {"platforms": ["Spotify", "YouTube Music", "YouTube UGC", "YouTube Content ID"]},
+    )
+
+    assert payload == {
+        "delivery": {
+            "platforms": ["Spotify", "YouTube Music", "YouTube UGC"],
+            "additional": {"soundExchange": True},
+        },
+    }
+    assert "youtube" not in payload["delivery"]["additional"]
+
+
+def test_toolost_delivery_payload_ignores_stale_content_id_store_selection():
+    payload = server.build_toolost_delivery_payload(
+        {
+            "delivery_store_mode": "manual",
+            "selected_delivery_stores": ["spotify", "youtube_content_id"],
+            "delivery_store_labels": {
+                "spotify": "Spotify",
+                "youtube_content_id": "YouTube Content ID",
+            },
+            "additional_delivery_services": [],
+            "additional_delivery_rights_confirmations": {},
+        },
+        {"platforms": ["Spotify", "YouTube Content ID"]},
+    )
+
+    assert payload == {"delivery": {"platforms": ["Spotify"]}}
+
+
 @pytest.mark.parametrize(
     ("release", "lookup", "expected_platforms"),
     [
@@ -11486,6 +11823,40 @@ def test_toolost_redirect_is_not_treated_as_success(monkeypatch):
 
 
 @pytest.mark.parametrize(
+    "request_function",
+    [server._request_toolost_api, server._request_toolost_sandbox_api],
+)
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"delivery": {"platforms": ["Spotify"], "additional": {"youtube": True}}},
+        {"delivery": {"platforms": ["Spotify", "YouTube Content ID"]}},
+    ],
+)
+def test_toolost_http_boundary_blocks_content_id(monkeypatch, request_function, payload):
+    remote_request = Mock()
+    monkeypatch.setattr(server.requests, "request", remote_request)
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        request_function("PATCH", "/releases/1255999/delivery", "token", payload)
+
+    assert exc_info.value.status_code == 500
+    assert "in-house TRB review workflow" in str(exc_info.value.detail)
+    remote_request.assert_not_called()
+
+
+def test_toolost_submit_youtube_rights_confirmation_is_not_content_id_opt_in():
+    assert server.toolost_payload_enables_content_id(
+        "/releases/1255999/submit",
+        {"confirmYoutubeRights": True},
+    ) is False
+    assert server.toolost_payload_enables_content_id(
+        "/releases/1255999",
+        {"delivery": {"platforms": ["YouTube Music"], "additional": {"youtube": True}}},
+    ) is True
+
+
+@pytest.mark.parametrize(
     ("request_function", "base_url"),
     [
         (server._request_toolost_api, server.TOOLOST_API_BASE_URL),
@@ -11813,6 +12184,33 @@ def test_toolost_payload_mapping_refresh_replays_participants_delivery_and_credi
     assert fields["toolost_production_payload_mapping_refreshed_at"]
 
 
+def test_toolost_reprepare_draft_replays_reviewed_stages_but_keeps_uploaded_audio():
+    fields = server.build_toolost_reprepare_draft_fields([
+        "platform_lookup",
+        "genre_lookup",
+        "draft_created",
+        "metadata",
+        "delivery",
+        "audio_uploaded_1",
+        "dolby_uploaded_1",
+        "tracks",
+        "draft_ready",
+    ], actor_id="admin-1")
+
+    assert fields["toolost_production_completed_stages"] == [
+        "audio_uploaded_1",
+        "dolby_uploaded_1",
+        "draft_created",
+        "genre_lookup",
+        "platform_lookup",
+    ]
+    assert fields["toolost_production_export_status"] == "retry_pending"
+    assert fields["toolost_production_export_stage"] == "manual_reprepare"
+    assert fields["toolost_production_draft_ready_at"] is None
+    assert fields["toolost_production_reprepare_requested_by"] == "admin-1"
+    assert fields["toolost_production_reprepare_requested_at"]
+
+
 def test_toolost_export_request_defaults_to_unpublished_draft_and_excludes_submit_call():
     request = server.ToolostProductionExportRequest()
     release = {
@@ -11821,6 +12219,7 @@ def test_toolost_export_request_defaults_to_unpublished_draft_and_excludes_submi
     }
 
     assert request.submit_to_provider is False
+    assert request.reprepare_draft is False
     assert server.estimate_toolost_export_calls(release, include_submit=True) == (
         server.estimate_toolost_export_calls(release, include_submit=False) + 1
     )
@@ -12173,7 +12572,7 @@ def test_toolost_export_uploads_and_checkpoints_dolby_master(monkeypatch, tmp_pa
 
 @pytest.mark.parametrize(
     "recovery_scenario",
-    ["tracks", "submit", "payload_mapping", "composer_metadata", "composer_rebuild"],
+    ["tracks", "submit", "payload_mapping", "manual_reprepare", "composer_metadata", "composer_rebuild"],
 )
 def test_toolost_export_recovers_expired_audio_keys_and_stale_payload_mapping(monkeypatch, tmp_path, recovery_scenario):
     source_fingerprint = "stable-source-fingerprint"
@@ -12212,7 +12611,13 @@ def test_toolost_export_recovers_expired_audio_keys_and_stale_payload_mapping(mo
         }],
         "toolost_production_source_fingerprint": source_fingerprint,
         "toolost_production_release_id": "toolost-release-1",
-        "toolost_production_platform_lookup": {"platforms": ["Spotify"]},
+        "toolost_production_platform_lookup": {
+            "platforms": (
+                ["Spotify", "YouTube Music"]
+                if recovery_scenario == "payload_mapping"
+                else ["Spotify"]
+            ),
+        },
         "toolost_production_genre_lookup": ["Rock"],
         "toolost_production_completed_stages": [
             "platform_lookup",
@@ -12222,12 +12627,19 @@ def test_toolost_export_recovers_expired_audio_keys_and_stale_payload_mapping(mo
             "delivery",
             "audio_uploaded_1",
             "draft_ready",
-        ] + (["tracks"] if recovery_scenario in {"submit", "payload_mapping", "composer_metadata", "composer_rebuild"} else []),
+        ] + (["tracks"] if recovery_scenario in {"submit", "payload_mapping", "manual_reprepare", "composer_metadata", "composer_rebuild"} else []),
         "toolost_production_audio_file_keys": {"1": "expired-file-key"},
         "toolost_production_export_status": "draft_ready",
     }
     if recovery_scenario != "payload_mapping":
         release["toolost_production_payload_mapping_version"] = server.TOOLOST_PAYLOAD_MAPPING_VERSION
+    else:
+        # Simulate a draft prepared by the prior mapping, when this TRB-only
+        # add-on was also sent to Too Lost. The refreshed delivery must omit it
+        # and must require a separate publish request.
+        release["toolost_production_payload_mapping_version"] = 10
+        release["additional_delivery_services"] = ["youtube_content_id"]
+        release["additional_delivery_rights_confirmations"] = {"youtube_content_id": True}
 
     class ExportCollection:
         def __init__(self, document):
@@ -12338,10 +12750,13 @@ def test_toolost_export_recovers_expired_audio_keys_and_stale_payload_mapping(mo
 
     response = asyncio.run(server.export_admin_toolost_release(
         release["id"],
-        server.ToolostProductionExportRequest(submit_to_provider=True),
+        server.ToolostProductionExportRequest(
+            submit_to_provider=recovery_scenario != "manual_reprepare",
+            reprepare_draft=recovery_scenario == "manual_reprepare",
+        ),
         SimpleNamespace(),
     ))
-    if recovery_scenario == "composer_rebuild":
+    if recovery_scenario in {"payload_mapping", "composer_rebuild"}:
         assert response["draft_ready"] is True
         assert response["provider_submitted"] is False
         response = asyncio.run(server.export_admin_toolost_release(
@@ -12352,6 +12767,23 @@ def test_toolost_export_recovers_expired_audio_keys_and_stale_payload_mapping(mo
 
     track_requests = [payload for method, path, payload in remote_calls if method == "PUT" and path.endswith("/tracks")]
     upload_url_requests = [call for call in remote_calls if call[0] == "POST" and call[1].endswith("/tracks/upload-url")]
+    if recovery_scenario == "manual_reprepare":
+        assert response["message"] == "Too Lost draft reprepared with current metadata, delivery, and tracks; it has not been published"
+        assert response["draft_ready"] is True
+        assert response["provider_submitted"] is False
+        assert submit_calls == 0
+        assert track_calls == 1
+        assert upload_url_requests == []
+        assert any(method == "PATCH" and path.endswith("/metadata") for method, path, _payload in remote_calls)
+        assert any(method == "PATCH" and path.endswith("/delivery") for method, path, _payload in remote_calls)
+        assert releases.doc["toolost_production_audio_file_keys"] == {"1": "expired-file-key"}
+        assert releases.doc["toolost_production_reprepare_requested_by"] == "admin-1"
+        assert releases.doc["toolost_production_reprepare_requested_at"]
+        assert releases.doc["toolost_production_reprepared_at"]
+        assert "draft_ready" in releases.doc["toolost_production_completed_stages"]
+        assert quota_check.await_count == 1
+        upload_file.assert_not_called()
+        return
     assert response["message"] == "Release submitted to Too Lost and moved to pending distribution"
     expected_submit_calls = 3 if recovery_scenario == "composer_rebuild" else 2 if recovery_scenario in {"submit", "composer_metadata"} else 1
     assert submit_calls == expected_submit_calls
@@ -12364,14 +12796,23 @@ def test_toolost_export_recovers_expired_audio_keys_and_stale_payload_mapping(mo
     assert releases.doc["toolost_production_audio_file_keys"] == {"1": expected_file_key}
     assert "submitted" in releases.doc["toolost_production_completed_stages"]
     assert quota_check.await_count == (
-        3 if recovery_scenario == "composer_rebuild" else 1 if preserves_audio else 2
+        3 if recovery_scenario == "composer_rebuild"
+        else 2 if recovery_scenario == "payload_mapping"
+        else 1 if preserves_audio
+        else 2
     )
     if recovery_scenario in {"payload_mapping", "composer_metadata"}:
         metadata_requests = [payload for method, path, payload in remote_calls if method == "PATCH" and path.endswith("/metadata")]
         delivery_requests = [payload for method, path, payload in remote_calls if method == "PATCH" and path.endswith("/delivery")]
         if recovery_scenario == "payload_mapping":
             assert metadata_requests[0]["participants"] == [{"name": "Example Artist", "role": ["primary"]}]
-            assert delivery_requests[0] == {"delivery": {"platforms": ["Spotify"]}}
+            assert delivery_requests[0] == {"delivery": {"platforms": ["Spotify", "YouTube Music"]}}
+            submit_requests = [
+                payload
+                for method, path, payload in remote_calls
+                if method == "POST" and path.endswith("/submit")
+            ]
+            assert submit_requests[-1]["confirmYoutubeRights"] is True
         assert track_requests[-1]["tracks"][0]["artists"] == [
             {"name": "Example Artist", "role": ["primary"]},
             {"name": "Featured Guest", "role": ["featuring"]},

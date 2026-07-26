@@ -3,6 +3,11 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 NGINX_CONFIG = REPO_ROOT / "ops" / "nginx" / "therecordbase.conf"
+DEPLOY_SCRIPT = REPO_ROOT / "ops" / "deploy" / "redeploy-production.sh"
+STORE_NGINX_CONFIGS = [
+    REPO_ROOT / "ops" / "nginx" / "store.therecordbase.com.conf",
+    REPO_ROOT / "ops" / "nginx" / "store.therecordbase.com.live.conf",
+]
 
 
 def test_awards_spa_route_bypasses_static_asset_directory_collision():
@@ -22,3 +27,46 @@ def test_freelance_spa_route_bypasses_static_asset_directory_collision():
     assert config.count("location = /freelance {") == 3
     assert config.count("location = /freelance/ {") == 3
     assert config.count('add_header Cache-Control "no-cache, no-store, must-revalidate";') >= 6
+
+
+def test_staff_spa_route_bypasses_static_asset_directory_collision():
+    config = NGINX_CONFIG.read_text(encoding="utf-8")
+
+    assert config.count("location = /staff {") == 3
+    assert config.count("location = /staff/ {") == 3
+
+    for store_config in STORE_NGINX_CONFIGS:
+        store_text = store_config.read_text(encoding="utf-8")
+        assert store_text.count("location = /awards {") == 1
+        assert store_text.count("location = /awards/ {") == 1
+        assert store_text.count("location = /freelance {") == 1
+        assert store_text.count("location = /freelance/ {") == 1
+        assert store_text.count("location = /staff {") == 1
+        assert store_text.count("location = /staff/ {") == 1
+
+
+def test_store_api_preserves_backend_json_errors():
+    for store_config in STORE_NGINX_CONFIGS:
+        store_text = store_config.read_text(encoding="utf-8")
+        assert "proxy_intercept_errors on;" not in store_text
+        assert store_text.count("proxy_intercept_errors off;") >= 2
+        assert 'proxy_set_header Connection "upgrade";' not in store_text
+        assert "proxy_set_header Connection $trb_connection_upgrade;" in store_text
+
+
+def test_deploy_installs_and_checks_every_managed_site_surface():
+    deploy_text = DEPLOY_SCRIPT.read_text(encoding="utf-8")
+
+    assert 'sudo install -m 0644 "$STORE_NGINX_SOURCE" "$STORE_NGINX_TARGET"' in deploy_text
+    for expected_url in [
+        "https://admin.therecordbase.com/login",
+        "https://portal.therecordbase.com/login",
+        "https://support.therecordbase.com/support",
+        "https://b2b.therecordbase.com/",
+        "https://store.therecordbase.com/stores",
+        "https://wl.therecordbase.com/",
+        "https://status.therecordbase.com/",
+    ]:
+        assert expected_url in deploy_text
+
+    assert "https://store.therecordbase.com/api/auth/me" in deploy_text

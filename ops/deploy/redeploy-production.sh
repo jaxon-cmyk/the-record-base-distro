@@ -3,6 +3,12 @@
 set -euo pipefail
 
 cd /home/ubuntu/the-record-base-distro
+if ! sudo test -s /etc/letsencrypt/live/wl.therecordbase.com/fullchain.pem || ! sudo test -s /etc/letsencrypt/live/wl.therecordbase.com/privkey.pem; then
+  echo "Missing the wl.therecordbase.com TLS certificate; issue it before deployment:" >&2
+  echo "  sudo certbot certonly --webroot -w /var/www/certbot -d wl.therecordbase.com" >&2
+  exit 1
+fi
+
 git fetch origin main
 git reset --hard origin/main
 .venv/bin/pip install -r backend/requirements.txt
@@ -28,9 +34,19 @@ rm -f "$DEPLOY_ENV_TMP"
 
 NGINX_TARGET=/etc/nginx/sites-available/therecordbase.conf
 NGINX_ENABLED=/etc/nginx/sites-enabled/therecordbase.conf
+STORE_NGINX_SOURCE=ops/nginx/store.therecordbase.com.conf
+STORE_NGINX_TARGET=/etc/nginx/sites-available/store.therecordbase.com.conf
+STORE_NGINX_ENABLED=/etc/nginx/sites-enabled/store.therecordbase.com.conf
+if sudo test -e /etc/nginx/sites-enabled/store.therecordbase.com.live.conf || sudo test -L /etc/nginx/sites-enabled/store.therecordbase.com.live.conf; then
+  STORE_NGINX_SOURCE=ops/nginx/store.therecordbase.com.live.conf
+  STORE_NGINX_TARGET=/etc/nginx/sites-available/store.therecordbase.com.live.conf
+  STORE_NGINX_ENABLED=/etc/nginx/sites-enabled/store.therecordbase.com.live.conf
+fi
 NGINX_BACKUP_DIR=$(mktemp -d /tmp/therecordbase-nginx.XXXXXX)
 NGINX_HAD_CONFIG=0
 NGINX_HAD_ENABLED=0
+STORE_NGINX_HAD_CONFIG=0
+STORE_NGINX_HAD_ENABLED=0
 DEPLOY_SUCCESS=0
 PM2_STOPPED=0
 PM2_TRB_STOPPED=0
@@ -44,6 +60,14 @@ fi
 if sudo test -e "$NGINX_ENABLED" || sudo test -L "$NGINX_ENABLED"; then
   sudo cp -a "$NGINX_ENABLED" "$NGINX_BACKUP_DIR/enabled"
   NGINX_HAD_ENABLED=1
+fi
+if sudo test -e "$STORE_NGINX_TARGET" || sudo test -L "$STORE_NGINX_TARGET"; then
+  sudo cp -a "$STORE_NGINX_TARGET" "$NGINX_BACKUP_DIR/store-target"
+  STORE_NGINX_HAD_CONFIG=1
+fi
+if sudo test -e "$STORE_NGINX_ENABLED" || sudo test -L "$STORE_NGINX_ENABLED"; then
+  sudo cp -a "$STORE_NGINX_ENABLED" "$NGINX_BACKUP_DIR/store-enabled"
+  STORE_NGINX_HAD_ENABLED=1
 fi
 
 restore_nginx() {
@@ -61,6 +85,13 @@ restore_nginx() {
   if [[ "$NGINX_HAD_ENABLED" == "1" ]]; then
     sudo cp -a "$NGINX_BACKUP_DIR/enabled" "$NGINX_ENABLED"
   fi
+  sudo rm -f "$STORE_NGINX_TARGET" "$STORE_NGINX_ENABLED"
+  if [[ "$STORE_NGINX_HAD_CONFIG" == "1" ]]; then
+    sudo cp -a "$NGINX_BACKUP_DIR/store-target" "$STORE_NGINX_TARGET"
+  fi
+  if [[ "$STORE_NGINX_HAD_ENABLED" == "1" ]]; then
+    sudo cp -a "$NGINX_BACKUP_DIR/store-enabled" "$STORE_NGINX_ENABLED"
+  fi
   sudo nginx -t >/dev/null 2>&1 && sudo systemctl reload nginx || true
   if [[ "$BACKEND_READY" != "1" && "$PM2_STOPPED" == "1" ]] && command -v pm2 >/dev/null 2>&1; then
     sudo systemctl stop therecordbase-backend >/dev/null 2>&1 || true
@@ -77,6 +108,8 @@ trap restore_nginx EXIT
 
 sudo install -m 0644 ops/nginx/therecordbase.conf "$NGINX_TARGET"
 sudo ln -sfn "$NGINX_TARGET" "$NGINX_ENABLED"
+sudo install -m 0644 "$STORE_NGINX_SOURCE" "$STORE_NGINX_TARGET"
+sudo ln -sfn "$STORE_NGINX_TARGET" "$STORE_NGINX_ENABLED"
 NGINX_TEST_OUTPUT=$(sudo nginx -t 2>&1) || {
   echo "$NGINX_TEST_OUTPUT" >&2
   exit 1
@@ -152,6 +185,42 @@ curl -fsS --connect-timeout 5 --max-time 20 -D "$PUBLIC_HEADERS" -o "$PUBLIC_BOD
 grep -Eiq '^content-type:.*text/html' "$PUBLIC_HEADERS"
 grep -Fq '<div id="root">' "$PUBLIC_BODY"
 
+for SPA_ROUTE in pricing product-suite news social/signup login mastering staff; do
+  curl -fsS --connect-timeout 5 --max-time 20 -D "$PUBLIC_HEADERS" -o "$PUBLIC_BODY" "https://therecordbase.com/$SPA_ROUTE"
+  grep -Eiq '^content-type:.*text/html' "$PUBLIC_HEADERS"
+  grep -Fq '<div id="root">' "$PUBLIC_BODY"
+done
+
+for SPA_URL in \
+  https://admin.therecordbase.com/login \
+  https://admin.therecordbase.com/staff \
+  https://portal.therecordbase.com/login \
+  https://portal.therecordbase.com/staff \
+  https://support.therecordbase.com/support \
+  https://b2b.therecordbase.com/ \
+  https://store.therecordbase.com/stores \
+  https://store.therecordbase.com/staff; do
+  curl -fsSL --connect-timeout 5 --max-time 20 -D "$PUBLIC_HEADERS" -o "$PUBLIC_BODY" "$SPA_URL"
+  grep -Eiq '^content-type:.*text/html' "$PUBLIC_HEADERS"
+  grep -Fq '<div id="root">' "$PUBLIC_BODY"
+done
+
+# Expected unauthenticated API failures must stay JSON instead of being
+# intercepted and replaced with the storefront maintenance page.
+curl -sS --connect-timeout 5 --max-time 20 -D "$PUBLIC_HEADERS" -o "$PUBLIC_BODY" https://store.therecordbase.com/api/auth/me
+grep -Eiq '^content-type:.*application/json' "$PUBLIC_HEADERS"
+grep -Fq '"detail"' "$PUBLIC_BODY"
+
+# The white-label DNS target should present its own valid certificate and
+# redirect to the canonical site; this catches stale/conflicting nginx vhosts.
+curl -fsS --connect-timeout 5 --max-time 20 --max-redirs 0 -D "$PUBLIC_HEADERS" -o /dev/null https://wl.therecordbase.com/
+grep -Eiq '^location:[[:space:]]*https://therecordbase\.com/' "$PUBLIC_HEADERS"
+
+# The external Incident.io status page is canonical at its root, not /status.
+curl -fsSL --connect-timeout 5 --max-time 20 -D "$PUBLIC_HEADERS" -o "$PUBLIC_BODY" https://status.therecordbase.com/
+grep -Eiq '^content-type:.*text/html' "$PUBLIC_HEADERS"
+grep -Fq 'The Record Base' "$PUBLIC_BODY"
+
 curl -fsS --connect-timeout 5 --max-time 20 -D "$PUBLIC_HEADERS" -o "$PUBLIC_BODY" https://therecordbase.com/freelance/
 grep -Eiq '^content-type:.*text/html' "$PUBLIC_HEADERS"
 grep -Fq '<div id="root">' "$PUBLIC_BODY"
@@ -164,4 +233,4 @@ DEPLOY_SUCCESS=1
 trap - EXIT
 sudo rm -rf "$NGINX_BACKUP_DIR" || true
 rm -f "$PUBLIC_HEADERS" "$PUBLIC_BODY" || true
-echo "Deployed $DEPLOY_VERSION; backend JSON, awards, and freelance SPA health checks passed."
+echo "Deployed $DEPLOY_VERSION; API, public routes, portals, storefront, white-label TLS, status, and freelance health checks passed."

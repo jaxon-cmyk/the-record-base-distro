@@ -238,7 +238,7 @@ pm2 delete record-base-api || true
 pm2 start ops/pm2/record-base-api.config.cjs
 pm2 save
 pm2 status
-pm2 logs record-base-api --lines 100
+pm2 logs TheRecordBase --lines 100
 ```
 
 If PM2 still reports `No module named uvicorn`, install the backend dependencies into the repo virtualenv and retry:
@@ -247,7 +247,7 @@ If PM2 still reports `No module named uvicorn`, install the backend dependencies
 cd /home/ubuntu/the-record-base-distro
 python3 -m venv .venv
 .venv/bin/pip install -r backend/requirements.txt
-pm2 restart record-base-api
+pm2 restart TheRecordBase
 ```
 
 ### 6. Install the nginx server block and make it the default

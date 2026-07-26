@@ -3,6 +3,7 @@ load_dotenv()
 
 from fastapi import FastAPI, APIRouter, HTTPException, Request, UploadFile, File, Form, Query, Header, Response, Depends, BackgroundTasks
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse, RedirectResponse
+from starlette.datastructures import Headers
 from starlette.middleware.cors import CORSMiddleware
 from starlette.background import BackgroundTask
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -1257,27 +1258,116 @@ def build_cors_allow_origins() -> list[str]:
     return origins
 
 
-def is_allowed_request_origin(origin: str) -> bool:
+def get_custom_portal_origin_hostname(origin: str) -> Optional[str]:
+    normalized_origin = (origin or "").strip().rstrip("/")
+    if not normalized_origin:
+        return None
+    try:
+        parsed = urlparse(normalized_origin)
+        port = parsed.port
+    except ValueError:
+        return None
+    if (
+        parsed.scheme.lower() != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or port is not None
+        or parsed.path not in {"", "/"}
+        or parsed.params
+        or parsed.query
+        or parsed.fragment
+    ):
+        return None
+    hostname = parsed.hostname.lower()
+    if normalized_origin.lower() != f"https://{hostname}":
+        return None
+    try:
+        return normalize_custom_portal_domain(hostname)
+    except HTTPException:
+        return None
+
+
+async def is_allowed_request_origin(origin: str) -> bool:
     normalized_origin = (origin or "").strip().rstrip("/")
     if not normalized_origin:
         return False
     if normalized_origin in build_cors_allow_origins():
         return True
-    parsed = urlparse(normalized_origin)
-    if parsed.scheme != "https" or not parsed.hostname:
+    hostname = get_custom_portal_origin_hostname(normalized_origin)
+    if not hostname:
         return False
-    host = parsed.hostname.lower()
-    return host.startswith("portal.") and "." in host.removeprefix("portal.")
+    try:
+        site = await db.label_sites.find_one(
+            {"custom_portal_domain": hostname, "active": {"$ne": False}},
+            {"_id": 1},
+        )
+    except Exception as exc:
+        logger.warning("Custom portal origin lookup failed for %s: %s", hostname, exc)
+        return False
+    return bool(site)
 
 
-def resolve_checkout_origin(origin_url: Optional[str]) -> str:
+class LabelSiteCORSMiddleware:
+    """Allow configured origins plus exact active label-site portal domains."""
+
+    def __init__(
+        self,
+        app: Any,
+        *,
+        allow_origins: Iterable[str] = (),
+        allow_methods: Iterable[str] = ("GET",),
+        allow_headers: Iterable[str] = (),
+        allow_credentials: bool = False,
+        expose_headers: Iterable[str] = (),
+        max_age: int = 600,
+        origin_authorizer: Optional[Any] = None,
+    ) -> None:
+        self.app = app
+        self.origin_authorizer = origin_authorizer or is_allowed_request_origin
+        self.cors_options = {
+            "allow_methods": list(allow_methods),
+            "allow_headers": list(allow_headers),
+            "allow_credentials": allow_credentials,
+            "expose_headers": list(expose_headers),
+            "max_age": max_age,
+        }
+        self.configured_cors = CORSMiddleware(
+            app,
+            allow_origins=list(allow_origins),
+            **self.cors_options,
+        )
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.configured_cors(scope, receive, send)
+            return
+
+        origin = Headers(scope=scope).get("origin")
+        if (
+            not origin
+            or self.configured_cors.is_allowed_origin(origin)
+            or not await self.origin_authorizer(origin)
+        ):
+            await self.configured_cors(scope, receive, send)
+            return
+
+        exact_origin_cors = CORSMiddleware(
+            self.app,
+            allow_origins=[origin],
+            **self.cors_options,
+        )
+        await exact_origin_cors(scope, receive, send)
+
+
+async def resolve_checkout_origin(origin_url: Optional[str]) -> str:
     normalized_origin = (origin_url or "").strip().rstrip("/")
     if not normalized_origin:
         raise HTTPException(status_code=400, detail="Origin URL required")
     parsed = urlparse(normalized_origin)
     if not parsed.scheme or not parsed.netloc or parsed.path not in {"", "/"}:
         raise HTTPException(status_code=400, detail="Invalid checkout origin")
-    if not is_allowed_request_origin(f"{parsed.scheme}://{parsed.netloc}"):
+    if not await is_allowed_request_origin(f"{parsed.scheme}://{parsed.netloc}"):
         raise HTTPException(status_code=400, detail="Checkout origin is not allowed")
     return f"{parsed.scheme}://{parsed.netloc}"
 
@@ -2202,7 +2292,91 @@ async def record_toolost_quota_headers(
     return update_fields
 
 
+def _toolost_flag_is_enabled(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip().casefold() not in {"", "0", "false", "no", "off", "disabled", "none", "null"}
+    return bool(value)
+
+
+def _toolost_is_content_id_destination(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(
+            _toolost_is_content_id_destination(value.get(key))
+            for key in ("id", "name", "label", "slug")
+            if value.get(key) not in (None, "")
+        )
+    compact = re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
+    if compact in {"contentid", "youtubecontentid", "youtubeugcmonetization"}:
+        return True
+    return (
+        "contentid" in compact and ("youtube" in compact or compact == "contentid")
+    ) or compact.startswith("youtube") and (
+        "monetization" in compact
+    )
+
+
+def toolost_payload_enables_content_id(path: str, payload: Optional[dict]) -> bool:
+    """Detect Too Lost delivery opt-ins that would duplicate TRB's in-house Content ID."""
+    if not isinstance(payload, dict):
+        return False
+
+    delivery_blocks: list[dict] = []
+    normalized_path = f"/{str(path or '').lstrip('/')}".rstrip("/")
+    if normalized_path.endswith("/delivery"):
+        direct_delivery = payload.get("delivery") if isinstance(payload.get("delivery"), dict) else payload
+        delivery_blocks.append(direct_delivery)
+
+    pending: list[Any] = [payload]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, dict):
+            for key, value in current.items():
+                if str(key).strip().casefold() == "delivery" and isinstance(value, dict):
+                    delivery_blocks.append(value)
+                if isinstance(value, (dict, list, tuple)):
+                    pending.append(value)
+        elif isinstance(current, (list, tuple)):
+            pending.extend(current)
+
+    seen_blocks: set[int] = set()
+    for delivery in delivery_blocks:
+        if id(delivery) in seen_blocks:
+            continue
+        seen_blocks.add(id(delivery))
+        platforms = delivery.get("platforms") or []
+        platform_values = platforms if isinstance(platforms, (list, tuple, set)) else [platforms]
+        if any(_toolost_is_content_id_destination(value) for value in platform_values):
+            return True
+
+        additional = delivery.get("additional")
+        if isinstance(additional, dict):
+            for key, value in additional.items():
+                compact_key = re.sub(r"[^a-z0-9]+", "", str(key or "").casefold())
+                if compact_key in {"youtube", "contentid", "youtubecontentid", "youtubeugc"} and _toolost_flag_is_enabled(value):
+                    return True
+        elif isinstance(additional, (list, tuple, set)):
+            if any(
+                str(value or "").strip().casefold() == "youtube"
+                or _toolost_is_content_id_destination(value)
+                for value in additional
+            ):
+                return True
+    return False
+
+
+def enforce_toolost_content_id_policy(path: str, payload: Optional[dict]) -> None:
+    if toolost_payload_enables_content_id(path, payload):
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "TRB blocked a Too Lost request that attempted to enable Content ID. "
+                "YouTube Content ID must use the in-house TRB review workflow."
+            ),
+        )
+
+
 def _request_toolost_api(method: str, path: str, access_token: str, payload: Optional[dict]) -> tuple[int, dict, dict]:
+    enforce_toolost_content_id_policy(path, payload)
     normalized_path = path if path.startswith("/") else f"/{path}"
     try:
         response = requests.request(
@@ -2232,6 +2406,7 @@ def _request_toolost_sandbox_api(
     access_token: str,
     payload: Optional[dict],
 ) -> tuple[int, dict, dict]:
+    enforce_toolost_content_id_policy(path, payload)
     normalized_path = path if path.startswith("/") else f"/{path}"
     try:
         response = requests.request(
@@ -2267,6 +2442,7 @@ def toolost_response_looks_html(body: Any) -> bool:
 
 async def request_toolost_sandbox_api(method: str, path: str, payload: Optional[dict] = None) -> dict:
     """Run a legacy sandbox request through the same hard quota guard as production."""
+    enforce_toolost_content_id_policy(path, payload)
     access_token = await get_toolost_sandbox_access_token()
     await reserve_toolost_api_call(usage_settings_key=TOOLOST_SANDBOX_USAGE_SETTINGS_KEY)
     try:
@@ -2341,6 +2517,7 @@ async def request_toolost_sandbox_api(method: str, path: str, payload: Optional[
 
 
 async def request_toolost_api(method: str, path: str, payload: Optional[dict] = None) -> dict:
+    enforce_toolost_content_id_policy(path, payload)
     access_token = await get_toolost_access_token()
     await reserve_toolost_api_call()
     try:
@@ -2506,7 +2683,6 @@ TOOLOST_PLATFORM_LABEL_ALIASES = {
 }
 
 TOOLOST_ADDITIONAL_DELIVERY_KEYS = {
-    "youtube_content_id": "youtube",
     "meta_rights_manager": "facebook",
     "soundcloud_monetization": "soundcloud",
     "soundexchange": "soundExchange",
@@ -2515,8 +2691,8 @@ TOOLOST_ADDITIONAL_DELIVERY_KEYS = {
     "hook": "hook",
     "lyricfind": "lyricfind",
 }
-TOOLOST_API_DISABLED_ADDITIONAL_DELIVERY_SERVICES = {"lyricfind"}
-TOOLOST_PAYLOAD_MAPPING_VERSION = 10
+TOOLOST_API_DISABLED_ADDITIONAL_DELIVERY_SERVICES = {"lyricfind", "youtube_content_id"}
+TOOLOST_PAYLOAD_MAPPING_VERSION = 11
 
 
 def _toolost_name_list(value: Any) -> list[str]:
@@ -3392,6 +3568,29 @@ def build_toolost_payload_mapping_refresh_fields(completed_stages: Any) -> dict:
     }
 
 
+def build_toolost_reprepare_draft_fields(completed_stages: Any, *, actor_id: str = "") -> dict:
+    """Invalidate reviewed draft stages while preserving provider IDs and uploaded audio."""
+    reusable_stages = sorted(
+        stage
+        for stage in set(completed_stages or [])
+        if stage not in {"metadata", "delivery", "tracks", "draft_ready", "submitted"}
+    )
+    now = datetime.now(timezone.utc).isoformat()
+    return {
+        "toolost_production_completed_stages": reusable_stages,
+        "toolost_production_payload_mapping_version": TOOLOST_PAYLOAD_MAPPING_VERSION,
+        "toolost_production_export_status": "retry_pending",
+        "toolost_production_export_stage": "manual_reprepare",
+        "toolost_production_export_error": None,
+        "toolost_production_draft_ready_at": None,
+        "toolost_production_last_response": None,
+        "toolost_production_manual_completion_checklist": [],
+        "toolost_production_reprepare_requested_at": now,
+        "toolost_production_reprepare_requested_by": str(actor_id or ""),
+        "updated_at": now,
+    }
+
+
 def build_toolost_writer_role_draft_reset_fields(completed_stages: Any) -> dict:
     """Reset a provider draft whose writer-role relationships stayed stale."""
     reusable_stages = sorted(
@@ -3758,7 +3957,11 @@ def validate_toolost_release_preflight(release: dict) -> None:
 
 
 def build_toolost_delivery_payload(release: dict, lookup_data: dict) -> dict:
-    available_platforms = _toolost_name_list(lookup_data.get("platforms"))
+    available_platforms = [
+        platform
+        for platform in _toolost_name_list(lookup_data.get("platforms"))
+        if not _toolost_is_content_id_destination(platform)
+    ]
     if not available_platforms:
         raise HTTPException(status_code=502, detail="Too Lost did not return any available delivery platforms")
     available_by_key = {platform.casefold(): platform for platform in available_platforms}
@@ -3790,6 +3993,10 @@ def build_toolost_delivery_payload(release: dict, lookup_data: dict) -> dict:
         for raw_store_id in selected_store_ids:
             store_id = str(raw_store_id or "").strip()
             label = requested_label(store_id)
+            if store_id.casefold() == "youtube_content_id" or _toolost_is_content_id_destination(label):
+                # Content ID remains a valid TRB release add-on, but it is
+                # reviewed and delivered through TRB's in-house workflow.
+                continue
             normalized_label = TOOLOST_PLATFORM_LABEL_ALIASES.get(label.casefold(), label)
             if label.casefold() == "lyricfind" or store_id == "lyricfind":
                 continue
@@ -25524,6 +25731,21 @@ async def run_content_id_application_acrcloud_scan(case_id: str) -> None:
     await db.youtube_content_id_cases.update_one({"id": case_id}, {"$set": update_doc})
 
 
+def build_content_id_rescan_fields(*, actor_id: str = "") -> dict:
+    now = datetime.now(timezone.utc).isoformat()
+    return {
+        "content_id_acrcloud_status": "queued",
+        "content_id_acrcloud_reason": "ACRCloud rescan is queued.",
+        "content_id_acrcloud_confidence": 0.0,
+        "content_id_acrcloud_matches": [],
+        "content_id_acrcloud_warnings": [],
+        "content_id_acrcloud_scanned_at": None,
+        "content_id_acrcloud_rescan_requested_at": now,
+        "content_id_acrcloud_rescan_requested_by": str(actor_id or ""),
+        "updated_at": now,
+    }
+
+
 def _content_id_track_payload(release: dict, track: dict) -> dict:
     return {
         "track_number": track.get("track_number") or 1,
@@ -26060,7 +26282,7 @@ async def _find_content_id_case_by_isrc(track_isrc: Optional[str], *, exclude_ca
         return None
     query = {
         "type": "application",
-        "status": {"$in": ["CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"]},
+        "status": {"$in": ["CLEARING", "CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"]},
         "content_id_track_isrc": normalized_isrc,
     }
     if exclude_case_id:
@@ -26078,7 +26300,7 @@ async def _find_content_id_case_by_track_title(track_title: Optional[str], *, ex
         return None
     query = {
         "type": "application",
-        "status": {"$in": ["CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"]},
+        "status": {"$in": ["CLEARING", "CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"]},
         "content_id_track_title_normalized": normalized_title,
     }
     if exclude_case_id:
@@ -26091,6 +26313,95 @@ async def _find_existing_content_id_library_case(track_isrc: Optional[str], trac
         await _find_content_id_case_by_isrc(track_isrc, exclude_case_id=exclude_case_id)
         or await _find_content_id_case_by_track_title(track_title, exclude_case_id=exclude_case_id)
     )
+
+
+async def validate_content_id_album_tracks(release: dict) -> List[dict]:
+    """Preflight every track before an album Content ID submission is created."""
+    raw_tracks = release.get("tracks") if isinstance(release.get("tracks"), list) else []
+    tracks = [track for track in raw_tracks if isinstance(track, dict)]
+    if len(tracks) < 2:
+        raise HTTPException(status_code=400, detail="Choose a release with at least two tracks for an entire-album submission.")
+
+    cross_track_findings = ((release.get("moderation_details") or {}).get("cross_track_findings") or [])
+    if cross_track_findings:
+        raise HTTPException(status_code=409, detail=f"This album cannot enter Content ID: {cross_track_findings[0]}")
+
+    prepared_tracks: List[dict] = []
+    seen_track_numbers: dict[int, int] = {}
+    seen_isrcs: dict[str, int] = {}
+    seen_titles: dict[str, int] = {}
+    seen_audio_hashes: dict[str, int] = {}
+    release_id = str(release.get("id") or "").strip()
+
+    for index, track in enumerate(tracks):
+        try:
+            track_number = max(1, int(track.get("track_number") or index + 1))
+        except (TypeError, ValueError):
+            track_number = index + 1
+        title = str(track.get("title") or release.get("title") or f"Track {track_number}").strip()
+        normalized_title = _normalize_content_id_track_title(title)
+        isrc = sanitize_export_code(track.get("isrc") or release.get("isrc")) or None
+
+        if track_number in seen_track_numbers:
+            raise HTTPException(status_code=409, detail=f"Tracks {seen_track_numbers[track_number]} and {track_number} use the same track number.")
+        seen_track_numbers[track_number] = track_number
+        if isrc and isrc in seen_isrcs:
+            raise HTTPException(status_code=409, detail=f"Tracks {seen_isrcs[isrc]} and {track_number} use the same ISRC ({isrc}).")
+        if isrc:
+            seen_isrcs[isrc] = track_number
+        if normalized_title and normalized_title in seen_titles:
+            raise HTTPException(status_code=409, detail=f"Tracks {seen_titles[normalized_title]} and {track_number} use the same song title.")
+        if normalized_title:
+            seen_titles[normalized_title] = track_number
+
+        track_query: dict = {"content_id_track_number": track_number}
+        if track_number == 1:
+            track_query = {"$or": [
+                {"content_id_track_number": track_number},
+                {"content_id_track_number": {"$exists": False}},
+            ]}
+        existing_application = await db.youtube_content_id_cases.find_one(
+            {
+                "type": "application",
+                "release_id": release_id,
+                **track_query,
+                "status": {"$in": ["CLEARING", "CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"]},
+            },
+            {"_id": 0, "id": 1},
+        )
+        if existing_application:
+            raise HTTPException(status_code=409, detail=f"Track {track_number} already has an active Content ID application.")
+        duplicate_case = await _find_existing_content_id_library_case(isrc, title)
+        if duplicate_case:
+            raise HTTPException(status_code=409, detail=f"Track {track_number} is already active in the Content ID library.")
+
+        audio_url, audio_filename = _content_id_existing_release_audio(release, track_number)
+        audio_path = _sourceaudio_track_audio_path(release, track)
+        has_local_audio = bool(audio_path and Path(audio_path).exists())
+        if not audio_url and not has_local_audio:
+            raise HTTPException(status_code=400, detail=f"Track {track_number} does not have release audio available for Content ID.")
+        audio_hash = None
+        if has_local_audio:
+            audio_hash = await asyncio.to_thread(compute_audio_file_sha1, audio_path)
+            if audio_hash in seen_audio_hashes:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Tracks {seen_audio_hashes[audio_hash]} and {track_number} contain the same audio. Each album track must be unique.",
+                )
+            seen_audio_hashes[audio_hash] = track_number
+
+        prepared_tracks.append({
+            "track": track,
+            "track_number": track_number,
+            "title": title,
+            "normalized_title": normalized_title,
+            "isrc": isrc,
+            "audio_url": audio_url,
+            "audio_filename": audio_filename,
+            "audio_hash": audio_hash,
+        })
+
+    return prepared_tracks
 
 
 def serialize_youtube_resolution_case(case_doc: dict) -> dict:
@@ -26129,6 +26440,9 @@ def serialize_youtube_resolution_case(case_doc: dict) -> dict:
         "content_id_track_number": case_doc.get("content_id_track_number"),
         "content_id_track_title": case_doc.get("content_id_track_title"),
         "content_id_track_isrc": sanitize_display_code(case_doc.get("content_id_track_isrc")),
+        "content_id_album_batch_id": case_doc.get("content_id_album_batch_id"),
+        "content_id_album_track_count": case_doc.get("content_id_album_track_count"),
+        "application_origin": case_doc.get("application_origin"),
         "content_id_duplicate_of_case_id": case_doc.get("content_id_duplicate_of_case_id"),
         "content_id_acrcloud_status": case_doc.get("content_id_acrcloud_status"),
         "content_id_acrcloud_reason": case_doc.get("content_id_acrcloud_reason"),
@@ -26136,6 +26450,7 @@ def serialize_youtube_resolution_case(case_doc: dict) -> dict:
         "content_id_acrcloud_matches": case_doc.get("content_id_acrcloud_matches") or [],
         "content_id_acrcloud_warnings": case_doc.get("content_id_acrcloud_warnings") or [],
         "content_id_acrcloud_scanned_at": case_doc.get("content_id_acrcloud_scanned_at"),
+        "content_id_acrcloud_rescan_requested_at": case_doc.get("content_id_acrcloud_rescan_requested_at"),
         "sourceaudio_track_id": case_doc.get("sourceaudio_track_id"),
         "sourceaudio_claim_ids": _sourceaudio_claim_ids_from_value(case_doc.get("sourceaudio_claim_ids")),
         "sourceaudio_claims": _sourceaudio_claim_items({"claim": case_doc.get("sourceaudio_claims") or []}),
@@ -26727,6 +27042,9 @@ class ToolostProductionExportRequest(BaseModel):
     # Submission is only allowed on a later request after that exact draft has
     # already reached the locally checkpointed draft-ready state.
     submit_to_provider: bool = False
+    # Replays metadata, delivery, and track registration against the existing
+    # provider draft without publishing or re-uploading valid audio keys.
+    reprepare_draft: bool = False
 
 
 class RejectReleaseRequest(BaseModel):
@@ -29907,7 +30225,7 @@ async def csrf_protection_middleware(request: Request, call_next):
                 parsed_referer = urlparse(referer)
                 if parsed_referer.scheme and parsed_referer.netloc:
                     origin_to_check = f"{parsed_referer.scheme}://{parsed_referer.netloc}"
-            if not origin_to_check or not is_allowed_request_origin(origin_to_check):
+            if not origin_to_check or not await is_allowed_request_origin(origin_to_check):
                 return JSONResponse(status_code=403, content={"detail": "Blocked by CSRF protection"})
     return await call_next(request)
 
@@ -31539,7 +31857,7 @@ async def create_mastering_checkout(request: Request):
     if not STRIPE_API_KEY:
         raise HTTPException(status_code=500, detail="Stripe not configured")
     body = await request.json()
-    origin_url = resolve_checkout_origin(body.get("origin_url", ""))
+    origin_url = await resolve_checkout_origin(body.get("origin_url", ""))
     purchase_type = str(body.get("purchase_type") or "song").strip().lower()
     if purchase_type not in {"song", "annual"}:
         raise HTTPException(status_code=400, detail="Choose per-song or annual mastering")
@@ -31629,7 +31947,7 @@ async def create_checkout(request: Request):
     user = await get_current_user(request)
     require_not_manual_review(user, "start checkout")
     body = await request.json()
-    origin_url = resolve_checkout_origin(body.get("origin_url", ""))
+    origin_url = await resolve_checkout_origin(body.get("origin_url", ""))
     plan = (body.get("plan") or "label").strip().lower()
     referral_slug = (body.get("referral_slug") or "").strip().lower()
     promo_code_input = (body.get("promo_code") or "").strip()
@@ -31833,7 +32151,7 @@ async def create_signup_card_check_checkout(request: Request):
     user = await get_current_user(request)
     require_not_manual_review(user, "start card verification checkout")
     body = await request.json()
-    origin_url = resolve_checkout_origin(body.get("origin_url", ""))
+    origin_url = await resolve_checkout_origin(body.get("origin_url", ""))
     next_path = (body.get("next_path") or "/onboarding/plan").strip() or "/onboarding/plan"
 
     if not next_path.startswith("/") or next_path.startswith("//"):
@@ -31907,7 +32225,7 @@ async def create_video_checkout(request: Request):
     user = await get_current_user(request)
     require_not_manual_review(user, "start release checkout")
     body = await request.json()
-    origin_url = resolve_checkout_origin(body.get("origin_url", ""))
+    origin_url = await resolve_checkout_origin(body.get("origin_url", ""))
     release_id = (body.get("release_id") or "").strip()
     promo_code_input = (body.get("promo_code") or "").strip()
 
@@ -32023,7 +32341,7 @@ async def create_vevo_channel_checkout(request: Request):
     user = await get_current_user(request)
     require_not_manual_review(user, "start channel checkout")
     body = await request.json()
-    origin_url = resolve_checkout_origin(body.get("origin_url", ""))
+    origin_url = await resolve_checkout_origin(body.get("origin_url", ""))
     release_id = (body.get("release_id") or "").strip()
     promo_code_input = (body.get("promo_code") or "").strip()
 
@@ -32150,7 +32468,7 @@ async def create_vevo_channel_signup_checkout(request: Request):
     user = await get_current_user(request)
     require_not_manual_review(user, "start channel checkout")
     body = await request.json()
-    origin_url = resolve_checkout_origin(body.get("origin_url", ""))
+    origin_url = await resolve_checkout_origin(body.get("origin_url", ""))
     promo_code_input = (body.get("promo_code") or "").strip()
 
     vevo_config = get_vevo_channel_creation_config()
@@ -32258,7 +32576,7 @@ async def create_artist_site_checkout(request: Request):
     user = await get_current_user(request)
     require_not_manual_review(user, "start artist website checkout")
     body = await request.json()
-    origin_url = resolve_checkout_origin(body.get("origin_url", ""))
+    origin_url = await resolve_checkout_origin(body.get("origin_url", ""))
     site_slug = (body.get("site_slug") or "").strip().lower()
 
     require_artist_site_plan(user)
@@ -32368,7 +32686,7 @@ async def create_priority_release_checkout(request: Request):
     user = await get_current_user(request)
     require_not_manual_review(user, "start release add-on checkout")
     body = await request.json()
-    origin_url = resolve_checkout_origin(body.get("origin_url", ""))
+    origin_url = await resolve_checkout_origin(body.get("origin_url", ""))
     release_id = (body.get("release_id") or "").strip()
 
     if not release_id:
@@ -32482,7 +32800,7 @@ async def create_release_addons_checkout(request: Request):
     user = await get_current_user(request)
     require_not_manual_review(user, "start release add-on checkout")
     body = await request.json()
-    origin_url = resolve_checkout_origin(body.get("origin_url", ""))
+    origin_url = await resolve_checkout_origin(body.get("origin_url", ""))
     release_id = (body.get("release_id") or "").strip()
     priority_release_selected = bool(body.get("priority_release"))
     cover_song_license_selected = bool(body.get("cover_song_license"))
@@ -35420,6 +35738,8 @@ async def release_toolost_source_file_mutation(release_id: str, lock_id: str) ->
 async def export_admin_toolost_release(release_id: str, payload: ToolostProductionExportRequest, request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "export")
+    if payload.reprepare_draft and payload.submit_to_provider:
+        raise HTTPException(status_code=400, detail="Reprepare Draft cannot publish the Too Lost draft in the same request")
     source_release_id = release_id
     source_release = await db.releases.find_one({"id": source_release_id}, {"_id": 0})
     if not source_release:
@@ -35470,6 +35790,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
     submission_accepted = False
     workflow_succeeded = False
     submit_requested = bool(payload.submit_to_provider)
+    reprepare_requested = bool(payload.reprepare_draft)
     submit_this_run = False
     draft_created_this_run = False
 
@@ -35724,6 +36045,30 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             release.get("toolost_production_export_status") == "draft_ready"
             and "draft_ready" in completed_stages
         )
+        if reprepare_requested:
+            if already_submitted:
+                raise HTTPException(status_code=409, detail="A submitted Too Lost release cannot be reprepared as a draft")
+            if not draft_was_ready or not release.get("toolost_production_release_id"):
+                raise HTTPException(status_code=409, detail="Prepare the Too Lost draft once before using Reprepare Draft")
+            reprepare_fields = build_toolost_reprepare_draft_fields(
+                completed_stages,
+                actor_id=str(user.get("_id") or user.get("email") or ""),
+            )
+            reprepare_query = {"id": job_id}
+            if TOOLOST_ENVIRONMENT == "production":
+                reprepare_query["toolost_queue_export_lock_id"] = lock_id
+            reprepare_result = await job_collection.update_one(
+                reprepare_query,
+                {"$set": reprepare_fields},
+            )
+            if reprepare_result.matched_count != 1:
+                raise HTTPException(
+                    status_code=409,
+                    detail="The Too Lost draft could not be reset because the export changed",
+                )
+            release.update(reprepare_fields)
+            completed_stages = set(reprepare_fields["toolost_production_completed_stages"])
+            draft_was_ready = False
         has_existing_checkpoint = any(
             key.startswith("toolost_production_")
             and key not in {
@@ -35751,6 +36096,11 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                     detail="The Too Lost participant and credit mapping could not be refreshed because the export changed",
                 )
             release.update(mapping_refresh_fields)
+            # A mapping refresh invalidates the previously reviewed delivery
+            # selection. Require one clean draft-preparation pass before a
+            # later request can publish it, especially when removing a legacy
+            # Too Lost Content ID opt-in.
+            draft_was_ready = False
 
         if release.get("toolost_production_export_status") == "submitted" or "submitted" in (release.get("toolost_production_completed_stages") or []):
             return {
@@ -35857,7 +36207,19 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 dolby_file_keys = {}
                 toolost_release_id = None
             else:
-                remote_tracks = toolost_response_data(latest_response).get("tracks") or []
+                remote_release_data = toolost_response_data(latest_response)
+                if submit_this_run and toolost_payload_enables_content_id(
+                    f"/releases/{toolost_release_id}",
+                    remote_release_data,
+                ):
+                    raise HTTPException(
+                        status_code=409,
+                        detail=(
+                            "This Too Lost draft still reports Content ID as enabled. "
+                            "TRB stopped publication so Content ID remains in-house."
+                        ),
+                    )
+                remote_tracks = remote_release_data.get("tracks") or []
                 synced_dolby_keys = {
                     str(index): str(remote_track.get("dolbyFileKey"))
                     for index, remote_track in enumerate(remote_tracks, start=1)
@@ -36169,6 +36531,9 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 "toolost_production_last_response": latest_response,
                 "toolost_production_export_locked_at": None,
                 "toolost_production_manual_completion_checklist": manual_completion_checklist,
+                **({
+                    "toolost_production_reprepared_at": datetime.now(timezone.utc).isoformat(),
+                } if reprepare_requested else {}),
             })
         elif "submitted" not in stages:
             current_stage = "submit"
@@ -36376,7 +36741,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         except Exception as exc:
             logger.warning("Failed first-release award after Too Lost submission for %s: %s", source_release_id, exc)
 
-    success_stage = "submitted" if provider_submitted else "draft_ready"
+    success_stage = "submitted" if provider_submitted else "draft_reprepared" if reprepare_requested else "draft_ready"
     try:
         await create_toolost_export_log(release=updated_job, actor=user, status="succeeded", stage=success_stage, response=latest_response)
     except Exception as exc:
@@ -36387,6 +36752,10 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             if provider_submitted and TOOLOST_ENVIRONMENT == "sandbox"
             else "release_sent_to_toolost"
             if provider_submitted
+            else "release_draft_reprepared_in_toolost_sandbox"
+            if reprepare_requested and TOOLOST_ENVIRONMENT == "sandbox"
+            else "release_draft_reprepared_in_toolost"
+            if reprepare_requested
             else "release_draft_prepared_in_toolost_sandbox"
             if TOOLOST_ENVIRONMENT == "sandbox"
             else "release_draft_prepared_in_toolost"
@@ -36396,6 +36765,10 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             if provider_submitted and TOOLOST_ENVIRONMENT == "sandbox"
             else f'Sent "{response_release.get("title", "Untitled Release")}" to Too Lost.'
             if provider_submitted
+            else f'Reprepared "{response_release.get("title", "Untitled Release")}" as an unpublished Too Lost sandbox draft.'
+            if reprepare_requested and TOOLOST_ENVIRONMENT == "sandbox"
+            else f'Reprepared "{response_release.get("title", "Untitled Release")}" as an unpublished Too Lost draft.'
+            if reprepare_requested
             else f'Prepared "{response_release.get("title", "Untitled Release")}" as an unpublished Too Lost sandbox draft.'
             if TOOLOST_ENVIRONMENT == "sandbox"
             else f'Prepared "{response_release.get("title", "Untitled Release")}" as an unpublished Too Lost draft.'
@@ -36432,7 +36805,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                     ("UPC", str(response_release.get("upc") or "Pending assignment")),
                 ],
             )
-        else:
+        elif not reprepare_requested:
             manual_note = (
                 "Dolby Atmos files still need to be attached manually before the draft is published."
                 if pending_dolby_track_numbers else
@@ -36461,6 +36834,10 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             if provider_submitted and TOOLOST_ENVIRONMENT == "sandbox"
             else "Release submitted to Too Lost and moved to pending distribution"
             if provider_submitted
+            else "Too Lost draft reprepared with current metadata, delivery, and tracks; it has not been published"
+            if reprepare_requested and TOOLOST_ENVIRONMENT == "production"
+            else "Too Lost sandbox draft reprepared with current metadata, delivery, and tracks; it has not been submitted"
+            if reprepare_requested
             else "Too Lost draft prepared with stereo audio; Dolby Atmos must be attached manually before publishing"
             if pending_dolby_track_numbers
             else "Too Lost sandbox draft prepared with metadata and audio; it has not been submitted"
@@ -42786,7 +43163,7 @@ async def subscribe_to_verification_membership(payload: VerificationSubscription
     plan_tier = payload.plan_tier or payload.plan or "basic"
     if plan_tier != "basic":
         raise HTTPException(status_code=400, detail="Verified and Verified+ must be submitted through the verification application")
-    origin_url = resolve_checkout_origin(payload.origin_url)
+    origin_url = await resolve_checkout_origin(payload.origin_url)
     return await create_basic_verification_subscription_checkout(
         user,
         billing_interval=payload.billing_interval,
@@ -42981,7 +43358,7 @@ async def apply_for_verification(payload: VerificationApplicationCreate, request
                     application_id=application_id,
                     plan_tier=plan_tier,
                     billing_interval=payload.billing_interval,
-                    origin_url=resolve_checkout_origin(payload.origin_url),
+                    origin_url=await resolve_checkout_origin(payload.origin_url),
                 )
             except Exception as exc:
                 await db.verification_applications.update_one(
@@ -43058,7 +43435,7 @@ async def resume_verification_payment_setup(
             application_id=application_id,
             plan_tier=plan_tier,
             billing_interval=billing_interval,
-            origin_url=resolve_checkout_origin(payload.origin_url),
+            origin_url=await resolve_checkout_origin(payload.origin_url),
             allow_resume=True,
         )
     finally:
@@ -51487,6 +51864,23 @@ class ContentIdApplicationCreateRequest(BaseModel):
     audio_source: Optional[str] = "existing"
 
 
+class ContentIdAlbumApplicationCreateRequest(BaseModel):
+    release_id: str
+    rights_owner_name: str
+    rights_owner_email: Optional[EmailStr] = None
+    rights_attestation: bool
+    content_id_terms_accepted: bool = False
+    ai_usage: Optional[str] = "none"
+    ai_tool: Optional[str] = None
+    ai_plan: Optional[str] = None
+    ai_paid_plan_active_at_creation: Optional[bool] = None
+    ai_generated_vocals: Optional[bool] = None
+    ai_generated_instrumental: Optional[bool] = None
+    lyrics_origin: Optional[str] = None
+    ai_rights_attestation: Optional[bool] = None
+    notes: Optional[str] = None
+
+
 def normalize_content_id_ai_disclosure(
     *,
     ai_usage: Optional[str],
@@ -51913,6 +52307,138 @@ async def create_tools_content_id_application(data: ContentIdApplicationCreateRe
     }
 
 
+@api_router.post("/tools/content-id-album-applications")
+async def create_tools_content_id_album_application(
+    data: ContentIdAlbumApplicationCreateRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+):
+    user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot use tools")
+    require_not_manual_review(user, "submit Content ID applications")
+
+    release_id = (data.release_id or "").strip()
+    if not release_id:
+        raise HTTPException(status_code=400, detail="Release is required.")
+    if not data.rights_attestation:
+        raise HTTPException(status_code=400, detail="You must confirm that you own 100% of the rights to every track.")
+    if not data.content_id_terms_accepted:
+        raise HTTPException(status_code=400, detail="You must accept the Content ID terms and 70% net earnings share.")
+    rights_owner_name = (data.rights_owner_name or "").strip()
+    if not rights_owner_name:
+        raise HTTPException(status_code=400, detail="Rights owner name is required.")
+
+    ai_disclosure = normalize_content_id_ai_disclosure(
+        ai_usage=data.ai_usage,
+        ai_tool=data.ai_tool,
+        ai_plan=data.ai_plan,
+        ai_paid_plan_active_at_creation=data.ai_paid_plan_active_at_creation,
+        ai_generated_vocals=data.ai_generated_vocals,
+        ai_generated_instrumental=data.ai_generated_instrumental,
+        lyrics_origin=data.lyrics_origin,
+        ai_rights_attestation=data.ai_rights_attestation,
+    )
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found.")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    release, owner = await _resolve_release_details_for_content_id(release_id)
+    prepared_tracks = await validate_content_id_album_tracks(release)
+    now = datetime.now(timezone.utc).isoformat()
+    batch_id = str(uuid.uuid4())
+    case_docs = []
+    for prepared in prepared_tracks:
+        case_docs.append({
+            "id": str(uuid.uuid4()),
+            "type": "application",
+            "status": "CLEARING",
+            "release_id": release.get("id"),
+            "release_title": release.get("title"),
+            "content_id_track_number": prepared["track_number"],
+            "content_id_track_title": prepared["title"],
+            "content_id_track_title_normalized": prepared["normalized_title"],
+            "content_id_track_isrc": prepared["isrc"],
+            "label_name": (owner or {}).get("label_name") or release.get("label_name"),
+            "label_email": (owner or {}).get("email") or user.get("email"),
+            "rights_owner_name": rights_owner_name,
+            "rights_owner_email": (data.rights_owner_email or user.get("email") or "").strip() or None,
+            "rights_attestation": True,
+            "rights_attested_at": now,
+            "content_id_terms_accepted": True,
+            "content_id_terms_accepted_at": now,
+            "content_id_terms_version": CONTENT_ID_TERMS_VERSION,
+            "content_id_revenue_share_percent": CONTENT_ID_REVENUE_SHARE_PERCENT,
+            **ai_disclosure,
+            "notes": (data.notes or "").strip() or None,
+            "processing_target": "sourceaudio",
+            "application_origin": "content_id_album_dashboard",
+            "content_id_album_batch_id": batch_id,
+            "content_id_album_track_count": len(prepared_tracks),
+            "content_id_audio_source": "existing",
+            "content_id_audio_url": prepared["audio_url"],
+            "content_id_audio_original_filename": prepared["audio_filename"],
+            "content_id_audio_sha1": prepared["audio_hash"],
+            "content_id_acrcloud_status": "queued",
+            "content_id_acrcloud_reason": "ACRCloud scan is queued.",
+            "content_id_acrcloud_matches": [],
+            "content_id_acrcloud_warnings": [],
+            "release": {
+                "id": release.get("id"),
+                "title": release.get("title"),
+                "artist_name": release.get("artist_name"),
+                "label_name": release.get("label_name"),
+                "owner_name": (owner or {}).get("name"),
+                "owner_email": (owner or {}).get("email"),
+            },
+            "created_by_user_id": str(user.get("_id") or ""),
+            "created_by_name": (user.get("name") or user.get("email") or "User").strip(),
+            "created_by_email": user.get("email"),
+            "created_at": now,
+            "updated_at": now,
+        })
+
+    await db.youtube_content_id_cases.insert_many(case_docs)
+    # Album scans stay on the existing single-item worker instead of launching
+    # one ACRCloud request per track concurrently after the response.
+    background_tasks.add_task(drain_content_id_acrcloud_queue, 1)
+
+    release_title = release.get("title") or "Untitled Release"
+    await log_audit_event(
+        actor_user=user,
+        action="CREATE_CONTENT_ID_ALBUM_APPLICATION",
+        subject=f"Content ID album application for {release_title}",
+        note=f"Submitted {len(case_docs)} tracks after album duplicate preflight. AI usage: {ai_disclosure.get('ai_usage')}.",
+        department="Content ID",
+    )
+    await send_admin_alert_email(
+        subject=f"New Content ID Album Application: {release_title}",
+        html=f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <h2 style="color: #ffffff; margin: 0 0 16px 0; font-size: 20px;">New Content ID Album Application</h2>
+            <p style="color: #ffffff; font-size: 14px;">{escape(user.get('email') or '')} submitted <strong>{len(case_docs)} tracks</strong> from <strong>{escape(release_title)}</strong>.</p>
+            <p style="color: #9ca3af; font-size: 14px;">Every track passed the album duplicate preflight and is queued for its normal ACRCloud scan and human review.</p>
+        </div>
+        """,
+    )
+    await send_notification_email(
+        user["email"],
+        f"Content ID Album Application Received: {release_title}",
+        f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <p style="color: #ffffff; font-size: 14px; margin: 0;">We received all {len(case_docs)} tracks from <strong>{escape(release_title)}</strong> and sent them to the Content ID acceptance queue.</p>
+        </div>
+        """,
+    )
+    return {
+        "message": f"{len(case_docs)} album tracks submitted to the Content ID acceptance queue",
+        "batch_id": batch_id,
+        "count": len(case_docs),
+        "items": [serialize_youtube_resolution_case(case_doc) for case_doc in case_docs],
+    }
+
+
 @api_router.post("/tools/content-id-applications-with-audio")
 async def create_tools_content_id_application_with_audio(
     request: Request,
@@ -52214,6 +52740,64 @@ async def build_content_id_application_scope_query(user: dict) -> dict:
 @api_router.get("/mobile/content-id")
 async def mobile_content_id(request: Request):
     return await get_my_content_id_applications(request)
+
+
+@api_router.post("/tools/content-id-applications/{application_id}/rescan")
+async def rescan_my_content_id_application(
+    application_id: str,
+    request: Request,
+    background_tasks: BackgroundTasks,
+):
+    user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot manage Content ID applications")
+    require_not_manual_review(user, "rescan Content ID applications")
+
+    application_id = (application_id or "").strip()
+    if not application_id:
+        raise HTTPException(status_code=400, detail="Content ID application is required.")
+    case_doc = await db.youtube_content_id_cases.find_one(
+        {"id": application_id, "type": "application"},
+        {"_id": 0},
+    )
+    if not case_doc:
+        raise HTTPException(status_code=404, detail="Content ID application not found.")
+    owns_case = (
+        str(case_doc.get("created_by_user_id") or "") == str(user.get("_id") or "")
+        or (case_doc.get("created_by_email") and case_doc.get("created_by_email") == user.get("email"))
+    )
+    release = await db.releases.find_one({"id": case_doc.get("release_id")}, {"_id": 0}) if case_doc.get("release_id") else None
+    if not owns_case and (not release or not can_access_release(user, release)):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    current_scan_status = (case_doc.get("content_id_acrcloud_status") or "").strip().lower()
+    if current_scan_status in {"queued", "scanning"}:
+        raise HTTPException(status_code=409, detail="This song already has an ACRCloud scan in progress.")
+
+    rescan_fields = build_content_id_rescan_fields(actor_id=str(user.get("_id") or user.get("email") or ""))
+    update_result = await db.youtube_content_id_cases.update_one(
+        {
+            "id": application_id,
+            "type": "application",
+            "content_id_acrcloud_status": {"$nin": ["queued", "scanning"]},
+        },
+        {"$set": rescan_fields},
+    )
+    if not getattr(update_result, "matched_count", 0):
+        raise HTTPException(status_code=409, detail="This song already has an ACRCloud scan in progress.")
+
+    background_tasks.add_task(drain_content_id_acrcloud_queue, 1)
+    await log_audit_event(
+        actor_user=user,
+        action="RESCAN_CONTENT_ID_APPLICATION",
+        subject=f"Rescanned Content ID song {case_doc.get('content_id_track_title') or case_doc.get('release_title') or application_id}",
+        note="Requested from the Content ID dashboard.",
+        department="Content ID",
+    )
+    updated_case = {**case_doc, **rescan_fields}
+    return {
+        "message": "Content ID rescan queued",
+        "item": serialize_youtube_resolution_case(updated_case),
+    }
 
 
 @api_router.delete("/tools/content-id-applications/{application_id}")
@@ -53084,6 +53668,51 @@ async def get_youtube_resolution_center(request: Request):
         "whitelist_count": whitelist_count,
         "dispute_count": dispute_count,
         "audit_log": recent_logs,
+    }
+
+
+@api_router.post("/admin/youtube-resolution/{case_id}/rescan")
+async def rescan_admin_content_id_application(
+    case_id: str,
+    request: Request,
+    background_tasks: BackgroundTasks,
+):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "content_id")
+
+    case_id = (case_id or "").strip()
+    case_doc = await db.youtube_content_id_cases.find_one(
+        {"id": case_id, "type": "application"},
+        {"_id": 0},
+    )
+    if not case_doc:
+        raise HTTPException(status_code=404, detail="Content ID application not found.")
+    if (case_doc.get("content_id_acrcloud_status") or "").strip().lower() in {"queued", "scanning"}:
+        raise HTTPException(status_code=409, detail="This song already has an ACRCloud scan in progress.")
+
+    rescan_fields = build_content_id_rescan_fields(actor_id=str(user.get("_id") or user.get("email") or ""))
+    update_result = await db.youtube_content_id_cases.update_one(
+        {
+            "id": case_id,
+            "type": "application",
+            "content_id_acrcloud_status": {"$nin": ["queued", "scanning"]},
+        },
+        {"$set": rescan_fields},
+    )
+    if not getattr(update_result, "matched_count", 0):
+        raise HTTPException(status_code=409, detail="This song already has an ACRCloud scan in progress.")
+
+    background_tasks.add_task(drain_content_id_acrcloud_queue, 1)
+    await log_audit_event(
+        actor_user=user,
+        action="ADMIN_RESCAN_CONTENT_ID_APPLICATION",
+        subject=f"Rescanned Content ID song {case_doc.get('content_id_track_title') or case_doc.get('release_title') or case_id}",
+        note="Requested from the admin Content ID area.",
+        department="Content ID",
+    )
+    return {
+        "message": "Content ID rescan queued",
+        "item": serialize_youtube_resolution_case({**case_doc, **rescan_fields}),
     }
 
 
@@ -65169,7 +65798,9 @@ ALARM_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("ALARM_ACCESS_TOKEN_TTL_SE
 ALARM_DEMO_DISCLAIMER = "Private self-monitoring only. No police, fire, EMS, 911, or emergency services are contacted."
 ALARM_MAINTENANCE_PIN = os.environ.get("ALARM_MAINTENANCE_PIN", "2203").strip() or "2203"
 ALARM_SUPER_ADMIN_EMAIL = os.environ.get("ALARM_SUPER_ADMIN_EMAIL", "jaxon@jaxonwestmusic.com").strip().lower()
-ALARM_SUPER_ADMIN_TEMP_PASSWORD = os.environ.get("ALARM_SUPER_ADMIN_TEMP_PASSWORD", "2203")
+ALARM_PASSWORD_SETUP_TOKEN_TTL_SECONDS = max(300, min(3600, int(os.environ.get("ALARM_PASSWORD_SETUP_TOKEN_TTL_SECONDS", "900") or "900")))
+ALARM_PASSWORD_SETUP_REQUEST_COOLDOWN_SECONDS = max(60, min(3600, int(os.environ.get("ALARM_PASSWORD_SETUP_REQUEST_COOLDOWN_SECONDS", "300") or "300")))
+ALARM_PASSWORD_SETUP_GENERIC_MESSAGE = "If first-time setup is available for this email, a one-time setup token has been sent."
 ALARM_CRITICAL_EVENT_TYPES = {"alarm_triggered", "fire_alert", "panic_alert", "medical_alert", "emergency_alert"}
 ALARM_EMAIL_EVENT_TYPES = ALARM_CRITICAL_EVENT_TYPES
 
@@ -65195,12 +65826,8 @@ class AlarmPasswordSetupCheckRequest(BaseModel):
 
 class AlarmPasswordSetupRequest(BaseModel):
     email: EmailStr
+    setup_token: str
     new_password: str
-
-
-class AlarmDemoLoginRequest(BaseModel):
-    email: Optional[EmailStr] = None
-    name: Optional[str] = None
 
 
 class AlarmPinVerifyRequest(BaseModel):
@@ -65838,48 +66465,58 @@ async def ensure_alarm_user_for_trb_user(trb_user: dict) -> dict:
     return user
 
 
-async def ensure_default_alarm_demo_user(email: Optional[str] = None, name: Optional[str] = None) -> dict:
-    resolved_email = (email or os.environ.get("ALARM_DEMO_EMAIL") or "alarm-demo@therecordbase.com").strip().lower()
-    user = await db.alarm_users.find_one({"email": resolved_email})
-    if user:
-        await ensure_alarm_panel_for_user(user)
-        return user
-    default_password = os.environ.get("ALARM_DEMO_PASSWORD") or "SafeBaseDemo!2026"
-    return await create_alarm_user_record(resolved_email, name or "SafeBase Owner", default_password, "owner", "1234", "9999")
-
-
 async def ensure_alarm_super_admin_user() -> dict:
     existing = await db.alarm_users.find_one({"email": ALARM_SUPER_ADMIN_EMAIL})
     if existing:
         updates = {}
         if normalize_alarm_role(existing.get("role")) != "super_admin":
             updates["role"] = "super_admin"
-        needs_initial_setup = not existing.get("password_setup_completed_at") and (
-            existing.get("password_setup_required") or "password_setup_required" not in existing
-        )
+        needs_initial_setup = not existing.get("password_setup_completed_at")
         if needs_initial_setup:
             updates["password_setup_required"] = True
-            updates["password_hash"] = hash_password(ALARM_SUPER_ADMIN_TEMP_PASSWORD)
+            updates["password_login_disabled"] = True
         if updates:
             updates["updated_at"] = alarm_now_iso()
             await db.alarm_users.update_one({"_id": existing["_id"]}, {"$set": updates})
             existing.update(updates)
         await ensure_alarm_panel_for_user(existing)
         return existing
+    bootstrap_password = secrets.token_urlsafe(48)
     user = await create_alarm_user_record(
         ALARM_SUPER_ADMIN_EMAIL,
         "Jaxon West",
-        ALARM_SUPER_ADMIN_TEMP_PASSWORD,
+        bootstrap_password,
         "super_admin",
         "1234",
         "9999",
     )
     await db.alarm_users.update_one(
         {"_id": user["_id"]},
-        {"$set": {"password_setup_required": True, "updated_at": alarm_now_iso()}},
+        {"$set": {
+            "password_setup_required": True,
+            "password_login_disabled": True,
+            "updated_at": alarm_now_iso(),
+        }},
     )
     user["password_setup_required"] = True
+    user["password_login_disabled"] = True
     return user
+
+
+def hash_alarm_password_setup_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def parse_alarm_datetime(value: Any) -> Optional[datetime]:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
 
 
 async def get_alarm_state_payload(user: dict) -> dict:
@@ -65953,13 +66590,11 @@ async def get_alarm_state_payload(user: dict) -> dict:
     }
 
 
-@api_router.post("/alarm/auth/demo")
-async def alarm_demo_login(payload: AlarmDemoLoginRequest, response: Response):
-    user = await ensure_default_alarm_demo_user(str(payload.email) if payload.email else None, payload.name)
-    await db.alarm_users.update_one({"_id": user["_id"]}, {"$set": {"last_login_at": alarm_now_iso()}})
-    token = create_alarm_access_token(user)
-    set_alarm_access_cookie(response, token)
-    return await get_alarm_state_payload(user)
+@api_router.post("/alarm/auth/demo", include_in_schema=False)
+async def alarm_demo_login():
+    # Keep the retired path non-discoverable for stale clients without ever
+    # minting a session or touching alarm account data.
+    raise HTTPException(status_code=404, detail="Not found")
 
 
 @api_router.post("/alarm/auth/link-trb")
@@ -66028,20 +66663,17 @@ async def alarm_signup(payload: AlarmSignupRequest, response: Response):
 @api_router.post("/alarm/auth/login")
 async def alarm_login(payload: AlarmLoginRequest, response: Response):
     email = str(payload.email).strip().lower()
-    user = await ensure_alarm_super_admin_user() if email == ALARM_SUPER_ADMIN_EMAIL else await db.alarm_users.find_one({"email": email})
-    if not user or not verify_password(payload.password, user.get("password_hash") or ""):
+    user = await db.alarm_users.find_one({"email": email})
+    if (
+        not user
+        or user.get("password_setup_required")
+        or user.get("password_login_disabled")
+        or (email == ALARM_SUPER_ADMIN_EMAIL and not user.get("password_setup_completed_at"))
+        or not verify_password(payload.password, user.get("password_hash") or "")
+    ):
         raise HTTPException(status_code=401, detail="Invalid TRB Alarm email or password")
     if not user.get("active", True):
         raise HTTPException(status_code=403, detail="TRB Alarm user is inactive")
-    if user.get("password_setup_required"):
-        return JSONResponse(
-            status_code=409,
-            content={
-                "code": "password_setup_required",
-                "message": "Set a new TRB Alarm admin password to continue.",
-                "email": email,
-            },
-        )
     await ensure_alarm_panel_for_user(user)
     await db.alarm_users.update_one({"_id": user["_id"]}, {"$set": {"last_login_at": alarm_now_iso()}})
     token = create_alarm_access_token(user)
@@ -66053,39 +66685,110 @@ async def alarm_login(payload: AlarmLoginRequest, response: Response):
 async def alarm_password_setup_check(payload: AlarmPasswordSetupCheckRequest):
     email = str(payload.email).strip().lower()
     if email != ALARM_SUPER_ADMIN_EMAIL:
-        raise HTTPException(status_code=404, detail="No password setup is available for this email")
+        return {"message": ALARM_PASSWORD_SETUP_GENERIC_MESSAGE}
+
     user = await ensure_alarm_super_admin_user()
     if not user.get("password_setup_required"):
-        return {"setup_required": False, "email": email, "message": "Password setup has already been completed"}
-    return {"setup_required": True, "email": email, "name": user.get("name") or "Jaxon"}
+        return {"message": ALARM_PASSWORD_SETUP_GENERIC_MESSAGE}
+
+    now = utc_now()
+    last_sent_at = parse_alarm_datetime(user.get("password_setup_token_sent_at"))
+    if last_sent_at and (now - last_sent_at).total_seconds() < ALARM_PASSWORD_SETUP_REQUEST_COOLDOWN_SECONDS:
+        return {"message": ALARM_PASSWORD_SETUP_GENERIC_MESSAGE}
+
+    setup_token = secrets.token_urlsafe(48)
+    token_hash = hash_alarm_password_setup_token(setup_token)
+    expires_at = now + timedelta(seconds=ALARM_PASSWORD_SETUP_TOKEN_TTL_SECONDS)
+    claimed = await db.alarm_users.find_one_and_update(
+        {
+            "_id": user["_id"],
+            "password_setup_required": True,
+            "$or": [
+                {"password_setup_token_sent_at": {"$exists": False}},
+                {"password_setup_token_sent_at": {"$lte": now - timedelta(seconds=ALARM_PASSWORD_SETUP_REQUEST_COOLDOWN_SECONDS)}},
+            ],
+        },
+        {"$set": {
+            "password_setup_token_hash": token_hash,
+            "password_setup_token_expires_at": expires_at,
+            "password_setup_token_sent_at": now,
+            "updated_at": now,
+        }},
+        return_document=ReturnDocument.AFTER,
+    )
+    if not claimed:
+        return {"message": ALARM_PASSWORD_SETUP_GENERIC_MESSAGE}
+
+    html = f"""
+    <div style="max-width:640px;margin:0 auto;background:#090b10;color:#f8fafc;padding:28px;border-radius:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
+      <p style="color:#75e6c9;text-transform:uppercase;letter-spacing:.12em;font-size:12px;margin:0 0 10px 0;">TRB Home Monitoring</p>
+      <h1 style="font-size:26px;margin:0 0 14px 0;">Your one-time setup token</h1>
+      <p style="font-size:15px;line-height:1.6;color:#d1d5db;">Enter this token in the first-time setup form. It expires in {ALARM_PASSWORD_SETUP_TOKEN_TTL_SECONDS // 60} minutes and can be used only once.</p>
+      <p style="word-break:break-all;background:#111827;border:1px solid #263244;border-radius:12px;padding:16px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">{escape(setup_token)}</p>
+      <p style="font-size:13px;color:#9ca3af;">If you did not request this token, you can ignore this email. Your current password has not changed.</p>
+    </div>
+    """
+    try:
+        email_result = await send_alarm_email(
+            ALARM_SUPER_ADMIN_EMAIL,
+            "Your TRB Alarm one-time setup token",
+            html,
+        )
+    except Exception:
+        email_result = None
+        logger.exception("Failed to send TRB Alarm setup token")
+    if not email_result:
+        await db.alarm_users.update_one(
+            {"_id": user["_id"], "password_setup_token_hash": token_hash},
+            {"$unset": {
+                "password_setup_token_hash": "",
+                "password_setup_token_expires_at": "",
+                "password_setup_token_sent_at": "",
+            }},
+        )
+    return {"message": ALARM_PASSWORD_SETUP_GENERIC_MESSAGE}
 
 
 @api_router.post("/alarm/auth/complete-password-setup")
 async def alarm_complete_password_setup(payload: AlarmPasswordSetupRequest, response: Response):
     email = str(payload.email).strip().lower()
-    if email != ALARM_SUPER_ADMIN_EMAIL:
-        raise HTTPException(status_code=403, detail="Password setup is not available for this account")
-    if len(payload.new_password or "") < 10:
+    setup_token = (payload.setup_token or "").strip()
+    if email != ALARM_SUPER_ADMIN_EMAIL or len(setup_token) < 32 or len(setup_token) > 512:
+        raise HTTPException(status_code=404, detail="Password setup is not available")
+    if len(payload.new_password or "") < 10 or len(payload.new_password or "") > 200:
         raise HTTPException(status_code=400, detail="New password must be at least 10 characters")
-    user = await ensure_alarm_super_admin_user()
-    if not user.get("password_setup_required"):
-        raise HTTPException(status_code=409, detail="Password setup has already been completed")
-    now = alarm_now_iso()
-    await db.alarm_users.update_one(
-        {"_id": user["_id"]},
-        {"$set": {
-            "password_hash": hash_password(payload.new_password),
-            "password_setup_required": False,
-            "password_setup_completed_at": now,
-            "last_login_at": now,
-            "active": True,
-            "role": "super_admin",
-            "updated_at": now,
-        }},
+    now = utc_now()
+    user = await db.alarm_users.find_one_and_update(
+        {
+            "email": ALARM_SUPER_ADMIN_EMAIL,
+            "password_setup_required": True,
+            "password_setup_token_hash": hash_alarm_password_setup_token(setup_token),
+            "password_setup_token_expires_at": {"$gt": now},
+        },
+        {
+            "$set": {
+                "password_hash": hash_password(payload.new_password),
+                "password_setup_required": False,
+                "password_setup_completed_at": now,
+                "last_login_at": now,
+                "active": True,
+                "role": "super_admin",
+                "password_login_disabled": False,
+                "password_setup_token_consumed_at": now,
+                "updated_at": now,
+            },
+            "$unset": {
+                "password_setup_token_hash": "",
+                "password_setup_token_expires_at": "",
+                "password_setup_token_sent_at": "",
+            },
+        },
+        return_document=ReturnDocument.AFTER,
     )
-    refreshed = await db.alarm_users.find_one({"_id": user["_id"]}) or user
-    panel = await ensure_alarm_panel_for_user(refreshed)
-    await create_alarm_event(panel["_id"], refreshed, {
+    if not user:
+        raise HTTPException(status_code=404, detail="Password setup is not available")
+    panel = await ensure_alarm_panel_for_user(user)
+    await create_alarm_event(panel["_id"], user, {
         "type": "admin_password_setup",
         "title": "Super admin password set",
         "message": "The TRB Alarm super admin password was set.",
@@ -66093,9 +66796,9 @@ async def alarm_complete_password_setup(payload: AlarmPasswordSetupRequest, resp
         "category": "security",
         "status": "resolved",
     })
-    token = create_alarm_access_token(refreshed)
+    token = create_alarm_access_token(user)
     set_alarm_access_cookie(response, token)
-    return await get_alarm_state_payload(refreshed)
+    return await get_alarm_state_payload(user)
 
 
 @api_router.post("/alarm/auth/logout")
@@ -67197,10 +67900,9 @@ app.include_router(b2b_api.b2b_router)
 
 # CORS
 app.add_middleware(
-    CORSMiddleware,
+    LabelSiteCORSMiddleware,
     allow_credentials=True,
     allow_origins=build_cors_allow_origins(),
-    allow_origin_regex=r"^https://portal\.[a-z0-9.-]+\.[a-z]{2,63}$",
     allow_methods=["*"],
     allow_headers=["*"],
 )

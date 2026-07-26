@@ -977,10 +977,14 @@ export default function AdminExport() {
     }
   };
 
-  const handleTooLostExport = async (release) => {
+  const handleTooLostExport = async (release, { reprepareDraft = false } = {}) => {
     if (!release?.id || actionLoading) return;
-    const publishPreparedDraft = isTooLostDraftReady(release, toolostStatus?.is_sandbox);
-    if (publishPreparedDraft) {
+    const draftReady = isTooLostDraftReady(release, toolostStatus?.is_sandbox);
+    const publishPreparedDraft = draftReady && !reprepareDraft;
+    if (reprepareDraft) {
+      const confirmation = 'Reprepare this Too Lost draft? This refreshes its current metadata, delivery choices, and tracks without publishing it.';
+      if (!window.confirm(confirmation)) return;
+    } else if (publishPreparedDraft) {
       const confirmation = toolostStatus?.is_sandbox
         ? 'Submit this prepared draft to the Too Lost sandbox now?'
         : 'Publish this prepared Too Lost draft now? This sends it to Too Lost for distribution.';
@@ -994,7 +998,7 @@ export default function AdminExport() {
         isrc: (form.trackIsrcs || {})[trackNumber] || track.isrc || (release.tracks?.length === 1 ? form.isrc : '') || '',
       };
     });
-    setActionLoading(`toolost-${release.id}`);
+    setActionLoading(reprepareDraft ? `toolost-reprepare-${release.id}` : `toolost-${release.id}`);
     setErrorMessage('');
     setSuccessMessage('');
     try {
@@ -1004,6 +1008,7 @@ export default function AdminExport() {
         external_pre_save_url: form.external_pre_save_url || release.external_pre_save_url || '',
         tracks,
         submit_to_provider: publishPreparedDraft,
+        reprepare_draft: reprepareDraft,
       });
       if (!data || typeof data !== 'object' || !data.environment || !data.release || !data.toolost_release_id || !data.message) {
         throw new Error('Too Lost returned an incomplete success response; the queue will be refreshed before retry is allowed.');
@@ -1747,7 +1752,7 @@ export default function AdminExport() {
                   </p>
                 </div>
 
-                <div className="flex flex-col sm:flex-row gap-3">
+                <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3">
                   <Button
                     type="button"
                     variant="outline"
@@ -1760,6 +1765,23 @@ export default function AdminExport() {
                     ) : null}
                     Needs Fixes
                   </Button>
+                  {isTooLostDraftReady(selectedRelease, toolostStatus?.is_sandbox) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => handleTooLostExport(selectedRelease, { reprepareDraft: true })}
+                      disabled={Boolean(actionLoading) || selectedRelease.toolost_export_locked || !toolostStatus?.connected || (selectedRelease.is_cover_song && selectedRelease.cover_song_license_payment_status !== 'paid') || selectedRelease.is_exported || selectedRelease.exported_at}
+                      className="border-sky-400/25 text-sky-200 hover:bg-sky-500/10"
+                      data-testid={`reprepare-toolost-draft-${selectedRelease.id}`}
+                    >
+                      {actionLoading === `toolost-reprepare-${selectedRelease.id}` ? (
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                      ) : (
+                        <RefreshCw className="w-4 h-4 mr-2" />
+                      )}
+                      Reprepare Draft
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     onClick={() => handleTooLostExport(selectedRelease)}

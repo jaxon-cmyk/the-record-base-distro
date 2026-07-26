@@ -8,7 +8,7 @@ import { Textarea } from '../components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { Checkbox } from '../components/ui/checkbox';
 import { useAuth } from '../contexts/AuthContext';
-import { CheckCircle2, ExternalLink, Loader2, Mail, Search, ShieldCheck, Trash2, UploadCloud, Youtube } from 'lucide-react';
+import { CheckCircle2, ExternalLink, Loader2, Mail, RefreshCw, Search, ShieldCheck, Trash2, UploadCloud, Youtube } from 'lucide-react';
 import ManualReviewNotice from '../components/ManualReviewNotice';
 import { isManualReviewActive } from '../lib/manualReview';
 
@@ -268,7 +268,9 @@ export default function ContentIDDashboard() {
   const [releaseResult, setReleaseResult] = useState(null);
   const [dashboardWorking, setDashboardWorking] = useState(false);
   const [deletingId, setDeletingId] = useState('');
+  const [rescanningId, setRescanningId] = useState('');
   const [form, setForm] = useState({
+    submission_scope: 'track',
     artist_key: '',
     release_id: '',
     track_number: '',
@@ -410,6 +412,26 @@ export default function ContentIDDashboard() {
     () => (form.artist_key ? songOptions.filter((song) => song.artist_key === form.artist_key) : []),
     [form.artist_key, songOptions],
   );
+  const albumOptions = useMemo(() => {
+    if (!form.artist_key) return [];
+    return releaseOptions.flatMap((release) => {
+      const tracks = Array.isArray(release.tracks) ? release.tracks.filter(Boolean) : [];
+      if (tracks.length < 2) return [];
+      const artistKeys = getReleaseArtistNames(release).map(normalizeArtistKey);
+      if (!artistKeys.includes(form.artist_key)) return [];
+      const availableTracks = songOptions.filter((song) => song.release_id === release.id && song.artist_key === form.artist_key);
+      if (availableTracks.length !== tracks.length) return [];
+      return [{
+        release_id: release.id,
+        title: release.title || 'Untitled Album',
+        track_count: tracks.length,
+      }];
+    });
+  }, [form.artist_key, releaseOptions, songOptions]);
+  const selectedAlbumOption = useMemo(
+    () => albumOptions.find((album) => album.release_id === form.release_id) || null,
+    [albumOptions, form.release_id],
+  );
   const selectedSongValue = form.release_id ? `${form.release_id}:${form.track_number || 1}` : '';
   const selectedSongOption = useMemo(
     () => filteredSongOptions.find((song) => song.value === selectedSongValue) || songOptions.find((song) => song.value === selectedSongValue) || null,
@@ -431,12 +453,12 @@ export default function ContentIDDashboard() {
     && !submitting
     && form.artist_key
     && form.release_id
-    && filteredSongOptions.length > 0
+    && (form.submission_scope === 'album' ? selectedAlbumOption : filteredSongOptions.length > 0)
     && form.rights_owner_name.trim()
     && form.rights_attestation
     && form.content_id_terms_accepted
     && aiDisclosureComplete
-    && (form.audio_source !== 'upload' || form.file));
+    && (form.submission_scope === 'album' || form.audio_source !== 'upload' || form.file));
 
   useEffect(() => {
     if (!approvedApplications.length) return;
@@ -451,7 +473,7 @@ export default function ContentIDDashboard() {
       return;
     }
     if (!form.release_id || !form.rights_owner_name.trim() || !form.rights_attestation || !form.content_id_terms_accepted) return;
-    if (form.audio_source === 'upload' && !form.file) return;
+    if (form.submission_scope === 'track' && form.audio_source === 'upload' && !form.file) return;
     if (form.ai_usage !== 'none') {
       if (!form.ai_tool.trim() || ['none', 'unknown', 'suno_free_basic', 'other_free'].includes(form.ai_plan) || !form.ai_paid_plan_active_at_creation || !form.ai_rights_attestation) return;
     }
@@ -459,7 +481,25 @@ export default function ContentIDDashboard() {
     setSuccess('');
     setError('');
     try {
-      if (form.audio_source === 'upload') {
+      if (form.submission_scope === 'album') {
+        const { data } = await toolsAPI.createContentIdAlbumApplication({
+          release_id: form.release_id,
+          rights_owner_name: form.rights_owner_name.trim(),
+          rights_owner_email: form.rights_owner_email.trim() || undefined,
+          rights_attestation: form.rights_attestation,
+          content_id_terms_accepted: form.content_id_terms_accepted,
+          ai_usage: form.ai_usage,
+          ai_tool: form.ai_tool.trim() || undefined,
+          ai_plan: form.ai_plan,
+          ai_paid_plan_active_at_creation: form.ai_paid_plan_active_at_creation,
+          ai_generated_vocals: form.ai_generated_vocals,
+          ai_generated_instrumental: form.ai_generated_instrumental,
+          lyrics_origin: form.lyrics_origin,
+          ai_rights_attestation: form.ai_rights_attestation,
+          notes: form.notes.trim() || undefined,
+        });
+        setSuccess(data?.message || 'Entire album submitted to the Content ID acceptance queue.');
+      } else if (form.audio_source === 'upload') {
         const payload = new FormData();
         payload.append('release_id', form.release_id);
         payload.append('track_number', form.track_number || '1');
@@ -499,9 +539,12 @@ export default function ContentIDDashboard() {
           audio_source: 'existing',
         });
       }
-      setSuccess('Content ID application submitted to the acceptance queue.');
+      if (form.submission_scope !== 'album') {
+        setSuccess('Content ID application submitted to the acceptance queue.');
+      }
       setForm((current) => ({
         ...current,
+        submission_scope: 'track',
         artist_key: '',
         release_id: '',
         track_number: '',
@@ -603,6 +646,26 @@ export default function ContentIDDashboard() {
     }
   };
 
+  const rescanApplication = async (item) => {
+    if (manualReviewLocked) {
+      setError('Your account is under review. Content ID changes are locked for now.');
+      return;
+    }
+    if (!item?.id || ['queued', 'scanning'].includes(String(item.content_id_acrcloud_status || '').toLowerCase())) return;
+    setRescanningId(item.id);
+    setError('');
+    setSuccess('');
+    try {
+      const { data } = await toolsAPI.rescanContentIdApplication(item.id);
+      setSuccess(data?.message || 'Content ID rescan queued.');
+      await loadContentId();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not rescan the Content ID song.');
+    } finally {
+      setRescanningId('');
+    }
+  };
+
   const deleteApplication = async (item) => {
     if (manualReviewLocked) {
       setError('Your account is under review. Content ID changes are locked for now.');
@@ -695,6 +758,11 @@ export default function ContentIDDashboard() {
                         <span className={`rounded-full border px-3 py-1 text-xs ${getContentIdStatusClass(item.status)}`}>
                           {getContentIdStatusLabel(item.status)}
                         </span>
+                        {item.content_id_album_batch_id && (
+                          <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-gray-300">
+                            Album · {item.content_id_album_track_count || '?'} tracks
+                          </span>
+                        )}
                         {item.sourceaudio_track_id && (
                           <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-gray-300">
                             Track {item.sourceaudio_track_id}
@@ -740,6 +808,17 @@ export default function ContentIDDashboard() {
                           type="button"
                           size="sm"
                           variant="outline"
+                          onClick={() => rescanApplication(item)}
+                          disabled={manualReviewLocked || rescanningId === item.id || ['queued', 'scanning'].includes(String(item.content_id_acrcloud_status || '').toLowerCase())}
+                          className="border-sky-400/30 text-sky-200 hover:bg-sky-500/10"
+                        >
+                          {rescanningId === item.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
+                          Rescan
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
                           onClick={() => deleteApplication(item)}
                           disabled={manualReviewLocked || deletingId === item.id}
                           className="border-red-500/30 text-red-300 hover:bg-red-500/10"
@@ -761,7 +840,14 @@ export default function ContentIDDashboard() {
                   {pendingApplications.map((item) => (
                     <div key={item.id} className="flex flex-col gap-2 rounded-lg border border-white/10 bg-black/20 p-3 sm:flex-row sm:items-center sm:justify-between">
                       <div>
-                        <p className="font-medium text-white">{item.content_id_track_title || item.release_title || item.release?.title || 'Untitled track'}</p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-medium text-white">{item.content_id_track_title || item.release_title || item.release?.title || 'Untitled track'}</p>
+                          {item.content_id_album_batch_id && (
+                            <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-gray-300">
+                              Album · {item.content_id_album_track_count || '?'} tracks
+                            </span>
+                          )}
+                        </div>
                         <p className="text-sm text-gray-400">Rights owner: {item.rights_owner_name || 'N/A'}</p>
                         <ContentIdStages item={item} />
                         <AcrCloudSummary item={item} />
@@ -769,6 +855,17 @@ export default function ContentIDDashboard() {
 	                      <span className={`w-fit rounded-full border px-3 py-1 text-xs ${getContentIdStatusClass(item.status)}`}>
 	                        {getContentIdStatusLabel(item.status)}
 	                      </span>
+	                      <Button
+	                        type="button"
+	                        size="sm"
+	                        variant="outline"
+	                        onClick={() => rescanApplication(item)}
+	                        disabled={manualReviewLocked || rescanningId === item.id || ['queued', 'scanning'].includes(String(item.content_id_acrcloud_status || '').toLowerCase())}
+	                        className="w-fit border-sky-400/30 text-sky-200 hover:bg-sky-500/10"
+	                      >
+	                        {rescanningId === item.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
+	                        Rescan
+	                      </Button>
 	                      <Button
 	                        type="button"
 	                        size="sm"
@@ -923,7 +1020,7 @@ export default function ContentIDDashboard() {
                   </div>
                   <div>
                     <h2 className="font-unbounded text-lg text-white">{hasDashboardAccess ? 'Submit Another Release' : 'Apply For Content ID'}</h2>
-                    <p className="text-sm text-gray-400">Send a song into the Content ID review flow.</p>
+                    <p className="text-sm text-gray-400">Send one song or an entire album into the Content ID review flow.</p>
                   </div>
                 </div>
                 <div className="space-y-4">
@@ -956,18 +1053,49 @@ export default function ContentIDDashboard() {
                     </Select>
                   </div>
 
+                  <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                    <Label className="text-gray-300">Submission Type</Label>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={() => setForm((current) => ({ ...current, submission_scope: 'track', release_id: '', track_number: '' }))}
+                        className={`rounded-lg border px-4 py-3 text-left text-sm transition ${form.submission_scope === 'track' ? 'border-white/30 bg-white/10 text-white' : 'border-white/10 bg-black/20 text-gray-300 hover:bg-white/5'}`}
+                      >
+                        <span className="font-medium">One Song</span>
+                        <span className="mt-1 block text-xs text-gray-500">Submit one track from a release.</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setForm((current) => ({ ...current, submission_scope: 'album', release_id: '', track_number: '', audio_source: 'existing', file: null }))}
+                        className={`rounded-lg border px-4 py-3 text-left text-sm transition ${form.submission_scope === 'album' ? 'border-white/30 bg-white/10 text-white' : 'border-white/10 bg-black/20 text-gray-300 hover:bg-white/5'}`}
+                      >
+                        <span className="font-medium">Entire Album</span>
+                        <span className="mt-1 block text-xs text-gray-500">Submit every eligible track together.</span>
+                      </button>
+                    </div>
+                  </div>
+
                   <div>
-                    <Label className="text-gray-300">Song</Label>
+                    <Label className="text-gray-300">{form.submission_scope === 'album' ? 'Album or EP' : 'Song'}</Label>
                     <Select
-                      value={selectedSongValue}
+                      value={form.submission_scope === 'album' ? form.release_id : selectedSongValue}
                       disabled={!form.artist_key}
                       onValueChange={(value) => {
-                        const [releaseId, trackNumber] = value.split(':');
-                        setForm((current) => ({ ...current, release_id: releaseId, track_number: trackNumber || '1' }));
+                        if (form.submission_scope === 'album') {
+                          setForm((current) => ({ ...current, release_id: value, track_number: '' }));
+                        } else {
+                          const [releaseId, trackNumber] = value.split(':');
+                          setForm((current) => ({ ...current, release_id: releaseId, track_number: trackNumber || '1' }));
+                        }
                       }}
                     >
                       <SelectTrigger className="mt-1 h-auto min-h-10 bg-surface-elevated border-white/10 py-2 text-white">
-                        {selectedSongOption ? (
+                        {form.submission_scope === 'album' && selectedAlbumOption ? (
+                          <span className="flex min-w-0 flex-col items-start text-left">
+                            <span className="max-w-full truncate">{selectedAlbumOption.title}</span>
+                            <span className="max-w-full truncate text-xs text-gray-500">{selectedAlbumOption.track_count} tracks</span>
+                          </span>
+                        ) : form.submission_scope === 'track' && selectedSongOption ? (
                           <span className="flex min-w-0 flex-col items-start text-left">
                             <span className="max-w-full truncate">{selectedSongOption.title}</span>
                             <span className="max-w-full truncate text-xs text-gray-500">
@@ -975,11 +1103,11 @@ export default function ContentIDDashboard() {
                             </span>
                           </span>
                         ) : (
-                          <SelectValue placeholder={form.artist_key ? 'Choose the song to submit' : 'Choose an artist first'} />
+                          <SelectValue placeholder={form.artist_key ? form.submission_scope === 'album' ? 'Choose the album or EP' : 'Choose the song to submit' : 'Choose an artist first'} />
                         )}
                       </SelectTrigger>
                       <SelectContent className="bg-surface border-white/10">
-                        {filteredSongOptions.map((song) => (
+                        {form.submission_scope === 'track' && filteredSongOptions.map((song) => (
                           <SelectItem key={song.value} value={song.value} className="py-2 text-white">
                             <span className="flex min-w-0 flex-col">
                               <span className="truncate">{song.title}</span>
@@ -989,17 +1117,31 @@ export default function ContentIDDashboard() {
                             </span>
                           </SelectItem>
                         ))}
+                        {form.submission_scope === 'album' && albumOptions.map((album) => (
+                          <SelectItem key={album.release_id} value={album.release_id} className="py-2 text-white">
+                            <span className="flex min-w-0 flex-col">
+                              <span className="truncate">{album.title}</span>
+                              <span className="truncate text-xs text-gray-500">{album.track_count} tracks</span>
+                            </span>
+                          </SelectItem>
+                        ))}
                         {!form.artist_key && (
                           <SelectItem value="choose-artist" disabled className="text-gray-400">Choose an artist first</SelectItem>
                         )}
-                        {form.artist_key && filteredSongOptions.length === 0 && (
+                        {form.artist_key && form.submission_scope === 'track' && filteredSongOptions.length === 0 && (
                           <SelectItem value="none" disabled className="text-gray-400">No available songs for this artist</SelectItem>
+                        )}
+                        {form.artist_key && form.submission_scope === 'album' && albumOptions.length === 0 && (
+                          <SelectItem value="none" disabled className="text-gray-400">No complete albums available for this artist</SelectItem>
                         )}
                       </SelectContent>
                     </Select>
+                    {form.submission_scope === 'album' && (
+                      <p className="mt-2 text-xs text-gray-500">Every track is preflighted before any application is created. Duplicate ISRCs, titles, audio, active Content ID songs, and prior moderation matches are rejected.</p>
+                    )}
                   </div>
 
-                  <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                  {form.submission_scope === 'track' && <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
                     <Label className="text-gray-300">Audio Source</Label>
                     <div className="mt-3 grid gap-3 sm:grid-cols-2">
                       <button
@@ -1030,7 +1172,7 @@ export default function ContentIDDashboard() {
                         {form.file && <p className="mt-2 text-xs text-gray-400">{form.file.name}</p>}
                       </div>
                     )}
-                  </div>
+                  </div>}
 
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div>
@@ -1189,7 +1331,7 @@ export default function ContentIDDashboard() {
                       className="mt-1"
                     />
                     <span className="text-sm text-gray-300">
-                      I confirm that I own 100% of the rights to this song and that it does not contain uncleared samples, beats, loops, covers, remixes, or third-party content.
+                      I confirm that I own 100% of the rights to {form.submission_scope === 'album' ? 'every song in this album' : 'this song'} and that the submission does not contain uncleared samples, beats, loops, covers, remixes, or third-party content.
                     </span>
                   </label>
 
@@ -1200,7 +1342,7 @@ export default function ContentIDDashboard() {
                       className="mt-1"
                     />
                     <span className="text-sm text-gray-300">
-                      I accept the YouTube Content ID terms. I understand I will receive 70% of net Content ID earnings actually received for this track after platform, provider, processing, tax, refund, chargeback, and third-party deductions, and that I am responsible for any rights issues, claims, disputes, or penalties caused by my submission.
+                      I accept the YouTube Content ID terms. I understand I will receive 70% of net Content ID earnings actually received for {form.submission_scope === 'album' ? 'these tracks' : 'this track'} after platform, provider, processing, tax, refund, chargeback, and third-party deductions, and that I am responsible for any rights issues, claims, disputes, or penalties caused by my submission.
                     </span>
                   </label>
 
@@ -1210,7 +1352,7 @@ export default function ContentIDDashboard() {
                     className="bg-white text-black hover:bg-white/90"
                   >
                     {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Mail className="mr-2 h-4 w-4" />}
-                    Submit Application
+                    {form.submission_scope === 'album' ? 'Submit Entire Album' : 'Submit Application'}
                   </Button>
                 </div>
               </div>

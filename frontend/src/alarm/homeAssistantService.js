@@ -17,12 +17,40 @@ export async function loginWithPassword(email, password) {
   return data;
 }
 
-export async function loginWithDemoAccount(name = "Monitoring Operator") {
-  const { data } = await api.post("/auth/demo", {
-    email: "alarm-demo@therecordbase.com",
-    name,
+export async function requestPasswordSetupToken(email) {
+  const { data } = await api.post("/auth/password-setup-check", { email });
+  return data;
+}
+
+export async function completePasswordSetup(email, setupToken, newPassword) {
+  const { data } = await api.post("/auth/complete-password-setup", {
+    email,
+    setup_token: setupToken,
+    new_password: newPassword,
   });
   return data;
+}
+
+export function formatAlarmApiError(error, fallback = "Something went wrong. Please try again.") {
+  const payload = error?.response?.data;
+  const detail = payload?.detail ?? payload?.message;
+  if (typeof detail === "string" && detail.trim()) return detail.trim();
+  if (Array.isArray(detail)) {
+    const messages = detail
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (typeof item?.msg === "string") return item.msg;
+        return "";
+      })
+      .filter(Boolean);
+    if (messages.length) return messages.join(" ");
+  }
+  if (typeof detail?.msg === "string" && detail.msg.trim()) return detail.msg.trim();
+  return fallback;
+}
+
+export function isAlarmAuthError(error) {
+  return [401, 403].includes(Number(error?.response?.status));
 }
 
 export async function linkTrbAccount() {

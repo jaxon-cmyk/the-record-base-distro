@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { BadgeCheck, Download, ExternalLink, Loader2, Search, ShieldCheck, Trash2, UploadCloud, XCircle } from 'lucide-react';
+import { BadgeCheck, Download, ExternalLink, Loader2, RefreshCw, Search, ShieldCheck, Trash2, UploadCloud, XCircle } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { toast } from '../../components/ui/sonner';
@@ -431,6 +431,7 @@ export default function AdminContentID() {
   const [loading, setLoading] = useState(true);
   const [workingId, setWorkingId] = useState('');
   const [deletingId, setDeletingId] = useState('');
+  const [rescanningId, setRescanningId] = useState('');
   const [search, setSearch] = useState('');
   const [logSearch, setLogSearch] = useState('');
   const [notesById, setNotesById] = useState({});
@@ -596,6 +597,20 @@ export default function AdminContentID() {
       toast.error(extractErrorDetail(err, 'Could not delete the Content ID record.'));
     } finally {
       setDeletingId('');
+    }
+  };
+
+  const rescanContentIdCase = async (item) => {
+    if (!item?.id || ['queued', 'scanning'].includes(String(item.content_id_acrcloud_status || '').toLowerCase())) return;
+    setRescanningId(item.id);
+    try {
+      const { data } = await adminAPI.rescanYoutubeResolutionCase(item.id);
+      toast.success(data?.message || 'Content ID rescan queued.');
+      await loadCenter();
+    } catch (err) {
+      toast.error(extractErrorDetail(err, 'Could not rescan the Content ID song.'));
+    } finally {
+      setRescanningId('');
     }
   };
 
@@ -1528,6 +1543,15 @@ export default function AdminContentID() {
                     </div>
                     <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-1">
                       <Button
+                        onClick={() => rescanContentIdCase(item)}
+                        disabled={Boolean(workingId) || bulkWorking || rescanningId === item.id || ['queued', 'scanning'].includes(String(item.content_id_acrcloud_status || '').toLowerCase())}
+                        variant="outline"
+                        className="border-sky-400/30 text-sky-200 hover:bg-sky-500/10"
+                      >
+                        {rescanningId === item.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
+                        Rescan
+                      </Button>
+                      <Button
                         onClick={() => updateApplication(item, 'SOURCEAUDIO_SUBMITTED')}
                         disabled={Boolean(workingId) || bulkWorking}
                         className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
@@ -1671,6 +1695,15 @@ export default function AdminContentID() {
                   )}
 	                  <ContentIdAudioPreview item={item} />
 	                  <AcrCloudSummary item={item} />
+	                  <Button
+	                    onClick={() => rescanContentIdCase(item)}
+	                    disabled={rescanningId === item.id || ['queued', 'scanning'].includes(String(item.content_id_acrcloud_status || '').toLowerCase())}
+	                    variant="outline"
+	                    className="mt-4 mr-2 border-sky-400/30 text-sky-200 hover:bg-sky-500/10"
+	                  >
+	                    {rescanningId === item.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
+	                    Rescan
+	                  </Button>
 	                  <Button
 	                    onClick={() => deleteContentIdCase(item)}
 	                    disabled={deletingId === item.id}

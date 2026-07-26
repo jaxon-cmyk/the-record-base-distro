@@ -169,13 +169,40 @@ function StatusPill({ children, tone = "neutral" }) {
   return <span className={`sentinel-pill ${tone}`}>{children}</span>;
 }
 
-function LoginScreen({ onLogin, onLinkTrb, loading, linking, error, trbUser }) {
-  const [username, setUsername] = useState("admin");
-  const [password, setPassword] = useState("changeme");
+function LoginScreen({
+  onLogin,
+  onLinkTrb,
+  onRequestSetup,
+  onCompleteSetup,
+  loading,
+  linking,
+  setupLoading,
+  error,
+  setupError,
+  setupMessage,
+  trbUser,
+}) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [showSetup, setShowSetup] = useState(false);
+  const [setupEmail, setSetupEmail] = useState("");
+  const [setupToken, setSetupToken] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
 
   const submit = (event) => {
     event.preventDefault();
     onLogin(username.trim(), password);
+  };
+
+  const requestSetup = (event) => {
+    event.preventDefault();
+    onRequestSetup(setupEmail.trim());
+  };
+
+  const completeSetup = (event) => {
+    event.preventDefault();
+    onCompleteSetup(setupEmail.trim(), setupToken.trim(), newPassword, confirmPassword);
   };
 
   return (
@@ -189,12 +216,12 @@ function LoginScreen({ onLogin, onLinkTrb, loading, linking, error, trbUser }) {
         <p className="sentinel-copy">{DISCLAIMER}</p>
         <form onSubmit={submit} className="sentinel-form">
           <label>
-            Username
-            <input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" />
+            Email
+            <input value={username} onChange={(event) => setUsername(event.target.value)} type="email" autoComplete="username" required />
           </label>
           <label>
             Password
-            <input value={password} onChange={(event) => setPassword(event.target.value)} type="password" autoComplete="current-password" />
+            <input value={password} onChange={(event) => setPassword(event.target.value)} type="password" autoComplete="current-password" required />
           </label>
           {error ? <div className="sentinel-error">{error}</div> : null}
           <Button tone="primary" disabled={loading}>
@@ -208,7 +235,41 @@ function LoginScreen({ onLogin, onLinkTrb, loading, linking, error, trbUser }) {
             </Button>
           ) : null}
         </form>
-        <p className="sentinel-hint">Signed-in TRB users can link this monitor to their main account. Development fallback: admin / changeme.</p>
+        <p className="sentinel-hint">Signed-in TRB users can link this monitor to their main account.</p>
+        <Button type="button" onClick={() => setShowSetup((current) => !current)} disabled={loading || setupLoading}>
+          {showSetup ? "Hide first-time setup" : "First-time super admin setup"}
+        </Button>
+        {showSetup ? (
+          <form onSubmit={completeSetup} className="sentinel-form">
+            <p className="sentinel-hint">Request a short-lived, one-time token. It is sent only to the configured super-admin email.</p>
+            <label>
+              Super-admin email
+              <input value={setupEmail} onChange={(event) => setSetupEmail(event.target.value)} type="email" autoComplete="email" required />
+            </label>
+            <Button type="button" onClick={requestSetup} disabled={setupLoading || !setupEmail.trim()}>
+              {setupLoading ? <RefreshCw size={16} className="sentinel-spin" /> : <Lock size={16} />}
+              Email one-time token
+            </Button>
+            <label>
+              One-time setup token
+              <input value={setupToken} onChange={(event) => setSetupToken(event.target.value)} autoComplete="one-time-code" required />
+            </label>
+            <label>
+              New password
+              <input value={newPassword} onChange={(event) => setNewPassword(event.target.value)} type="password" autoComplete="new-password" minLength={10} required />
+            </label>
+            <label>
+              Confirm new password
+              <input value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} type="password" autoComplete="new-password" minLength={10} required />
+            </label>
+            {setupMessage ? <p className="sentinel-hint">{setupMessage}</p> : null}
+            {setupError ? <div className="sentinel-error">{setupError}</div> : null}
+            <Button tone="primary" disabled={setupLoading}>
+              {setupLoading ? <RefreshCw size={16} className="sentinel-spin" /> : <ShieldCheck size={16} />}
+              Complete secure setup
+            </Button>
+          </form>
+        ) : null}
       </section>
     </main>
   );
@@ -506,6 +567,9 @@ export default function SafeBasePanel() {
   const [loading, setLoading] = useState(true);
   const [linking, setLinking] = useState(false);
   const [loginError, setLoginError] = useState("");
+  const [setupLoading, setSetupLoading] = useState(false);
+  const [setupError, setSetupError] = useState("");
+  const [setupMessage, setSetupMessage] = useState("");
   const [connection, setConnection] = useState("reconnecting");
   const [readOnly, setReadOnly] = useState(false);
   const [filter, setFilter] = useState("All");
@@ -526,6 +590,7 @@ export default function SafeBasePanel() {
       const payload = await alarmApi.getSessionState();
       applyState(payload, "online");
     } catch (error) {
+      setState(null);
       setConnection("offline");
     } finally {
       setLoading(false);
@@ -534,33 +599,70 @@ export default function SafeBasePanel() {
 
   useEffect(() => {
     loadState();
+  }, [loadState]);
+
+  const hasAlarmSession = Boolean(state);
+
+  useEffect(() => {
+    if (!hasAlarmSession) return undefined;
     const interval = window.setInterval(async () => {
       try {
         const payload = await alarmApi.refreshState();
         applyState(payload, "online");
-      } catch {
+      } catch (error) {
+        if (alarmApi.isAlarmAuthError(error)) {
+          setState(null);
+          setConnection("offline");
+          return;
+        }
         setConnection((current) => (current === "offline" ? "offline" : "reconnecting"));
       }
     }, 15000);
     return () => window.clearInterval(interval);
-  }, [applyState, loadState]);
+  }, [applyState, hasAlarmSession]);
 
   const login = async (username, password) => {
     setLoginError("");
     setLoading(true);
     try {
-      const payload = username === "admin" && password === "changeme"
-        ? await alarmApi.loginWithDemoAccount("Monitoring Operator")
-        : await alarmApi.loginWithPassword(username, password);
+      const payload = await alarmApi.loginWithPassword(username, password);
       applyState(payload, "online");
     } catch (error) {
-      if (username === "admin" && password === "changeme") {
-        applyState(buildFallbackState(), "offline");
-      } else {
-        setLoginError(error?.response?.data?.detail || "Could not sign in to the private monitor.");
-      }
+      setLoginError(alarmApi.formatAlarmApiError(error, "Could not sign in to the private monitor."));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const requestPasswordSetup = async (email) => {
+    setSetupError("");
+    setSetupMessage("");
+    setSetupLoading(true);
+    try {
+      const payload = await alarmApi.requestPasswordSetupToken(email);
+      setSetupMessage(payload?.message || "If first-time setup is available, a one-time token has been sent.");
+    } catch (error) {
+      setSetupError(alarmApi.formatAlarmApiError(error, "Could not request a setup token."));
+    } finally {
+      setSetupLoading(false);
+    }
+  };
+
+  const completePasswordSetup = async (email, setupToken, newPassword, confirmPassword) => {
+    setSetupError("");
+    setSetupMessage("");
+    if (newPassword !== confirmPassword) {
+      setSetupError("Passwords do not match.");
+      return;
+    }
+    setSetupLoading(true);
+    try {
+      const payload = await alarmApi.completePasswordSetup(email, setupToken, newPassword);
+      applyState(payload, "online");
+    } catch (error) {
+      setSetupError(alarmApi.formatAlarmApiError(error, "Could not complete secure setup."));
+    } finally {
+      setSetupLoading(false);
     }
   };
 
@@ -572,7 +674,7 @@ export default function SafeBasePanel() {
       const payload = await alarmApi.linkTrbAccount();
       applyState(payload, "online");
     } catch (error) {
-      setLoginError(error?.response?.data?.detail || "Could not link this monitor to your TRB account.");
+      setLoginError(alarmApi.formatAlarmApiError(error, "Could not link this monitor to your TRB account."));
     } finally {
       setLinking(false);
       setLoading(false);
@@ -750,9 +852,14 @@ export default function SafeBasePanel() {
       <LoginScreen
         onLogin={login}
         onLinkTrb={linkTrbAccount}
+        onRequestSetup={requestPasswordSetup}
+        onCompleteSetup={completePasswordSetup}
         loading={loading}
         linking={linking}
+        setupLoading={setupLoading}
         error={loginError}
+        setupError={setupError}
+        setupMessage={setupMessage}
         trbUser={trbUser}
       />
     );
