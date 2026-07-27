@@ -14979,17 +14979,113 @@ def afclip_output_reports_clipping(output: str) -> bool:
     return False
 
 
+def parse_ebur128_true_peak_dbfs(output: str) -> Optional[float]:
+    matches = re.findall(
+        r"(?i)Peak:\s*(-?(?:\d+(?:\.\d+)?|inf))\s*dBFS",
+        str(output or ""),
+    )
+    if not matches:
+        return None
+    if matches[-1].lower() == "-inf":
+        return float("-inf")
+    try:
+        return float(matches[-1])
+    except ValueError:
+        return None
+
+
+async def run_adm_compatibility_preflight(mastered_path: Path, job_dir: Path, *, apple_reason: str) -> dict:
+    """Fallback AAC/true-peak check when Apple's AAC encoder is unavailable."""
+    ffmpeg_path = resolve_media_binary("ffmpeg", FFMPEG_BINARY_PATH)
+    if not ffmpeg_path:
+        return {
+            "status": "tools_unavailable",
+            "passed": False,
+            "compatibility_passed": False,
+            "method": "ffmpeg_aac_ebur128",
+            "message": f"{apple_reason} FFmpeg is also unavailable for the compatibility preflight.",
+        }
+    encoded_path = job_dir / "adm-fallback-audition.m4a"
+    checks = []
+    try:
+        encode_result = await run_adm_terminal_command(
+            ffmpeg_path,
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel", "error",
+            "-y",
+            "-i", str(mastered_path),
+            "-vn",
+            "-c:a", "aac",
+            "-b:a", "256k",
+            "-ac", "2",
+            str(encoded_path),
+            cwd=job_dir,
+        )
+        encoded = encode_result["returncode"] == 0 and encoded_path.is_file()
+        checks.append({"stage": "fallback_aac_256", "passed": encoded})
+        if not encoded:
+            return {
+                "status": "failed",
+                "passed": False,
+                "compatibility_passed": False,
+                "method": "ffmpeg_aac_ebur128",
+                "message": "The fallback 256 kbps AAC audition could not be encoded.",
+                "checks": checks,
+            }
+
+        peak_result = await run_adm_terminal_command(
+            ffmpeg_path,
+            "-nostdin",
+            "-hide_banner",
+            "-i", str(encoded_path),
+            "-filter_complex", "ebur128=peak=true",
+            "-f", "null",
+            "-",
+            cwd=job_dir,
+        )
+        true_peak_dbfs = parse_ebur128_true_peak_dbfs(peak_result.get("output") or "")
+        clean_peak = peak_result["returncode"] == 0 and true_peak_dbfs is not None and true_peak_dbfs <= 0
+        checks.append({
+            "stage": "fallback_aac_true_peak",
+            "passed": clean_peak,
+            "true_peak_dbfs": true_peak_dbfs if true_peak_dbfs is not None and math.isfinite(true_peak_dbfs) else None,
+        })
+        if not clean_peak:
+            return {
+                "status": "failed",
+                "passed": False,
+                "compatibility_passed": False,
+                "method": "ffmpeg_aac_ebur128",
+                "message": "The fallback AAC audition clipped or its true peak could not be measured.",
+                "checks": checks,
+            }
+        return {
+            "status": "compatibility_passed",
+            "passed": False,
+            "compatibility_passed": True,
+            "method": "ffmpeg_aac_ebur128",
+            "message": (
+                "The 256 kbps AAC compatibility audition passed decoded true-peak checks. "
+                f"Apple-native audition was unavailable: {apple_reason}"
+            ),
+            "true_peak_dbfs": true_peak_dbfs if math.isfinite(true_peak_dbfs) else None,
+            "checks": checks,
+        }
+    finally:
+        remove_file_if_exists(encoded_path)
+
+
 async def run_apple_digital_master_preflight(mastered_path: Path, job_dir: Path) -> dict:
     """Audition a master through Apple's AAC encoder and check PCM/AAC clipping."""
     afconvert_path = resolve_media_binary("afconvert", os.environ.get("ADM_AFCONVERT_PATH", ""))
     afclip_path = resolve_media_binary("afclip", os.environ.get("ADM_AFCLIP_PATH", ""))
     if not afconvert_path or not afclip_path:
-        return {
-            "status": "tools_unavailable",
-            "passed": False,
-            "method": "apple_afconvert_afclip",
-            "message": "Apple afconvert and afclip must be installed on the mastering worker.",
-        }
+        return await run_adm_compatibility_preflight(
+            mastered_path,
+            job_dir,
+            apple_reason="Apple afconvert or afclip is unavailable.",
+        )
 
     intermediate_path = job_dir / "adm-audition.caf"
     encoded_path = job_dir / "adm-audition.m4a"
@@ -15047,15 +15143,17 @@ async def run_apple_digital_master_preflight(mastered_path: Path, job_dir: Path)
         checks.append({"stage": "apple_aac_256", "passed": encode_result["returncode"] == 0})
         if encode_result["returncode"] != 0 or not encoded_path.is_file():
             encoder_unavailable = "format 'aac' is unknown" in str(encode_result.get("output") or "").lower()
+            if encoder_unavailable:
+                return await run_adm_compatibility_preflight(
+                    mastered_path,
+                    job_dir,
+                    apple_reason="The installed afconvert does not expose Apple's AAC encoder.",
+                )
             return {
-                "status": "encoder_unavailable" if encoder_unavailable else "failed",
+                "status": "failed",
                 "passed": False,
                 "method": "apple_afconvert_afclip",
-                "message": (
-                    "The installed afconvert does not expose Apple's AAC encoder."
-                    if encoder_unavailable
-                    else "Apple afconvert could not create the 256 kbps AAC audition."
-                ),
+                "message": "Apple afconvert could not create the 256 kbps AAC audition.",
                 "checks": checks,
             }
 
@@ -15087,6 +15185,49 @@ async def run_apple_digital_master_preflight(mastered_path: Path, job_dir: Path)
         remove_file_if_exists(encoded_path)
         for generated_wav in set(job_dir.glob("*.wav")) - initial_wav_paths:
             remove_file_if_exists(generated_wav)
+
+
+async def retry_mastering_adm_preflight(job_id: str) -> None:
+    """Refresh an older unavailable ADM result without duplicating concurrent work."""
+    claim = await db.mastering_jobs.update_one(
+        {
+            "id": job_id,
+            "status": "ready",
+            "apple_digital_master_source_eligible": True,
+            "apple_digital_master_preflight.status": {"$in": ["tools_unavailable", "encoder_unavailable"]},
+        },
+        {"$set": {
+            "apple_digital_master_preflight.status": "retrying",
+            "apple_digital_master_preflight.message": "ADM compatibility preflight is running.",
+            "updated_at": utc_now().isoformat(),
+        }},
+    )
+    if claim.modified_count == 0:
+        return
+    job = await db.mastering_jobs.find_one({"id": job_id})
+    mastered_path = Path(str((job or {}).get("mastered_path") or "")).resolve()
+    job_dir = (MASTERING_UPLOAD_DIR / job_id).resolve()
+    if mastered_path.parent != job_dir or not mastered_path.is_file():
+        result = {
+            "status": "failed",
+            "passed": False,
+            "compatibility_passed": False,
+            "method": "ffmpeg_aac_ebur128",
+            "message": "The mastered WAV is unavailable for ADM preflight.",
+        }
+    else:
+        async with mastering_worker_slot():
+            result = await run_apple_digital_master_preflight(mastered_path, job_dir)
+    retry_count = int(((job or {}).get("apple_digital_master_preflight") or {}).get("retry_count") or 0) + 1
+    result["retry_count"] = retry_count
+    result["checked_at"] = utc_now().isoformat()
+    await db.mastering_jobs.update_one(
+        {"id": job_id},
+        {"$set": {
+            "apple_digital_master_preflight": result,
+            "updated_at": utc_now().isoformat(),
+        }},
+    )
 
 
 def mastering_ffmpeg_prefix(ffmpeg_path: str) -> list[str]:
@@ -32017,7 +32158,7 @@ async def reset_password(data: ResetPasswordRequest):
 
 
 @api_router.get("/mastering")
-async def get_mastering_dashboard(request: Request):
+async def get_mastering_dashboard(request: Request, background_tasks: BackgroundTasks):
     user = await get_current_user(request)
     require_ai_mastering_access(user)
     user_id = str(user.get("_id") or "")
@@ -32025,6 +32166,15 @@ async def get_mastering_dashboard(request: Request):
         {"user_id": user_id},
         {"_id": 0},
     ).sort("created_at", -1).to_list(100)
+    for job in jobs[:3]:
+        preflight = job.get("apple_digital_master_preflight") or {}
+        if (
+            job.get("status") == "ready"
+            and job.get("apple_digital_master_source_eligible") is True
+            and preflight.get("status") in {"tools_unavailable", "encoder_unavailable"}
+            and int(preflight.get("retry_count") or 0) < 3
+        ):
+            background_tasks.add_task(retry_mastering_adm_preflight, str(job.get("id") or ""))
     unlimited = user_has_mastering_unlimited(user)
     return {
         "free_access": user_has_ai_mastering_access(user),

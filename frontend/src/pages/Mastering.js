@@ -134,7 +134,11 @@ export default function Mastering() {
   const admPreflight = activeJob?.apple_digital_master_preflight;
 
   useEffect(() => {
-    if (!activeJob || !['queued', 'processing'].includes(activeJob.status)) return undefined;
+    const admRetrying = activeJob?.apple_digital_master_source_eligible === true
+      && ['tools_unavailable', 'encoder_unavailable', 'retrying'].includes(activeJob?.apple_digital_master_preflight?.status)
+      && (activeJob?.apple_digital_master_preflight?.status === 'retrying'
+        || Number(activeJob?.apple_digital_master_preflight?.retry_count || 0) < 3);
+    if (!activeJob || (!['queued', 'processing'].includes(activeJob.status) && !admRetrying)) return undefined;
     const timer = window.setInterval(() => {
       loadDashboard().catch(() => {});
     }, 2500);
@@ -334,6 +338,10 @@ export default function Mastering() {
                   <div className={`mt-4 rounded-xl border px-4 py-3 text-sm ${admPreflight?.passed ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200' : 'border-white/10 bg-white/[0.03] text-gray-400'}`}>
                     {admPreflight?.passed
                       ? `ADM terminal preflight passed · 24-bit ${formatSampleRate(activeJob.output_sample_rate_hz)} WAV · Apple 256 kbps AAC audition and PCM/AAC clipping checks passed.`
+                      : admPreflight?.status === 'retrying'
+                        ? 'ADM compatibility preflight is running automatically…'
+                      : admPreflight?.compatibility_passed
+                        ? `ADM compatibility preflight passed · 24-bit ${formatSampleRate(activeJob.output_sample_rate_hz)} WAV · 256 kbps AAC decoded true peak ${admPreflight.true_peak_dbfs ?? 'below 0'} dBFS. Apple-native AAC audition is still required for official ADM delivery.`
                       : activeJob.apple_digital_master_source_eligible === true && ['tools_unavailable', 'encoder_unavailable'].includes(admPreflight?.status)
                         ? `Apple source profile eligible · 24-bit ${formatSampleRate(activeJob.output_sample_rate_hz)} WAV. ADM terminal preflight is pending because an Apple terminal tool or the Apple AAC encoder is unavailable on the mastering worker.`
                         : activeJob.apple_digital_master_source_eligible === true && admPreflight?.status === 'failed'

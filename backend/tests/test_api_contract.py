@@ -367,6 +367,17 @@ def test_adm_afclip_parser_detects_nonzero_clip_totals():
     assert server.afclip_output_reports_clipping("Total inter-sample clips: 2") is True
 
 
+def test_adm_true_peak_parser_uses_the_final_ebur128_summary():
+    output = """
+      Peak:       -0.2 dBFS
+      Summary:
+      Peak:       -1.1 dBFS
+    """
+
+    assert server.parse_ebur128_true_peak_dbfs(output) == -1.1
+    assert server.parse_ebur128_true_peak_dbfs("no summary") is None
+
+
 def test_mastering_ffmpeg_is_single_threaded_and_noninteractive():
     prefix = server.mastering_ffmpeg_prefix("/usr/bin/ffmpeg")
 
