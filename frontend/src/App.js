@@ -762,7 +762,7 @@ function CoreApp() {
             </ProtectedRoute>
           } />
           <Route path="/mastering" element={
-            <ProtectedRoute>
+            <ProtectedRoute requiredAccess="ai_mastering">
               <Mastering />
             </ProtectedRoute>
           } />

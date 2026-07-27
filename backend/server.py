@@ -14760,6 +14760,7 @@ MASTERING_MAX_LOSSY_BYTES = 50 * 1024 * 1024
 MASTERING_PREVIEW_SECONDS = 30
 MASTERING_INTENSITIES = {"low", "medium", "high"}
 MASTERING_EQ_OPTIONS = {"brighter", "bright", "neutral", "warm", "warmer"}
+MASTERING_APPLE_SAMPLE_RATES = {44100, 48000, 88200, 96000, 176400, 192000}
 MASTERING_MAX_CONCURRENT_JOBS = 1
 MASTERING_MAX_QUEUE_DEPTH = max(2, min(100, int(os.environ.get("MASTERING_MAX_QUEUE_DEPTH", "20") or 20)))
 MASTERING_FFMPEG_THREADS = 1
@@ -14768,6 +14769,7 @@ MASTERING_MAX_TRACK_SECONDS = max(60, min(7200, int(os.environ.get("MASTERING_MA
 MASTERING_NICE_LEVEL = max(0, min(19, int(os.environ.get("MASTERING_NICE_LEVEL", "15") or 15)))
 MASTERING_MEMORY_LIMIT_MB = max(256, min(1024, int(os.environ.get("MASTERING_MEMORY_LIMIT_MB", "512") or 512)))
 MASTERING_MEMORY_LIMIT_BYTES = MASTERING_MEMORY_LIMIT_MB * 1024 * 1024
+MASTERING_ADM_PREFLIGHT_TIMEOUT_SECONDS = 300
 _mastering_worker_semaphore = asyncio.Semaphore(MASTERING_MAX_CONCURRENT_JOBS)
 MASTERING_WORKER_LOCK_PATH = Path(os.environ.get("MASTERING_WORKER_LOCK_PATH", "/tmp/trb-mastering-worker.lock"))
 
@@ -14858,27 +14860,233 @@ async def run_mastering_media_command(*args: str, capture_stdout: bool = False) 
     }
 
 
-async def get_mastering_source_duration(source_path: Path) -> float:
+def parse_mastering_bit_depth(audio_stream: dict) -> int:
+    for key in ("bits_per_raw_sample", "bits_per_sample"):
+        try:
+            value = int(audio_stream.get(key) or 0)
+        except (TypeError, ValueError):
+            value = 0
+        if value > 0:
+            return value
+    codec_name = str(audio_stream.get("codec_name") or "").lower()
+    codec_match = re.search(r"pcm_[suf](\d+)", codec_name)
+    if codec_match:
+        return int(codec_match.group(1))
+    sample_format = str(audio_stream.get("sample_fmt") or "").lower()
+    format_match = re.match(r"(?:u|s|flt|dbl)(\d+)", sample_format)
+    return int(format_match.group(1)) if format_match else 0
+
+
+def build_mastering_source_profile(payload: dict) -> dict:
+    streams = payload.get("streams") or []
+    audio_streams = [stream for stream in streams if stream.get("codec_type") == "audio"]
+    if len(audio_streams) != 1:
+        raise RuntimeError("Mastering requires a file with exactly one audio stream.")
+    stream = audio_streams[0]
+    try:
+        duration = float(stream.get("duration") or (payload.get("format") or {}).get("duration") or 0)
+        sample_rate = int(stream.get("sample_rate") or 0)
+        channels = int(stream.get("channels") or 0)
+    except (TypeError, ValueError):
+        duration = 0
+        sample_rate = 0
+        channels = 0
+    if not math.isfinite(duration) or duration <= 0:
+        raise RuntimeError("The uploaded audio does not have a valid duration.")
+    if sample_rate <= 0 or channels <= 0:
+        raise RuntimeError("The uploaded audio does not have a valid audio profile.")
+    codec_name = str(stream.get("codec_name") or "").strip().lower()
+    bit_depth = parse_mastering_bit_depth(stream)
+    is_lossless = codec_name.startswith("pcm_") or codec_name in {"flac", "alac"}
+    apple_source_profile_eligible = bool(
+        is_lossless
+        and bit_depth >= 24
+        and channels == 2
+        and sample_rate in MASTERING_APPLE_SAMPLE_RATES
+    )
+    return {
+        "duration_seconds": duration,
+        "sample_rate_hz": sample_rate,
+        "bit_depth": bit_depth,
+        "channels": channels,
+        "codec_name": codec_name,
+        "is_lossless": is_lossless,
+        "apple_source_profile_eligible": apple_source_profile_eligible,
+        # Preserve Apple's supported native rates. Unsupported sources still get
+        # a standard 48 kHz master, but are never represented as Apple-eligible.
+        "output_sample_rate_hz": sample_rate if sample_rate in MASTERING_APPLE_SAMPLE_RATES else 48000,
+    }
+
+
+async def get_mastering_source_profile(source_path: Path) -> dict:
     ffprobe_path = resolve_media_binary("ffprobe", FFPROBE_BINARY_PATH)
     if not ffprobe_path:
         raise RuntimeError("ffprobe is not installed on the mastering server.")
     result = await run_mastering_media_command(
         ffprobe_path,
         "-v", "error",
-        "-show_entries", "format=duration",
-        "-of", "default=noprint_wrappers=1:nokey=1",
+        "-show_entries", "format=duration:stream=codec_type,codec_name,sample_rate,channels,bits_per_sample,bits_per_raw_sample,sample_fmt,duration",
+        "-of", "json",
         str(source_path),
         capture_stdout=True,
     )
     if result["returncode"] != 0:
         raise RuntimeError("The uploaded audio could not be inspected. Try a standard stereo audio export.")
     try:
-        duration = float((result.get("stdout") or "").strip())
-    except (TypeError, ValueError):
-        duration = 0
-    if not math.isfinite(duration) or duration <= 0:
-        raise RuntimeError("The uploaded audio does not have a valid duration.")
-    return duration
+        payload = json.loads(result.get("stdout") or "{}")
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("The uploaded audio profile could not be read.") from exc
+    return build_mastering_source_profile(payload)
+
+
+async def run_adm_terminal_command(*args: str, cwd: Path) -> dict:
+    """Run an Apple ADM utility without a shell and retain only bounded output."""
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *args,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            cwd=str(cwd),
+            start_new_session=True,
+        )
+    except OSError as exc:
+        return {"returncode": 127, "output": f"Could not start Apple mastering tool: {exc}"}
+    try:
+        stdout, stderr = await asyncio.wait_for(
+            process.communicate(),
+            timeout=MASTERING_ADM_PREFLIGHT_TIMEOUT_SECONDS,
+        )
+    except asyncio.TimeoutError:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            process.kill()
+        await process.wait()
+        return {"returncode": 124, "output": "Apple Digital Masters preflight timed out."}
+    output = (stdout + b"\n" + stderr).decode(errors="ignore")[-12000:]
+    return {"returncode": process.returncode, "output": output}
+
+
+def afclip_output_reports_clipping(output: str) -> bool:
+    """Conservatively detect non-zero clip totals in afclip's human-readable output."""
+    for line in str(output or "").splitlines():
+        normalized = line.strip().lower()
+        if "clip" not in normalized or ("total" not in normalized and "sample" not in normalized):
+            continue
+        numbers = [int(value) for value in re.findall(r"\b\d+\b", normalized)]
+        if any(value > 0 for value in numbers):
+            return True
+    return False
+
+
+async def run_apple_digital_master_preflight(mastered_path: Path, job_dir: Path) -> dict:
+    """Audition a master through Apple's AAC encoder and check PCM/AAC clipping."""
+    afconvert_path = resolve_media_binary("afconvert", os.environ.get("ADM_AFCONVERT_PATH", ""))
+    afclip_path = resolve_media_binary("afclip", os.environ.get("ADM_AFCLIP_PATH", ""))
+    if not afconvert_path or not afclip_path:
+        return {
+            "status": "tools_unavailable",
+            "passed": False,
+            "method": "apple_afconvert_afclip",
+            "message": "Apple afconvert and afclip must be installed on the mastering worker.",
+        }
+
+    intermediate_path = job_dir / "adm-audition.caf"
+    encoded_path = job_dir / "adm-audition.m4a"
+    initial_wav_paths = set(job_dir.glob("*.wav"))
+    checks = []
+    try:
+        pcm_clip = await run_adm_terminal_command(afclip_path, str(mastered_path), cwd=job_dir)
+        pcm_clipped = (
+            pcm_clip["returncode"] != 0
+            or afclip_output_reports_clipping(pcm_clip.get("output") or "")
+            or bool(set(job_dir.glob("*.wav")) - initial_wav_paths)
+        )
+        checks.append({"stage": "pcm", "passed": not pcm_clipped})
+        if pcm_clipped:
+            return {
+                "status": "failed",
+                "passed": False,
+                "method": "apple_afconvert_afclip",
+                "message": "Apple afclip detected clipping in the 24-bit PCM master.",
+                "checks": checks,
+            }
+
+        caf_result = await run_adm_terminal_command(
+            afconvert_path,
+            str(mastered_path),
+            str(intermediate_path),
+            "-d", "0",
+            "-f", "caff",
+            "--soundcheck-generate",
+            cwd=job_dir,
+        )
+        checks.append({"stage": "soundcheck_caf", "passed": caf_result["returncode"] == 0})
+        if caf_result["returncode"] != 0 or not intermediate_path.is_file():
+            return {
+                "status": "failed",
+                "passed": False,
+                "method": "apple_afconvert_afclip",
+                "message": "Apple afconvert could not create the Sound Check audition file.",
+                "checks": checks,
+            }
+
+        encode_result = await run_adm_terminal_command(
+            afconvert_path,
+            str(intermediate_path),
+            "-d", "aac",
+            "-f", "m4af",
+            "-u", "pgcm", "2",
+            "--soundcheck-read",
+            "-b", "256000",
+            "-q", "127",
+            "-s", "2",
+            str(encoded_path),
+            cwd=job_dir,
+        )
+        checks.append({"stage": "apple_aac_256", "passed": encode_result["returncode"] == 0})
+        if encode_result["returncode"] != 0 or not encoded_path.is_file():
+            encoder_unavailable = "format 'aac' is unknown" in str(encode_result.get("output") or "").lower()
+            return {
+                "status": "encoder_unavailable" if encoder_unavailable else "failed",
+                "passed": False,
+                "method": "apple_afconvert_afclip",
+                "message": (
+                    "The installed afconvert does not expose Apple's AAC encoder."
+                    if encoder_unavailable
+                    else "Apple afconvert could not create the 256 kbps AAC audition."
+                ),
+                "checks": checks,
+            }
+
+        before_aac_clip = set(job_dir.glob("*.wav"))
+        aac_clip = await run_adm_terminal_command(afclip_path, str(encoded_path), cwd=job_dir)
+        aac_clipped = (
+            aac_clip["returncode"] != 0
+            or afclip_output_reports_clipping(aac_clip.get("output") or "")
+            or bool(set(job_dir.glob("*.wav")) - before_aac_clip)
+        )
+        checks.append({"stage": "apple_aac_clip", "passed": not aac_clipped})
+        if aac_clipped:
+            return {
+                "status": "failed",
+                "passed": False,
+                "method": "apple_afconvert_afclip",
+                "message": "Apple afclip detected clipping after AAC encoding.",
+                "checks": checks,
+            }
+        return {
+            "status": "passed",
+            "passed": True,
+            "method": "apple_afconvert_afclip",
+            "message": "Apple 256 kbps AAC audition passed PCM and encoded clipping checks.",
+            "checks": checks,
+        }
+    finally:
+        remove_file_if_exists(intermediate_path)
+        remove_file_if_exists(encoded_path)
+        for generated_wav in set(job_dir.glob("*.wav")) - initial_wav_paths:
+            remove_file_if_exists(generated_wav)
 
 
 def mastering_ffmpeg_prefix(ffmpeg_path: str) -> list[str]:
@@ -14896,6 +15104,8 @@ def mastering_ffmpeg_prefix(ffmpeg_path: str) -> list[str]:
 
 def user_has_mastering_unlimited(user: Optional[dict]) -> bool:
     user = user or {}
+    if user.get("ai_mastering_enabled"):
+        return True
     if not user.get("mastering_unlimited_active"):
         return False
     status = str(user.get("mastering_unlimited_status") or "active").strip().lower()
@@ -14914,6 +15124,19 @@ def user_has_mastering_unlimited(user: Optional[dict]) -> bool:
     return True
 
 
+def user_has_ai_mastering_access(user: Optional[dict]) -> bool:
+    """AI Mastering is visible only after an explicit admin grant."""
+    return bool((user or {}).get("ai_mastering_enabled"))
+
+
+def require_ai_mastering_access(user: Optional[dict]) -> None:
+    if not user_has_ai_mastering_access(user):
+        raise HTTPException(
+            status_code=403,
+            detail="AI Mastering has not been enabled for this account.",
+        )
+
+
 def normalize_mastering_settings(intensity: Optional[str], eq: Optional[str]) -> tuple[str, str]:
     normalized_intensity = str(intensity or "medium").strip().lower()
     normalized_eq = str(eq or "neutral").strip().lower()
@@ -14924,8 +15147,10 @@ def normalize_mastering_settings(intensity: Optional[str], eq: Optional[str]) ->
     return normalized_intensity, normalized_eq
 
 
-def build_mastering_audio_filter(intensity: str, eq: str) -> str:
+def build_mastering_audio_filter(intensity: str, eq: str, output_sample_rate_hz: int = 48000) -> str:
     normalized_intensity, normalized_eq = normalize_mastering_settings(intensity, eq)
+    if output_sample_rate_hz not in MASTERING_APPLE_SAMPLE_RATES:
+        output_sample_rate_hz = 48000
     compressor = {
         "low": "acompressor=threshold=0.126:ratio=1.8:attack=25:release=250:makeup=1.122",
         "medium": "acompressor=threshold=0.1:ratio=2.5:attack=18:release=220:makeup=1.259",
@@ -14939,12 +15164,18 @@ def build_mastering_audio_filter(intensity: str, eq: str) -> str:
         "warmer": ["equalizer=f=180:t=q:w=1:g=3", "equalizer=f=9500:t=q:w=1:g=-1"],
     }[normalized_eq]
     return ",".join([
-        "highpass=f=25",
+        "highpass=f=20",
         "lowpass=f=20000",
         *eq_filters,
         compressor,
         "loudnorm=I=-14:LRA=11:TP=-1",
-        "alimiter=limit=0.95",
+        # FFmpeg enables alimiter's auto-level behavior by default, which can
+        # raise the result back toward 0 dBFS. Preserve the intended -1 dB
+        # ceiling and compensate for the limiter's look-ahead latency instead.
+        "alimiter=limit=0.891251:attack=5:release=50:level=false:latency=true",
+        # Preserve Apple's supported native sample rate and quantize the final
+        # processed signal to 24-bit with one controlled dither stage.
+        f"aresample={output_sample_rate_hz}:resampler=swr:filter_size=64:phase_shift=10:dither_method=triangular_hp:output_sample_bits=24",
     ])
 
 
@@ -14959,6 +15190,16 @@ def serialize_mastering_job(job: dict, *, unlimited_access: bool = False) -> dic
         "eq": job.get("eq") or "neutral",
         "error": job.get("error"),
         "duration_seconds": job.get("duration_seconds"),
+        "source_sample_rate_hz": job.get("source_sample_rate_hz"),
+        "source_bit_depth": job.get("source_bit_depth"),
+        "output_sample_rate_hz": job.get("output_sample_rate_hz"),
+        "apple_digital_master_source_eligible": (
+            bool(job.get("apple_digital_master_source_eligible"))
+            if "apple_digital_master_source_eligible" in job
+            else None
+        ),
+        "apple_aac_audition_required": job.get("apple_digital_master_source_eligible") is True,
+        "apple_digital_master_preflight": job.get("apple_digital_master_preflight"),
         "created_at": job.get("created_at"),
         "updated_at": job.get("updated_at"),
         "paid": bool(job.get("paid")),
@@ -14998,23 +15239,30 @@ async def process_mastering_job(job_id: str) -> None:
             )
             return
 
-        mastered_path = job_dir / "mastered-24bit-48khz.wav"
+        mastered_path = job_dir / "mastered-24bit.wav"
         original_preview_path = job_dir / "original-preview.mp3"
         mastered_preview_path = job_dir / "mastered-preview.mp3"
-        audio_filter = build_mastering_audio_filter(job.get("intensity"), job.get("eq"))
         await db.mastering_jobs.update_one(
             {"id": job_id},
             {"$set": {"status": "processing", "processing_started_at": utc_now().isoformat(), "updated_at": utc_now().isoformat()}},
         )
         try:
-            source_duration = await get_mastering_source_duration(source_path)
+            source_profile = await get_mastering_source_profile(source_path)
+            source_duration = source_profile["duration_seconds"]
             if source_duration > MASTERING_MAX_TRACK_SECONDS:
                 raise RuntimeError(f"Mastering supports tracks up to {MASTERING_MAX_TRACK_SECONDS // 60} minutes long.")
+            output_sample_rate_hz = source_profile["output_sample_rate_hz"]
+            mastered_path = job_dir / f"mastered-24bit-{output_sample_rate_hz}hz.wav"
+            audio_filter = build_mastering_audio_filter(
+                job.get("intensity"),
+                job.get("eq"),
+                output_sample_rate_hz,
+            )
 
             master_result = await run_mastering_media_command(
                 *mastering_ffmpeg_prefix(ffmpeg_path),
                 "-i", str(source_path), "-vn", "-af", audio_filter,
-                "-ar", "48000", "-ac", "2", "-c:a", "pcm_s24le", str(mastered_path),
+                "-ar", str(output_sample_rate_hz), "-ac", "2", "-c:a", "pcm_s24le", str(mastered_path),
             )
             if master_result["returncode"] != 0 or not mastered_path.is_file():
                 logger.error("FFmpeg mastering failed for %s: %s", job_id, (master_result.get("stderr") or "")[-2000:])
@@ -15032,6 +15280,16 @@ async def process_mastering_job(job_id: str) -> None:
             if original_preview_result["returncode"] != 0 or mastered_preview_result["returncode"] != 0:
                 raise RuntimeError("The mastering previews could not be encoded.")
 
+            if source_profile["apple_source_profile_eligible"]:
+                adm_preflight = await run_apple_digital_master_preflight(mastered_path, job_dir)
+            else:
+                adm_preflight = {
+                    "status": "source_not_eligible",
+                    "passed": False,
+                    "method": "apple_afconvert_afclip",
+                    "message": "The uploaded source does not meet the Apple Digital Masters source profile.",
+                }
+
             await db.mastering_jobs.update_one(
                 {"id": job_id},
                 {"$set": {
@@ -15040,6 +15298,14 @@ async def process_mastering_job(job_id: str) -> None:
                     "original_preview_path": str(original_preview_path),
                     "mastered_preview_path": str(mastered_preview_path),
                     "duration_seconds": round(source_duration, 2),
+                    "source_sample_rate_hz": source_profile["sample_rate_hz"],
+                    "source_bit_depth": source_profile["bit_depth"],
+                    "source_channels": source_profile["channels"],
+                    "source_codec_name": source_profile["codec_name"],
+                    "output_sample_rate_hz": output_sample_rate_hz,
+                    "output_bit_depth": 24,
+                    "apple_digital_master_source_eligible": source_profile["apple_source_profile_eligible"],
+                    "apple_digital_master_preflight": adm_preflight,
                     "error": None,
                     "completed_at": utc_now().isoformat(),
                     "updated_at": utc_now().isoformat(),
@@ -18373,6 +18639,24 @@ async def send_apple_motion_artwork_access_email(*, recipient: dict, granted_at:
     )
 
 
+async def send_ai_mastering_access_email(*, recipient: dict, granted_at: str) -> dict:
+    return await send_lifecycle_email_once(
+        event_key=f"ai_mastering_access_granted:{recipient.get('_id') or recipient.get('id')}:{granted_at}",
+        recipient=recipient,
+        subject="Free AI Mastering was added to your account",
+        heading="You now have Free AI Mastering",
+        message=(
+            "The Record Base added Free AI Mastering to your account. "
+            "You can upload mixes, compare mastered previews, and download finished masters at no charge."
+        ),
+        category=None,
+        essential=True,
+        action_label="Open AI Mastering",
+        action_url=f"{FRONTEND_URL}/mastering",
+        details=[("Access", "Free AI Mastering"), ("Status", "Enabled by The Record Base")],
+    )
+
+
 def get_payment_receipt_item_label(transaction: dict) -> str:
     purpose = (transaction.get("purpose") or "plan_subscription").strip().lower()
     plan = (transaction.get("plan") or "").strip().lower()
@@ -21443,6 +21727,7 @@ async def serialize_auth_user(user: dict) -> dict:
         "team_access_enabled": user.get("team_access_enabled", False),
         "bulk_upload_enabled": user.get("bulk_upload_enabled", False),
         "apple_motion_artwork_enabled": has_apple_motion_artwork_access(user),
+        "ai_mastering_enabled": user_has_ai_mastering_access(user),
         "enterprise_portal_enabled": user.get("enterprise_portal_enabled", False),
         "enterprise_access_enabled": user.get("enterprise_access_enabled", False),
         "enterprise_partner": user.get("enterprise_partner", False),
@@ -30715,6 +31000,7 @@ async def login(credentials: UserLogin, response: Response, request: Request):
         "team_access_enabled": user.get("team_access_enabled", False),
         "bulk_upload_enabled": user.get("bulk_upload_enabled", False),
         "apple_motion_artwork_enabled": has_apple_motion_artwork_access(user),
+        "ai_mastering_enabled": user_has_ai_mastering_access(user),
         "enterprise_portal_enabled": user.get("enterprise_portal_enabled", False),
         "enterprise_access_enabled": user.get("enterprise_access_enabled", False),
         "enterprise_partner": user.get("enterprise_partner", False),
@@ -31165,6 +31451,7 @@ async def get_me(request: Request):
         "team_access_enabled": user.get("team_access_enabled", False),
         "bulk_upload_enabled": user.get("bulk_upload_enabled", False),
         "apple_motion_artwork_enabled": has_apple_motion_artwork_access(user),
+        "ai_mastering_enabled": user_has_ai_mastering_access(user),
         "enterprise_portal_enabled": user.get("enterprise_portal_enabled", False),
         "enterprise_access_enabled": user.get("enterprise_access_enabled", False),
         "enterprise_partner": user.get("enterprise_partner", False),
@@ -31732,6 +32019,7 @@ async def reset_password(data: ResetPasswordRequest):
 @api_router.get("/mastering")
 async def get_mastering_dashboard(request: Request):
     user = await get_current_user(request)
+    require_ai_mastering_access(user)
     user_id = str(user.get("_id") or "")
     jobs = await db.mastering_jobs.find(
         {"user_id": user_id},
@@ -31739,6 +32027,7 @@ async def get_mastering_dashboard(request: Request):
     ).sort("created_at", -1).to_list(100)
     unlimited = user_has_mastering_unlimited(user)
     return {
+        "free_access": user_has_ai_mastering_access(user),
         "unlimited_active": unlimited,
         "unlimited_status": user.get("mastering_unlimited_status"),
         "unlimited_current_period_end": user.get("mastering_unlimited_current_period_end"),
@@ -31758,6 +32047,7 @@ async def create_mastering_job(
     eq: str = Form("neutral"),
 ):
     user = await get_current_user(request)
+    require_ai_mastering_access(user)
     require_non_viewer(user, "Viewer accounts cannot master audio")
     require_not_manual_review(user, "master audio")
     user_id = str(user.get("_id") or "")
@@ -31832,6 +32122,7 @@ async def create_mastering_job(
 
 
 async def get_owned_mastering_job(job_id: str, user: dict) -> dict:
+    require_ai_mastering_access(user)
     job = await db.mastering_jobs.find_one({"id": job_id}, {"_id": 0})
     if not job:
         raise HTTPException(status_code=404, detail="Mastering job not found")
@@ -31881,6 +32172,7 @@ async def download_mastered_track(job_id: str, request: Request):
 @api_router.post("/payments/create-mastering-checkout")
 async def create_mastering_checkout(request: Request):
     user = await get_current_user(request)
+    require_ai_mastering_access(user)
     require_non_viewer(user, "Viewer accounts cannot purchase mastering")
     require_not_manual_review(user, "purchase mastering")
     if not STRIPE_API_KEY:
@@ -59271,6 +59563,8 @@ async def update_user(user_id: str, request: Request):
         update_fields["bulk_upload_enabled"] = bool(body["bulk_upload_enabled"])
     if "apple_motion_artwork_enabled" in body:
         update_fields["apple_motion_artwork_enabled"] = bool(body["apple_motion_artwork_enabled"])
+    if "ai_mastering_enabled" in body:
+        update_fields["ai_mastering_enabled"] = bool(body["ai_mastering_enabled"])
     if "enterprise_portal_enabled" in body:
         update_fields["enterprise_portal_enabled"] = bool(body["enterprise_portal_enabled"])
     if "enterprise_access_enabled" in body:
@@ -59344,6 +59638,10 @@ async def update_user(user_id: str, request: Request):
         update_fields.get("apple_motion_artwork_enabled") is True
         and not has_apple_motion_artwork_access(target)
     )
+    ai_mastering_access_granted = (
+        update_fields.get("ai_mastering_enabled") is True
+        and not user_has_ai_mastering_access(target)
+    )
     
     result = await db.users.update_one({"_id": ObjectId(user_id)}, {"$set": update_fields})
     if result.matched_count == 0:
@@ -59351,6 +59649,7 @@ async def update_user(user_id: str, request: Request):
 
     updated_user = await db.users.find_one({"_id": ObjectId(user_id)})
     motion_artwork_invitation = None
+    ai_mastering_invitation = None
     if updated_user:
         await log_audit_event(
             actor_user=admin,
@@ -59378,11 +59677,30 @@ async def update_user(user_id: str, request: Request):
                 recipient=updated_user,
                 granted_at=update_fields["updated_at"],
             )
+
+        if ai_mastering_access_granted:
+            try:
+                await create_user_notification(
+                    user_id=str(updated_user.get("_id") or user_id),
+                    user_email=updated_user.get("email"),
+                    title="Free AI Mastering added",
+                    body="The Record Base added Free AI Mastering to your account.",
+                    notification_type="ai_mastering_access",
+                    link="/mastering",
+                    metadata={"granted_at": update_fields["updated_at"], "granted_by": str(admin.get("_id") or "")},
+                )
+            except Exception:
+                logger.warning("Could not create AI Mastering access notification for %s", updated_user.get("email"), exc_info=True)
+            ai_mastering_invitation = await send_ai_mastering_access_email(
+                recipient=updated_user,
+                granted_at=update_fields["updated_at"],
+            )
     
     return {
         "message": "User updated",
         "updated_fields": list(update_fields.keys()),
         "apple_motion_artwork_invitation": motion_artwork_invitation,
+        "ai_mastering_invitation": ai_mastering_invitation,
     }
 
 

@@ -122,6 +122,10 @@ export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
     return <Navigate to="/dashboard" replace />;
   }
 
+  if (requiredAccess === 'ai_mastering' && !user.ai_mastering_enabled) {
+    return <Navigate to="/dashboard" replace />;
+  }
+
   if (requiredAccess === 'bulk_upload' && !hasBulkUploadAccess(user)) {
     if (bulkAccessRefreshStatus === 'idle' || bulkAccessRefreshStatus === 'refreshing') {
       return (

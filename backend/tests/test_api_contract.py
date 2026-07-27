@@ -300,13 +300,71 @@ def test_apple_motion_artwork_access_email_uses_selected_access_copy(monkeypatch
 
 def test_mastering_filter_changes_intensity_and_eq_without_unsafe_shell_text():
     neutral = server.build_mastering_audio_filter("low", "neutral")
-    warmer = server.build_mastering_audio_filter("high", "warmer")
+    warmer = server.build_mastering_audio_filter("high", "warmer", 96000)
 
     assert "loudnorm=I=-14" in neutral
     assert "ratio=1.8" in neutral
     assert "ratio=4" in warmer
     assert "equalizer=f=180" in warmer
+    assert "alimiter=limit=0.891251" in neutral
+    assert "level=false" in neutral
+    assert "latency=true" in neutral
+    assert "aresample=48000" in neutral
+    assert "dither_method=triangular_hp" in neutral
+    assert "output_sample_bits=24" in neutral
+    assert "aresample=96000" in warmer
+    assert neutral.index("loudnorm=") < neutral.index("alimiter=")
+    assert neutral.index("alimiter=") < neutral.index("aresample=")
     assert ";" not in warmer
+
+
+def test_mastering_preserves_an_eligible_apple_source_profile():
+    profile = server.build_mastering_source_profile({
+        "format": {"duration": "181.5"},
+        "streams": [{
+            "codec_type": "audio",
+            "codec_name": "pcm_s24le",
+            "sample_rate": "96000",
+            "channels": 2,
+            "bits_per_raw_sample": "24",
+        }],
+    })
+
+    assert profile["apple_source_profile_eligible"] is True
+    assert profile["output_sample_rate_hz"] == 96000
+    assert profile["bit_depth"] == 24
+
+
+def test_mastering_does_not_claim_apple_eligibility_for_lossy_or_16_bit_sources():
+    lossy = server.build_mastering_source_profile({
+        "format": {"duration": "180"},
+        "streams": [{
+            "codec_type": "audio",
+            "codec_name": "mp3",
+            "sample_rate": "44100",
+            "channels": 2,
+            "sample_fmt": "fltp",
+        }],
+    })
+    sixteen_bit = server.build_mastering_source_profile({
+        "format": {"duration": "180"},
+        "streams": [{
+            "codec_type": "audio",
+            "codec_name": "pcm_s16le",
+            "sample_rate": "48000",
+            "channels": 2,
+            "bits_per_sample": "16",
+        }],
+    })
+
+    assert lossy["apple_source_profile_eligible"] is False
+    assert sixteen_bit["apple_source_profile_eligible"] is False
+
+
+def test_adm_afclip_parser_detects_nonzero_clip_totals():
+    assert server.afclip_output_reports_clipping("Total clipped samples: 0 0") is False
+    assert server.afclip_output_reports_clipping("Total clipped samples: 0 3") is True
+    assert server.afclip_output_reports_clipping("Total inter-sample clips: 2") is True
 
 
 def test_mastering_ffmpeg_is_single_threaded_and_noninteractive():
@@ -342,6 +400,38 @@ def test_mastering_unlimited_access_honors_status_and_expiration():
         "mastering_unlimited_status": "past_due",
         "mastering_unlimited_current_period_end": future,
     }) is False
+    assert server.user_has_mastering_unlimited({"ai_mastering_enabled": True}) is True
+
+
+def test_ai_mastering_access_requires_the_admin_grant():
+    assert server.user_has_ai_mastering_access({"ai_mastering_enabled": True}) is True
+    assert server.user_has_ai_mastering_access({"ai_mastering_enabled": False}) is False
+    assert server.user_has_ai_mastering_access({
+        "verification_status": "verified",
+        "verification_type": "blue",
+    }) is False
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        server.require_ai_mastering_access({"ai_mastering_enabled": False})
+
+    assert exc_info.value.status_code == 403
+    assert "not been enabled" in str(exc_info.value.detail)
+
+
+def test_admin_granted_ai_mastering_email_says_access_was_added(monkeypatch):
+    lifecycle_email = AsyncMock(return_value={"sent": True})
+    monkeypatch.setattr(server, "send_lifecycle_email_once", lifecycle_email)
+
+    asyncio.run(server.send_ai_mastering_access_email(
+        recipient={"_id": "mastering-user", "email": "mastering@example.com"},
+        granted_at="2026-07-27T12:00:00+00:00",
+    ))
+
+    email_kwargs = lifecycle_email.await_args.kwargs
+    assert "Free AI Mastering was added" in email_kwargs["subject"]
+    assert "download finished masters at no charge" in email_kwargs["message"]
+    assert email_kwargs["action_label"] == "Open AI Mastering"
+    assert email_kwargs["action_url"].endswith("/mastering")
 
 
 def test_mastering_job_serializer_never_exposes_server_file_paths():

@@ -171,6 +171,7 @@ export default function AdminUsers() {
   const [teamAccessEnabled, setTeamAccessEnabled] = useState(false);
   const [bulkUploadEnabled, setBulkUploadEnabled] = useState(false);
   const [appleMotionArtworkEnabled, setAppleMotionArtworkEnabled] = useState(false);
+  const [aiMasteringEnabled, setAiMasteringEnabled] = useState(false);
   const [w9Verified, setW9Verified] = useState(false);
   const [partnerRecordLabelName, setPartnerRecordLabelName] = useState('');
   const [partnerArtistType, setPartnerArtistType] = useState('artist');
@@ -238,6 +239,7 @@ export default function AdminUsers() {
     setTeamAccessEnabled(!!user.team_access_enabled);
     setBulkUploadEnabled(!!user.bulk_upload_enabled);
     setAppleMotionArtworkEnabled(!!user.apple_motion_artwork_enabled);
+    setAiMasteringEnabled(!!user.ai_mastering_enabled);
     setW9Verified(!!user.w9_verified);
     setPartnerRecordLabelName(user.label_name || '');
     setPartnerArtistType(
@@ -263,6 +265,7 @@ export default function AdminUsers() {
         team_access_enabled: teamAccessEnabled,
         bulk_upload_enabled: bulkUploadEnabled,
         apple_motion_artwork_enabled: appleMotionArtworkEnabled,
+        ai_mastering_enabled: aiMasteringEnabled,
         w9_verified: w9Verified,
         account_priority_level: accountPriorityLevel,
       };
@@ -1148,6 +1151,19 @@ export default function AdminUsers() {
                     onCheckedChange={setAppleMotionArtworkEnabled}
                     className="data-[state=checked]:bg-[#0070f3]"
                     data-testid="edit-apple-motion-artwork-switch"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between rounded-lg bg-surface-elevated border border-white/10 px-4 py-3">
+                  <div className="pr-4">
+                    <p className="text-sm text-white font-medium">Free AI Mastering</p>
+                    <p className="text-xs text-gray-400">Shows AI Mastering and grants free unlimited masters for this account. Enabling it sends an invitation email.</p>
+                  </div>
+                  <Switch
+                    checked={aiMasteringEnabled}
+                    onCheckedChange={setAiMasteringEnabled}
+                    className="data-[state=checked]:bg-emerald-500"
+                    data-testid="edit-ai-mastering-switch"
                   />
                 </div>
 

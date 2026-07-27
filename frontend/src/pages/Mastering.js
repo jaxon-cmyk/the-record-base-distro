@@ -31,6 +31,12 @@ function formatDate(value) {
   return Number.isNaN(parsed.getTime()) ? '' : parsed.toLocaleDateString();
 }
 
+function formatSampleRate(value) {
+  const hz = Number(value || 0);
+  if (!hz) return '';
+  return `${Number.isInteger(hz / 1000) ? hz / 1000 : (hz / 1000).toFixed(1)} kHz`;
+}
+
 function Waveform({ mastered = false }) {
   return (
     <div className="flex h-24 items-center gap-[3px] overflow-hidden rounded-xl border border-white/10 bg-black px-4" aria-hidden="true">
@@ -125,6 +131,7 @@ export default function Mastering() {
     () => dashboard?.jobs?.find((job) => job.id === activeJobId) || dashboard?.jobs?.[0] || null,
     [activeJobId, dashboard?.jobs],
   );
+  const admPreflight = activeJob?.apple_digital_master_preflight;
 
   useEffect(() => {
     if (!activeJob || !['queued', 'processing'].includes(activeJob.status)) return undefined;
@@ -192,18 +199,22 @@ export default function Mastering() {
                 <AudioWaveform className="h-4 w-4" /> TRB Mastering
               </div>
               <h1 className="max-w-3xl font-unbounded text-3xl font-bold leading-tight text-white sm:text-5xl">Make your mix release-ready.</h1>
-              <p className="mt-5 max-w-2xl text-base leading-7 text-gray-400">Upload a song, choose the sound, compare the original and mastered previews, then download a 24-bit, 48 kHz WAV.</p>
+              <p className="mt-5 max-w-2xl text-base leading-7 text-gray-400">Upload a song, choose the sound, compare the original and mastered previews, then download a 24-bit WAV at the source's native Apple-supported sample rate.</p>
               <p className="mt-3 text-sm text-gray-500">Automated mastering improves level, tonal balance, and dynamics. It does not replace a human mastering engineer for complex mix problems.</p>
             </div>
             <div className="rounded-2xl border border-white/10 bg-black p-6">
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-[0.16em] text-gray-500">Unlimited</p>
-                  <p className="mt-2 text-3xl font-bold text-white">{formatMoney(dashboard?.annual_price_cents || 1000)}<span className="text-sm font-normal text-gray-500">/year</span></p>
+                  {dashboard?.free_access ? (
+                    <p className="mt-2 text-3xl font-bold text-white">Included</p>
+                  ) : (
+                    <p className="mt-2 text-3xl font-bold text-white">{formatMoney(dashboard?.annual_price_cents || 1000)}<span className="text-sm font-normal text-gray-500">/year</span></p>
+                  )}
                 </div>
                 <Crown className="h-6 w-6 text-gray-300" />
               </div>
-              <p className="mt-4 text-sm leading-6 text-gray-400">Master unlimited songs for every artist on this account.</p>
+              <p className="mt-4 text-sm leading-6 text-gray-400">{dashboard?.free_access ? 'Free unlimited AI Mastering was added to this account by The Record Base.' : 'Master unlimited songs for every artist on this account.'}</p>
               {dashboard?.unlimited_active ? (
                 <div className="mt-5 flex items-center gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
                   <Check className="h-4 w-4" /> Active{dashboard.unlimited_current_period_end ? ` through ${formatDate(dashboard.unlimited_current_period_end)}` : ''}
@@ -214,7 +225,7 @@ export default function Mastering() {
                   Get unlimited mastering
                 </Button>
               )}
-              <p className="mt-3 text-center text-xs text-gray-600">Or {formatMoney(dashboard?.per_song_price_cents || 500)} per song</p>
+              {!dashboard?.free_access && <p className="mt-3 text-center text-xs text-gray-600">Or {formatMoney(dashboard?.per_song_price_cents || 500)} per song</p>}
             </div>
           </div>
 
@@ -232,6 +243,7 @@ export default function Mastering() {
                   <Headphones className="mb-3 h-7 w-7 text-gray-400" />
                   <span className="text-sm font-medium text-white">{file?.name || 'Drop audio here or choose a file'}</span>
                   <span className="mt-2 text-xs text-gray-500">WAV, FLAC, MP3, M4A or AIFF</span>
+                  <span className="mt-1 text-[11px] text-gray-600">For Apple source-profile eligibility: stereo, lossless, 24-bit, 44.1–192 kHz</span>
                 </button>
                 <input ref={fileInputRef} type="file" accept=".wav,.flac,.mp3,.m4a,.aif,.aiff,audio/*" className="hidden" onChange={(event) => selectFile(event.target.files?.[0])} />
               </div>
@@ -318,6 +330,17 @@ export default function Mastering() {
                   <div className="grid gap-4 xl:grid-cols-2">
                     <JobAudio job={activeJob} version="original" />
                     <JobAudio job={activeJob} version="mastered" />
+                  </div>
+                  <div className={`mt-4 rounded-xl border px-4 py-3 text-sm ${admPreflight?.passed ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200' : 'border-white/10 bg-white/[0.03] text-gray-400'}`}>
+                    {admPreflight?.passed
+                      ? `ADM terminal preflight passed · 24-bit ${formatSampleRate(activeJob.output_sample_rate_hz)} WAV · Apple 256 kbps AAC audition and PCM/AAC clipping checks passed.`
+                      : activeJob.apple_digital_master_source_eligible === true && ['tools_unavailable', 'encoder_unavailable'].includes(admPreflight?.status)
+                        ? `Apple source profile eligible · 24-bit ${formatSampleRate(activeJob.output_sample_rate_hz)} WAV. ADM terminal preflight is pending because an Apple terminal tool or the Apple AAC encoder is unavailable on the mastering worker.`
+                        : activeJob.apple_digital_master_source_eligible === true && admPreflight?.status === 'failed'
+                          ? `ADM terminal preflight failed: ${admPreflight.message || 'The Apple AAC audition did not pass.'}`
+                      : activeJob.apple_digital_master_source_eligible === false
+                        ? `24-bit ${formatSampleRate(activeJob.output_sample_rate_hz)} WAV. The uploaded source was not a stereo, lossless 24-bit file at an Apple-supported native sample rate, so this master is not marked Apple Digital Masters eligible.`
+                        : 'Apple Digital Masters source eligibility was not analyzed for this older master.'}
                   </div>
                 </div>
               )}

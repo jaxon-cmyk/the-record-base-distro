@@ -468,7 +468,9 @@ export function Layout({ children }) {
       ...(hasApiPortalAccess(user) ? [{ path: '/api-portal', label: 'API Portal', icon: KeyRound }] : []),
       ...(isEnterpriseAccount ? [{ path: '/enterprise/qc', label: 'QC Queue', icon: ShieldCheck }] : []),
       { path: '/music', label: 'Music', icon: Music },
-      { path: '/mastering', label: 'Mastering', icon: AudioWaveform },
+      ...(user?.ai_mastering_enabled
+        ? [{ path: '/mastering', label: 'AI Mastering', icon: AudioWaveform }]
+        : []),
       { path: '/content-id', label: 'Content ID', icon: Youtube },
       { path: '/bank', label: 'Bank', icon: Wallet, requiresBank: true },
       { path: '/social', label: SOCIAL_PRODUCT_NAME, icon: MessageSquare },
