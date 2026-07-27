@@ -910,7 +910,7 @@ export default function AdminQueue({ sandboxMode = false }) {
               </h1>
               <p className="text-gray-400 text-sm">
                 {sandboxMode
-                  ? 'Review hidden Too Lost sandbox test releases before API delivery testing.'
+                  ? 'Review hidden Delivery API sandbox test releases before API delivery testing.'
                   : isVideoQueue
                   ? 'Review pending TRB video releases, preview the master, and clear the queue.'
                   : 'Review and approve pending releases'}
@@ -1011,7 +1011,7 @@ export default function AdminQueue({ sandboxMode = false }) {
             <CheckCircle2 className="w-16 h-16 text-emerald-500/50 mx-auto mb-4" />
             <h3 className="text-xl font-semibold text-white mb-2">Queue is empty</h3>
             <p className="text-gray-400">
-              {sandboxMode ? 'No Too Lost sandbox test releases are pending approval at this time' : isVideoQueue ? 'No video releases pending approval at this time' : 'No releases pending approval at this time'}
+              {sandboxMode ? 'No Delivery API sandbox test releases are pending approval at this time' : isVideoQueue ? 'No video releases pending approval at this time' : 'No releases pending approval at this time'}
             </p>
           </div>
         ) : (

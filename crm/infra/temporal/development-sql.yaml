@@ -1,0 +1,5 @@
+# Local development defaults only. Production Temporal configuration is owned
+# by the independently provisioned CRM infrastructure environment.
+system.forceSearchAttributesCacheRefreshOnRead:
+  - value: true
+    constraints: {}

@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+import time
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from . import __version__
+from .config import get_settings
+from .models import new_uuid
+from .routers import (
+    audit_usage,
+    auth,
+    contacts,
+    health,
+    opportunities,
+    organizations,
+    pipelines,
+    tasks,
+)
+
+
+settings = get_settings()
+
+app = FastAPI(
+    title="CRM API",
+    summary="Independent multi-tenant CRM platform API",
+    description=(
+        "The standalone CRM public API. Authentication uses host-only cookies and "
+        "double-submit CSRF protection; workspace identifiers are always authorized "
+        "against the current CRM membership."
+    ),
+    version=__version__,
+    docs_url="/api/crm/docs",
+    redoc_url="/api/crm/redoc",
+    openapi_url="/api/crm/v1/openapi.json",
+)
+
+if settings.allowed_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.allowed_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "X-CSRF-Token", "Idempotency-Key", "X-Request-ID"],
+        expose_headers=["X-Request-ID"],
+    )
+
+
+@app.middleware("http")
+async def request_context(request: Request, call_next):
+    request_id = request.headers.get("x-request-id", "")[:100] or new_uuid()
+    request.state.request_id = request_id
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:
+        # Let FastAPI's exception machinery handle registered HTTP errors while
+        # ensuring unexpected failures never expose internals.
+        raise
+    response.headers["X-Request-ID"] = request_id
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "same-origin"
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Server-Timing"] = f"app;dur={(time.perf_counter() - started) * 1000:.1f}"
+    return response
+
+
+for api_router in (
+    health.router,
+    auth.router,
+    organizations.router,
+    contacts.router,
+    pipelines.router,
+    opportunities.router,
+    tasks.router,
+    audit_usage.router,
+):
+    app.include_router(api_router, prefix="/api/crm/v1")
+
+
+@app.get("/health", include_in_schema=False)
+async def process_health() -> JSONResponse:
+    """Process liveness only; readiness is `/api/crm/v1/health`."""
+
+    return JSONResponse({"status": "ok", "service": "crm-api"})

@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+if [[ $# -ne 2 ]]; then
+  echo "Usage: $0 DEPLOY_VERSION ROLLBACK_STATE_DIRECTORY" >&2
+  exit 2
+fi
+
+readonly DEPLOY_VERSION="$1"
+readonly STATE_DIR="$2"
+readonly REPO_ROOT="/home/ubuntu/the-record-base-distro"
+readonly RELEASES_ROOT="/opt/therecordbase-crm/releases"
+readonly CURRENT_LINK="/opt/therecordbase-crm/current"
+readonly CRM_ENV_FILE="/etc/therecordbase/crm.env"
+readonly CRM_MIGRATION_ENV_FILE="/etc/therecordbase/crm-migrate.env"
+readonly DEPLOY_ENV_TARGET="/etc/therecordbase/crm-deploy.env"
+readonly API_UNIT_TARGET="/etc/systemd/system/therecordbase-crm-api.service"
+readonly WORKER_UNIT_TARGET="/etc/systemd/system/therecordbase-crm-worker.service"
+
+cd "$REPO_ROOT"
+
+for required_file in \
+  crm/api/requirements.txt \
+  crm/api/app.py \
+  crm/api/worker.py \
+  crm/migrations/alembic.ini \
+  crm/web/package.json \
+  crm/web/package-lock.json \
+  ops/crm/start-api.sh \
+  ops/crm/start-worker.sh; do
+  if [[ ! -f "$required_file" ]]; then
+    echo "Missing required CRM deploy input: $required_file" >&2
+    exit 1
+  fi
+done
+
+if ! sudo test -r "$CRM_ENV_FILE"; then
+  echo "Missing $CRM_ENV_FILE; refusing to deploy the isolated CRM." >&2
+  exit 1
+fi
+if ! sudo test -r "$CRM_MIGRATION_ENV_FILE"; then
+  echo "Missing $CRM_MIGRATION_ENV_FILE; refusing to run CRM migrations with the API role." >&2
+  exit 1
+fi
+
+load_env_file() {
+  local env_file="$1"
+  local line key value
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ -z "$line" || "$line" == \#* || "$line" != *=* ]] && continue
+    key="${line%%=*}"
+    value="${line#*=}"
+    key="${key//[[:space:]]/}"
+    [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    if [[ "$value" =~ ^\"(.*)\"$ ]]; then
+      value="${BASH_REMATCH[1]}"
+    elif [[ "$value" =~ ^\'(.*)\'$ ]]; then
+      value="${BASH_REMATCH[1]}"
+    fi
+    export "$key=$value"
+  done < <(sudo cat "$env_file")
+}
+
+mkdir -p "$STATE_DIR"
+chmod 0700 "$STATE_DIR"
+
+if sudo test -L "$CURRENT_LINK"; then
+  sudo readlink -f "$CURRENT_LINK" > "$STATE_DIR/previous-release"
+else
+  : > "$STATE_DIR/previous-release"
+fi
+
+if sudo test -f "$DEPLOY_ENV_TARGET"; then
+  sudo cp "$DEPLOY_ENV_TARGET" "$STATE_DIR/deploy.env"
+  touch "$STATE_DIR/had-deploy-env"
+fi
+if sudo test -f "$API_UNIT_TARGET"; then
+  sudo cp "$API_UNIT_TARGET" "$STATE_DIR/api.service"
+  touch "$STATE_DIR/had-api-unit"
+fi
+if sudo test -f "$WORKER_UNIT_TARGET"; then
+  sudo cp "$WORKER_UNIT_TARGET" "$STATE_DIR/worker.service"
+  touch "$STATE_DIR/had-worker-unit"
+fi
+if sudo systemctl is-active --quiet therecordbase-crm-api; then
+  touch "$STATE_DIR/api-was-active"
+fi
+if sudo systemctl is-active --quiet therecordbase-crm-worker; then
+  touch "$STATE_DIR/worker-was-active"
+fi
+if sudo systemctl is-enabled --quiet therecordbase-crm-api; then
+  touch "$STATE_DIR/api-was-enabled"
+fi
+if sudo systemctl is-enabled --quiet therecordbase-crm-worker; then
+  touch "$STATE_DIR/worker-was-enabled"
+fi
+
+DEPLOY_COMPLETE=0
+rollback_on_failure() {
+  if [[ "$DEPLOY_COMPLETE" == "1" ]]; then
+    return
+  fi
+  "$REPO_ROOT/ops/deploy/rollback-crm-release.sh" "$STATE_DIR" || true
+}
+trap rollback_on_failure EXIT
+
+readonly RELEASE_ID="${DEPLOY_VERSION}-$(date -u +%Y%m%d%H%M%S)"
+readonly NEW_RELEASE="$RELEASES_ROOT/$RELEASE_ID"
+printf '%s\n' "$NEW_RELEASE" > "$STATE_DIR/new-release"
+
+sudo install -d -o ubuntu -g ubuntu -m 0755 /opt/therecordbase-crm "$RELEASES_ROOT"
+install -d -m 0755 "$NEW_RELEASE/app/crm" "$NEW_RELEASE/public/crm"
+
+# Package only the standalone CRM source. The release never includes the TRB
+# backend, frontend, environment, uploads, or runtime state.
+rsync -a \
+  --exclude 'web/' \
+  --exclude 'infra/' \
+  crm/ "$NEW_RELEASE/app/crm/"
+
+python3 -m venv "$NEW_RELEASE/venv"
+"$NEW_RELEASE/venv/bin/pip" install --disable-pip-version-check -r crm/api/requirements.txt
+
+cd crm/web
+npm ci --no-audit --no-fund
+npm run build
+cd "$REPO_ROOT"
+
+if [[ ! -s crm/web/dist/index.html ]]; then
+  echo "CRM web build did not produce crm/web/dist/index.html." >&2
+  exit 1
+fi
+if ! grep -Fq '<div id="crm-root">' crm/web/dist/index.html; then
+  echo "CRM web build is missing its independent crm-root mount point." >&2
+  exit 1
+fi
+rsync -a --delete crm/web/dist/ "$NEW_RELEASE/public/crm/"
+
+# Migrations run from the packaged release against the dedicated CRM database.
+# Production migrations must remain backward compatible with the previous app
+# release because automatic schema downgrades are intentionally unsafe.
+load_env_file "$CRM_ENV_FILE"
+load_env_file "$CRM_MIGRATION_ENV_FILE"
+cd "$NEW_RELEASE/app"
+"$NEW_RELEASE/venv/bin/alembic" -c crm/migrations/alembic.ini upgrade head
+"$NEW_RELEASE/venv/bin/python" -m crm.migrations.verify_runtime_role
+cd "$REPO_ROOT"
+
+DEPLOY_ENV_TMP="$(mktemp /tmp/therecordbase-crm-deploy-env.XXXXXX)"
+{
+  printf 'CRM_APP_VERSION=%s\n' "$DEPLOY_VERSION"
+  printf 'CRM_REPO_ROOT=%s\n' "$CURRENT_LINK/app"
+  printf 'CRM_PYTHON_BIN=%s\n' "$CURRENT_LINK/venv/bin/python"
+} > "$DEPLOY_ENV_TMP"
+sudo install -m 0644 "$DEPLOY_ENV_TMP" "$DEPLOY_ENV_TARGET"
+rm -f "$DEPLOY_ENV_TMP"
+
+sudo install -m 0644 ops/systemd/therecordbase-crm-api.service "$API_UNIT_TARGET"
+sudo install -m 0644 ops/systemd/therecordbase-crm-worker.service "$WORKER_UNIT_TARGET"
+sudo ln -sfn "$NEW_RELEASE" "$CURRENT_LINK"
+touch "$STATE_DIR/current-switched"
+
+sudo systemctl daemon-reload
+sudo systemctl enable therecordbase-crm-api therecordbase-crm-worker
+sudo systemctl restart therecordbase-crm-api therecordbase-crm-worker
+
+CRM_API_READY=0
+for _ in {1..45}; do
+  if curl -fsS --connect-timeout 1 --max-time 3 \
+    http://127.0.0.1:8010/api/crm/v1/health \
+    | grep -Fq '"status":"ok"'; then
+    CRM_API_READY=1
+    break
+  fi
+  sleep 1
+done
+
+if [[ "$CRM_API_READY" != "1" ]]; then
+  sudo systemctl status therecordbase-crm-api --no-pager >&2 || true
+  sudo journalctl -u therecordbase-crm-api -n 100 --no-pager >&2 || true
+  exit 1
+fi
+
+for _ in {1..5}; do
+  if ! sudo systemctl is-active --quiet therecordbase-crm-worker; then
+    sudo systemctl status therecordbase-crm-worker --no-pager >&2 || true
+    sudo journalctl -u therecordbase-crm-worker -n 100 --no-pager >&2 || true
+    exit 1
+  fi
+  sleep 1
+done
+
+DEPLOY_COMPLETE=1
+trap - EXIT

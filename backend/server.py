@@ -486,7 +486,7 @@ def _enforce_toolost_environment_url(value: str, *, expected_host: str, fallback
     parsed = urlparse(value or "")
     if parsed.scheme == "https" and (parsed.hostname or "").casefold() == expected_host.casefold():
         return value
-    logger.error("Ignoring %s because it does not match Too Lost %s", setting, TOOLOST_ENVIRONMENT)
+    logger.error("Ignoring %s because it does not match delivery API %s", setting, TOOLOST_ENVIRONMENT)
     return fallback
 
 
@@ -516,7 +516,7 @@ TOOLOST_MONTHLY_CALL_BUDGET = read_int_env("TOOLOST_MONTHLY_CALL_BUDGET", 4500, 
 TOOLOST_REMOTE_CALL_RESERVE = read_int_env("TOOLOST_REMOTE_CALL_RESERVE", 500, minimum=500, maximum=1000)
 # A fixed calendar-minute bucket can straddle a rolling provider window. Capping
 # each bucket at 25 means any two adjacent buckets total at most 50, safely below
-# Too Lost's 60 requests/minute hard limit.
+# delivery API's 60 requests/minute hard limit.
 TOOLOST_REQUESTS_PER_MINUTE = read_int_env("TOOLOST_REQUESTS_PER_MINUTE", 25, minimum=1, maximum=25)
 TOOLOST_EXPORT_LOCK_STALE_SECONDS = read_int_env("TOOLOST_EXPORT_LOCK_STALE_SECONDS", 600, minimum=300, maximum=7200)
 TOOLOST_EXPORT_LOCK_HEARTBEAT_SECONDS = min(60, max(15, TOOLOST_EXPORT_LOCK_STALE_SECONDS // 4))
@@ -1671,7 +1671,7 @@ def normalize_toolost_token_payload(token_payload: dict, existing: Optional[dict
     access_token = token_payload.get("access_token") or token_payload.get("accessToken")
     refresh_token = token_payload.get("refresh_token") or token_payload.get("refreshToken") or existing.get("refresh_token")
     if not access_token:
-        raise HTTPException(status_code=502, detail="Too Lost token response did not include an access token")
+        raise HTTPException(status_code=502, detail="delivery API token response did not include an access token")
     return {
         "access_token": access_token,
         "refresh_token": refresh_token,
@@ -1700,7 +1700,7 @@ async def load_toolost_sandbox_token(include_secret: bool = False) -> Optional[d
     try:
         token_doc = decrypt_toolost_sandbox_payload(record.get("encrypted_value") or "")
     except Exception as exc:
-        logger.warning("Too Lost sandbox OAuth token could not be decrypted; reconnect OAuth: %s", type(exc).__name__)
+        logger.warning("delivery API sandbox OAuth token could not be decrypted; reconnect OAuth: %s", type(exc).__name__)
         return None
     if not token_doc:
         return None
@@ -1765,17 +1765,17 @@ async def create_toolost_sandbox_authorization_url(user: dict, mode: str = "auth
 
 def post_toolost_token_form(data: dict) -> dict:
     if not TOOLOST_SANDBOX_CLIENT_ID or not TOOLOST_SANDBOX_CLIENT_SECRET:
-        raise HTTPException(status_code=400, detail="Too Lost sandbox Client ID and Client Secret must be configured")
+        raise HTTPException(status_code=400, detail="delivery API sandbox Client ID and Client Secret must be configured")
     try:
         response = requests.post(TOOLOST_SANDBOX_TOKEN_URL, data=data, timeout=30)
     except requests.RequestException as exc:
-        raise HTTPException(status_code=502, detail=f"Too Lost token request failed: {exc}") from exc
+        raise HTTPException(status_code=502, detail=f"delivery API token request failed: {exc}") from exc
     try:
         payload = response.json()
     except ValueError:
         payload = {"message": response.text[:500]}
     if response.status_code >= 400:
-        message = payload.get("error_description") or payload.get("message") or payload.get("error") or "Too Lost token request failed"
+        message = payload.get("error_description") or payload.get("message") or payload.get("error") or "delivery API token request failed"
         raise HTTPException(status_code=response.status_code, detail=message)
     return payload
 
@@ -1784,14 +1784,14 @@ async def exchange_toolost_sandbox_code(code: str, state: Optional[str]) -> dict
     state_record = await db.site_settings.find_one({"key": TOOLOST_SANDBOX_OAUTH_STATE_SETTINGS_KEY}, {"_id": 0})
     expected_state = (state_record or {}).get("state")
     if not expected_state or state != expected_state:
-        raise HTTPException(status_code=400, detail="Too Lost OAuth state did not match")
+        raise HTTPException(status_code=400, detail="delivery API OAuth state did not match")
     created_at = (state_record or {}).get("created_at")
     try:
         created_at_dt = datetime.fromisoformat(str(created_at).replace("Z", "+00:00"))
     except (TypeError, ValueError):
         created_at_dt = None
     if not created_at_dt or created_at_dt < datetime.now(timezone.utc) - timedelta(minutes=10):
-        raise HTTPException(status_code=400, detail="Too Lost OAuth state expired")
+        raise HTTPException(status_code=400, detail="delivery API OAuth state expired")
     data = {
         "grant_type": "authorization_code",
         "code": code,
@@ -1823,7 +1823,7 @@ def toolost_token_is_expiring(token_doc: dict) -> bool:
 async def refresh_toolost_sandbox_token(token_doc: Optional[dict] = None) -> dict:
     token_doc = token_doc or await load_toolost_sandbox_token(include_secret=True)
     if not token_doc or not token_doc.get("refresh_token"):
-        raise HTTPException(status_code=400, detail="Too Lost sandbox refresh token is not available")
+        raise HTTPException(status_code=400, detail="delivery API sandbox refresh token is not available")
     data = {
         "grant_type": "refresh_token",
         "refresh_token": token_doc["refresh_token"],
@@ -1839,7 +1839,7 @@ async def refresh_toolost_sandbox_token(token_doc: Optional[dict] = None) -> dic
 async def get_toolost_sandbox_access_token() -> str:
     token_doc = await load_toolost_sandbox_token(include_secret=True)
     if not token_doc:
-        raise HTTPException(status_code=400, detail="Too Lost sandbox OAuth is not connected")
+        raise HTTPException(status_code=400, detail="delivery API sandbox OAuth is not connected")
     if toolost_token_is_expiring(token_doc):
         token_doc = await refresh_toolost_sandbox_token(token_doc)
     return token_doc["access_token"]
@@ -1990,7 +1990,7 @@ async def load_toolost_token(include_secret: bool = False) -> Optional[dict]:
     try:
         token_doc = decrypt_toolost_payload(record.get("encrypted_value") or "")
     except (InvalidTag, ValueError, TypeError, json.JSONDecodeError) as exc:
-        logger.warning("Ignoring unreadable Too Lost %s token record; reconnect OAuth: %s", TOOLOST_ENVIRONMENT, type(exc).__name__)
+        logger.warning("Ignoring unreadable delivery API %s token record; reconnect OAuth: %s", TOOLOST_ENVIRONMENT, type(exc).__name__)
         return None
     if not token_doc:
         return None
@@ -2001,17 +2001,17 @@ async def load_toolost_token(include_secret: bool = False) -> Optional[dict]:
 
 def post_toolost_production_token_form(data: dict) -> dict:
     if not TOOLOST_CLIENT_ID or not TOOLOST_CLIENT_SECRET:
-        raise HTTPException(status_code=400, detail=f"Too Lost {TOOLOST_ENVIRONMENT} Client ID and Client Secret must be configured")
+        raise HTTPException(status_code=400, detail=f"delivery API {TOOLOST_ENVIRONMENT} Client ID and Client Secret must be configured")
     try:
         response = requests.post(TOOLOST_TOKEN_URL, data=data, timeout=30)
     except requests.RequestException as exc:
-        raise HTTPException(status_code=502, detail=f"Too Lost {TOOLOST_ENVIRONMENT} token request failed: {exc}") from exc
+        raise HTTPException(status_code=502, detail=f"delivery API {TOOLOST_ENVIRONMENT} token request failed: {exc}") from exc
     try:
         payload = response.json()
     except ValueError:
         payload = {"message": response.text[:500]}
     if response.status_code >= 400:
-        message = payload.get("error_description") or payload.get("message") or payload.get("error") or f"Too Lost {TOOLOST_ENVIRONMENT} token request failed"
+        message = payload.get("error_description") or payload.get("message") or payload.get("error") or f"delivery API {TOOLOST_ENVIRONMENT} token request failed"
         raise HTTPException(status_code=response.status_code, detail=message)
     return payload
 
@@ -2050,19 +2050,19 @@ async def exchange_toolost_code(code: str, state: Optional[str]) -> dict:
         state_record = await db.site_settings.find_one({"key": TOOLOST_OAUTH_STATE_SETTINGS_KEY}, {"_id": 0})
     expected_state = (state_record or {}).get("state")
     if not expected_state or state != expected_state:
-        raise HTTPException(status_code=400, detail="Too Lost OAuth state did not match")
+        raise HTTPException(status_code=400, detail="delivery API OAuth state did not match")
     expires_at = (state_record or {}).get("expires_at")
     if isinstance(expires_at, datetime):
         expires_at_dt = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=timezone.utc)
         if expires_at_dt <= datetime.now(timezone.utc):
-            raise HTTPException(status_code=400, detail="Too Lost OAuth state expired")
+            raise HTTPException(status_code=400, detail="delivery API OAuth state expired")
     elif state_record and state_record.get("created_at"):
         try:
             created_at_dt = datetime.fromisoformat(str(state_record.get("created_at")).replace("Z", "+00:00"))
         except (TypeError, ValueError):
             created_at_dt = None
         if not created_at_dt or created_at_dt < datetime.now(timezone.utc) - timedelta(minutes=10):
-            raise HTTPException(status_code=400, detail="Too Lost OAuth state expired")
+            raise HTTPException(status_code=400, detail="delivery API OAuth state expired")
     data = {
         "grant_type": "authorization_code",
         "code": code,
@@ -2082,7 +2082,7 @@ async def exchange_toolost_code(code: str, state: Optional[str]) -> dict:
 async def refresh_toolost_token(token_doc: Optional[dict] = None) -> dict:
     token_doc = token_doc or await load_toolost_token(include_secret=True)
     if not token_doc or not token_doc.get("refresh_token"):
-        raise HTTPException(status_code=400, detail=f"Too Lost {TOOLOST_ENVIRONMENT} refresh token is not available")
+        raise HTTPException(status_code=400, detail=f"delivery API {TOOLOST_ENVIRONMENT} refresh token is not available")
     token_payload = await asyncio.to_thread(post_toolost_production_token_form, {
         "grant_type": "refresh_token",
         "refresh_token": token_doc["refresh_token"],
@@ -2097,7 +2097,7 @@ async def refresh_toolost_token(token_doc: Optional[dict] = None) -> dict:
 async def get_toolost_access_token() -> str:
     token_doc = await load_toolost_token(include_secret=True)
     if not token_doc:
-        raise HTTPException(status_code=400, detail=f"Too Lost {TOOLOST_ENVIRONMENT} OAuth is not connected")
+        raise HTTPException(status_code=400, detail=f"delivery API {TOOLOST_ENVIRONMENT} OAuth is not connected")
     if toolost_token_is_expiring(token_doc):
         token_doc = await refresh_toolost_token(token_doc)
     return token_doc["access_token"]
@@ -2205,13 +2205,13 @@ async def reserve_toolost_api_call(*, usage_settings_key: str = TOOLOST_USAGE_SE
         return usage
     current = await db.site_settings.find_one({"key": usage_settings_key}, {"_id": 0}) or {}
     if int(current.get("minute_calls") or 0) >= TOOLOST_REQUESTS_PER_MINUTE:
-        detail = "Too Lost safety rate limit reached. Wait until the next minute before retrying."
+        detail = "delivery API safety rate limit reached. Wait until the next minute before retrying."
     elif current.get("remote_remaining") is not None and (
         int(current.get("remote_remaining") or 0) - int(current.get("remote_in_flight") or 0)
     ) <= TOOLOST_REMOTE_CALL_RESERVE:
-        detail = f"Too Lost safety reserve reached. At least {TOOLOST_REMOTE_CALL_RESERVE} monthly calls are being preserved."
+        detail = f"delivery API safety reserve reached. At least {TOOLOST_REMOTE_CALL_RESERVE} monthly calls are being preserved."
     else:
-        detail = f"Too Lost monthly safety budget reached ({TOOLOST_MONTHLY_CALL_BUDGET} calls)."
+        detail = f"delivery API monthly safety budget reached ({TOOLOST_MONTHLY_CALL_BUDGET} calls)."
     raise HTTPException(status_code=429, detail=detail)
 
 
@@ -2316,7 +2316,7 @@ def _toolost_is_content_id_destination(value: Any) -> bool:
 
 
 def toolost_payload_enables_content_id(path: str, payload: Optional[dict]) -> bool:
-    """Detect Too Lost delivery opt-ins that would duplicate TRB's in-house Content ID."""
+    """Detect delivery API delivery opt-ins that would duplicate TRB's in-house Content ID."""
     if not isinstance(payload, dict):
         return False
 
@@ -2369,7 +2369,7 @@ def enforce_toolost_content_id_policy(path: str, payload: Optional[dict]) -> Non
         raise HTTPException(
             status_code=500,
             detail=(
-                "TRB blocked a Too Lost request that attempted to enable Content ID. "
+                "TRB blocked a delivery API request that attempted to enable Content ID. "
                 "YouTube Content ID must use the in-house TRB review workflow."
             ),
         )
@@ -2392,7 +2392,7 @@ def _request_toolost_api(method: str, path: str, access_token: str, payload: Opt
             allow_redirects=False,
         )
     except requests.RequestException as exc:
-        raise HTTPException(status_code=502, detail=f"Too Lost {TOOLOST_ENVIRONMENT} API request failed: {exc}") from exc
+        raise HTTPException(status_code=502, detail=f"delivery API {TOOLOST_ENVIRONMENT} API request failed: {exc}") from exc
     try:
         body = response.json()
     except ValueError:
@@ -2422,7 +2422,7 @@ def _request_toolost_sandbox_api(
             allow_redirects=False,
         )
     except requests.RequestException as exc:
-        raise HTTPException(status_code=502, detail=f"Too Lost sandbox API request failed: {exc}") from exc
+        raise HTTPException(status_code=502, detail=f"delivery API sandbox API request failed: {exc}") from exc
     try:
         body = response.json()
     except ValueError:
@@ -2460,7 +2460,7 @@ async def request_toolost_sandbox_api(method: str, path: str, payload: Optional[
                     usage_settings_key=TOOLOST_SANDBOX_USAGE_SETTINGS_KEY,
                 )
             except Exception as quota_exc:
-                logger.error("Could not record ambiguous Too Lost sandbox call: %s", quota_exc)
+                logger.error("Could not record ambiguous delivery API sandbox call: %s", quota_exc)
             raise
         try:
             quota = await record_toolost_quota_headers(
@@ -2468,7 +2468,7 @@ async def request_toolost_sandbox_api(method: str, path: str, payload: Optional[
                 usage_settings_key=TOOLOST_SANDBOX_USAGE_SETTINGS_KEY,
             )
         except Exception as exc:
-            logger.error("Could not record Too Lost sandbox quota response headers: %s", exc)
+            logger.error("Could not record delivery API sandbox quota response headers: %s", exc)
             quota = {"tracking_error": True}
     finally:
         try:
@@ -2476,7 +2476,7 @@ async def request_toolost_sandbox_api(method: str, path: str, payload: Optional[
                 usage_settings_key=TOOLOST_SANDBOX_USAGE_SETTINGS_KEY,
             )
         except Exception as exc:
-            logger.error("Could not release Too Lost sandbox quota reservation: %s", exc)
+            logger.error("Could not release delivery API sandbox quota reservation: %s", exc)
 
     normalized_path = path if path.startswith("/") else f"/{path}"
     envelope = build_toolost_http_response_envelope(method, normalized_path, status_code, body)
@@ -2491,7 +2491,7 @@ async def request_toolost_sandbox_api(method: str, path: str, payload: Optional[
         raise HTTPException(
             status_code=502,
             detail={
-                "message": f"Too Lost sandbox API returned {content_type or 'non-JSON content'} instead of JSON",
+                "message": f"delivery API sandbox API returned {content_type or 'non-JSON content'} instead of JSON",
                 "response": envelope,
             },
         )
@@ -2509,7 +2509,7 @@ async def request_toolost_sandbox_api(method: str, path: str, payload: Optional[
         raise HTTPException(
             status_code=status_code,
             detail={
-                "message": message or "Too Lost sandbox API request failed",
+                "message": message or "delivery API sandbox API request failed",
                 "response": envelope,
             },
         )
@@ -2524,13 +2524,13 @@ async def request_toolost_api(method: str, path: str, payload: Optional[dict] = 
         try:
             status_code, body, headers = await asyncio.to_thread(_request_toolost_api, method, path, access_token, payload)
         except Exception:
-            # A timeout or disconnect may happen after Too Lost accepted the
+            # A timeout or disconnect may happen after delivery API accepted the
             # request. Count it locally (already reserved) and remotely so the
             # protected 500-call reserve remains conservative.
             try:
                 await record_toolost_ambiguous_remote_call()
             except Exception as quota_exc:
-                logger.error("Could not record ambiguous Too Lost call: %s", quota_exc)
+                logger.error("Could not record ambiguous delivery API call: %s", quota_exc)
             raise
         try:
             quota = await record_toolost_quota_headers(headers)
@@ -2538,13 +2538,13 @@ async def request_toolost_api(method: str, path: str, payload: Optional[dict] = 
             # The remote request already completed and the local call was
             # counted when reserved. Do not lose a successful provider result
             # (and potentially duplicate a draft) because telemetry failed.
-            logger.error("Could not record Too Lost quota response headers: %s", exc)
+            logger.error("Could not record delivery API quota response headers: %s", exc)
             quota = {"tracking_error": True}
     finally:
         try:
             await release_toolost_api_call_reservation()
         except Exception as exc:
-            logger.error("Could not release Too Lost quota reservation: %s", exc)
+            logger.error("Could not release delivery API quota reservation: %s", exc)
     envelope = {
         "method": method.upper(),
         "endpoint": f"{TOOLOST_API_BASE_URL}{path if path.startswith('/') else f'/{path}'}",
@@ -2561,7 +2561,7 @@ async def request_toolost_api(method: str, path: str, payload: Optional[dict] = 
         raise HTTPException(
             status_code=502,
             detail={
-                "message": f"Too Lost {TOOLOST_ENVIRONMENT} API returned {content_type} instead of JSON",
+                "message": f"delivery API {TOOLOST_ENVIRONMENT} API returned {content_type} instead of JSON",
                 "response": envelope,
             },
         )
@@ -2577,7 +2577,7 @@ async def request_toolost_api(method: str, path: str, payload: Optional[dict] = 
             message = "; ".join(part for part in parts if part)
         else:
             message = str(body or "").strip()
-        message = message or f"Too Lost {TOOLOST_ENVIRONMENT} API request failed"
+        message = message or f"delivery API {TOOLOST_ENVIRONMENT} API request failed"
         raise HTTPException(status_code=status_code, detail={"message": message, "response": envelope})
     return envelope
 
@@ -2814,7 +2814,7 @@ def _toolost_artist_profiles_from_aliases(
 
 
 def _toolost_artist_connect(*profiles: Optional[dict]) -> Optional[dict]:
-    """Build Too Lost's documented external artist-profile connection object."""
+    """Build delivery API's documented external artist-profile connection object."""
     usable_profiles = [profile for profile in profiles if isinstance(profile, dict)]
     if any(profile.get("isNewArtist") is True or profile.get("is_new_artist") is True for profile in usable_profiles):
         return None
@@ -3086,7 +3086,7 @@ async def load_toolost_saved_artist_preferences(release: dict) -> dict[str, dict
             for profile in roster_profiles:
                 merge(profile)
         except Exception as exc:
-            logger.warning("Could not load saved artist roster preferences for Too Lost export: %s", exc)
+            logger.warning("Could not load saved artist roster preferences for delivery API export: %s", exc)
 
     release_scope = _toolost_saved_artist_scope(release, profiles=False)
     release_collection = getattr(db, "releases", None)
@@ -3105,7 +3105,7 @@ async def load_toolost_saved_artist_preferences(release: dict) -> dict[str, dict
                 for profile in _toolost_profiles_from_release_history(prior_release):
                     merge(profile)
         except Exception as exc:
-            logger.warning("Could not load prior-release artist preferences for Too Lost export: %s", exc)
+            logger.warning("Could not load prior-release artist preferences for delivery API export: %s", exc)
     return preferences
 
 
@@ -3236,7 +3236,7 @@ def _toolost_missing_saved_artist_platforms(release: dict) -> dict[str, set[str]
 
 
 async def load_toolost_provider_artist_preferences(release: dict) -> dict[str, dict]:
-    """Best-effort reuse of Too Lost preferences without risking the export quota."""
+    """Best-effort reuse of delivery API preferences without risking the export quota."""
     missing = _toolost_missing_saved_artist_platforms(release)
     if not missing:
         return {}
@@ -3256,7 +3256,7 @@ async def load_toolost_provider_artist_preferences(release: dict) -> dict[str, d
             if remote_available - required_calls < TOOLOST_REMOTE_CALL_RESERVE:
                 return {}
     except Exception as exc:
-        logger.warning("Skipping Too Lost artist preference lookup because quota status is unavailable: %s", exc)
+        logger.warning("Skipping delivery API artist preference lookup because quota status is unavailable: %s", exc)
         return {}
 
     preferences: dict[str, dict] = {}
@@ -3275,9 +3275,9 @@ async def load_toolost_provider_artist_preferences(release: dict) -> dict[str, d
     except HTTPException as exc:
         if exc.status_code in {401, 403}:
             preference_scope_unavailable = True
-        logger.info("Too Lost single-artist preferences were unavailable during export: %s", exc.detail)
+        logger.info("delivery API single-artist preferences were unavailable during export: %s", exc.detail)
     except Exception as exc:
-        logger.warning("Could not load Too Lost single-artist preferences during export: %s", exc)
+        logger.warning("Could not load delivery API single-artist preferences during export: %s", exc)
 
     roster_still_needed = any(
         (
@@ -3296,9 +3296,9 @@ async def load_toolost_provider_artist_preferences(release: dict) -> dict[str, d
         except HTTPException as exc:
             if exc.status_code in {401, 403}:
                 preference_scope_unavailable = True
-            logger.info("Too Lost saved-artist preferences were unavailable during export: %s", exc.detail)
+            logger.info("delivery API saved-artist preferences were unavailable during export: %s", exc.detail)
         except Exception as exc:
-            logger.warning("Could not load Too Lost saved artists during export: %s", exc)
+            logger.warning("Could not load delivery API saved artists during export: %s", exc)
 
     identity_still_missing = {
         key
@@ -3316,7 +3316,7 @@ async def load_toolost_provider_artist_preferences(release: dict) -> dict[str, d
     }
     if identity_still_missing and not preference_scope_unavailable:
         try:
-            # This is the label-level roster displayed on Too Lost's
+            # This is the label-level roster displayed on delivery API's
             # Preferences page. Fetch the largest documented page once and
             # still require an exact normalized artist-name match.
             response = await request_toolost_api("GET", "/preferences/label?perPage=100&page=1")
@@ -3343,9 +3343,9 @@ async def load_toolost_provider_artist_preferences(release: dict) -> dict[str, d
                 detail_response = await request_toolost_api("GET", f"/preferences/label/artist/{artist_id}")
                 merge_preferences(parse_toolost_provider_artist_preferences(detail_response))
         except HTTPException as exc:
-            logger.info("Too Lost label preferences were unavailable during export: %s", exc.detail)
+            logger.info("delivery API label preferences were unavailable during export: %s", exc.detail)
         except Exception as exc:
-            logger.warning("Could not load Too Lost label preferences during export: %s", exc)
+            logger.warning("Could not load delivery API label preferences during export: %s", exc)
     return preferences
 
 
@@ -3373,7 +3373,7 @@ def _toolost_add_artist(
 
 
 def _toolost_split_legal_name(value: Any) -> tuple[str, str]:
-    """Split a legal name, using Too Lost's requested fallback for mononyms."""
+    """Split a legal name, using delivery API's requested fallback for mononyms."""
     parts = re.sub(r"\s+", " ", str(value or "")).strip().split(" ")
     parts = [part for part in parts if part]
     if len(parts) < 2:
@@ -3385,7 +3385,7 @@ def _toolost_writer_payload(writer: dict) -> dict:
     first_name, last_name = _toolost_split_legal_name(writer.get("name"))
     full_name = " ".join(part for part in (first_name, last_name) if part)
     return {
-        # Too Lost's writer contract validates `name` as the full legal name.
+        # delivery API's writer contract validates `name` as the full legal name.
         # Apply the mononym fallback only at this provider boundary; the TRB
         # release and track records keep the customer-entered name unchanged.
         "name": full_name,
@@ -3451,7 +3451,7 @@ def build_toolost_track_writers(release: dict, track: dict) -> list[dict]:
             add_writer(str(credit.get("name") or ""), writer_only_roles)
     writers = list(writer_roles.values())
     if writers and not any("composer" in (writer.get("role") or []) for writer in writers):
-        # Too Lost will not accept a track that only has lyricist writer roles.
+        # delivery API will not accept a track that only has lyricist writer roles.
         # Use the first existing songwriter as its Composer/Instrumentalist
         # fallback without inventing a contributor or changing TRB's saved name.
         writers[0]["role"].insert(0, "composer")
@@ -3509,7 +3509,7 @@ def build_toolost_participants(release: dict) -> list[dict]:
         participant = participants.get(name.casefold())
         provider_artist_id = _toolost_provider_artist_id(release_profiles.get(name.casefold()) or {})
         if participant is not None and provider_artist_id:
-            # Too Lost's draft endpoint uses its preference-roster artist ID
+            # delivery API's draft endpoint uses its preference-roster artist ID
             # to connect the release-level primary artist to the saved profile.
             participant["artistId"] = provider_artist_id
     return list(participants.values())
@@ -3526,14 +3526,14 @@ def build_toolost_submit_checkpoint_recovery_fields() -> dict:
     return {
         "toolost_production_export_status": "retry_pending",
         "toolost_production_export_stage": "submit_checkpoint",
-        "toolost_production_export_error": "Too Lost accepted submit, but TRB must safely reconcile its local checkpoint",
+        "toolost_production_export_error": "delivery API accepted submit, but TRB must safely reconcile its local checkpoint",
         "toolost_production_export_locked_at": None,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
 
 
 def build_toolost_missing_remote_draft_reset_fields(completed_stages: Any) -> dict:
-    """Keep reusable lookups while discarding a provider draft confirmed missing by Too Lost."""
+    """Keep reusable lookups while discarding a provider draft confirmed missing by delivery API."""
     reusable_stages = sorted(
         stage
         for stage in set(completed_stages or [])
@@ -3611,7 +3611,7 @@ def build_toolost_writer_role_draft_reset_fields(completed_stages: Any) -> dict:
 
 
 def toolost_error_indicates_expired_upload_key(error: Any) -> bool:
-    """Recognize Too Lost's stale audio file-key response in nested API errors."""
+    """Recognize delivery API's stale audio file-key response in nested API errors."""
     values: list[str] = []
 
     def collect(value: Any) -> None:
@@ -3635,7 +3635,7 @@ def toolost_error_indicates_expired_upload_key(error: Any) -> bool:
 
 
 def toolost_error_indicates_missing_composer(error: Any) -> bool:
-    """Recognize Too Lost's submit-time stale writer-role validation."""
+    """Recognize delivery API's submit-time stale writer-role validation."""
     values: list[str] = []
 
     def collect(value: Any) -> None:
@@ -3700,7 +3700,7 @@ def build_toolost_metadata_payload(release: dict) -> dict:
         ).lower() or None,
         "releaseDate": release.get("release_date"),
         # This field is optional for new releases. Falling back to releaseDate
-        # makes the two dates equal, which Too Lost correctly rejects.
+        # makes the two dates equal, which delivery API correctly rejects.
         "originalReleaseDate": original_release_date or None,
         "licenseType": release.get("license_type") if release.get("license_type") in {"Copyright", "Creative Commons", "CreativeCommons"} else "Copyright",
         "licenseInfo": release.get("license_info"),
@@ -3708,7 +3708,7 @@ def build_toolost_metadata_payload(release: dict) -> dict:
         "cLine": str(release.get("c_line") or release.get("label_name") or "The Record Base").replace("©", "").strip(),
         "pYear": int(release_year),
         "pLine": str(release.get("p_line") or release.get("label_name") or "The Record Base").replace("℗", "").strip(),
-        # Too Lost assigns a UPC when this is omitted. TRB sometimes stores an
+        # delivery API assigns a UPC when this is omitted. TRB sometimes stores an
         # internal catalog placeholder in the same field, so never send that
         # text as a provider UPC and fail the entire metadata checkpoint.
         "upc": normalize_toolost_upc(release.get("upc")) or None,
@@ -3823,7 +3823,7 @@ def build_toolost_track_payload(
 
 
 def build_toolost_payload_preview(release: dict) -> dict:
-    """Build the provider payload portions known before upload without consuming a Too Lost API call."""
+    """Build the provider payload portions known before upload without consuming a delivery API call."""
     return {
         "metadata": build_toolost_metadata_payload(release),
         "tracks": [
@@ -3886,7 +3886,7 @@ def validate_toolost_release_preflight(release: dict) -> None:
     if not primary_names:
         errors.append("at least one primary artist is required")
     if not normalize_toolost_genre(release.get("genre")):
-        errors.append("choose a specific Too Lost-compatible primary genre instead of Other or Instrumental")
+        errors.append("choose a specific delivery API-compatible primary genre instead of Other or Instrumental")
     release_date = str(release.get("release_date") or "").strip()
     if not re.match(r"^\d{4}-\d{2}-\d{2}$", release_date):
         errors.append("release date is missing or invalid")
@@ -3943,17 +3943,17 @@ def validate_toolost_release_preflight(release: dict) -> None:
         if not audio_path or not Path(audio_path).is_file():
             errors.append(f"track {index} is missing its local audio file")
         elif Path(audio_path).suffix.lower() != ".flac" and not resolve_media_binary("ffmpeg", FFMPEG_BINARY_PATH):
-            errors.append("FFmpeg is required before non-FLAC audio can be sent to Too Lost")
+            errors.append("FFmpeg is required before non-FLAC audio can be sent to delivery API")
         atmos_path = resolve_track_atmos_path(source_release_id, track)
         if str(track.get("atmos_audio_path") or "").strip() or track.get("dolby_atmos_enabled"):
             if track.get("atmos_qc_status") != "passed":
-                errors.append(f"track {index} Dolby Atmos QC must pass before Too Lost export")
+                errors.append(f"track {index} Dolby Atmos QC must pass before delivery API export")
             if not atmos_path or not Path(atmos_path).is_file():
                 errors.append(f"track {index} is missing its local Dolby Atmos master")
             elif not resolve_media_binary("ffmpeg", FFMPEG_BINARY_PATH):
-                errors.append("FFmpeg is required before Dolby Atmos audio can be sent to Too Lost")
+                errors.append("FFmpeg is required before Dolby Atmos audio can be sent to delivery API")
     if errors:
-        raise HTTPException(status_code=400, detail="Too Lost preflight failed: " + "; ".join(dict.fromkeys(errors)))
+        raise HTTPException(status_code=400, detail="delivery API preflight failed: " + "; ".join(dict.fromkeys(errors)))
 
 
 def build_toolost_delivery_payload(release: dict, lookup_data: dict) -> dict:
@@ -3963,7 +3963,7 @@ def build_toolost_delivery_payload(release: dict, lookup_data: dict) -> dict:
         if not _toolost_is_content_id_destination(platform)
     ]
     if not available_platforms:
-        raise HTTPException(status_code=502, detail="Too Lost did not return any available delivery platforms")
+        raise HTTPException(status_code=502, detail="delivery API did not return any available delivery platforms")
     available_by_key = {platform.casefold(): platform for platform in available_platforms}
     ai_excluded = {str(item).casefold() for item in (lookup_data.get("aiExcludedPlatforms") or [])}
     is_ai_release = is_toolost_ai_assisted(release.get("ai_usage")) or any(
@@ -4001,14 +4001,14 @@ def build_toolost_delivery_payload(release: dict, lookup_data: dict) -> dict:
             if label.casefold() == "lyricfind" or store_id == "lyricfind":
                 continue
             if label.casefold() in {"soundcloud", "beatport"} or store_id in {"soundcloud", "beatport"}:
-                # These destinations are fulfilled by TRB outside Too Lost.
-                # They must never be translated into Too Lost's similarly
+                # These destinations are fulfilled by TRB outside delivery API.
+                # They must never be translated into delivery API's similarly
                 # named additional-delivery products.
                 continue
             platform = available_by_key.get(normalized_label.casefold())
             if not platform:
                 if label.casefold() in {"genius"}:
-                    # Genius is also handled outside the Too Lost API.
+                    # Genius is also handled outside the delivery API.
                     continue
                 else:
                     unavailable_labels.append(label)
@@ -4022,7 +4022,7 @@ def build_toolost_delivery_payload(release: dict, lookup_data: dict) -> dict:
         if unavailable_labels:
             raise HTTPException(
                 status_code=400,
-                detail="Too Lost cannot deliver this release to: " + ", ".join(dict.fromkeys(unavailable_labels)),
+                detail="delivery API cannot deliver this release to: " + ", ".join(dict.fromkeys(unavailable_labels)),
             )
     else:
         platforms = [
@@ -4049,18 +4049,18 @@ def build_toolost_delivery_payload(release: dict, lookup_data: dict) -> dict:
             deferred_labels.append(globals().get("ADDITIONAL_DELIVERY_SERVICES", {}).get(service_id, service_id))
             continue
         if api_key.casefold() in excluded_additional or service_id.casefold() in excluded_additional:
-            raise HTTPException(status_code=400, detail=f"Too Lost has excluded the requested {service_id} delivery option for this account")
+            raise HTTPException(status_code=400, detail=f"delivery API has excluded the requested {service_id} delivery option for this account")
         additional[api_key] = True
         if api_key == "beatPort":
             additional["beatPortForm"] = {"hasAccount": False, "link": None, "newLogo": None, "removeImg": False}
 
     if not platforms and not additional:
-        raise HTTPException(status_code=400, detail="No Too Lost delivery destinations remain after applying this release's store rules")
+        raise HTTPException(status_code=400, detail="No delivery API delivery destinations remain after applying this release's store rules")
     if deferred_labels:
         raise HTTPException(
             status_code=400,
             detail=(
-                "This release must stay in the export queue because Too Lost's API cannot represent these requested destinations: "
+                "This release must stay in the export queue because the automated delivery connection cannot represent these requested destinations: "
                 + ", ".join(dict.fromkeys(deferred_labels))
             ),
         )
@@ -4077,12 +4077,12 @@ async def prepare_toolost_flac(release: dict, track: dict, index: int) -> Path:
         source_value = resolve_release_audio_path({**release, "id": source_release_id})
     source_path = Path(source_value or "")
     if not source_value or not source_path.exists() or not source_path.is_file():
-        raise HTTPException(status_code=400, detail=f"Track {index} is missing a local audio file for Too Lost upload")
+        raise HTTPException(status_code=400, detail=f"Track {index} is missing a local audio file for delivery API upload")
     if source_path.suffix.lower() == ".flac":
         return source_path
     ffmpeg_path = resolve_media_binary("ffmpeg", FFMPEG_BINARY_PATH)
     if not ffmpeg_path:
-        raise HTTPException(status_code=500, detail="FFmpeg is required to convert Too Lost delivery audio to FLAC")
+        raise HTTPException(status_code=500, detail="FFmpeg is required to convert delivery API delivery audio to FLAC")
     cache_dir = Path(tempfile.gettempdir()) / "trb-toolost-flac"
     cache_dir.mkdir(parents=True, exist_ok=True)
     output_path = cache_dir / f"{release.get('id')}-track-{index}.flac"
@@ -4102,17 +4102,17 @@ async def prepare_toolost_flac(release: dict, track: dict, index: int) -> Path:
 
 
 async def prepare_toolost_dolby_flac(release: dict, track: dict, index: int) -> Path:
-    """Create the FLAC asset required by Too Lost's documented Dolby upload API."""
+    """Create the FLAC asset required by delivery API's documented Dolby upload API."""
     source_release_id = str(release.get("toolost_sandbox_source_release_id") or release.get("id") or "")
     source_value = resolve_track_atmos_path(source_release_id, track)
     source_path = Path(source_value or "")
     if not source_value or not source_path.exists() or not source_path.is_file():
-        raise HTTPException(status_code=400, detail=f"Track {index} is missing a local Dolby Atmos master for Too Lost upload")
+        raise HTTPException(status_code=400, detail=f"Track {index} is missing a local Dolby Atmos master for delivery API upload")
     if track.get("atmos_qc_status") != "passed":
-        raise HTTPException(status_code=400, detail=f"Track {index} Dolby Atmos QC must pass before Too Lost upload")
+        raise HTTPException(status_code=400, detail=f"Track {index} Dolby Atmos QC must pass before delivery API upload")
     ffmpeg_path = resolve_media_binary("ffmpeg", FFMPEG_BINARY_PATH)
     if not ffmpeg_path:
-        raise HTTPException(status_code=500, detail="FFmpeg is required to prepare Too Lost Dolby audio as FLAC")
+        raise HTTPException(status_code=500, detail="FFmpeg is required to prepare delivery API Dolby audio as FLAC")
     cache_dir = Path(tempfile.gettempdir()) / "trb-toolost-dolby-flac"
     cache_dir.mkdir(parents=True, exist_ok=True)
     output_path = cache_dir / f"{release.get('id')}-track-{index}-dolby.flac"
@@ -4120,7 +4120,7 @@ async def prepare_toolost_dolby_flac(release: dict, track: dict, index: int) -> 
         return output_path
     temp_path = output_path.with_suffix(".flac.part")
     remove_file_if_exists(temp_path)
-    # Too Lost's current API contract only accepts audio/flac for kind=dolby.
+    # delivery API's current API contract only accepts audio/flac for kind=dolby.
     # Preserve all channels and the 48 kHz delivery rate; never fold the ADM
     # master down to stereo on this path.
     result = await run_media_command(
@@ -4131,7 +4131,7 @@ async def prepare_toolost_dolby_flac(release: dict, track: dict, index: int) -> 
     if result["returncode"] != 0:
         remove_file_if_exists(temp_path)
         detail = (result.get("stderr") or result.get("stdout") or "FFmpeg conversion failed").strip()
-        raise HTTPException(status_code=500, detail=f"Could not prepare track {index} Dolby audio for Too Lost: {detail[:300]}")
+        raise HTTPException(status_code=500, detail=f"Could not prepare track {index} Dolby audio for delivery API: {detail[:300]}")
     temp_path.replace(output_path)
     return output_path
 
@@ -4144,17 +4144,17 @@ def put_toolost_presigned_file(
 ) -> None:
     normalized_method = str(method or "PUT").strip().upper()
     if normalized_method != "PUT":
-        raise HTTPException(status_code=502, detail=f"Too Lost returned unsupported upload method {normalized_method}")
+        raise HTTPException(status_code=502, detail=f"delivery API returned unsupported upload method {normalized_method}")
     request_headers = {"Content-Type": "audio/flac", **(headers or {})}
     try:
         with file_path.open("rb") as handle:
             response = requests.request(normalized_method, upload_url, data=handle, headers=request_headers, timeout=300)
     except (OSError, requests.RequestException) as exc:
-        raise HTTPException(status_code=502, detail=f"Too Lost audio upload failed: {exc}") from exc
+        raise HTTPException(status_code=502, detail=f"delivery API audio upload failed: {exc}") from exc
     if response.status_code >= 400:
         response_excerpt = (response.text or "").strip().replace("\n", " ")[:300]
         request_id = response.headers.get("x-request-id") or response.headers.get("x-amz-request-id")
-        detail = f"Too Lost audio storage returned HTTP {response.status_code}"
+        detail = f"delivery API audio storage returned HTTP {response.status_code}"
         if request_id:
             detail += f" (request {request_id})"
         if response_excerpt:
@@ -4183,7 +4183,7 @@ async def get_toolost_usage_status_best_effort() -> Optional[dict]:
     try:
         return await get_toolost_usage_status()
     except Exception as exc:
-        logger.warning("Could not read Too Lost usage status: %s", exc)
+        logger.warning("Could not read delivery API usage status: %s", exc)
         return None
 
 
@@ -4448,7 +4448,7 @@ def build_apple_music_artist_url(value: Optional[str]) -> Optional[str]:
     if not artist_id or not str(artist_id).isdigit():
         return None
     # Apple accepts the stable ID-only route and redirects it to the artist's
-    # localized, slugged page. Too Lost requires a complete URI in connect.apple.url.
+    # localized, slugged page. delivery API requires a complete URI in connect.apple.url.
     return f"https://music.apple.com/us/artist/{artist_id}"
 
 
@@ -8251,7 +8251,7 @@ def sanitize_export_code(value: Optional[str]) -> str:
 
 
 def normalize_toolost_upc(value: Optional[str]) -> str:
-    """Return only a provider-safe UPC/EAN/GTIN; empty lets Too Lost assign one."""
+    """Return only a provider-safe UPC/EAN/GTIN; empty lets delivery API assign one."""
     code = sanitize_export_code(value)
     if not code.isdigit() or len(code) not in {8, 12, 13, 14}:
         return ""
@@ -13612,7 +13612,7 @@ async def auto_reject_release_for_rights_match(release_id: str, release: dict, r
         },
     )
     if not toolost_safe_release_mutation_matched(rejection_result):
-        logger.info("Skipped automatic rights rejection for %s because a Too Lost export or source mutation is active", release_id)
+        logger.info("Skipped automatic rights rejection for %s because a delivery API export or source mutation is active", release_id)
         return
     await _delete_internal_approved_catalog_entries(release_id)
     await _delete_chromaprint_catalog_entries(release_id)
@@ -17662,7 +17662,7 @@ async def set_release_moderation_state(release_id: str, status: str, reason: Opt
         update_query,
     )
     if not toolost_safe_release_mutation_matched(moderation_result):
-        logger.info("Skipped moderation update for %s because a Too Lost export or source mutation is active", release_id)
+        logger.info("Skipped moderation update for %s because a delivery API export or source mutation is active", release_id)
         return False
     try:
         release = await db.releases.find_one({"id": release_id}, {"_id": 0})
@@ -26127,7 +26127,7 @@ async def run_content_id_application_acrcloud_scan(case_id: str) -> None:
                 "updated_at": now,
             }},
         )
-    release, _ = await _resolve_release_details_for_content_id(case_doc.get("release_id"))
+    release = await _content_id_release_for_case(case_doc)
     audio_path = _content_id_acrcloud_audio_path(case_doc, release)
     if not audio_path:
         update_doc = {
@@ -26622,11 +26622,9 @@ def _sourceaudio_import_preview_for_case(case_doc: dict, release: dict, *, job_i
 
 async def submit_content_id_case_to_sourceaudio(case_doc: dict, admin_user: dict, metadata_overrides: Optional[dict] = None) -> dict:
     release_id = case_doc.get("release_id")
-    if not release_id:
-        raise HTTPException(status_code=400, detail="This application is not linked to a release.")
-    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    release = await _content_id_release_for_case(case_doc)
     if not release:
-        raise HTTPException(status_code=404, detail="Release not found.")
+        raise HTTPException(status_code=404, detail="Content ID song metadata was not found.")
 
     selected_track = _content_id_track_for_release(release, case_doc.get("content_id_track_number"))
     selected_track_isrc = sanitize_export_code((selected_track if isinstance(selected_track, dict) else {}).get("isrc") or release.get("isrc"))
@@ -26662,7 +26660,7 @@ async def submit_content_id_case_to_sourceaudio(case_doc: dict, admin_user: dict
             "duplicate_isrc": selected_track_isrc,
         }
 
-    job_name = f"Content ID - {release.get('title') or release_id} - {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}"
+    job_name = f"Content ID - {release.get('title') or release_id or case_doc.get('id')} - {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}"
     owner_email = case_doc.get("rights_owner_email") or case_doc.get("label_email") or case_doc.get("created_by_email") or ""
     create_job_payload = {"name": job_name}
     if owner_email:
@@ -26729,6 +26727,17 @@ async def _resolve_release_details_for_content_id(release_id: Optional[str]) -> 
             owner = None
 
     return release, owner
+
+
+async def _content_id_release_for_case(case_doc: dict) -> Optional[dict]:
+    """Resolve a catalog release or the immutable snapshot on a standalone upload."""
+    release_id = str(case_doc.get("release_id") or "").strip()
+    if release_id:
+        release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+        if release:
+            return release
+    snapshot = case_doc.get("content_id_release_snapshot")
+    return copy.deepcopy(snapshot) if isinstance(snapshot, dict) else None
 
 
 async def _find_content_id_case_by_isrc(track_isrc: Optional[str], *, exclude_case_id: Optional[str] = None) -> Optional[dict]:
@@ -26892,6 +26901,9 @@ def serialize_youtube_resolution_case(case_doc: dict) -> dict:
         "content_id_audio_original_filename": case_doc.get("content_id_audio_original_filename"),
         "content_id_audio_size_bytes": case_doc.get("content_id_audio_size_bytes"),
         "content_id_audio_uploaded_at": case_doc.get("content_id_audio_uploaded_at"),
+        "content_id_artwork_url": build_public_upload_url(case_doc.get("content_id_artwork_path")),
+        "content_id_artwork_original_filename": case_doc.get("content_id_artwork_original_filename"),
+        "content_id_artwork_uploaded_at": case_doc.get("content_id_artwork_uploaded_at"),
         "content_id_track_number": case_doc.get("content_id_track_number"),
         "content_id_track_title": case_doc.get("content_id_track_title"),
         "content_id_track_isrc": sanitize_display_code(case_doc.get("content_id_track_isrc")),
@@ -26952,9 +26964,10 @@ def serialize_youtube_resolution_case(case_doc: dict) -> dict:
 
 
 def cleanup_content_id_case_files(case_doc: dict) -> None:
-    audio_path = str(case_doc.get("content_id_audio_path") or "").strip()
-    if audio_path:
-        remove_file_if_exists(Path(audio_path))
+    for field_name in ("content_id_audio_path", "content_id_artwork_path"):
+        file_path = str(case_doc.get(field_name) or "").strip()
+        if file_path:
+            remove_file_if_exists(Path(file_path))
 
 
 def render_youtube_release_packet(case_doc: dict) -> dict:
@@ -27493,7 +27506,7 @@ class ToolostProductionExportRequest(BaseModel):
     isrc: Optional[str] = None
     external_pre_save_url: Optional[str] = Field(default=None, max_length=1000)
     tracks: List[AdminReleaseCodesTrackUpdate] = []
-    # Creating and filling a Too Lost draft is intentionally the default.
+    # Creating and filling a delivery API draft is intentionally the default.
     # Submission is only allowed on a later request after that exact draft has
     # already reached the locally checkpointed draft-ready state.
     submit_to_provider: bool = False
@@ -35677,7 +35690,7 @@ async def create_admin_sandbox_release(payload: AdminSandboxReleaseCreate, reque
             "hidden_from_catalog": True,
             "catalog_hidden_at": now,
             "catalog_hidden_by": str(user.get("_id") or ""),
-            "admin_internal_notes": (payload.notes or "").strip() or "Too Lost sandbox API test release.",
+            "admin_internal_notes": (payload.notes or "").strip() or "delivery API sandbox API test release.",
         },
         notify_owner=False,
     )
@@ -35708,7 +35721,7 @@ async def refresh_admin_toolost_sandbox(request: Request):
     require_admin_panel_access(user, "queue")
     await refresh_toolost_sandbox_token()
     token_doc = await load_toolost_sandbox_token(include_secret=False)
-    return {"message": "Too Lost sandbox token refreshed", "token": token_doc}
+    return {"message": "delivery API sandbox token refreshed", "token": token_doc}
 
 
 @api_router.post("/admin/toolost/sandbox/test-me")
@@ -35716,7 +35729,7 @@ async def test_admin_toolost_sandbox_me(request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "queue")
     response = await request_toolost_sandbox_api("GET", "/me")
-    return {"message": "Too Lost sandbox /me request succeeded", "response": response, "data": response.get("body")}
+    return {"message": "delivery API sandbox /me request succeeded", "response": response, "data": response.get("body")}
 
 
 @api_router.get("/admin/toolost/sandbox/exports")
@@ -35759,7 +35772,7 @@ async def export_admin_toolost_sandbox_release(release_id: str, request: Request
     mutation_lock_id, release = await claim_toolost_source_file_mutation(release_id)
     try:
         if release.get("toolost_sandbox_test") is not True:
-            raise HTTPException(status_code=409, detail="This release is no longer an isolated Too Lost sandbox release")
+            raise HTTPException(status_code=409, detail="This release is no longer an isolated delivery API sandbox release")
         release = await reclaim_release_audio_links(release)
         validate_toolost_supplemental_assets(release)
         payload = build_toolost_sandbox_release_payload(release)
@@ -35804,7 +35817,7 @@ async def export_admin_toolost_sandbox_release(release_id: str, request: Request
         )
         updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
         return {
-            "message": "Sandbox release sent to Too Lost",
+            "message": "Sandbox release sent to delivery API",
             "release": serialize_release(updated_release or {**release, **update_fields}),
             "request_payload": payload,
             "response_payload": response_payload,
@@ -35815,7 +35828,7 @@ async def export_admin_toolost_sandbox_release(release_id: str, request: Request
             try:
                 await release_toolost_source_file_mutation(release_id, mutation_lock_id)
             except Exception as exc:
-                logger.error("Could not release legacy Too Lost sandbox export lock for %s: %s", release_id, exc)
+                logger.error("Could not release legacy delivery API sandbox export lock for %s: %s", release_id, exc)
 
 
 @api_router.get("/admin/toolost/status")
@@ -35851,7 +35864,7 @@ async def refresh_admin_toolost(request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "export")
     await refresh_toolost_token()
-    return {"message": f"Too Lost {TOOLOST_ENVIRONMENT} token refreshed", "token": await load_toolost_token(include_secret=False)}
+    return {"message": f"delivery API {TOOLOST_ENVIRONMENT} token refreshed", "token": await load_toolost_token(include_secret=False)}
 
 
 @api_router.post("/admin/toolost/test-me")
@@ -35859,7 +35872,7 @@ async def test_admin_toolost_me(request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "export")
     response = await request_toolost_api("GET", "/me")
-    return {"message": f"Too Lost {TOOLOST_ENVIRONMENT} /me request succeeded", "response": response, "data": response.get("body")}
+    return {"message": f"delivery API {TOOLOST_ENVIRONMENT} /me request succeeded", "response": response, "data": response.get("body")}
 
 
 def _apply_toolost_code_overrides(release: dict, payload: ToolostProductionExportRequest) -> dict:
@@ -35902,7 +35915,7 @@ def estimate_toolost_export_calls(release: dict, *, include_submit: bool = True)
         required_calls += 1
     if release.get("toolost_production_release_id"):
         # A resumed export verifies the remote draft and reserves one extra
-        # call in case Too Lost confirms it was deleted and must be recreated.
+        # call in case delivery API confirms it was deleted and must be recreated.
         required_calls += 2
     else:
         required_calls += 1
@@ -35929,10 +35942,10 @@ def estimate_toolost_export_calls(release: dict, *, include_submit: bool = True)
 def build_toolost_dolby_manual_checklist(toolost_release_id: Any, pending_track_numbers: list[int]) -> list[str]:
     track_labels = ", ".join(str(number) for number in pending_track_numbers)
     return [
-        f"Open Too Lost draft {toolost_release_id} and go to track(s) {track_labels}.",
-        "Upload each original ADM BWF WAV in Too Lost's Dolby Atmos or Spatial Audio field; do not use a stereo conversion.",
-        "Save the track and confirm Too Lost shows the Dolby file as attached.",
-        "Return to The Record Base and click Publish again. TRB will verify Too Lost's dolbyFileKey before submitting.",
+        f"Open delivery API draft {toolost_release_id} and go to track(s) {track_labels}.",
+        "Upload each original ADM BWF WAV in delivery API's Dolby Atmos or Spatial Audio field; do not use a stereo conversion.",
+        "Save the track and confirm delivery API shows the Dolby file as attached.",
+        "Return to The Record Base and click Publish again. TRB will verify delivery API's dolbyFileKey before submitting.",
     ]
 
 
@@ -35940,7 +35953,7 @@ async def _ensure_toolost_export_capacity(release: dict, *, include_submit: bool
     required_calls = estimate_toolost_export_calls(release, include_submit=include_submit)
     usage = await get_toolost_usage_status()
     if usage["local_remaining"] < required_calls:
-        raise HTTPException(status_code=429, detail=f"This export needs about {required_calls} Too Lost calls, but only {usage['local_remaining']} remain in TRB's monthly safety budget.")
+        raise HTTPException(status_code=429, detail=f"This export needs about {required_calls} delivery API calls, but only {usage['local_remaining']} remain in TRB's monthly safety budget.")
     remote_remaining = usage.get("remote_remaining")
     remote_available = (
         int(remote_remaining) - int(usage.get("remote_in_flight") or 0)
@@ -35948,11 +35961,11 @@ async def _ensure_toolost_export_capacity(release: dict, *, include_submit: bool
         else None
     )
     if remote_available is not None and remote_available - required_calls < TOOLOST_REMOTE_CALL_RESERVE:
-        raise HTTPException(status_code=429, detail=f"This export would enter the protected {TOOLOST_REMOTE_CALL_RESERVE}-call Too Lost reserve.")
+        raise HTTPException(status_code=429, detail=f"This export would enter the protected {TOOLOST_REMOTE_CALL_RESERVE}-call delivery API reserve.")
 
 
 def validate_toolost_supplemental_assets(release: dict, *, allow_dolby: bool = False) -> None:
-    """Fail before any API work when Too Lost needs manual asset completion."""
+    """Fail before any API work when delivery API needs manual asset completion."""
     supplemental_fields = [
         ("instrumental_alternate_path", "instrumental alternate master"),
         ("apple_digital_master_path", "Apple Digital Master"),
@@ -35972,7 +35985,7 @@ def validate_toolost_supplemental_assets(release: dict, *, allow_dolby: bool = F
         raise HTTPException(
             status_code=409,
             detail=(
-                f"Too Lost API export is paused because {assets} require manual provider completion. "
+                f"delivery API export is paused because {assets} require manual provider completion. "
                 "The release remains in the TRB export queue."
             ),
         )
@@ -36122,7 +36135,7 @@ def toolost_safe_release_mutation_matched(result: Any) -> bool:
 
 def ensure_toolost_safe_release_mutation(result: Any) -> None:
     if not toolost_safe_release_mutation_matched(result):
-        raise HTTPException(status_code=409, detail="This release changed or its Too Lost export started; retry after the export finishes")
+        raise HTTPException(status_code=409, detail="This release changed or its delivery API export started; retry after the export finishes")
 
 
 _toolost_source_mutation_heartbeat_tasks: dict[str, asyncio.Task] = {}
@@ -36149,7 +36162,7 @@ async def _run_toolost_source_mutation_heartbeat(release_id: str, lock_id: str) 
                 raise
             except Exception as exc:
                 logger.warning(
-                    "Could not renew Too Lost source mutation lock for release %s: %s",
+                    "Could not renew delivery API source mutation lock for release %s: %s",
                     release_id,
                     exc,
                 )
@@ -36169,7 +36182,7 @@ def start_toolost_source_mutation_heartbeat(release_id: str, lock_id: str) -> No
 
 
 async def claim_toolost_source_file_mutation(release_id: str) -> tuple[str, dict]:
-    """Fence artwork/audio writes so Too Lost cannot read a partially replaced file."""
+    """Fence artwork/audio writes so delivery API cannot read a partially replaced file."""
     lock_id = str(uuid.uuid4())
     now_iso = datetime.now(timezone.utc).isoformat()
     release = await db.releases.find_one_and_update(
@@ -36187,7 +36200,7 @@ async def claim_toolost_source_file_mutation(release_id: str) -> tuple[str, dict
         return lock_id, release
     if not await db.releases.find_one({"id": release_id}, {"_id": 1}):
         raise HTTPException(status_code=404, detail="Release not found")
-    raise HTTPException(status_code=409, detail="This release is being changed or sent through Too Lost; retry when that finishes")
+    raise HTTPException(status_code=409, detail="This release is being changed or sent through delivery API; retry when that finishes")
 
 
 async def release_toolost_source_file_mutation(release_id: str, lock_id: str) -> None:
@@ -36210,13 +36223,13 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
     user = await get_current_user(request)
     require_admin_panel_access(user, "export")
     if payload.reprepare_draft and payload.submit_to_provider:
-        raise HTTPException(status_code=400, detail="Reprepare Draft cannot publish the Too Lost draft in the same request")
+        raise HTTPException(status_code=400, detail="Reprepare Draft cannot publish the delivery API draft in the same request")
     source_release_id = release_id
     source_release = await db.releases.find_one({"id": source_release_id}, {"_id": 0})
     if not source_release:
         raise HTTPException(status_code=404, detail="Release not found")
     if not is_release_waiting_in_admin_export_queue(source_release):
-        raise HTTPException(status_code=400, detail="The release must be waiting in the admin export queue before it can be sent to Too Lost")
+        raise HTTPException(status_code=400, detail="The release must be waiting in the admin export queue before it can be sent to delivery API")
     if cover_song_license_requires_payment(source_release):
         raise HTTPException(status_code=402, detail=COVER_SONG_LICENSE_PAYMENT_REQUIRED_MESSAGE)
     validate_toolost_supplemental_assets(source_release, allow_dolby=True)
@@ -36267,7 +36280,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
 
     async def assert_job_lock() -> None:
         if lock_lost.is_set():
-            raise HTTPException(status_code=409, detail="Too Lost export lock was lost; this worker stopped before making another API call")
+            raise HTTPException(status_code=409, detail="delivery API export lock was lost; this worker stopped before making another API call")
         owner = await job_collection.find_one(
             {
                 "id": job_id,
@@ -36278,14 +36291,14 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         )
         if not owner:
             lock_lost.set()
-            raise HTTPException(status_code=409, detail="Too Lost export lock was lost; this worker stopped before making another API call")
+            raise HTTPException(status_code=409, detail="delivery API export lock was lost; this worker stopped before making another API call")
         source_owner = await db.releases.find_one(
             {"id": source_release_id, "toolost_queue_export_lock_id": lock_id},
             {"_id": 1},
         )
         if not source_owner:
             lock_lost.set()
-            raise HTTPException(status_code=409, detail="The source release changed while the Too Lost export was running")
+            raise HTTPException(status_code=409, detail="The source release changed while the delivery API export was running")
 
     async def heartbeat_job_lock() -> None:
         try:
@@ -36313,7 +36326,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.error("Too Lost export lock heartbeat failed for %s: %s", job_id, exc)
+            logger.error("delivery API export lock heartbeat failed for %s: %s", job_id, exc)
             lock_lost.set()
 
     async def complete_stage(stage: str, extra: Optional[dict] = None) -> None:
@@ -36339,7 +36352,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 await asyncio.sleep(0.2 * (attempt + 1))
         if result.matched_count != 1:
             lock_lost.set()
-            raise HTTPException(status_code=409, detail="Too Lost export checkpoint could not be saved because the lock changed")
+            raise HTTPException(status_code=409, detail="delivery API export checkpoint could not be saved because the lock changed")
         stages.add(stage)
         release.update(update_fields)
 
@@ -36366,7 +36379,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         }
         source_release = await enrich_toolost_release_with_saved_artist_preferences(source_release)
         validate_toolost_release_preflight(source_release)
-        # Too Lost exposes saved artist preferences under read:preferences.
+        # delivery API exposes saved artist preferences under read:preferences.
         # This lookup is optional, quota-reserved, and exact-name matched; if
         # the credential lacks that scope, the normal new-artist path remains.
         source_release = await enrich_toolost_release_with_provider_artist_preferences(source_release)
@@ -36397,7 +36410,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             {"$set": source_payload_updates},
         )
         if source_update_result.matched_count != 1:
-            raise HTTPException(status_code=409, detail="The source release changed before its Too Lost export could start")
+            raise HTTPException(status_code=409, detail="The source release changed before its delivery API export could start")
         source_release = await db.releases.find_one({"id": source_release_id}, {"_id": 0}) or source_release
         release = source_release
         source_fingerprint = build_toolost_source_fingerprint(source_release)
@@ -36458,14 +36471,14 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             except DuplicateKeyError:
                 release = await job_collection.find_one({"_id": copy_key})
             if not release:
-                raise HTTPException(status_code=500, detail="Could not create the isolated Too Lost sandbox job")
+                raise HTTPException(status_code=500, detail="Could not create the isolated delivery API sandbox job")
             if release.get("toolost_sandbox_source_fingerprint") != source_fingerprint:
                 active_lock = (
                     release.get("toolost_production_export_status") == "processing"
                     and str(release.get("toolost_production_export_locked_at") or "") >= stale_before
                 )
                 if active_lock:
-                    raise HTTPException(status_code=409, detail="An older version of this release is still being tested in the Too Lost sandbox")
+                    raise HTTPException(status_code=409, detail="An older version of this release is still being tested in the delivery API sandbox")
                 reset_fields = {key: value for key, value in sandbox_copy.items() if key != "_id"}
                 unset_fields = {
                     key: ""
@@ -36496,9 +36509,9 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                         {"$set": existing_sandbox_fields},
                     )
                 except Exception as exc:
-                    logger.warning("Could not restore the Too Lost sandbox marker for %s: %s", source_release_id, exc)
+                    logger.warning("Could not restore the delivery API sandbox marker for %s: %s", source_release_id, exc)
                 return {
-                    "message": "This queued release already passed the Too Lost sandbox test and remains in the export queue",
+                    "message": "This queued release already passed the delivery API sandbox test and remains in the export queue",
                     "release": serialize_release({**source_release, **existing_sandbox_fields}),
                     "sandbox_release": serialize_release(release),
                     "toolost_release_id": str(release.get("toolost_production_release_id") or ""),
@@ -36518,9 +36531,9 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         )
         if reprepare_requested:
             if already_submitted:
-                raise HTTPException(status_code=409, detail="A submitted Too Lost release cannot be reprepared as a draft")
+                raise HTTPException(status_code=409, detail="A submitted delivery API release cannot be reprepared as a draft")
             if not draft_was_ready or not release.get("toolost_production_release_id"):
-                raise HTTPException(status_code=409, detail="Prepare the Too Lost draft once before using Reprepare Draft")
+                raise HTTPException(status_code=409, detail="Prepare the delivery API draft once before using Reprepare Draft")
             reprepare_fields = build_toolost_reprepare_draft_fields(
                 completed_stages,
                 actor_id=str(user.get("_id") or user.get("email") or ""),
@@ -36535,7 +36548,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             if reprepare_result.matched_count != 1:
                 raise HTTPException(
                     status_code=409,
-                    detail="The Too Lost draft could not be reset because the export changed",
+                    detail="The delivery API draft could not be reset because the export changed",
                 )
             release.update(reprepare_fields)
             completed_stages = set(reprepare_fields["toolost_production_completed_stages"])
@@ -36564,18 +36577,18 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             if mapping_refresh_result.matched_count != 1:
                 raise HTTPException(
                     status_code=409,
-                    detail="The Too Lost participant and credit mapping could not be refreshed because the export changed",
+                    detail="The delivery API participant and credit mapping could not be refreshed because the export changed",
                 )
             release.update(mapping_refresh_fields)
             # A mapping refresh invalidates the previously reviewed delivery
             # selection. Require one clean draft-preparation pass before a
             # later request can publish it, especially when removing a legacy
-            # Too Lost Content ID opt-in.
+            # delivery API Content ID opt-in.
             draft_was_ready = False
 
         if release.get("toolost_production_export_status") == "submitted" or "submitted" in (release.get("toolost_production_completed_stages") or []):
             return {
-                "message": "Release was already submitted to Too Lost",
+                "message": "Release was already submitted to delivery API",
                 "release": serialize_release(release),
                 "toolost_release_id": str(release.get("toolost_production_release_id") or ""),
                 "usage": await get_toolost_usage_status_best_effort(),
@@ -36584,7 +36597,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
 
         # Never create and submit a provider release in one request. A publish
         # request is honored only when this exact source fingerprint already
-        # has a fully prepared Too Lost draft from an earlier request.
+        # has a fully prepared delivery API draft from an earlier request.
         submit_this_run = submit_requested and draft_was_ready
 
         claim_query = {
@@ -36612,7 +36625,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             return_document=ReturnDocument.AFTER,
         )
         if not claimed:
-            raise HTTPException(status_code=409, detail="This release is already being sent to Too Lost")
+            raise HTTPException(status_code=409, detail="This release is already being sent to delivery API")
         release = claimed
         stages = set(release.get("toolost_production_completed_stages") or [])
         file_keys = dict(release.get("toolost_production_audio_file_keys") or {})
@@ -36630,7 +36643,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             latest_response = await request_toolost_api("GET", "/lookup/platforms")
             platform_lookup = toolost_response_data(latest_response)
             if not isinstance(platform_lookup, dict) or not platform_lookup.get("platforms"):
-                raise HTTPException(status_code=502, detail="Too Lost platform lookup returned an invalid response")
+                raise HTTPException(status_code=502, detail="delivery API platform lookup returned an invalid response")
             await complete_stage("platform_lookup", {"toolost_production_platform_lookup": platform_lookup})
 
         genre_lookup = release.get("toolost_production_genre_lookup")
@@ -36641,15 +36654,15 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             response_body = latest_response.get("body") or {}
             genre_lookup = response_body.get("data") if isinstance(response_body, dict) else None
             if not isinstance(genre_lookup, list) or not genre_lookup:
-                raise HTTPException(status_code=502, detail="Too Lost genre lookup returned an invalid response")
+                raise HTTPException(status_code=502, detail="delivery API genre lookup returned an invalid response")
             await complete_stage("genre_lookup", {"toolost_production_genre_lookup": genre_lookup})
 
         primary_genre = normalize_toolost_genre(release.get("genre"))
         secondary_genre = normalize_toolost_genre(release.get("secondary_genre"))
         if primary_genre not in genre_lookup:
-            raise HTTPException(status_code=400, detail=f"Too Lost does not currently accept the mapped genre {primary_genre!r}")
+            raise HTTPException(status_code=400, detail=f"delivery API does not currently accept the mapped genre {primary_genre!r}")
         if secondary_genre and secondary_genre not in genre_lookup:
-            raise HTTPException(status_code=400, detail=f"Too Lost does not currently accept the mapped secondary genre {secondary_genre!r}")
+            raise HTTPException(status_code=400, detail=f"delivery API does not currently accept the mapped secondary genre {secondary_genre!r}")
         delivery_payload = build_toolost_delivery_payload(release, platform_lookup)
 
         toolost_release_id = release.get("toolost_production_release_id")
@@ -36670,7 +36683,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                     lock_lost.set()
                     raise HTTPException(
                         status_code=409,
-                        detail="The missing Too Lost draft could not be reconciled because the export lock changed",
+                        detail="The missing delivery API draft could not be reconciled because the export lock changed",
                     )
                 release.update(reset_fields)
                 stages = set(reset_fields["toolost_production_completed_stages"])
@@ -36686,7 +36699,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                     raise HTTPException(
                         status_code=409,
                         detail=(
-                            "This Too Lost draft still reports Content ID as enabled. "
+                            "This delivery API draft still reports Content ID as enabled. "
                             "TRB stopped publication so Content ID remains in-house."
                         ),
                     )
@@ -36715,12 +36728,12 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 "participants": build_toolost_participants(release),
             }
             if not any("primary" in (participant.get("role") or []) for participant in create_payload["participants"]):
-                raise HTTPException(status_code=400, detail="Too Lost requires at least one primary artist")
+                raise HTTPException(status_code=400, detail="delivery API requires at least one primary artist")
             await assert_job_lock()
             latest_response = await request_toolost_api("POST", "/releases", create_payload)
             toolost_release_id = toolost_response_data(latest_response).get("id")
             if not toolost_release_id:
-                raise HTTPException(status_code=502, detail="Too Lost created the draft without returning a release ID")
+                raise HTTPException(status_code=502, detail="delivery API created the draft without returning a release ID")
             draft_created_this_run = True
             await complete_stage("draft_created", {"toolost_production_release_id": str(toolost_release_id)})
 
@@ -36761,7 +36774,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                     upload_url = upload_data.get("uploadUrl")
                     file_key = upload_data.get("fileKey")
                     if not upload_url or not file_key:
-                        raise HTTPException(status_code=502, detail=f"Too Lost did not return stereo upload details for track {index}")
+                        raise HTTPException(status_code=502, detail=f"delivery API did not return stereo upload details for track {index}")
                     await assert_job_lock()
                     await asyncio.to_thread(
                         put_toolost_presigned_file,
@@ -36787,7 +36800,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                             "track_number": int(track.get("track_number") or index),
                             "track_title": str(track.get("title") or f"Track {index}"),
                             "reason": str(exc.detail),
-                            "required_action": "Attach the original ADM BWF WAV directly to this track in the Too Lost draft.",
+                            "required_action": "Attach the original ADM BWF WAV directly to this track in the delivery API draft.",
                             "created_at": datetime.now(timezone.utc).isoformat(),
                         }
                         dolby_manual_completion[key] = manual_entry
@@ -36795,7 +36808,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                             "toolost_production_dolby_manual_completion": dict(dolby_manual_completion),
                         })
                         logger.warning(
-                            "Skipping automatic Too Lost Dolby conversion for release %s track %s: %s",
+                            "Skipping automatic delivery API Dolby conversion for release %s track %s: %s",
                             source_release_id,
                             index,
                             exc.detail,
@@ -36811,7 +36824,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                     upload_url = upload_data.get("uploadUrl")
                     dolby_file_key = upload_data.get("fileKey")
                     if not upload_url or not dolby_file_key:
-                        raise HTTPException(status_code=502, detail=f"Too Lost did not return Dolby upload details for track {index}")
+                        raise HTTPException(status_code=502, detail=f"delivery API did not return Dolby upload details for track {index}")
                     await assert_job_lock()
                     await asyncio.to_thread(
                         put_toolost_presigned_file,
@@ -36868,13 +36881,13 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 lock_lost.set()
                 raise HTTPException(
                     status_code=409,
-                    detail="Expired Too Lost upload keys could not be refreshed because the export lock changed",
+                    detail="Expired delivery API upload keys could not be refreshed because the export lock changed",
                 )
             release.update(reset_fields)
             stages = set(reset_fields["toolost_production_completed_stages"])
             file_keys = {}
             dolby_file_keys = {}
-            logger.info("Refreshing expired Too Lost stereo and Dolby upload keys for release %s", source_release_id)
+            logger.info("Refreshing expired delivery API stereo and Dolby upload keys for release %s", source_release_id)
             await upload_missing_track_audio()
             await register_toolost_tracks()
             await complete_stage("tracks")
@@ -36884,7 +36897,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             composer_metadata_recovery_attempted = True
             current_stage = "writer_role_refresh"
             logger.info(
-                "Replaying Too Lost track metadata after stale composer validation for release %s",
+                "Replaying delivery API track metadata after stale composer validation for release %s",
                 source_release_id,
             )
             await register_toolost_tracks(force_composer_instrumentalist=True)
@@ -36913,7 +36926,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 lock_lost.set()
                 raise HTTPException(
                     status_code=409,
-                    detail="The broken Too Lost writer metadata could not be rebuilt because the export lock changed",
+                    detail="The broken delivery API writer metadata could not be rebuilt because the export lock changed",
                 )
             release.update(reset_fields)
             stages = set(reset_fields["toolost_production_completed_stages"])
@@ -36931,7 +36944,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             latest_response = await request_toolost_api("POST", "/releases", create_payload)
             replacement_release_id = toolost_response_data(latest_response).get("id")
             if not replacement_release_id:
-                raise HTTPException(status_code=502, detail="Too Lost did not return an ID for the repaired writer-role draft")
+                raise HTTPException(status_code=502, detail="delivery API did not return an ID for the repaired writer-role draft")
             toolost_release_id = str(replacement_release_id)
             draft_created_this_run = True
             await complete_stage("draft_created", {
@@ -37051,7 +37064,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                     await request_toolost_api("DELETE", f"/releases/{invalid_writer_role_draft_id}")
                 except Exception as cleanup_exc:
                     logger.warning(
-                        "Too Lost accepted replacement draft %s but old writer-role draft %s could not be deleted: %s",
+                        "delivery API accepted replacement draft %s but old writer-role draft %s could not be deleted: %s",
                         toolost_release_id,
                         invalid_writer_role_draft_id,
                         cleanup_exc,
@@ -37097,15 +37110,15 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                     }},
                 )
             except Exception as state_exc:
-                logger.error("Could not save Too Lost failure state for %s: %s", job_id, state_exc)
+                logger.error("Could not save delivery API failure state for %s: %s", job_id, state_exc)
         try:
             await create_toolost_export_log(release=release, actor=user, status="failed", stage=current_stage, response=latest_response, error=detail)
         except Exception as log_exc:
-            logger.error("Could not save Too Lost failure log for %s: %s", source_release_id, log_exc)
+            logger.error("Could not save delivery API failure log for %s: %s", source_release_id, log_exc)
         if isinstance(exc, HTTPException):
             raise
-        logger.exception("Too Lost %s export failed for %s", TOOLOST_ENVIRONMENT, source_release_id)
-        raise HTTPException(status_code=500, detail=f"Too Lost export failed during {current_stage}: {exc}") from exc
+        logger.exception("delivery API %s export failed for %s", TOOLOST_ENVIRONMENT, source_release_id)
+        raise HTTPException(status_code=500, detail=f"delivery API export failed during {current_stage}: {exc}") from exc
     finally:
         if heartbeat_task:
             heartbeat_task.cancel()
@@ -37132,7 +37145,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                     {"$set": {"toolost_production_export_locked_at": None}, "$unset": {"toolost_production_export_lock_id": ""}},
                 )
         except Exception as unlock_exc:
-            logger.error("Could not release Too Lost job lock for %s: %s", job_id, unlock_exc)
+            logger.error("Could not release delivery API job lock for %s: %s", job_id, unlock_exc)
         try:
             await db.releases.update_one(
                 {"id": source_release_id, "toolost_queue_export_lock_id": lock_id},
@@ -37143,10 +37156,10 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 }},
             )
         except Exception as unlock_exc:
-            logger.error("Could not release Too Lost source lock for %s: %s", source_release_id, unlock_exc)
+            logger.error("Could not release delivery API source lock for %s: %s", source_release_id, unlock_exc)
 
     if not workflow_succeeded:
-        raise HTTPException(status_code=500, detail="Too Lost export ended without a terminal state")
+        raise HTTPException(status_code=500, detail="delivery API export ended without a terminal state")
 
     updated_job = await job_collection.find_one({"id": job_id}, {"_id": 0}) or release
     provider_submitted = (
@@ -37179,7 +37192,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             await db.releases.update_one({"id": source_release_id}, {"$set": sandbox_result_fields})
             response_release = await db.releases.find_one({"id": source_release_id}, {"_id": 0}) or {**source_release, **sandbox_result_fields}
         except Exception as exc:
-            logger.warning("Too Lost finished sandbox draft work for %s but TRB could not save its marker: %s", source_release_id, exc)
+            logger.warning("delivery API finished sandbox draft work for %s but TRB could not save its marker: %s", source_release_id, exc)
             response_release = {**source_release, **sandbox_result_fields}
     else:
         response_release = await db.releases.find_one({"id": source_release_id}, {"_id": 0}) or updated_job
@@ -37188,18 +37201,18 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         try:
             await ensure_release_in_store(response_release, source="toolost_api_submitted", actor=user)
         except Exception as exc:
-            logger.warning("Failed TRB Store sync after Too Lost submission for %s: %s", source_release_id, exc)
+            logger.warning("Failed TRB Store sync after delivery API submission for %s: %s", source_release_id, exc)
         try:
             await log_audit_event(
                 actor_user=user,
                 action="authorized",
                 subject=f"Release {response_release.get('title', 'Untitled Release')}",
-                note="Submitted through the Too Lost API",
+                note="Submitted through the delivery API",
                 department="Distribution",
                 occurred_at=datetime.now(timezone.utc),
             )
         except Exception as exc:
-            logger.warning("Failed Too Lost distribution audit event for %s: %s", source_release_id, exc)
+            logger.warning("Failed delivery API distribution audit event for %s: %s", source_release_id, exc)
         try:
             owner = await get_release_owner(response_release)
             if owner:
@@ -37210,13 +37223,13 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                     send_automatic_emails=True,
                 )
         except Exception as exc:
-            logger.warning("Failed first-release award after Too Lost submission for %s: %s", source_release_id, exc)
+            logger.warning("Failed first-release award after delivery API submission for %s: %s", source_release_id, exc)
 
     success_stage = "submitted" if provider_submitted else "draft_reprepared" if reprepare_requested else "draft_ready"
     try:
         await create_toolost_export_log(release=updated_job, actor=user, status="succeeded", stage=success_stage, response=latest_response)
     except Exception as exc:
-        logger.warning("Failed Too Lost success log for %s: %s", source_release_id, exc)
+        logger.warning("Failed delivery API success log for %s: %s", source_release_id, exc)
     try:
         activity_action = (
             "release_tested_in_toolost_sandbox"
@@ -37232,17 +37245,17 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             else "release_draft_prepared_in_toolost"
         )
         activity_message = (
-            f'Tested "{response_release.get("title", "Untitled Release")}" in the Too Lost sandbox.'
+            f'Tested "{response_release.get("title", "Untitled Release")}" in the delivery API sandbox.'
             if provider_submitted and TOOLOST_ENVIRONMENT == "sandbox"
-            else f'Sent "{response_release.get("title", "Untitled Release")}" to Too Lost.'
+            else f'Sent "{response_release.get("title", "Untitled Release")}" to delivery API.'
             if provider_submitted
-            else f'Reprepared "{response_release.get("title", "Untitled Release")}" as an unpublished Too Lost sandbox draft.'
+            else f'Reprepared "{response_release.get("title", "Untitled Release")}" as an unpublished delivery API sandbox draft.'
             if reprepare_requested and TOOLOST_ENVIRONMENT == "sandbox"
-            else f'Reprepared "{response_release.get("title", "Untitled Release")}" as an unpublished Too Lost draft.'
+            else f'Reprepared "{response_release.get("title", "Untitled Release")}" as an unpublished delivery API draft.'
             if reprepare_requested
-            else f'Prepared "{response_release.get("title", "Untitled Release")}" as an unpublished Too Lost sandbox draft.'
+            else f'Prepared "{response_release.get("title", "Untitled Release")}" as an unpublished delivery API sandbox draft.'
             if TOOLOST_ENVIRONMENT == "sandbox"
-            else f'Prepared "{response_release.get("title", "Untitled Release")}" as an unpublished Too Lost draft.'
+            else f'Prepared "{response_release.get("title", "Untitled Release")}" as an unpublished delivery API draft.'
         )
         await log_activity_event(
             action=activity_action,
@@ -37256,7 +37269,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             },
         )
     except Exception as exc:
-        logger.warning("Failed Too Lost activity log for %s: %s", source_release_id, exc)
+        logger.warning("Failed delivery API activity log for %s: %s", source_release_id, exc)
 
     if TOOLOST_ENVIRONMENT == "production":
         if provider_submitted:
@@ -37265,13 +37278,13 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 event_key=f"sent_to_distributor:{source_release_id}:{updated_job.get('toolost_production_submitted_at')}",
                 subject=f"Sent to distribution: {response_release.get('title', 'Untitled Release')}",
                 heading="Your release was sent to our distributor",
-                message="The release is now awaiting processing by Too Lost and the selected stores. Store delivery times can vary.",
+                message="The release is now awaiting processing by our distribution partner and the selected stores. Store delivery times can vary.",
                 category="release_updates",
                 action_label="Track Release Status",
                 action_url=f"{FRONTEND_URL}/music/{source_release_id}/command-center",
                 details=[
                     ("Release", response_release.get("title") or "Untitled Release"),
-                    ("Distributor", "Too Lost"),
+                    ("Distributor", "Distribution partner"),
                     ("Provider draft ID", str(updated_job.get("toolost_production_release_id") or "")),
                     ("UPC", str(response_release.get("upc") or "Pending assignment")),
                 ],
@@ -37303,17 +37316,17 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         "message": (
             "Sandbox test passed; the original release remains in the export queue"
             if provider_submitted and TOOLOST_ENVIRONMENT == "sandbox"
-            else "Release submitted to Too Lost and moved to pending distribution"
+            else "Release submitted to delivery API and moved to pending distribution"
             if provider_submitted
-            else "Too Lost draft reprepared with current metadata, delivery, and tracks; it has not been published"
+            else "delivery API draft reprepared with current metadata, delivery, and tracks; it has not been published"
             if reprepare_requested and TOOLOST_ENVIRONMENT == "production"
-            else "Too Lost sandbox draft reprepared with current metadata, delivery, and tracks; it has not been submitted"
+            else "delivery API sandbox draft reprepared with current metadata, delivery, and tracks; it has not been submitted"
             if reprepare_requested
-            else "Too Lost draft prepared with stereo audio; Dolby Atmos must be attached manually before publishing"
+            else "delivery API draft prepared with stereo audio; Dolby Atmos must be attached manually before publishing"
             if pending_dolby_track_numbers
-            else "Too Lost sandbox draft prepared with metadata and audio; it has not been submitted"
+            else "delivery API sandbox draft prepared with metadata and audio; it has not been submitted"
             if TOOLOST_ENVIRONMENT == "sandbox"
-            else "Too Lost draft prepared with metadata and audio; it has not been published"
+            else "delivery API draft prepared with metadata and audio; it has not been published"
         ),
         "release": serialize_release(response_release),
         "sandbox_release": serialize_release(updated_job) if TOOLOST_ENVIRONMENT == "sandbox" else None,
@@ -45781,7 +45794,7 @@ async def update_release(
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
     if is_toolost_export_lock_active(release):
-        raise HTTPException(status_code=409, detail="This release is locked while its Too Lost export is running")
+        raise HTTPException(status_code=409, detail="This release is locked while its delivery API export is running")
     
     if not can_access_release(user, release):
         raise HTTPException(status_code=403, detail="Access denied")
@@ -46376,7 +46389,7 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
     if is_toolost_export_lock_active(release):
-        raise HTTPException(status_code=409, detail="This release is locked while its Too Lost export is running")
+        raise HTTPException(status_code=409, detail="This release is locked while its delivery API export is running")
     
     if not can_access_release(user, release):
         raise HTTPException(status_code=403, detail="Access denied")
@@ -46620,7 +46633,7 @@ async def delete_release(release_id: str, request: Request):
     if can_delete_release:
         delete_result = await db.releases.delete_one(toolost_release_unlocked_query(release_id))
         if delete_result.deleted_count != 1:
-            raise HTTPException(status_code=409, detail="This release changed or its Too Lost export started; retry after the export finishes")
+            raise HTTPException(status_code=409, detail="This release changed or its delivery API export started; retry after the export finishes")
         cleanup_release_files(release)
         for collection_name in ("royalty_splits", "release_comments", "release_approval_requests", "activity_events", "pre_save_signups"):
             collection = getattr(db, collection_name, None)
@@ -53133,6 +53146,153 @@ async def create_tools_content_id_application_with_audio(
     }
 
 
+@api_router.post("/tools/content-id-standalone-applications")
+async def create_tools_standalone_content_id_application(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    song_title: str = Form(...), artist_name: str = Form(...), album_title: str = Form(...),
+    isrc: str = Form(...), release_date: str = Form(...), record_label: str = Form(...),
+    featured_artist: Optional[str] = Form(None), rights_owner_name: str = Form(...),
+    rights_owner_email: Optional[str] = Form(None), rights_attestation: bool = Form(...),
+    content_id_terms_accepted: bool = Form(False), ai_usage: Optional[str] = Form("none"),
+    ai_tool: Optional[str] = Form(None), ai_plan: Optional[str] = Form(None),
+    ai_paid_plan_active_at_creation: Optional[bool] = Form(None),
+    ai_generated_vocals: Optional[bool] = Form(None), ai_generated_instrumental: Optional[bool] = Form(None),
+    lyrics_origin: Optional[str] = Form(None), ai_rights_attestation: Optional[bool] = Form(None),
+    notes: Optional[str] = Form(None), audio_file: UploadFile = File(...), artwork_file: UploadFile = File(...),
+):
+    user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot use tools")
+    require_not_manual_review(user, "submit Content ID applications")
+
+    clean_title = re.sub(r"\s+", " ", str(song_title or "").strip())[:240]
+    clean_artist = re.sub(r"\s+", " ", str(artist_name or "").strip())[:240]
+    clean_album = re.sub(r"\s+", " ", str(album_title or "").strip())[:240]
+    clean_label = re.sub(r"\s+", " ", str(record_label or "").strip())[:240]
+    clean_featured = re.sub(r"\s+", " ", str(featured_artist or "").strip())[:240] or None
+    if not all((clean_title, clean_artist, clean_album, clean_label)):
+        raise HTTPException(status_code=400, detail="Song title, artist, album/single title, and record label are required.")
+    normalized_isrc = sanitize_export_code(isrc)
+    if len(normalized_isrc) != 12:
+        raise HTTPException(status_code=400, detail="ISRC must contain exactly 12 letters and numbers.")
+    try:
+        normalized_release_date = datetime.strptime(str(release_date or "").strip(), "%Y-%m-%d").date().isoformat()
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Release date must use YYYY-MM-DD.")
+    if not rights_attestation:
+        raise HTTPException(status_code=400, detail="You must confirm that you own 100% of the rights.")
+    if not content_id_terms_accepted:
+        raise HTTPException(status_code=400, detail="You must accept the Content ID terms and 70% net earnings share.")
+    clean_rights_owner = re.sub(r"\s+", " ", str(rights_owner_name or "").strip())[:240]
+    if not clean_rights_owner:
+        raise HTTPException(status_code=400, detail="Rights owner name is required.")
+    ai_disclosure = normalize_content_id_ai_disclosure(
+        ai_usage=ai_usage, ai_tool=ai_tool, ai_plan=ai_plan,
+        ai_paid_plan_active_at_creation=ai_paid_plan_active_at_creation,
+        ai_generated_vocals=ai_generated_vocals, ai_generated_instrumental=ai_generated_instrumental,
+        lyrics_origin=lyrics_origin, ai_rights_attestation=ai_rights_attestation,
+    )
+    if await _find_existing_content_id_library_case(normalized_isrc, clean_title):
+        raise HTTPException(status_code=409, detail="This song is already active in the Content ID library.")
+
+    audio_extension = validate_upload_file(
+        audio_file, allowed_extensions={"wav", "mp3", "flac", "m4a", "aiff", "aif"},
+        max_bytes=200 * 1024 * 1024, label="Content ID audio file",
+    )
+    artwork_extension = validate_upload_file(
+        artwork_file, allowed_extensions={"jpg", "jpeg", "png"},
+        max_bytes=15 * 1024 * 1024, label="Cover artwork",
+    )
+    artwork_contents = await artwork_file.read()
+    if len(artwork_contents) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Cover artwork exceeds the 15MB upload limit.")
+    validate_upload_content_signature(artwork_contents[:512], artwork_extension, label="Cover artwork")
+
+    now = datetime.now(timezone.utc).isoformat()
+    case_id = str(uuid.uuid4())
+    audio_path = AUDIO_UPLOAD_DIR / f"{case_id}_content_id_{slugify_text(clean_title) or 'audio'}.{audio_extension}"
+    artwork_path = ARTWORK_UPLOAD_DIR / f"{case_id}_content_id_artwork.{artwork_extension}"
+    audio_temp_path = audio_path.with_name(f"{audio_path.name}.part")
+    try:
+        audio_size_bytes = await stream_upload_file_to_path(
+            audio_file, audio_temp_path, max_bytes=200 * 1024 * 1024,
+            chunk_size=UPLOAD_STREAM_CHUNK_SIZE_BYTES,
+            size_error_detail="Content ID audio file exceeds the 200MB upload limit",
+            extension=audio_extension, label="Content ID audio file",
+        )
+        os.replace(audio_temp_path, audio_path)
+        artwork_path.write_bytes(artwork_contents)
+    except Exception:
+        remove_file_if_exists(audio_temp_path)
+        remove_file_if_exists(audio_path)
+        remove_file_if_exists(artwork_path)
+        raise
+
+    featured_artists = [clean_featured] if clean_featured else []
+    release_snapshot = {
+        "id": f"content-id-{case_id}", "title": clean_album, "artist_name": clean_artist,
+        "primary_artists": [clean_artist], "featured_artists": featured_artists,
+        "isrc": normalized_isrc, "release_date": normalized_release_date, "label_name": clean_label,
+        "artwork_path": str(artwork_path), "audio_path": str(audio_path), "format": "Single",
+        "tracks": [{
+            "track_number": 1, "title": clean_title, "isrc": normalized_isrc,
+            "primary_artists": [clean_artist], "featured_artists": featured_artists,
+            "audio_path": str(audio_path),
+        }],
+        "sourceaudio_custom_fields": {"Record Label": clean_label},
+    }
+    owner_email = (rights_owner_email or user.get("email") or "").strip() or None
+    case_doc = {
+        "id": case_id, "type": "application", "status": "CLEARING", "release_id": None,
+        "release_title": clean_album, "content_id_track_number": 1,
+        "content_id_track_title": clean_title,
+        "content_id_track_title_normalized": _normalize_content_id_track_title(clean_title),
+        "content_id_track_isrc": normalized_isrc, "label_name": clean_label, "label_email": user.get("email"),
+        "rights_owner_name": clean_rights_owner, "rights_owner_email": owner_email,
+        "rights_attestation": True, "rights_attested_at": now,
+        "content_id_terms_accepted": True, "content_id_terms_accepted_at": now,
+        "content_id_terms_version": CONTENT_ID_TERMS_VERSION,
+        "content_id_revenue_share_percent": CONTENT_ID_REVENUE_SHARE_PERCENT,
+        **ai_disclosure,
+        "notes": (notes or "").strip() or None, "processing_target": "sourceaudio",
+        "application_origin": "content_id_standalone_dashboard",
+        "content_id_release_snapshot": release_snapshot, "content_id_audio_source": "upload",
+        "content_id_audio_path": str(audio_path), "content_id_audio_original_filename": audio_file.filename,
+        "content_id_audio_size_bytes": audio_size_bytes, "content_id_audio_uploaded_at": now,
+        "content_id_artwork_path": str(artwork_path),
+        "content_id_artwork_original_filename": artwork_file.filename, "content_id_artwork_uploaded_at": now,
+        "content_id_acrcloud_status": "queued", "content_id_acrcloud_reason": "ACRCloud scan is queued.",
+        "content_id_acrcloud_matches": [], "content_id_acrcloud_warnings": [],
+        "release": {"id": None, "title": clean_album, "artist_name": clean_artist, "label_name": clean_label,
+                    "owner_name": clean_rights_owner, "owner_email": owner_email},
+        "created_by_user_id": str(user.get("_id") or ""),
+        "created_by_name": (user.get("name") or user.get("email") or "User").strip(),
+        "created_by_email": user.get("email"), "created_at": now, "updated_at": now,
+    }
+    try:
+        await db.youtube_content_id_cases.insert_one(case_doc)
+    except Exception:
+        cleanup_content_id_case_files(case_doc)
+        raise
+    background_tasks.add_task(run_content_id_application_acrcloud_scan, case_id)
+    await log_audit_event(
+        actor_user=user, action="CREATE_STANDALONE_CONTENT_ID_APPLICATION",
+        subject=f"Standalone Content ID application for {clean_title}",
+        note=f"User uploaded SourceAudio metadata, cover artwork, and audio. AI usage: {ai_disclosure.get('ai_usage')}.",
+        department="Content ID",
+    )
+    await send_admin_alert_email(
+        subject=f"New Standalone Content ID Application: {clean_title}",
+        html=f"<p>{escape(user.get('email') or '')} uploaded <strong>{escape(clean_artist)} - {escape(clean_title)}</strong> with SourceAudio metadata, cover artwork, and audio.</p>",
+    )
+    await send_notification_email(
+        user["email"],
+        f"Content ID Song Received: {clean_title}",
+        f"<p>We received <strong>{escape(clean_artist)} - {escape(clean_title)}</strong> and sent it to the Content ID acceptance queue.</p>",
+    )
+    return {"message": "Song uploaded to the Content ID acceptance queue", "item": serialize_youtube_resolution_case(case_doc)}
+
+
 @api_router.get("/tools/content-id-applications")
 async def get_my_content_id_applications(request: Request):
     user = await get_current_user(request)
@@ -53328,14 +53488,14 @@ async def get_accessible_content_id_application(application_id: str, user: dict)
     if not case_doc:
         raise HTTPException(status_code=404, detail="Approved Content ID application not found.")
 
-    release_id = case_doc.get("release_id")
-    if not release_id:
-        raise HTTPException(status_code=400, detail="This Content ID application is not linked to a release.")
-    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
     owns_case = (
         str(case_doc.get("created_by_user_id") or "") == str(user.get("_id") or "")
         or (case_doc.get("created_by_email") and case_doc.get("created_by_email") == user.get("email"))
     )
+    release_id = case_doc.get("release_id")
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0}) if release_id else None
+    if owns_case and isinstance(case_doc.get("content_id_release_snapshot"), dict):
+        return case_doc
     if not release or (not owns_case and not can_access_release(user, release)):
         raise HTTPException(status_code=403, detail="Access denied")
 
@@ -54500,9 +54660,9 @@ async def bulk_sourceaudio_import_content_id_cases(data: SourceAudioBulkImportRe
     results = []
     list_error = None
     for case_doc in ordered_cases:
-        release = release_map.get(case_doc.get("release_id"))
+        release = release_map.get(case_doc.get("release_id")) or await _content_id_release_for_case(case_doc)
         if not release:
-            error = "Release not found."
+            error = "Content ID song metadata was not found."
             await db.youtube_content_id_cases.update_one({"id": case_doc["id"]}, {"$set": {"sourceaudio_import_error": error, "updated_at": now}})
             results.append({"case_id": case_doc["id"], "success": False, "error": error})
             continue
@@ -54923,12 +55083,9 @@ async def preview_sourceaudio_import(case_id: str, request: Request):
     case_doc = await db.youtube_content_id_cases.find_one({"id": case_id, "type": "application"}, {"_id": 0})
     if not case_doc:
         raise HTTPException(status_code=404, detail="Content ID application not found")
-    release_id = case_doc.get("release_id")
-    if not release_id:
-        raise HTTPException(status_code=400, detail="This application is not linked to a release.")
-    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    release = await _content_id_release_for_case(case_doc)
     if not release:
-        raise HTTPException(status_code=404, detail="Release not found.")
+        raise HTTPException(status_code=404, detail="Content ID song metadata was not found.")
 
     return _sourceaudio_import_preview_for_case(case_doc, release)
 
@@ -55339,7 +55496,7 @@ async def update_admin_presave_links(release_id: str, payload: AdminPreSaveLinkU
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
     if is_toolost_export_lock_active(release):
-        raise HTTPException(status_code=409, detail="This release is locked while its Too Lost export is running")
+        raise HTTPException(status_code=409, detail="This release is locked while its delivery API export is running")
 
     external_pre_save_url = (payload.external_pre_save_url or payload.pre_save_url or "").strip()
     spotify_url = (payload.spotify_release_url or "").strip()
@@ -56499,7 +56656,7 @@ async def reject_release(release_id: str, request: Request, reason: str = Query(
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
     if is_toolost_export_lock_active(release):
-        raise HTTPException(status_code=409, detail="This release is locked while its Too Lost export is running")
+        raise HTTPException(status_code=409, detail="This release is locked while its delivery API export is running")
     
     rejection_result = await db.releases.update_one(
         toolost_release_unlocked_query(release_id),
@@ -61691,7 +61848,7 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
     if is_toolost_export_lock_active(release):
-        raise HTTPException(status_code=409, detail="This release is locked while its Too Lost export is running")
+        raise HTTPException(status_code=409, detail="This release is locked while its delivery API export is running")
     moderation_status = (release.get("moderation_status") or "").upper()
     override_used = bool(payload.force and moderation_status != "CLEARED")
     if moderation_status == "FLAGGED" and not payload.force:
@@ -61840,7 +61997,7 @@ async def reject_release_from_export(release_id: str, payload: RejectReleaseRequ
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
     if is_toolost_export_lock_active(release):
-        raise HTTPException(status_code=409, detail="This release is locked while its Too Lost export is running")
+        raise HTTPException(status_code=409, detail="This release is locked while its delivery API export is running")
 
     reason = (payload.reason or "").strip() or "Rejected by the admin team."
     rejected_at = datetime.now(timezone.utc).isoformat()
@@ -62883,7 +63040,7 @@ async def export_csv(request: Request):
         ]))
 
     # Atomically move only still-queued, unlocked releases. This is the claim:
-    # a concurrent Too Lost API export (or another CSV request) wins or loses
+    # a concurrent delivery API export (or another CSV request) wins or loses
     # per release, so the same queued item can never leave through both paths.
     automatic_awards_created: list[dict] = []
     exported_at = datetime.now(timezone.utc).isoformat()
@@ -63169,7 +63326,7 @@ async def export_toolost_test_csv(request: Request):
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(["#metadata"] + [""] * 36)
-    writer.writerow(["description", f"TRB Too Lost Test Export {datetime.now(timezone.utc).date().isoformat()}"] + [""] * 35)
+    writer.writerow(["description", f"TRB delivery API Test Export {datetime.now(timezone.utc).date().isoformat()}"] + [""] * 35)
     writer.writerow(["format_version", "4"] + [""] * 35)
     writer.writerow(["total_releases", str(len(hydrated_releases))] + [""] * 35)
 
@@ -65842,7 +65999,7 @@ ADMIN_EXPORT_INLINE_METADATA_FIELDS = {
 
 
 def sync_admin_export_inline_metadata_to_tracks(release: dict, field: str, update_fields: dict) -> dict:
-    """Keep fields preferred by Too Lost's track payload aligned with an inline release edit."""
+    """Keep fields preferred by delivery API's track payload aligned with an inline release edit."""
     tracks = copy.deepcopy(release.get("tracks") or [])
     if not tracks:
         return update_fields
@@ -68393,7 +68550,7 @@ async def root(request: Request):
         is_legacy_sandbox_flow = bool(state and state == (legacy_sandbox_state or {}).get("state"))
         redirect_base = f"{ADMIN_FRONTEND_URL}/admin/export"
         if not is_configured_flow and not is_legacy_sandbox_flow:
-            message = "Too Lost OAuth state was missing, expired, or not recognized. Start Connect Too Lost again."
+            message = "delivery API OAuth state was missing, expired, or not recognized. Start Connect delivery API again."
             return RedirectResponse(f"{ADMIN_FRONTEND_URL}/admin/export?toolost=error&message={quote_plus(message)}")
         if oauth_error:
             message = request.query_params.get("error_description") or oauth_error
@@ -68404,7 +68561,7 @@ async def root(request: Request):
             else:
                 await exchange_toolost_sandbox_code(code, state)
         except HTTPException as exc:
-            detail = exc.detail if isinstance(exc.detail, str) else "Too Lost OAuth connection failed"
+            detail = exc.detail if isinstance(exc.detail, str) else "delivery API OAuth connection failed"
             return RedirectResponse(f"{redirect_base}?toolost=error&message={quote_plus(detail)}")
         return RedirectResponse(f"{redirect_base}?toolost=connected")
     return {"message": "The Record Base API", "version": APP_VERSION}

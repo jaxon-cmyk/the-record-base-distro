@@ -3401,6 +3401,43 @@ def test_additional_content_id_creates_sourceaudio_queue_applications(monkeypatc
     assert all(item["application_origin"] == "release_additional_delivery" for item in cases.docs)
 
 
+def test_standalone_content_id_case_uses_embedded_sourceaudio_release(monkeypatch):
+    class MissingReleases:
+        async def find_one(self, _query, _projection=None):
+            return None
+
+    snapshot = {
+        "id": "content-id-case-1",
+        "title": "Standalone Single",
+        "primary_artists": ["Standalone Artist"],
+        "tracks": [{"track_number": 1, "title": "Standalone Song", "isrc": "USABC2600001"}],
+    }
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=MissingReleases()))
+
+    resolved = asyncio.run(server._content_id_release_for_case({
+        "release_id": None,
+        "content_id_release_snapshot": snapshot,
+    }))
+
+    assert resolved == snapshot
+    assert resolved is not snapshot
+
+
+def test_standalone_content_id_serialization_exposes_artwork_metadata(monkeypatch):
+    monkeypatch.setattr(server, "build_public_upload_url", lambda path: f"https://uploads.example/{Path(path).name}" if path else "")
+
+    serialized = server.serialize_youtube_resolution_case({
+        "id": "case-1",
+        "type": "application",
+        "content_id_artwork_path": "/uploads/artwork/case-1.png",
+        "content_id_artwork_original_filename": "cover.png",
+        "content_id_artwork_uploaded_at": "2026-07-27T12:00:00+00:00",
+    })
+
+    assert serialized["content_id_artwork_url"] == "https://uploads.example/case-1.png"
+    assert serialized["content_id_artwork_original_filename"] == "cover.png"
+
+
 def test_catalog_isrc_import_matches_by_release_id_and_track_id(monkeypatch):
     class FakeCursor:
         def __init__(self, items):
@@ -12544,7 +12581,7 @@ def test_toolost_export_prepares_draft_without_calling_submit(monkeypatch, submi
         SimpleNamespace(),
     ))
 
-    assert response["message"] == "Too Lost draft prepared with metadata and audio; it has not been published"
+    assert response["message"] == "delivery API draft prepared with metadata and audio; it has not been published"
     assert response["draft_ready"] is True
     assert response["provider_submitted"] is False
     assert remote_calls == [("GET", "/releases/toolost-draft-1", None)]
@@ -12909,7 +12946,7 @@ def test_toolost_export_recovers_expired_audio_keys_and_stale_payload_mapping(mo
     track_requests = [payload for method, path, payload in remote_calls if method == "PUT" and path.endswith("/tracks")]
     upload_url_requests = [call for call in remote_calls if call[0] == "POST" and call[1].endswith("/tracks/upload-url")]
     if recovery_scenario == "manual_reprepare":
-        assert response["message"] == "Too Lost draft reprepared with current metadata, delivery, and tracks; it has not been published"
+        assert response["message"] == "delivery API draft reprepared with current metadata, delivery, and tracks; it has not been published"
         assert response["draft_ready"] is True
         assert response["provider_submitted"] is False
         assert submit_calls == 0
@@ -12925,7 +12962,7 @@ def test_toolost_export_recovers_expired_audio_keys_and_stale_payload_mapping(mo
         assert quota_check.await_count == 1
         upload_file.assert_not_called()
         return
-    assert response["message"] == "Release submitted to Too Lost and moved to pending distribution"
+    assert response["message"] == "Release submitted to delivery API and moved to pending distribution"
     expected_submit_calls = 3 if recovery_scenario == "composer_rebuild" else 2 if recovery_scenario in {"submit", "composer_metadata"} else 1
     assert submit_calls == expected_submit_calls
     expected_track_calls = 2 if recovery_scenario in {"tracks", "composer_rebuild"} else 1

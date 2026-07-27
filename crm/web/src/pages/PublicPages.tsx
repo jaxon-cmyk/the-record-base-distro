@@ -1,0 +1,458 @@
+import { useMemo, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  ArrowRight,
+  Bot,
+  Check,
+  ChevronRight,
+  CircleCheck,
+  Clock3,
+  Eye,
+  EyeOff,
+  GitBranch,
+  Globe2,
+  Layers3,
+  LockKeyhole,
+  Menu,
+  MessagesSquare,
+  Network,
+  Play,
+  Quote,
+  ShieldCheck,
+  Sparkles,
+  UsersRound,
+  WalletCards,
+  X,
+  Zap,
+} from 'lucide-react';
+import { brand, plans } from '../config/brand';
+import { useCRM } from '../state/CRMContext';
+import { BrandMark, Button, Pill } from '../components/UI';
+
+function PublicNav() {
+  const [open, setOpen] = useState(false);
+  return (
+    <header className="public-nav">
+      <div className="public-nav__inner">
+        <Link to="/" className="public-nav__brand"><BrandMark /></Link>
+        <nav className={`public-nav__links ${open ? 'is-open' : ''}`} aria-label="Public navigation">
+          <a href="#platform" onClick={() => setOpen(false)}>Platform</a>
+          <a href="#why" onClick={() => setOpen(false)}>Why CRM</a>
+          <a href="#pricing" onClick={() => setOpen(false)}>Pricing</a>
+          <a href="#security" onClick={() => setOpen(false)}>Security</a>
+        </nav>
+        <div className="public-nav__actions">
+          <Link to="/login">Log in</Link>
+          <Link className="button button--primary button--sm" to="/signup">Start free</Link>
+        </div>
+        <button className="public-nav__menu" onClick={() => setOpen((value) => !value)} aria-label="Toggle menu">
+          {open ? <X size={22} /> : <Menu size={22} />}
+        </button>
+      </div>
+    </header>
+  );
+}
+
+function ProductPreview() {
+  return (
+    <div className="product-preview" aria-label="CRM workspace preview">
+      <div className="preview-sidebar">
+        <BrandMark compact />
+        {[0, 1, 2, 3, 4, 5].map((item) => <span key={item} className={item === 0 ? 'active' : ''} />)}
+      </div>
+      <div className="preview-main">
+        <div className="preview-topbar"><span /><span /></div>
+        <div className="preview-heading">
+          <div><small>GOOD MORNING, ALEX</small><strong>Your command center</strong></div>
+          <span>+ Add contact</span>
+        </div>
+        <div className="preview-metrics">
+          <article><small>PIPELINE</small><strong>$148.2k</strong><em>↑ 18.4%</em></article>
+          <article><small>NEW LEADS</small><strong>184</strong><em>↑ 24 this week</em></article>
+          <article><small>WIN RATE</small><strong>31.8%</strong><em>↑ 4.2%</em></article>
+        </div>
+        <div className="preview-grid">
+          <article className="preview-chart">
+            <div><small>REVENUE MOMENTUM</small><strong>$92,480</strong></div>
+            <div className="chart-bars">
+              {[28, 40, 34, 58, 51, 72, 66, 88, 78, 95, 90, 100].map((height, index) => (
+                <span key={index} style={{ height: `${height}%` }} />
+              ))}
+            </div>
+          </article>
+          <article className="preview-focus">
+            <small>AI PRIORITY</small>
+            <div className="preview-focus__icon"><Sparkles size={18} /></div>
+            <strong>3 leads are ready for a human touch.</strong>
+            <p>CRM found buying signals across recent conversations.</p>
+            <span>Review now <ArrowRight size={13} /></span>
+          </article>
+        </div>
+      </div>
+      <div className="preview-float preview-float--one">
+        <span><CircleCheck size={16} /></span>
+        <div><small>AUTOMATION COMPLETE</small><strong>Lead qualified & routed</strong></div>
+      </div>
+      <div className="preview-float preview-float--two">
+        <span><MessagesSquare size={16} /></span>
+        <div><small>NEW REPLY</small><strong>“Thursday at 2 works.”</strong></div>
+      </div>
+    </div>
+  );
+}
+
+export function LandingPage() {
+  const [annual, setAnnual] = useState(false);
+  const { enterDemo } = useCRM();
+  const navigate = useNavigate();
+  const openDemo = () => {
+    enterDemo();
+    navigate('/app/demo/dashboard');
+  };
+
+  return (
+    <div className="public-site">
+      <PublicNav />
+      <main>
+        <section className="hero">
+          <div className="hero__glow" />
+          <div className="hero__content">
+            <Pill tone="lime"><Sparkles size={13} /> The customer operating system</Pill>
+            <h1>Run your whole business.<br /><span>Without the busywork.</span></h1>
+            <p>{brand.description} CRM turns conversations, revenue, delivery, and AI into one beautifully connected system.</p>
+            <div className="hero__actions">
+              <Link className="button button--primary" to="/signup">Start free for 14 days <ArrowRight size={17} /></Link>
+              <button className="button button--secondary" onClick={openDemo}><Play size={16} fill="currentColor" /> Explore live demo</button>
+            </div>
+            <div className="hero__proof">
+              <span><Check size={14} /> No credit card</span>
+              <span><Check size={14} /> Setup in minutes</span>
+              <span><Check size={14} /> Cancel anytime</span>
+            </div>
+          </div>
+          <ProductPreview />
+        </section>
+
+        <section className="logo-strip" aria-label="Designed for ambitious service businesses">
+          <span>BUILT FOR TEAMS WHO HAVE OUTGROWN TOOL CHAOS</span>
+          <div><strong>NORTHSTAR</strong><strong>ATLAS&CO.</strong><strong>ROAM / WORKS</strong><strong>KINSHIP</strong><strong>BRIGHTPATH</strong></div>
+        </section>
+
+        <section className="public-section" id="platform">
+          <div className="section-intro">
+            <Pill tone="purple">One connected platform</Pill>
+            <h2>Every relationship, every workflow,<br />one source of truth.</h2>
+            <p>Stop stitching together point solutions. CRM knows the full customer story and helps your team act on it.</p>
+          </div>
+          <div className="feature-bento">
+            <article className="feature-card feature-card--large feature-card--dark">
+              <span className="feature-card__icon"><Bot size={21} /></span>
+              <div>
+                <span className="eyebrow">SAFE AI OPERATORS</span>
+                <h3>AI that works with your team—not around it.</h3>
+                <p>Qualify, draft, schedule, forecast, and follow up with clear permissions, budgets, evidence, and human approvals.</p>
+              </div>
+              <div className="ai-mode-card">
+                <div><span className="pulse-dot" /><strong>Draft mode</strong><small>Human approval required</small></div>
+                <div className="ai-task"><Sparkles size={15} /><span>Reply drafted for Maya Chen</span><button>Review</button></div>
+                <div className="ai-task"><Sparkles size={15} /><span>Opportunity score updated to 82</span><CircleCheck size={15} /></div>
+              </div>
+            </article>
+            <article className="feature-card feature-card--mint">
+              <span className="feature-card__icon"><MessagesSquare size={21} /></span>
+              <span className="eyebrow">ONE INBOX</span>
+              <h3>Every conversation stays connected.</h3>
+              <p>Email, text, voice, chat, and social—all on one customer timeline.</p>
+              <div className="channel-row"><span>SMS</span><span>Email</span><span>WhatsApp</span><span>Voice</span></div>
+            </article>
+            <article className="feature-card">
+              <span className="feature-card__icon"><GitBranch size={21} /></span>
+              <span className="eyebrow">SAFE AUTOMATION</span>
+              <h3>Test before anything goes live.</h3>
+              <p>Simulate timing, branches, side effects, and cost. Canary, pause, replay, or roll back with confidence.</p>
+              <div className="workflow-mini"><span>New lead</span><i /><span>AI qualify</span><i /><span>Human approve</span></div>
+            </article>
+            <article className="feature-card">
+              <span className="feature-card__icon"><Network size={21} /></span>
+              <span className="eyebrow">UNIVERSAL RECORDS</span>
+              <h3>Your business model, not ours.</h3>
+              <p>Connect people, companies, projects, properties, subscriptions, or any object you invent.</p>
+              <div className="object-network"><span>Contact</span><i /><span>Project</span><i /><span>Invoice</span></div>
+            </article>
+            <article className="feature-card feature-card--large feature-card--sand">
+              <div>
+                <span className="feature-card__icon"><Layers3 size={21} /></span>
+                <span className="eyebrow">CLIENT OPERATIONS</span>
+                <h3>Close the deal, then deliver the promise.</h3>
+                <p>Projects, tickets, files, approvals, invoices, and a polished customer portal live beside the sale.</p>
+              </div>
+              <div className="project-mini">
+                <div><span>Website launch</span><strong>72%</strong></div>
+                <div className="project-mini__bar"><span /></div>
+                <ul><li><CircleCheck size={14} /> Discovery & strategy</li><li><CircleCheck size={14} /> Content approved</li><li><Clock3 size={14} /> Development</li></ul>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section className="difference-section" id="why">
+          <div className="difference-section__heading">
+            <span className="eyebrow">BUILT DIFFERENT ON PURPOSE</span>
+            <h2>The power you expect.<br />The control you’ve been missing.</h2>
+          </div>
+          <div className="difference-grid">
+            {[
+              { icon: ShieldCheck, number: '01', title: 'No surprise spend', text: 'See every provider cost and markup. Set budgets, anomaly alerts, and hard caps before usage happens.' },
+              { icon: GitBranch, number: '02', title: 'No automation anxiety', text: 'Preview every path, run fixture-based tests, publish to a canary group, and roll back instantly.' },
+              { icon: Layers3, number: '03', title: 'No migration regret', text: 'Imports and merges retain complete provenance and can be reversed without touching newer work.' },
+              { icon: Globe2, number: '04', title: 'No data lock-in', text: 'Open APIs, signed webhooks, and complete exports keep your customer data portable by design.' },
+            ].map(({ icon: Icon, ...item }) => (
+              <article key={item.number}>
+                <span className="difference-number">{item.number}</span>
+                <Icon size={24} />
+                <h3>{item.title}</h3>
+                <p>{item.text}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        <section className="quote-section">
+          <Quote size={42} />
+          <blockquote>“For the first time, our sales team and delivery team are looking at the same customer story. We replaced six tools and got our Fridays back.”</blockquote>
+          <div><span className="quote-avatar">MP</span><span><strong>Mina Park</strong><small>COO, Northstar Studio</small></span></div>
+        </section>
+
+        <section className="pricing-section public-section" id="pricing">
+          <div className="section-intro">
+            <Pill tone="lime">Simple, transparent plans</Pill>
+            <h2>Start focused. Scale without limits.</h2>
+            <p>All plans include a 14-day trial. Provider usage stays itemized, visible, and protected by your budgets.</p>
+            <div className="billing-toggle">
+              <button className={!annual ? 'active' : ''} onClick={() => setAnnual(false)}>Monthly</button>
+              <button className={annual ? 'active' : ''} onClick={() => setAnnual(true)}>Annual <span>Save up to $898</span></button>
+            </div>
+          </div>
+          <div className="pricing-grid">
+            {plans.map((plan) => (
+              <article className={`pricing-card ${plan.featured ? 'pricing-card--featured' : ''}`} key={plan.code}>
+                {plan.featured && <span className="pricing-card__flag">MOST POPULAR</span>}
+                <div className="pricing-card__head">
+                  <h3>{plan.name}</h3>
+                  <p>{plan.description}</p>
+                  <div className="price"><strong>${annual ? Math.round(plan.annual / 12) : plan.monthly}</strong><span>/ month</span></div>
+                  {annual && <small>Billed ${plan.annual.toLocaleString()} annually</small>}
+                </div>
+                <div className="pricing-card__scale">{plan.scale}</div>
+                <ul>{plan.features.map((feature) => <li key={feature}><Check size={15} /> {feature}</li>)}</ul>
+                <Link className={`button ${plan.featured ? 'button--primary' : 'button--secondary'}`} to={`/signup?plan=${plan.code}`}>Start free <ArrowRight size={16} /></Link>
+              </article>
+            ))}
+          </div>
+          <p className="pricing-note">Additional staff: $10/month · Additional active contacts: $10 per 10,000 · Managed provider usage: provider cost + 20%</p>
+        </section>
+
+        <section className="security-section" id="security">
+          <div>
+            <span className="security-section__mark"><LockKeyhole size={24} /></span>
+            <span className="eyebrow">SECURITY IS THE FOUNDATION</span>
+            <h2>Your customer data deserves serious boundaries.</h2>
+            <p>Every workspace is isolated. Every sensitive action is permissioned. Every AI decision and data change leaves a durable trail.</p>
+          </div>
+          <div className="security-list">
+            {['Tenant-isolated data and storage', 'Fine-grained roles and field access', 'Passkeys, MFA, and session controls', 'Long-lived consent and audit history', 'Encrypted provider credentials', 'Complete export and deletion controls'].map((item) => <span key={item}><ShieldCheck size={17} /> {item}</span>)}
+          </div>
+        </section>
+
+        <section className="final-cta">
+          <div className="final-cta__glow" />
+          <Pill tone="lime"><Zap size={13} /> Built for momentum</Pill>
+          <h2>Your customers are already talking.<br />Make every conversation count.</h2>
+          <p>Bring your pipeline, communications, automations, and delivery into one calm operating system.</p>
+          <div><Link className="button button--primary" to="/signup">Start your free trial <ArrowRight size={17} /></Link><button className="button button--dark-ghost" onClick={openDemo}>Explore the demo</button></div>
+        </section>
+      </main>
+      <footer className="public-footer">
+        <div><BrandMark /><p>{brand.tagline}</p></div>
+        <div><strong>Product</strong><a href="#platform">Platform</a><a href="#pricing">Pricing</a><Link to="/login">Log in</Link></div>
+        <div><strong>Company</strong><a href="#why">Why CRM</a><a href="#security">Security</a><a href="mailto:hello@yourcrm.com">Contact</a></div>
+        <div><strong>Legal</strong><a href="#">Privacy</a><a href="#">Terms</a><a href="#">Status</a></div>
+        <small>© {new Date().getFullYear()} CRM. All rights reserved.</small>
+      </footer>
+    </div>
+  );
+}
+
+type AuthVariant = 'login' | 'signup' | 'reset';
+
+export function AuthPage({ variant }: { variant: AuthVariant }) {
+  const { login, signup, enterDemo } = useCRM();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [sent, setSent] = useState(false);
+  const [form, setForm] = useState({
+    fullName: '',
+    company: '',
+    email: '',
+    password: '',
+    accepted: false,
+  });
+
+  const copy = {
+    login: { eyebrow: 'WELCOME BACK', title: 'Log in to your workspace', description: 'Pick up exactly where your team left off.' },
+    signup: { eyebrow: '14 DAYS FREE', title: 'Build your customer command center', description: 'No credit card. No setup fee. Your data stays yours.' },
+    reset: { eyebrow: 'ACCOUNT RECOVERY', title: 'Reset your password', description: 'Secure self-service recovery is being activated for CRM accounts.' },
+  }[variant];
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setError('');
+    if (variant === 'reset') {
+      setSent(false);
+      setError('Self-service recovery is not active in this foundation build yet. Ask your workspace owner for help.');
+      return;
+    }
+    if (variant === 'signup' && !form.accepted) {
+      setError('Please accept the terms to continue.');
+      return;
+    }
+    setLoading(true);
+    try {
+      if (variant === 'login') {
+        await login(form.email, form.password);
+        navigate('/app');
+      } else {
+        await signup({
+          email: form.email,
+          password: form.password,
+          full_name: form.fullName,
+          organization_name: form.company,
+          workspace_name: form.company,
+          plan_code: searchParams.get('plan') || 'pro',
+        });
+        navigate('/onboarding');
+      }
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : 'Something went wrong. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function demo() {
+    enterDemo();
+    navigate('/app/demo/dashboard');
+  }
+
+  return (
+    <div className="auth-layout">
+      <aside className="auth-story">
+        <Link to="/"><BrandMark /></Link>
+        <div className="auth-story__content">
+          <Pill tone="lime"><Sparkles size={13} /> Customer work, beautifully connected</Pill>
+          <h1>More signal.<br /><span>Less busywork.</span></h1>
+          <p>Give every person on your team the context and control to create better customer moments.</p>
+          <div className="auth-story__proof">
+            <div><strong>31.8%</strong><span>average demo win rate</span></div>
+            <div><strong>12 hrs</strong><span>saved weekly by automation</span></div>
+          </div>
+        </div>
+        <div className="auth-story__quote"><Quote size={20} /><p>“We replaced the patchwork without losing the way our team actually works.”</p><span>— Mina, Northstar Studio</span></div>
+      </aside>
+      <main className="auth-panel">
+        <div className="auth-panel__mobile-brand"><Link to="/"><BrandMark /></Link></div>
+        <div className="auth-card">
+          <span className="eyebrow">{copy.eyebrow}</span>
+          <h1>{copy.title}</h1>
+          <p>{copy.description}</p>
+
+          {sent ? (
+            <div className="auth-success">
+              <span><CircleCheck size={26} /></span>
+              <h2>Recovery is not connected yet</h2>
+              <p>No message was sent. Contact your workspace owner for access while secure account recovery is being configured.</p>
+              <Link className="button button--secondary" to="/login">Back to log in</Link>
+            </div>
+          ) : (
+            <form onSubmit={submit} className="auth-form">
+              {variant === 'signup' && (
+                <div className="form-row">
+                  <label>Full name<input required autoComplete="name" value={form.fullName} onChange={(event) => setForm({ ...form, fullName: event.target.value })} placeholder="Alex Morgan" /></label>
+                  <label>Company name<input required autoComplete="organization" value={form.company} onChange={(event) => setForm({ ...form, company: event.target.value })} placeholder="Northstar Studio" /></label>
+                </div>
+              )}
+              <label>Email address<input required type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@company.com" /></label>
+              {variant !== 'reset' && (
+                <label>
+                  <span className="label-row"><span>Password</span>{variant === 'login' && <Link to="/reset-password">Forgot password?</Link>}</span>
+                  <span className="password-field"><input required minLength={variant === 'signup' ? 10 : 1} pattern={variant === 'signup' ? '(?=.*[A-Za-z])(?=.*\\d).{10,}' : undefined} title={variant === 'signup' ? 'Use at least 10 characters with a letter and number.' : undefined} type={showPassword ? 'text' : 'password'} autoComplete={variant === 'login' ? 'current-password' : 'new-password'} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder={variant === 'signup' ? '10+ characters with a letter and number' : 'Your password'} /><button type="button" onClick={() => setShowPassword((value) => !value)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></span>
+                </label>
+              )}
+              {variant === 'signup' && <label className="checkbox-row"><input type="checkbox" checked={form.accepted} onChange={(event) => setForm({ ...form, accepted: event.target.checked })} /><span>I agree to the Terms and Privacy Policy.</span></label>}
+              {error && <div className="form-error">{error}</div>}
+              <Button type="submit" disabled={loading}>{loading ? 'Please wait…' : variant === 'login' ? 'Log in' : variant === 'signup' ? 'Create my workspace' : 'Check recovery status'} {!loading && <ArrowRight size={16} />}</Button>
+            </form>
+          )}
+
+          {variant !== 'reset' && (
+            <>
+              <div className="auth-divider"><span>or</span></div>
+              <button className="button button--secondary auth-demo" onClick={demo}><Play size={15} fill="currentColor" /> Explore a sample workspace</button>
+            </>
+          )}
+          <p className="auth-switch">{variant === 'login' ? <>New to CRM? <Link to="/signup">Start free</Link></> : variant === 'signup' ? <>Already have an account? <Link to="/login">Log in</Link></> : <>Remembered it? <Link to="/login">Log in</Link></>}</p>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+export function OnboardingPage() {
+  const { workspace, mode, enterDemo } = useCRM();
+  const navigate = useNavigate();
+  const [step, setStep] = useState(0);
+  const [selections, setSelections] = useState({ goal: 'sales', teamSize: '2-5', source: 'csv', pipeline: 'Consultative sales' });
+  const steps = ['Business', 'Data', 'Pipeline', 'Ready'];
+
+  const panels = [
+    <div className="onboarding-step" key="business">
+      <span className="eyebrow">MAKE IT YOURS</span><h1>What should CRM optimize first?</h1><p>We’ll shape your starting workspace around this goal. You can change it anytime.</p>
+      <div className="choice-grid">{[
+        ['sales', 'Win more business', 'Pipeline, follow-up, forecasting'], ['service', 'Serve customers better', 'Inbox, tickets, client portal'], ['agency', 'Manage client accounts', 'Workspaces, blueprints, rebilling'], ['all', 'Connect everything', 'A balanced operating system'],
+      ].map(([value, title, text]) => <button key={value} className={selections.goal === value ? 'selected' : ''} onClick={() => setSelections({ ...selections, goal: value })}><span>{selections.goal === value ? <CircleCheck size={19} /> : <ChevronRight size={19} />}</span><strong>{title}</strong><small>{text}</small></button>)}</div>
+      <label className="onboarding-field">How many people are on your team?<select value={selections.teamSize} onChange={(event) => setSelections({ ...selections, teamSize: event.target.value })}><option>Just me</option><option value="2-5">2–5 people</option><option>6–15 people</option><option>16+ people</option></select></label>
+    </div>,
+    <div className="onboarding-step" key="data">
+      <span className="eyebrow">BRING YOUR CONTEXT</span><h1>Where are your contacts today?</h1><p>Choose a starting path. Every import includes a preview, duplicate review, and rollback.</p>
+      <div className="choice-grid choice-grid--three">{[
+        ['csv', 'Upload a CSV', 'Map columns before importing'], ['ghl', 'Move from HighLevel', 'Guided, resumable migration'], ['later', 'Start with a clean slate', 'Add records when you’re ready'],
+      ].map(([value, title, text]) => <button key={value} className={selections.source === value ? 'selected' : ''} onClick={() => setSelections({ ...selections, source: value })}><span>{selections.source === value ? <CircleCheck size={19} /> : <ChevronRight size={19} />}</span><strong>{title}</strong><small>{text}</small></button>)}</div>
+      <div className="safety-note"><ShieldCheck size={18} /><span><strong>Nothing imports yet.</strong> You’ll review mappings, duplicates, and unsupported items before committing.</span></div>
+    </div>,
+    <div className="onboarding-step" key="pipeline">
+      <span className="eyebrow">YOUR SALES MOTION</span><h1>Choose a first pipeline.</h1><p>Start with a proven shape, then rename, reorder, or add stages as your process evolves.</p>
+      <div className="pipeline-templates">{['Consultative sales', 'Fast inbound', 'Client onboarding'].map((item) => <button key={item} className={selections.pipeline === item ? 'selected' : ''} onClick={() => setSelections({ ...selections, pipeline: item })}><span><strong>{item}</strong><small>{item === 'Consultative sales' ? 'New lead → Qualified → Proposal → Decision → Won' : item === 'Fast inbound' ? 'New → Contacted → Booked → Won' : 'Signed → Kickoff → Delivery → Complete'}</small></span>{selections.pipeline === item && <CircleCheck size={19} />}</button>)}</div>
+    </div>,
+    <div className="onboarding-step onboarding-step--ready" key="ready">
+      <div className="ready-mark"><Sparkles size={30} /></div><span className="eyebrow">WORKSPACE READY</span><h1>Your command center is set.</h1><p>We’ve created a clean starting point. Connect providers when you’re ready—no outbound action can happen without your approval and budget.</p>
+      <div className="ready-summary"><span><CircleCheck size={16} /> {selections.pipeline} pipeline</span><span><CircleCheck size={16} /> AI starts in Observe mode</span><span><CircleCheck size={16} /> Provider spend capped at $0</span></div>
+    </div>,
+  ];
+
+  function finish() {
+    if (mode === 'anonymous') enterDemo();
+    navigate(`/app/${workspace?.slug || 'demo'}/dashboard`);
+  }
+
+  return (
+    <div className="onboarding-layout">
+      <header><BrandMark /><span>Workspace setup</span><button onClick={finish}>Skip for now</button></header>
+      <div className="onboarding-progress">{steps.map((item, index) => <div key={item} className={index <= step ? 'active' : ''}><span>{index < step ? <Check size={14} /> : index + 1}</span><small>{item}</small></div>)}</div>
+      <main>{panels[step]}</main>
+      <footer><button className="button button--ghost" disabled={step === 0} onClick={() => setStep((current) => current - 1)}>Back</button><button className="button button--primary" onClick={() => step === panels.length - 1 ? finish() : setStep((current) => current + 1)}>{step === panels.length - 1 ? 'Open my workspace' : 'Continue'} <ArrowRight size={16} /></button></footer>
+    </div>
+  );
+}

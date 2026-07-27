@@ -6251,7 +6251,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   >
                     <Label className="text-gray-300">Writer Roles</Label>
                     <p className="text-xs text-gray-400 mt-1">
-                      Every track needs at least one songwriter. TRB automatically splits full names for Too Lost; a one-word name uses A as the fallback last name. Then choose Composer and/or Lyricist.
+                      Every track needs at least one songwriter. TRB automatically splits full names for Delivery API; a one-word name uses A as the fallback last name. Then choose Composer and/or Lyricist.
                     </p>
                     <div className="space-y-3 mt-2">
                       {(track.writers || []).map((writer, writerIndex) => (

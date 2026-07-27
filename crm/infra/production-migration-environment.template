@@ -1,0 +1,5 @@
+# Install as /etc/therecordbase/crm-migrate.env with owner root:root and mode
+# 0600. This credential is read only by the deploy process and must never be
+# added to crm.env or exposed to the CRM API/worker systemd units.
+
+CRM_MIGRATION_DATABASE_URL=postgresql+asyncpg://CRM_SCHEMA_OWNER:CRM_SCHEMA_OWNER_PASSWORD@CRM_DB_HOST:5432/CRM_DB_NAME

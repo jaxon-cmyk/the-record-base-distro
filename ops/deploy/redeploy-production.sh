@@ -25,6 +25,13 @@ if [[ ! -f /etc/therecordbase/backend.env ]]; then
   echo "Missing /etc/therecordbase/backend.env; refusing to restart the API." >&2
   exit 1
 fi
+CRM_ENABLED=0
+if sudo test -r /etc/therecordbase/crm.env; then
+  CRM_ENABLED=1
+else
+  echo "CRM deployment skipped: /etc/therecordbase/crm.env is not provisioned yet." >&2
+  echo "The isolated /crm routes will remain unavailable without affecting the existing TRB deployment." >&2
+fi
 
 DEPLOY_VERSION=$(git rev-parse --short HEAD)
 DEPLOY_ENV_TMP=$(mktemp /tmp/therecordbase-deploy-env.XXXXXX)
@@ -52,6 +59,8 @@ PM2_STOPPED=0
 PM2_TRB_STOPPED=0
 PM2_LEGACY_STOPPED=0
 BACKEND_READY=0
+CRM_DEPLOYED=0
+CRM_ROLLBACK_DIR=""
 
 if sudo test -e "$NGINX_TARGET" || sudo test -L "$NGINX_TARGET"; then
   sudo cp -a "$NGINX_TARGET" "$NGINX_BACKUP_DIR/target"
@@ -93,6 +102,13 @@ restore_nginx() {
     sudo cp -a "$NGINX_BACKUP_DIR/store-enabled" "$STORE_NGINX_ENABLED"
   fi
   sudo nginx -t >/dev/null 2>&1 && sudo systemctl reload nginx || true
+  if [[ "$CRM_DEPLOYED" == "1" && -n "$CRM_ROLLBACK_DIR" ]]; then
+    ops/deploy/rollback-crm-release.sh "$CRM_ROLLBACK_DIR" || true
+    CRM_DEPLOYED=0
+  fi
+  if [[ -n "$CRM_ROLLBACK_DIR" ]]; then
+    sudo rm -rf "$CRM_ROLLBACK_DIR" >/dev/null 2>&1 || true
+  fi
   if [[ "$BACKEND_READY" != "1" && "$PM2_STOPPED" == "1" ]] && command -v pm2 >/dev/null 2>&1; then
     sudo systemctl stop therecordbase-backend >/dev/null 2>&1 || true
     if [[ "$PM2_TRB_STOPPED" == "1" ]]; then
@@ -105,6 +121,15 @@ restore_nginx() {
   sudo rm -rf "$NGINX_BACKUP_DIR" >/dev/null 2>&1 || true
 }
 trap restore_nginx EXIT
+
+# Build, migrate, and activate the isolated CRM release before exposing its
+# routes. The helper records enough state for this script's failure trap to
+# restore the previous web/API/worker release if any later health check fails.
+if [[ "$CRM_ENABLED" == "1" ]]; then
+  CRM_ROLLBACK_DIR=$(mktemp -d /tmp/therecordbase-crm-rollback.XXXXXX)
+  ops/deploy/deploy-crm-release.sh "$DEPLOY_VERSION" "$CRM_ROLLBACK_DIR"
+  CRM_DEPLOYED=1
+fi
 
 sudo install -m 0644 ops/nginx/therecordbase.conf "$NGINX_TARGET"
 sudo ln -sfn "$NGINX_TARGET" "$NGINX_ENABLED"
@@ -181,6 +206,36 @@ grep -Eiq '^content-type:.*application/json' "$PUBLIC_HEADERS"
 grep -q '"message"' "$PUBLIC_BODY"
 grep -Fq "\"version\":\"$DEPLOY_VERSION\"" "$PUBLIC_BODY"
 
+if [[ "$CRM_ENABLED" == "1" ]]; then
+  for CRM_ROUTE in crm crm/login; do
+    curl -fsS --connect-timeout 5 --max-time 20 -D "$PUBLIC_HEADERS" -o "$PUBLIC_BODY" "https://therecordbase.com/$CRM_ROUTE"
+    grep -Eiq '^content-type:.*text/html' "$PUBLIC_HEADERS"
+    grep -Fq '<div id="crm-root">' "$PUBLIC_BODY"
+  done
+
+  curl -fsS --connect-timeout 5 --max-time 20 -D "$PUBLIC_HEADERS" -o "$PUBLIC_BODY" https://therecordbase.com/api/crm/v1/health
+  grep -Eiq '^content-type:.*application/json' "$PUBLIC_HEADERS"
+  grep -Fq '"status":"ok"' "$PUBLIC_BODY"
+  grep -Fq '"service":"crm-api"' "$PUBLIC_BODY"
+fi
+
+# Exact host-boundary checks prevent CRM paths from silently falling through
+# to the existing admin, portal, support, B2B, or storefront applications.
+for CRM_BLOCKED_HOST in \
+  admin.therecordbase.com \
+  portal.therecordbase.com \
+  support.therecordbase.com \
+  b2b.therecordbase.com \
+  store.therecordbase.com; do
+  for CRM_BLOCKED_PATH in crm/login api/crm/v1/health; do
+    CRM_BLOCKED_STATUS=$(curl -sS --connect-timeout 5 --max-time 20 -o /dev/null -w '%{http_code}' "https://$CRM_BLOCKED_HOST/$CRM_BLOCKED_PATH")
+    if [[ "$CRM_BLOCKED_STATUS" != "404" ]]; then
+      echo "CRM host isolation failed for $CRM_BLOCKED_HOST/$CRM_BLOCKED_PATH (HTTP $CRM_BLOCKED_STATUS)." >&2
+      exit 1
+    fi
+  done
+done
+
 curl -fsS --connect-timeout 5 --max-time 20 -D "$PUBLIC_HEADERS" -o "$PUBLIC_BODY" https://therecordbase.com/awards
 grep -Eiq '^content-type:.*text/html' "$PUBLIC_HEADERS"
 grep -Fq '<div id="root">' "$PUBLIC_BODY"
@@ -232,5 +287,12 @@ fi
 DEPLOY_SUCCESS=1
 trap - EXIT
 sudo rm -rf "$NGINX_BACKUP_DIR" || true
+if [[ -n "$CRM_ROLLBACK_DIR" ]]; then
+  sudo rm -rf "$CRM_ROLLBACK_DIR" || true
+fi
 rm -f "$PUBLIC_HEADERS" "$PUBLIC_BODY" || true
-echo "Deployed $DEPLOY_VERSION; API, public routes, portals, storefront, white-label TLS, status, and freelance health checks passed."
+if [[ "$CRM_ENABLED" == "1" ]]; then
+  echo "Deployed $DEPLOY_VERSION; TRB and standalone CRM API/web/worker, host isolation, portals, storefront, white-label TLS, status, and freelance health checks passed."
+else
+  echo "Deployed $DEPLOY_VERSION; TRB health checks passed and standalone CRM deployment remains disabled pending its isolated environment."
+fi

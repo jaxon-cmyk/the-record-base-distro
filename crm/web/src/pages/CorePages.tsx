@@ -1,0 +1,257 @@
+import { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import {
+  Activity,
+  ArrowDownRight,
+  ArrowRight,
+  ArrowUpRight,
+  BriefcaseBusiness,
+  CalendarClock,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Circle,
+  CircleDollarSign,
+  Clock3,
+  Filter,
+  GripVertical,
+  Mail,
+  MessageSquareText,
+  MoreHorizontal,
+  Phone,
+  Plus,
+  Search,
+  Sparkles,
+  Target,
+  UserRoundPlus,
+  UsersRound,
+  X,
+  Zap,
+} from 'lucide-react';
+import { useCRM } from '../state/CRMContext';
+import type { Contact, Opportunity, Task } from '../lib/types';
+import { Avatar, Button, EmptyState, MetricCard, Modal, PageHeader, Pill } from '../components/UI';
+
+const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+
+function shortDate(value?: string) {
+  if (!value) return 'No date';
+  const date = new Date(value);
+  const delta = Math.round((Date.now() - date.getTime()) / 86_400_000);
+  if (delta === 0) return 'Today';
+  if (delta === 1) return 'Yesterday';
+  if (delta > 1 && delta < 7) return `${delta} days ago`;
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+export function DashboardPage() {
+  const { user, contacts, opportunities, tasks, workspace } = useCRM();
+  const openPipeline = opportunities.filter((item) => item.stage_id !== 'won').reduce((sum, item) => sum + item.value_cents, 0);
+  const wonPipeline = opportunities.filter((item) => item.stage_id === 'won').reduce((sum, item) => sum + item.value_cents, 0);
+  const openTasks = tasks.filter((task) => task.status !== 'completed');
+  const urgent = openTasks.filter((task) => task.priority === 'high');
+  const firstName = user?.full_name?.split(' ')[0] || 'there';
+
+  return (
+    <div className="dashboard-page">
+      <PageHeader
+        eyebrow={new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).toUpperCase()}
+        title={`Good morning, ${firstName}.`}
+        description={`Here’s what needs your attention in ${workspace?.name || 'this workspace'} today.`}
+        actions={<Button variant="secondary"><CalendarClock size={16} /> Today’s agenda</Button>}
+      />
+
+      <section className="metrics-grid">
+        <MetricCard label="OPEN PIPELINE" value={currency.format(openPipeline / 100)} change="↑ 18.4% vs last month" tone="purple">
+          <div className="micro-bars">{[32, 45, 38, 58, 53, 72, 67, 88].map((height, index) => <span key={index} style={{ height: `${height}%` }} />)}</div>
+        </MetricCard>
+        <MetricCard label="WON THIS MONTH" value={currency.format(wonPipeline / 100)} change="2 deals ahead of pace" tone="mint">
+          <span className="metric-icon"><Target size={20} /></span>
+        </MetricCard>
+        <MetricCard label="ACTIVE CONTACTS" value={contacts.length.toLocaleString()} change={`${Math.max(1, Math.round(contacts.length * 0.12))} added this week`} tone="sand">
+          <span className="metric-icon"><UsersRound size={20} /></span>
+        </MetricCard>
+        <MetricCard label="TASKS DUE" value={openTasks.length.toString()} change={urgent.length ? `${urgent.length} high priority` : 'Everything on track'} tone="rose">
+          <span className="metric-icon"><CheckCircle2 size={20} /></span>
+        </MetricCard>
+      </section>
+
+      <section className="dashboard-grid dashboard-grid--primary">
+        <article className="panel revenue-panel">
+          <header className="panel__header"><div><span className="eyebrow">REVENUE MOMENTUM</span><h2>Performance</h2></div><button className="select-button">Last 90 days <ChevronDown size={15} /></button></header>
+          <div className="revenue-summary"><div><strong>$92,480</strong><span><ArrowUpRight size={14} /> 16.2%</span><small>closed revenue</small></div><div><strong>$148,200</strong><small>weighted forecast</small></div><div><strong>31.8%</strong><small>win rate</small></div></div>
+          <div className="revenue-chart">
+            <div className="chart-y"><span>$40k</span><span>$30k</span><span>$20k</span><span>$10k</span><span>$0</span></div>
+            <div className="chart-area">
+              <div className="chart-gridlines"><i /><i /><i /><i /><i /></div>
+              <svg viewBox="0 0 700 180" preserveAspectRatio="none" aria-hidden="true">
+                <defs><linearGradient id="chartFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#8d6cff" stopOpacity=".28" /><stop offset="1" stopColor="#8d6cff" stopOpacity="0" /></linearGradient></defs>
+                <path d="M0 160 C65 150, 70 130, 120 134 S200 104, 250 116 S330 78, 380 90 S455 45, 510 64 S585 24, 700 34 L700 180 L0 180 Z" fill="url(#chartFill)" />
+                <path d="M0 160 C65 150, 70 130, 120 134 S200 104, 250 116 S330 78, 380 90 S455 45, 510 64 S585 24, 700 34" fill="none" stroke="#8267e8" strokeWidth="3" vectorEffect="non-scaling-stroke" />
+              </svg>
+              <div className="chart-x"><span>May</span><span>Jun</span><span>Jul</span></div>
+            </div>
+          </div>
+        </article>
+
+        <article className="panel ai-focus-panel">
+          <header><span><Sparkles size={18} /></span><div><div className="eyebrow">AI FOCUS</div><h2>Three moves for today</h2></div><Pill tone="green">Observe</Pill></header>
+          <div className="ai-focus-list">
+            <button><span className="priority-number">1</span><div><strong>Follow up with Maya Chen</strong><p>Pricing page visited twice after your proposal.</p><small><Zap size={13} /> High buying intent</small></div><ArrowRight size={16} /></button>
+            <button><span className="priority-number">2</span><div><strong>Rescue Brightpath deal</strong><p>No reply in 5 days; champion opened your last email.</p><small><Clock3 size={13} /> At-risk opportunity</small></div><ArrowRight size={16} /></button>
+            <button><span className="priority-number">3</span><div><strong>Approve nurture sequence</strong><p>Simulation passed: 428 contacts, estimated cost $12.40.</p><small><CheckCircle2 size={13} /> Ready for approval</small></div><ArrowRight size={16} /></button>
+          </div>
+          <button className="panel-link">Open AI control room <ArrowRight size={14} /></button>
+        </article>
+      </section>
+
+      <section className="dashboard-grid dashboard-grid--secondary">
+        <article className="panel pipeline-snapshot">
+          <header className="panel__header"><div><span className="eyebrow">SALES PIPELINE</span><h2>Deals in motion</h2></div><a href="pipelines">View pipeline <ArrowRight size={14} /></a></header>
+          <div className="pipeline-snapshot__bar"><span style={{ width: '18%' }} /><span style={{ width: '25%' }} /><span style={{ width: '22%' }} /><span style={{ width: '15%' }} /><span style={{ width: '20%' }} /></div>
+          <div className="pipeline-snapshot__rows">
+            {[['New lead', '2', '$18.8k', 'blue'], ['Qualified', '1', '$24.5k', 'purple'], ['Proposal', '1', '$8.4k', 'amber'], ['Decision', '1', '$36k', 'rose'], ['Won', '1', '$19.5k', 'green']].map(([name, count, value, tone]) => <div key={name}><span className={`stage-dot stage-dot--${tone}`} /><strong>{name}</strong><span>{count} deal{count === '1' ? '' : 's'}</span><b>{value}</b></div>)}
+          </div>
+        </article>
+        <article className="panel task-snapshot">
+          <header className="panel__header"><div><span className="eyebrow">MY WORK</span><h2>Up next</h2></div><a href="tasks">All tasks <ArrowRight size={14} /></a></header>
+          {openTasks.slice(0, 4).map((task) => <div className="task-snapshot__row" key={task.id}><Circle size={17} /><div><strong>{task.title}</strong><span>{task.related_name}</span></div><small className={task.priority === 'high' ? 'is-urgent' : ''}>{task.due_at ? new Date(task.due_at).toLocaleDateString('en-US', { weekday: 'short', hour: 'numeric' }) : 'Anytime'}</small></div>)}
+        </article>
+        <article className="panel activity-snapshot">
+          <header className="panel__header"><div><span className="eyebrow">LIVE ACTIVITY</span><h2>Customer pulse</h2></div><Activity size={17} /></header>
+          <div className="timeline-list">
+            <div><span className="timeline-icon timeline-icon--mint"><MessageSquareText size={14} /></span><p><strong>Maya Chen</strong> replied to your proposal<small>12 minutes ago</small></p></div>
+            <div><span className="timeline-icon timeline-icon--purple"><CircleDollarSign size={14} /></span><p><strong>Roam Works</strong> paid invoice #1042<small>48 minutes ago</small></p></div>
+            <div><span className="timeline-icon timeline-icon--sand"><UserRoundPlus size={14} /></span><p><strong>4 new leads</strong> entered from your homepage<small>2 hours ago</small></p></div>
+            <div><span className="timeline-icon timeline-icon--blue"><CalendarClock size={14} /></span><p><strong>Priya Shah</strong> booked a discovery call<small>3 hours ago</small></p></div>
+          </div>
+        </article>
+      </section>
+    </div>
+  );
+}
+
+export function ContactsPage() {
+  const { contacts, createContact } = useCRM();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState('All');
+  const [selected, setSelected] = useState<Contact | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [form, setForm] = useState({ first_name: '', last_name: '', email: '', phone: '', company_name: '', status: 'Lead' });
+  const addOpen = searchParams.get('new') === '1';
+  const filtered = useMemo(() => contacts.filter((contact) => {
+    const haystack = `${contact.first_name} ${contact.last_name} ${contact.email} ${contact.company_name || ''}`.toLowerCase();
+    return haystack.includes(query.toLowerCase()) && (status === 'All' || contact.status === status);
+  }), [contacts, query, status]);
+
+  function closeAdd() {
+    searchParams.delete('new');
+    setSearchParams(searchParams, { replace: true });
+    setError('');
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    try {
+      await createContact(form);
+      setForm({ first_name: '', last_name: '', email: '', phone: '', company_name: '', status: 'Lead' });
+      closeAdd();
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : 'Contact could not be saved.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div>
+      <PageHeader eyebrow="PEOPLE & COMPANIES" title="Contacts" description={`${contacts.length} active relationships, with every interaction in one timeline.`} actions={<><Button variant="secondary"><ArrowDownRight size={16} /> Import</Button><Button onClick={() => setSearchParams({ new: '1' })}><Plus size={16} /> Add contact</Button></>} />
+      <section className="panel data-panel">
+        <div className="table-toolbar">
+          <label className="search-field"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search contacts…" /></label>
+          <div className="filter-tabs">{['All', 'Lead', 'Qualified', 'Customer'].map((item) => <button key={item} className={status === item ? 'active' : ''} onClick={() => setStatus(item)}>{item}</button>)}</div>
+          <button className="button button--secondary button--sm"><Filter size={15} /> Filters</button>
+        </div>
+        {filtered.length ? (
+          <div className="data-table-wrap">
+            <table className="data-table contacts-table">
+              <thead><tr><th><input type="checkbox" aria-label="Select all contacts" /></th><th>Name</th><th>Company</th><th>Status</th><th>Source</th><th>Last activity</th><th>Owner</th><th /></tr></thead>
+              <tbody>{filtered.map((contact) => <tr key={contact.id} onClick={() => setSelected(contact)}>
+                <td onClick={(event) => event.stopPropagation()}><input type="checkbox" aria-label={`Select ${contact.first_name} ${contact.last_name}`} /></td>
+                <td><div className="person-cell"><Avatar name={`${contact.first_name} ${contact.last_name}`} /><span><strong>{contact.first_name} {contact.last_name}</strong><small>{contact.email}</small></span></div></td>
+                <td><strong className="table-secondary">{contact.company_name || '—'}</strong></td>
+                <td><Pill tone={contact.status === 'Customer' ? 'green' : contact.status === 'Qualified' ? 'purple' : 'blue'}>{contact.status || 'Lead'}</Pill></td>
+                <td>{contact.source || 'Manual'}</td><td>{shortDate(contact.last_activity_at)}</td><td>{contact.owner_name || 'Unassigned'}</td>
+                <td><button className="icon-button" aria-label="More actions"><MoreHorizontal size={17} /></button></td>
+              </tr>)}</tbody>
+            </table>
+          </div>
+        ) : <EmptyState title="No contacts match" description="Adjust your filters or add a new relationship." action={<Button onClick={() => setSearchParams({ new: '1' })}>Add contact</Button>} />}
+        <footer className="table-footer"><span>Showing {filtered.length} of {contacts.length} contacts</span><div><button disabled>Previous</button><button disabled>Next</button></div></footer>
+      </section>
+
+      {addOpen && <Modal title="Add a contact" description="Create a clean customer record. You can enrich it later." onClose={closeAdd}><form className="modal-form" onSubmit={submit}><div className="form-row"><label>First name<input required value={form.first_name} onChange={(event) => setForm({ ...form, first_name: event.target.value })} placeholder="Maya" /></label><label>Last name<input required value={form.last_name} onChange={(event) => setForm({ ...form, last_name: event.target.value })} placeholder="Chen" /></label></div><label>Email<input required type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="maya@company.com" /></label><div className="form-row"><label>Phone<input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="(720) 555-0123" /></label><label>Company<input value={form.company_name} onChange={(event) => setForm({ ...form, company_name: event.target.value })} placeholder="Atlas & Co." /></label></div><label>Status<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}><option>Lead</option><option>Qualified</option><option>Customer</option></select></label>{error && <div className="form-error">{error}</div>}<div className="modal-form__actions"><Button type="button" variant="ghost" onClick={closeAdd}>Cancel</Button><Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Add contact'}</Button></div></form></Modal>}
+
+      {selected && <div className="drawer-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setSelected(null)}><aside className="record-drawer"><header><button className="icon-button" onClick={() => setSelected(null)}><X size={19} /></button><button className="icon-button"><MoreHorizontal size={18} /></button></header><div className="record-drawer__identity"><Avatar name={`${selected.first_name} ${selected.last_name}`} size="lg" /><h2>{selected.first_name} {selected.last_name}</h2><p>{selected.title || 'Contact'} at {selected.company_name || '—'}</p><Pill tone={selected.status === 'Customer' ? 'green' : 'purple'}>{selected.status}</Pill></div><div className="record-actions"><button><Mail size={17} /> Email</button><button><Phone size={17} /> Call</button><button><MessageSquareText size={17} /> Text</button></div><section><span className="eyebrow">CONTACT DETAILS</span><dl><div><dt>Email</dt><dd>{selected.email}</dd></div><div><dt>Phone</dt><dd>{selected.phone || 'Not added'}</dd></div><div><dt>Owner</dt><dd>{selected.owner_name || 'Unassigned'}</dd></div><div><dt>Source</dt><dd>{selected.source || 'Manual'}</dd></div></dl></section><section><span className="eyebrow">RECENT ACTIVITY</span><div className="drawer-timeline"><div><span /><p><strong>Email opened</strong><small>Proposal follow-up · 12 min ago</small></p></div><div><span /><p><strong>Opportunity updated</strong><small>Moved to Qualified · 2 days ago</small></p></div><div><span /><p><strong>Contact created</strong><small>From {selected.source || 'manual entry'}</small></p></div></div></section></aside></div>}
+    </div>
+  );
+}
+
+export function PipelinesPage() {
+  const { pipelines, opportunities, contacts, createOpportunity, moveOpportunity } = useCRM();
+  const pipeline = pipelines[0];
+  const [addOpen, setAddOpen] = useState(false);
+  const [dragged, setDragged] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [form, setForm] = useState({ title: '', contact_id: contacts[0]?.id || '', value: '', stage_id: pipeline?.stages[0]?.id || '' });
+  const total = opportunities.reduce((sum, item) => sum + item.value_cents, 0);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault(); setSaving(true); setError('');
+    const contact = contacts.find((item) => item.id === form.contact_id);
+    try {
+      await createOpportunity({ pipeline_id: pipeline?.id, stage_id: form.stage_id || pipeline?.stages[0]?.id, title: form.title, contact_id: form.contact_id, contact_name: contact ? `${contact.first_name} ${contact.last_name}` : undefined, company_name: contact?.company_name, value_cents: Math.round(Number(form.value || 0) * 100) });
+      setAddOpen(false); setForm({ title: '', contact_id: contacts[0]?.id || '', value: '', stage_id: pipeline?.stages[0]?.id || '' });
+    } catch (submitError) { setError(submitError instanceof Error ? submitError.message : 'Opportunity could not be created.'); } finally { setSaving(false); }
+  }
+
+  return (
+    <div className="pipeline-page">
+      <PageHeader eyebrow="REVENUE WORKSPACE" title="New business" description={`${opportunities.length} open opportunities · ${currency.format(total / 100)} total value`} actions={<><button className="select-button">{pipeline?.name || 'Pipeline'} <ChevronDown size={15} /></button><Button onClick={() => setAddOpen(true)}><Plus size={16} /> Add opportunity</Button></>} />
+      <div className="pipeline-toolbar"><div><Pill tone="green"><span className="pulse-dot" /> Live forecast</Pill><span>Weighted: {currency.format(opportunities.reduce((sum, item) => sum + item.value_cents * ((item.probability || 0) / 100), 0) / 100)}</span></div><div><button><UsersRound size={15} /> All owners</button><button><Filter size={15} /> Filter</button><button><MoreHorizontal size={16} /></button></div></div>
+      {pipeline ? <div className="kanban-board">{pipeline.stages.map((stage) => {
+        const stageDeals = opportunities.filter((item) => item.stage_id === stage.id);
+        const stageValue = stageDeals.reduce((sum, item) => sum + item.value_cents, 0);
+        return <section className={`kanban-column ${dragged ? 'is-dragging' : ''}`} key={stage.id} onDragOver={(event) => event.preventDefault()} onDrop={() => { if (dragged) void moveOpportunity(dragged, stage.id).catch((moveError) => setError(moveError instanceof Error ? moveError.message : 'Deal could not be moved.')); setDragged(null); }}><header><span className="stage-dot" style={{ background: stage.color }} /><strong>{stage.name}</strong><em>{stageDeals.length}</em><small>{currency.format(stageValue / 100)}</small></header><div className="kanban-cards">{stageDeals.map((deal) => <OpportunityCard key={deal.id} deal={deal} onDragStart={() => setDragged(deal.id)} onDragEnd={() => setDragged(null)} />)}<button className="kanban-add" onClick={() => { setForm({ ...form, stage_id: stage.id }); setAddOpen(true); }}><Plus size={15} /> Add opportunity</button></div></section>;
+      })}</div> : <EmptyState title="Create your first pipeline" description="Model the stages your team uses to turn interest into revenue." action={<Button>Create pipeline</Button>} />}
+      {error && <div className="toast-error" onClick={() => setError('')}>{error}<X size={15} /></div>}
+      {addOpen && <Modal title="New opportunity" description="Add revenue to your pipeline and connect it to a customer." onClose={() => setAddOpen(false)}><form className="modal-form" onSubmit={submit}><label>Opportunity name<input required value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder="Website redesign" /></label><label>Contact<select value={form.contact_id} onChange={(event) => setForm({ ...form, contact_id: event.target.value })}>{contacts.map((contact) => <option value={contact.id} key={contact.id}>{contact.first_name} {contact.last_name} · {contact.company_name}</option>)}</select></label><div className="form-row"><label>Value<input type="number" min="0" value={form.value} onChange={(event) => setForm({ ...form, value: event.target.value })} placeholder="12000" /></label><label>Stage<select value={form.stage_id} onChange={(event) => setForm({ ...form, stage_id: event.target.value })}>{pipeline?.stages.map((stage) => <option key={stage.id} value={stage.id}>{stage.name}</option>)}</select></label></div>{error && <div className="form-error">{error}</div>}<div className="modal-form__actions"><Button type="button" variant="ghost" onClick={() => setAddOpen(false)}>Cancel</Button><Button type="submit" disabled={saving}>{saving ? 'Adding…' : 'Add opportunity'}</Button></div></form></Modal>}
+    </div>
+  );
+}
+
+function OpportunityCard({ deal, onDragStart, onDragEnd }: { deal: Opportunity; onDragStart: () => void; onDragEnd: () => void }) {
+  return <article className="opportunity-card" draggable onDragStart={onDragStart} onDragEnd={onDragEnd}><div className="opportunity-card__drag"><GripVertical size={14} /><Pill tone={(deal.probability || 0) >= 70 ? 'green' : (deal.probability || 0) >= 40 ? 'amber' : 'blue'}>{deal.probability || 20}%</Pill></div><h3>{deal.title}</h3><p>{deal.company_name}</p><strong>{currency.format(deal.value_cents / 100)}</strong><footer><Avatar name={deal.contact_name || 'Contact'} size="sm" /><span>{deal.contact_name}</span><button><MoreHorizontal size={15} /></button></footer></article>;
+}
+
+export function TasksPage() {
+  const { tasks, createTask, toggleTask } = useCRM();
+  const [filter, setFilter] = useState('Open');
+  const [addOpen, setAddOpen] = useState(false);
+  const [error, setError] = useState('');
+  const [form, setForm] = useState({ title: '', priority: 'normal', due_at: '' });
+  const visible = tasks.filter((task) => filter === 'All' || (filter === 'Completed' ? task.status === 'completed' : task.status !== 'completed'));
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault(); setError('');
+    try { await createTask({ ...form, status: 'open', due_at: form.due_at ? new Date(form.due_at).toISOString() : undefined }); setAddOpen(false); setForm({ title: '', priority: 'normal', due_at: '' }); }
+    catch (submitError) { setError(submitError instanceof Error ? submitError.message : 'Task could not be created.'); }
+  }
+
+  return <div><PageHeader eyebrow="FOCUS & FOLLOW-THROUGH" title="Tasks" description={`${tasks.filter((item) => item.status !== 'completed').length} open tasks across your team.`} actions={<Button onClick={() => setAddOpen(true)}><Plus size={16} /> Add task</Button>} /><section className="panel data-panel"><div className="table-toolbar"><div className="filter-tabs">{['Open', 'Completed', 'All'].map((item) => <button key={item} className={filter === item ? 'active' : ''} onClick={() => setFilter(item)}>{item}</button>)}</div><button className="button button--secondary button--sm"><UsersRound size={15} /> All assignees</button></div><div className="task-list-page">{visible.map((task) => <div className={`task-row ${task.status === 'completed' ? 'is-complete' : ''}`} key={task.id}><button className="task-checkbox" onClick={() => void toggleTask(task.id)} aria-label={task.status === 'completed' ? 'Reopen task' : 'Complete task'}>{task.status === 'completed' ? <Check size={15} /> : null}</button><div><strong>{task.title}</strong><span>{task.related_name || 'No related record'}</span></div><Pill tone={task.priority === 'high' || task.priority === 'urgent' ? 'rose' : task.priority === 'normal' ? 'amber' : 'neutral'}>{task.priority || 'normal'}</Pill><span className="task-row__due"><Clock3 size={14} /> {task.due_at ? new Date(task.due_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: 'numeric' }) : 'Anytime'}</span><span className="task-row__owner"><Avatar name={task.assignee_name || 'Unassigned'} size="sm" /> {task.assignee_name || 'Unassigned'}</span><button className="icon-button"><MoreHorizontal size={16} /></button></div>)}</div></section>{addOpen && <Modal title="Add a task" description="Create a clear next action for your team." onClose={() => setAddOpen(false)}><form className="modal-form" onSubmit={submit}><label>Task title<input required autoFocus value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder="Follow up with Maya" /></label><div className="form-row"><label>Priority<select value={form.priority} onChange={(event) => setForm({ ...form, priority: event.target.value })}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select></label><label>Due date<input type="datetime-local" value={form.due_at} onChange={(event) => setForm({ ...form, due_at: event.target.value })} /></label></div>{error && <div className="form-error">{error}</div>}<div className="modal-form__actions"><Button type="button" variant="ghost" onClick={() => setAddOpen(false)}>Cancel</Button><Button type="submit">Add task</Button></div></form></Modal>}</div>;
+}

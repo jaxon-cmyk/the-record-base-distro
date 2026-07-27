@@ -1033,7 +1033,7 @@ export default function AdminBoardroom() {
                   <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">ISRC Catalog Sync</p>
                   <h2 className="font-unbounded text-xl text-white">Wire distributor ISRCs onto the catalog</h2>
                   <p className="text-sm text-gray-400">
-                    Upload a catalog overview CSV like the Too Lost export to match by release ID, catalog number, track ID, UPC, and title so ISRCs land on the right tracks.
+                    Upload a catalog overview CSV like the Delivery API export to match by release ID, catalog number, track ID, UPC, and title so ISRCs land on the right tracks.
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-3">

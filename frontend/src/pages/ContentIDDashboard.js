@@ -270,6 +270,7 @@ export default function ContentIDDashboard() {
   const [deletingId, setDeletingId] = useState('');
   const [rescanningId, setRescanningId] = useState('');
   const [form, setForm] = useState({
+    entry_mode: 'catalog',
     submission_scope: 'track',
     artist_key: '',
     release_id: '',
@@ -279,6 +280,14 @@ export default function ContentIDDashboard() {
     notes: '',
     audio_source: 'existing',
     file: null,
+    artwork_file: null,
+    song_title: '',
+    artist_name: '',
+    featured_artist: '',
+    album_title: '',
+    isrc: '',
+    release_date: '',
+    record_label: '',
     rights_attestation: false,
     content_id_terms_accepted: false,
     ai_usage: 'none',
@@ -449,16 +458,28 @@ export default function ContentIDDashboard() {
       && form.ai_paid_plan_active_at_creation
       && form.ai_rights_attestation
     );
+  const standaloneMetadataComplete = Boolean(
+    form.song_title.trim()
+    && form.artist_name.trim()
+    && form.album_title.trim()
+    && form.isrc.replace(/[^a-z0-9]/gi, '').length === 12
+    && form.release_date
+    && form.record_label.trim()
+    && form.file
+    && form.artwork_file
+  );
   const canSubmitApplication = Boolean(!manualReviewLocked
     && !submitting
-    && form.artist_key
-    && form.release_id
-    && (form.submission_scope === 'album' ? selectedAlbumOption : filteredSongOptions.length > 0)
+    && (form.entry_mode === 'standalone'
+      ? standaloneMetadataComplete
+      : form.artist_key
+        && form.release_id
+        && (form.submission_scope === 'album' ? selectedAlbumOption : filteredSongOptions.length > 0))
     && form.rights_owner_name.trim()
     && form.rights_attestation
     && form.content_id_terms_accepted
     && aiDisclosureComplete
-    && (form.submission_scope === 'album' || form.audio_source !== 'upload' || form.file));
+    && (form.entry_mode === 'standalone' || form.submission_scope === 'album' || form.audio_source !== 'upload' || form.file));
 
   useEffect(() => {
     if (!approvedApplications.length) return;
@@ -472,8 +493,10 @@ export default function ContentIDDashboard() {
       setError('Your account is under review. Content ID changes are locked for now.');
       return;
     }
-    if (!form.release_id || !form.rights_owner_name.trim() || !form.rights_attestation || !form.content_id_terms_accepted) return;
-    if (form.submission_scope === 'track' && form.audio_source === 'upload' && !form.file) return;
+    if (form.entry_mode === 'catalog' && !form.release_id) return;
+    if (!form.rights_owner_name.trim() || !form.rights_attestation || !form.content_id_terms_accepted) return;
+    if (form.entry_mode === 'standalone' && !standaloneMetadataComplete) return;
+    if (form.entry_mode === 'catalog' && form.submission_scope === 'track' && form.audio_source === 'upload' && !form.file) return;
     if (form.ai_usage !== 'none') {
       if (!form.ai_tool.trim() || ['none', 'unknown', 'suno_free_basic', 'other_free'].includes(form.ai_plan) || !form.ai_paid_plan_active_at_creation || !form.ai_rights_attestation) return;
     }
@@ -481,7 +504,27 @@ export default function ContentIDDashboard() {
     setSuccess('');
     setError('');
     try {
-      if (form.submission_scope === 'album') {
+      if (form.entry_mode === 'standalone') {
+        const payload = new FormData();
+        ['song_title', 'artist_name', 'featured_artist', 'album_title', 'isrc', 'release_date', 'record_label'].forEach((key) => payload.append(key, form[key] || ''));
+        payload.append('rights_owner_name', form.rights_owner_name.trim());
+        payload.append('rights_owner_email', form.rights_owner_email.trim() || '');
+        payload.append('rights_attestation', String(form.rights_attestation));
+        payload.append('content_id_terms_accepted', String(form.content_id_terms_accepted));
+        payload.append('ai_usage', form.ai_usage);
+        payload.append('ai_tool', form.ai_tool.trim());
+        payload.append('ai_plan', form.ai_plan);
+        payload.append('ai_paid_plan_active_at_creation', String(form.ai_paid_plan_active_at_creation));
+        payload.append('ai_generated_vocals', String(form.ai_generated_vocals));
+        payload.append('ai_generated_instrumental', String(form.ai_generated_instrumental));
+        payload.append('lyrics_origin', form.lyrics_origin);
+        payload.append('ai_rights_attestation', String(form.ai_rights_attestation));
+        payload.append('notes', form.notes.trim() || '');
+        payload.append('audio_file', form.file);
+        payload.append('artwork_file', form.artwork_file);
+        const { data } = await toolsAPI.createStandaloneContentIdApplication(payload);
+        setSuccess(data?.message || 'Song uploaded to the Content ID acceptance queue.');
+      } else if (form.submission_scope === 'album') {
         const { data } = await toolsAPI.createContentIdAlbumApplication({
           release_id: form.release_id,
           rights_owner_name: form.rights_owner_name.trim(),
@@ -539,7 +582,7 @@ export default function ContentIDDashboard() {
           audio_source: 'existing',
         });
       }
-      if (form.submission_scope !== 'album') {
+      if (form.entry_mode === 'catalog' && form.submission_scope !== 'album') {
         setSuccess('Content ID application submitted to the acceptance queue.');
       }
       setForm((current) => ({
@@ -551,6 +594,14 @@ export default function ContentIDDashboard() {
         notes: '',
         audio_source: 'existing',
         file: null,
+        artwork_file: null,
+        song_title: '',
+        artist_name: '',
+        featured_artist: '',
+        album_title: '',
+        isrc: '',
+        release_date: '',
+        record_label: '',
         rights_attestation: false,
         content_id_terms_accepted: false,
         ai_usage: 'none',
@@ -1024,7 +1075,49 @@ export default function ContentIDDashboard() {
                   </div>
                 </div>
                 <div className="space-y-4">
-                  <div>
+                  <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                    <Label className="text-gray-300">Where is the song?</Label>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={() => setForm((current) => ({ ...current, entry_mode: 'catalog', release_id: '', track_number: '', file: null, artwork_file: null }))}
+                        className={`rounded-lg border px-4 py-3 text-left text-sm transition ${form.entry_mode === 'catalog' ? 'border-[#0070f3]/50 bg-[#0070f3]/10 text-white' : 'border-white/10 bg-black/20 text-gray-300 hover:bg-white/5'}`}
+                      >
+                        <span className="font-medium">Already in my TRB catalog</span>
+                        <span className="mt-1 block text-xs text-gray-500">Use a release and metadata you already uploaded.</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setForm((current) => ({ ...current, entry_mode: 'standalone', submission_scope: 'track', artist_key: '', release_id: '', track_number: '', audio_source: 'upload', file: null }))}
+                        className={`rounded-lg border px-4 py-3 text-left text-sm transition ${form.entry_mode === 'standalone' ? 'border-[#0070f3]/50 bg-[#0070f3]/10 text-white' : 'border-white/10 bg-black/20 text-gray-300 hover:bg-white/5'}`}
+                      >
+                        <span className="font-medium">Upload a new song</span>
+                        <span className="mt-1 block text-xs text-gray-500">No TRB release required. Add SourceAudio metadata, cover art, and audio here.</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {form.entry_mode === 'standalone' && (
+                    <div className="space-y-4 rounded-lg border border-[#0070f3]/30 bg-[#0070f3]/5 p-4">
+                      <div>
+                        <h3 className="font-medium text-white">SourceAudio song details</h3>
+                        <p className="mt-1 text-xs text-gray-400">All fields marked required travel with the song into the existing Content ID review queue.</p>
+                      </div>
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <div><Label className="text-gray-300">Song Title *</Label><Input value={form.song_title} onChange={(event) => setForm((current) => ({ ...current, song_title: event.target.value }))} className="mt-1 bg-surface border-white/10 text-white" /></div>
+                        <div><Label className="text-gray-300">Primary Artist *</Label><Input value={form.artist_name} onChange={(event) => setForm((current) => ({ ...current, artist_name: event.target.value }))} className="mt-1 bg-surface border-white/10 text-white" /></div>
+                        <div><Label className="text-gray-300">Featured Artist</Label><Input value={form.featured_artist} onChange={(event) => setForm((current) => ({ ...current, featured_artist: event.target.value }))} placeholder="Optional" className="mt-1 bg-surface border-white/10 text-white" /></div>
+                        <div><Label className="text-gray-300">Album / Single Title *</Label><Input value={form.album_title} onChange={(event) => setForm((current) => ({ ...current, album_title: event.target.value }))} className="mt-1 bg-surface border-white/10 text-white" /></div>
+                        <div><Label className="text-gray-300">ISRC *</Label><Input value={form.isrc} onChange={(event) => setForm((current) => ({ ...current, isrc: event.target.value.toUpperCase() }))} placeholder="USABC2600001" maxLength={15} className="mt-1 bg-surface border-white/10 text-white" /><p className="mt-1 text-xs text-gray-500">Exactly 12 letters and numbers; hyphens are okay.</p></div>
+                        <div><Label className="text-gray-300">Release Date *</Label><Input type="date" value={form.release_date} onChange={(event) => setForm((current) => ({ ...current, release_date: event.target.value }))} className="mt-1 bg-surface border-white/10 text-white" /></div>
+                        <div className="sm:col-span-2"><Label className="text-gray-300">Record Label *</Label><Input value={form.record_label} onChange={(event) => setForm((current) => ({ ...current, record_label: event.target.value }))} placeholder="Your label or self-released name" className="mt-1 bg-surface border-white/10 text-white" /></div>
+                        <div><Label className="text-gray-300">Cover Artwork *</Label><Input type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" onChange={(event) => setForm((current) => ({ ...current, artwork_file: event.target.files?.[0] || null }))} className="mt-1 bg-surface border-white/10 text-white" /><p className="mt-1 text-xs text-gray-500">JPG or PNG, up to 15MB.</p></div>
+                        <div><Label className="text-gray-300">Song Audio *</Label><Input type="file" accept=".wav,.mp3,.aiff,.aif,.flac,.m4a,audio/*" onChange={(event) => setForm((current) => ({ ...current, file: event.target.files?.[0] || null }))} className="mt-1 bg-surface border-white/10 text-white" /><p className="mt-1 text-xs text-gray-500">WAV, MP3, AIFF, FLAC, or M4A, up to 200MB.</p></div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className={form.entry_mode === 'catalog' ? '' : 'hidden'}>
                     <Label className="text-gray-300">Artist</Label>
                     <Select
                       value={form.artist_key}
@@ -1053,7 +1146,7 @@ export default function ContentIDDashboard() {
                     </Select>
                   </div>
 
-                  <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                  <div className={`${form.entry_mode === 'catalog' ? '' : 'hidden'} rounded-lg border border-white/10 bg-surface-elevated p-4`}>
                     <Label className="text-gray-300">Submission Type</Label>
                     <div className="mt-3 grid gap-3 sm:grid-cols-2">
                       <button
@@ -1075,7 +1168,7 @@ export default function ContentIDDashboard() {
                     </div>
                   </div>
 
-                  <div>
+                  <div className={form.entry_mode === 'catalog' ? '' : 'hidden'}>
                     <Label className="text-gray-300">{form.submission_scope === 'album' ? 'Album or EP' : 'Song'}</Label>
                     <Select
                       value={form.submission_scope === 'album' ? form.release_id : selectedSongValue}
@@ -1141,7 +1234,7 @@ export default function ContentIDDashboard() {
                     )}
                   </div>
 
-                  {form.submission_scope === 'track' && <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                  {form.entry_mode === 'catalog' && form.submission_scope === 'track' && <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
                     <Label className="text-gray-300">Audio Source</Label>
                     <div className="mt-3 grid gap-3 sm:grid-cols-2">
                       <button
@@ -1352,7 +1445,7 @@ export default function ContentIDDashboard() {
                     className="bg-white text-black hover:bg-white/90"
                   >
                     {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Mail className="mr-2 h-4 w-4" />}
-                    {form.submission_scope === 'album' ? 'Submit Entire Album' : 'Submit Application'}
+                    {form.entry_mode === 'standalone' ? 'Upload Song For Review' : form.submission_scope === 'album' ? 'Submit Entire Album' : 'Submit Application'}
                   </Button>
                 </div>
               </div>
@@ -1363,7 +1456,7 @@ export default function ContentIDDashboard() {
                   <h2 className="font-unbounded text-lg text-white">What We Need</h2>
                 </div>
                 <div className="space-y-3 text-sm text-gray-300">
-                  <p>Pick the exact song you want reviewed for Content ID.</p>
+                  <p>{form.entry_mode === 'standalone' ? 'Enter the SourceAudio metadata and attach the cover art and final song audio.' : 'Pick the exact song you want reviewed for Content ID.'}</p>
                   <p>You must own 100% of the master and composition rights.</p>
                   <p>Do not submit songs with uncleared samples, leased beats that prohibit Content ID, remixes, covers, or third-party loops.</p>
                   <p>The application goes to the Content ID review queue before anything is submitted to SourceAudio.</p>

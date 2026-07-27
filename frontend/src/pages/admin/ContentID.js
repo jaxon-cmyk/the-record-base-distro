@@ -235,6 +235,19 @@ function ContentIdAudioPreview({ item }) {
   );
 }
 
+function ContentIdArtworkPreview({ item }) {
+  if (!item?.content_id_artwork_url) return null;
+  return (
+    <div className="mt-4 flex items-center gap-3 rounded-lg border border-white/10 bg-black/20 p-3">
+      <img src={item.content_id_artwork_url} alt="Content ID cover artwork" className="h-20 w-20 rounded-md object-cover" />
+      <div className="min-w-0">
+        <p className="text-xs uppercase tracking-[0.16em] text-gray-500">Cover artwork</p>
+        <p className="mt-1 truncate text-sm text-gray-300">{item.content_id_artwork_original_filename || 'Uploaded artwork'}</p>
+      </div>
+    </div>
+  );
+}
+
 function WhitelistSummary({ result }) {
   if (!result) return null;
   const listed = Array.isArray(result.whitelist) ? result.whitelist : null;
@@ -1454,6 +1467,7 @@ export default function AdminContentID() {
                     {item.notes && (
                       <p className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3 text-sm text-gray-300">{item.notes}</p>
                     )}
+                    <ContentIdArtworkPreview item={item} />
                     <ContentIdAudioPreview item={item} />
                     <AcrCloudSummary item={item} />
                   </div>
@@ -1776,6 +1790,7 @@ export default function AdminContentID() {
                       SourceAudio publish status: {item.sourceaudio_import_publish_error}
                     </p>
                   )}
+	                  <ContentIdArtworkPreview item={item} />
 	                  <ContentIdAudioPreview item={item} />
 	                  <AcrCloudSummary item={item} />
 	                  <Button

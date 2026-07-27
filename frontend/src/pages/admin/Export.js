@@ -163,12 +163,20 @@ function formatDateTime(value) {
   return parsed.toLocaleString();
 }
 
+function sanitizeProviderText(value) {
+  return String(value || '')
+    .replace(/api-sandbox\.toolost\.com/gi, 'sandbox.delivery-api.internal')
+    .replace(/api\.toolost\.com/gi, 'delivery-api.internal')
+    .replace(/too\s*lost/gi, 'Delivery API')
+    .replace(/toolost/gi, 'provider');
+}
+
 function formatApiErrorMessage(detail, fallback) {
-  if (!detail) return fallback;
-  if (typeof detail === 'string') return detail;
+  if (!detail) return sanitizeProviderText(fallback);
+  if (typeof detail === 'string') return sanitizeProviderText(detail);
   if (Array.isArray(detail)) {
     const messages = detail.map((item) => item?.msg || item?.message || String(item || '')).filter(Boolean);
-    return messages.join('; ') || fallback;
+    return sanitizeProviderText(messages.join('; ') || fallback);
   }
   if (typeof detail?.message === 'string' && detail.message.trim()) {
     const diagnostics = [
@@ -176,12 +184,12 @@ function formatApiErrorMessage(detail, fallback) {
       detail.upstream_context || '',
       detail.next_step || '',
     ].filter(Boolean);
-    return diagnostics.length ? `${detail.message} (${diagnostics.join(' · ')})` : detail.message;
+    return sanitizeProviderText(diagnostics.length ? `${detail.message} (${diagnostics.join(' · ')})` : detail.message);
   }
   if (typeof detail?.detail === 'string' && detail.detail.trim()) {
-    return detail.detail;
+    return sanitizeProviderText(detail.detail);
   }
-  return fallback;
+  return sanitizeProviderText(fallback);
 }
 
 function normalizeQueueRelease(release) {
@@ -464,7 +472,7 @@ export default function AdminExport() {
       } else {
         const err = toolostResult.reason;
         setToolostStatus(null);
-        setToolostStatusError(formatApiErrorMessage(err?.response?.data?.detail, err?.message || 'Too Lost status is temporarily unavailable.'));
+        setToolostStatusError(formatApiErrorMessage(err?.response?.data?.detail, err?.message || 'Delivery API status is temporarily unavailable.'));
       }
       setSelectedRelease((current) => {
         if (!current?.id) return null;
@@ -499,10 +507,10 @@ export default function AdminExport() {
       const params = new URLSearchParams(window.location.search);
       const callbackStatus = params.get('toolost');
       if (callbackStatus === 'connected') {
-        setSuccessMessage('Too Lost OAuth connected for the configured environment.');
+        setSuccessMessage('Delivery API OAuth connected for the configured environment.');
         window.history.replaceState({}, document.title, window.location.pathname);
       } else if (callbackStatus === 'error') {
-        setErrorMessage(params.get('message') || 'Too Lost OAuth failed for the configured environment.');
+        setErrorMessage(params.get('message') || 'Delivery API OAuth failed for the configured environment.');
         window.history.replaceState({}, document.title, window.location.pathname);
       }
     };
@@ -524,9 +532,9 @@ export default function AdminExport() {
   const formatJson = (value) => {
     if (!value) return '';
     try {
-      return JSON.stringify(value, null, 2);
+      return sanitizeProviderText(JSON.stringify(value, null, 2));
     } catch (err) {
-      return String(value);
+      return sanitizeProviderText(value);
     }
   };
 
@@ -939,7 +947,7 @@ export default function AdminExport() {
       const { data } = await adminAPI.getTooLostAuthorizeUrl();
       window.location.assign(data.authorize_url);
     } catch (err) {
-      setErrorMessage(formatApiErrorMessage(err.response?.data?.detail, err.message || 'Failed to start Too Lost OAuth.'));
+      setErrorMessage(formatApiErrorMessage(err.response?.data?.detail, err.message || 'Failed to start Delivery API OAuth.'));
       setToolostAuthLoading(false);
     }
   };
@@ -952,9 +960,9 @@ export default function AdminExport() {
       await adminAPI.refreshTooLostToken();
       const { data } = await adminAPI.getTooLostStatus();
       setToolostStatus(data);
-      setSuccessMessage(`Too Lost ${data?.environment || toolostStatus?.environment || ''} token refreshed.`.replace('  ', ' '));
+      setSuccessMessage(`Delivery API ${data?.environment || toolostStatus?.environment || ''} token refreshed.`.replace('  ', ' '));
     } catch (err) {
-      setErrorMessage(formatApiErrorMessage(err.response?.data?.detail, err.message || 'Failed to refresh Too Lost OAuth.'));
+      setErrorMessage(formatApiErrorMessage(err.response?.data?.detail, err.message || 'Failed to refresh Delivery API OAuth.'));
     } finally {
       setToolostAuthLoading(false);
     }
@@ -968,10 +976,10 @@ export default function AdminExport() {
       const { data } = await adminAPI.testTooLostMe();
       const refreshed = await adminAPI.getTooLostStatus();
       setToolostStatus(refreshed.data);
-      setSuccessMessage(`Too Lost ${refreshed.data?.environment || ''} test returned ${data.response?.status_code || 200} ${data.response?.status_text || 'OK'}.`);
+      setSuccessMessage(`Delivery API ${refreshed.data?.environment || ''} test returned ${data.response?.status_code || 200} ${data.response?.status_text || 'OK'}.`);
     } catch (err) {
       const detail = err.response?.data?.detail;
-      setErrorMessage(formatApiErrorMessage(detail, err.message || 'Too Lost connection test failed.'));
+      setErrorMessage(formatApiErrorMessage(detail, err.message || 'Delivery API connection test failed.'));
     } finally {
       setToolostAuthLoading(false);
     }
@@ -982,12 +990,12 @@ export default function AdminExport() {
     const draftReady = isTooLostDraftReady(release, toolostStatus?.is_sandbox);
     const publishPreparedDraft = draftReady && !reprepareDraft;
     if (reprepareDraft) {
-      const confirmation = 'Reprepare this Too Lost draft? This refreshes its current metadata, delivery choices, and tracks without publishing it.';
+      const confirmation = 'Reprepare this Delivery API draft? This refreshes its current metadata, delivery choices, and tracks without publishing it.';
       if (!window.confirm(confirmation)) return;
     } else if (publishPreparedDraft) {
       const confirmation = toolostStatus?.is_sandbox
-        ? 'Submit this prepared draft to the Too Lost sandbox now?'
-        : 'Publish this prepared Too Lost draft now? This sends it to Too Lost for distribution.';
+        ? 'Submit this prepared draft to the Delivery API sandbox now?'
+        : 'Publish this prepared Delivery API draft now? This sends it to Delivery API for distribution.';
       if (!window.confirm(confirmation)) return;
     }
     const form = formState[release.id] || { upc: '', isrc: '', trackIsrcs: {} };
@@ -1011,11 +1019,11 @@ export default function AdminExport() {
         reprepare_draft: reprepareDraft,
       });
       if (!data || typeof data !== 'object' || !data.environment || !data.release || !data.toolost_release_id || !data.message) {
-        throw new Error('Too Lost returned an incomplete success response; the queue will be refreshed before retry is allowed.');
+        throw new Error('Delivery API returned an incomplete success response; the queue will be refreshed before retry is allowed.');
       }
       setSuccessMessage(data.message || (data.draft_ready
-        ? `${release.title} is ready as an unpublished Too Lost draft.`
-        : `${release.title} was submitted to Too Lost.`));
+        ? `${release.title} is ready as an unpublished Delivery API draft.`
+        : `${release.title} was submitted to Delivery API.`));
       if (data.usage) {
         setToolostStatus((current) => ({ ...(current || {}), usage: data.usage }));
       }
@@ -1033,7 +1041,7 @@ export default function AdminExport() {
       } catch {
         // Preserve the original export error; loadPageData reports its own queue failure.
       }
-      setErrorMessage(formatApiErrorMessage(detail, err.message || 'Too Lost export failed. The saved checkpoint can be retried safely.'));
+      setErrorMessage(formatApiErrorMessage(detail, err.message || 'Delivery API export failed. The saved checkpoint can be retried safely.'));
     } finally {
       setActionLoading('');
     }
@@ -1170,16 +1178,16 @@ export default function AdminExport() {
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `toolost-test-export-${new Date().toISOString().slice(0, 10)}.csv`;
+      link.download = `delivery-api-test-export-${new Date().toISOString().slice(0, 10)}.csv`;
       document.body.appendChild(link);
       link.click();
       link.remove();
       window.URL.revokeObjectURL(url);
-      setSuccessMessage('Too Lost test export downloaded. This preview does not replace the current export flow.');
+      setSuccessMessage('Delivery API test export downloaded. This preview does not replace the current export flow.');
       window.setTimeout(() => setSuccessMessage(''), 3000);
     } catch (err) {
-      console.error('Failed to download Too Lost test export:', err);
-      setErrorMessage(formatApiErrorMessage(err.response?.data?.detail, err.message || 'Failed to download Too Lost test export.'));
+      console.error('Failed to download Delivery API test export:', err);
+      setErrorMessage(formatApiErrorMessage(err.response?.data?.detail, err.message || 'Failed to download Delivery API test export.'));
     } finally {
       setToolostExportLoading(false);
     }
@@ -1226,10 +1234,10 @@ export default function AdminExport() {
               ) : (
                 <FileSpreadsheet className="w-4 h-4 mr-2" />
               )}
-              Download Too Lost Test CSV
+              Download Delivery API Test CSV
             </Button>
             <p className="max-w-sm text-xs text-gray-500 lg:text-right">
-              Pull every release in the system into a Too Lost-style CSV without changing the current export flow.
+              Pull every release in the system into a Delivery API-style CSV without changing the current export flow.
             </p>
           </div>
         </div>
@@ -1238,7 +1246,7 @@ export default function AdminExport() {
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div>
               <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">
-                Too Lost {toolostStatus ? (toolostStatus.is_sandbox ? 'Sandbox' : 'Production') : 'API'}
+                Delivery API {toolostStatus ? (toolostStatus.is_sandbox ? 'Sandbox' : 'Production') : 'Connection'}
               </p>
               <h2 className="mt-1 font-unbounded text-lg text-white">
                 {toolostStatusError
@@ -1261,7 +1269,7 @@ export default function AdminExport() {
             <div className="flex flex-wrap gap-2">
               <Button type="button" onClick={connectTooLost} disabled={toolostAuthLoading} className="bg-white text-black hover:bg-white/90">
                 {toolostAuthLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                {toolostStatus?.connected ? 'Reconnect Too Lost' : 'Connect Too Lost'}
+                {toolostStatus?.connected ? 'Reconnect Delivery API' : 'Connect Delivery API'}
               </Button>
               {toolostStatus?.connected && (
                 <>
@@ -1283,7 +1291,7 @@ export default function AdminExport() {
               <p className="mt-1 text-white">{Number(toolostStatus?.usage?.local_calls || 0).toLocaleString()} / {Number(toolostStatus?.usage?.local_budget || 4500).toLocaleString()}</p>
             </div>
             <div className="rounded-lg border border-white/10 bg-black/10 p-3">
-              <p className="text-xs text-gray-500">Too Lost reported usage</p>
+              <p className="text-xs text-gray-500">Delivery API reported usage</p>
               <p className="mt-1 text-white">{toolostStatus?.usage?.remote_used == null ? 'Available after first call' : `${Number(toolostStatus.usage.remote_used).toLocaleString()} / ${Number(toolostStatus.usage.remote_limit || 5000).toLocaleString()}`}</p>
             </div>
             <div className="rounded-lg border border-white/10 bg-black/10 p-3">
@@ -1424,7 +1432,7 @@ export default function AdminExport() {
                   )}
                   {isTooLostDraftReady(release, toolostStatus?.is_sandbox) && (
                     <span className="mt-1 ml-1 inline-flex rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-200">
-                      Too Lost draft ready
+                      Delivery API draft ready
                     </span>
                   )}
                   {release.toolost_export_locked && (
@@ -1508,13 +1516,13 @@ export default function AdminExport() {
                   {copiedField ? `${copiedField} copied to clipboard.` : 'Copy any field below for fast manual entry.'}
                   {selectedRelease.toolost_sandbox_test_passed && (
                     <p className="mt-2 text-xs text-sky-200">
-                      This exact queued version passed the Too Lost sandbox{selectedRelease.toolost_sandbox_tested_at ? ` on ${formatDateTime(selectedRelease.toolost_sandbox_tested_at)}` : ''}.
+                      This exact queued version passed the Delivery API sandbox{selectedRelease.toolost_sandbox_tested_at ? ` on ${formatDateTime(selectedRelease.toolost_sandbox_tested_at)}` : ''}.
                     </p>
                   )}
                   {isTooLostDraftReady(selectedRelease, toolostStatus?.is_sandbox)
                     && !(selectedRelease.toolost_production_manual_completion_checklist || []).length && (
                     <p className="mt-2 text-xs text-emerald-200">
-                      The complete Too Lost draft is ready with its metadata and audio. It has not been published; review it, then use the publish button below when ready.
+                      The complete Delivery API draft is ready with its metadata and audio. It has not been published; review it, then use the publish button below when ready.
                     </p>
                   )}
                   {(selectedRelease.toolost_production_manual_completion_checklist || []).length > 0 && (
@@ -1644,7 +1652,7 @@ export default function AdminExport() {
                     <div className="px-4 py-3 border-b border-white/10">
                       <h3 className="font-unbounded text-sm text-white">Track Details</h3>
                       {trackRows.some((track) => track.hasTooLostPreview) && (
-                        <p className="mt-1 text-xs text-gray-500">Exact Too Lost artist, writer, and credit mapping generated locally. Viewing this preview uses no API calls.</p>
+                        <p className="mt-1 text-xs text-gray-500">Exact Delivery API artist, writer, and credit mapping generated locally. Viewing this preview uses no API calls.</p>
                       )}
                     </div>
                     <div className="divide-y divide-white/5">
@@ -1672,15 +1680,15 @@ export default function AdminExport() {
 
                           <div className="grid gap-3 sm:grid-cols-3">
                             <div className="rounded-lg border border-white/10 bg-black/10 p-3">
-                              <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">{track.hasTooLostPreview ? 'Too Lost Artists' : 'Artists'}</p>
+                              <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">{track.hasTooLostPreview ? 'Delivery API Artists' : 'Artists'}</p>
                               <p className="text-sm text-white whitespace-pre-wrap break-words">{track.artistsText}</p>
                             </div>
                             <div className="rounded-lg border border-white/10 bg-black/10 p-3">
-                              <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">{track.hasTooLostPreview ? 'Too Lost Writers' : 'Writers'}</p>
+                              <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">{track.hasTooLostPreview ? 'Delivery API Writers' : 'Writers'}</p>
                               <p className="text-sm text-white whitespace-pre-wrap break-words">{track.writersText}</p>
                             </div>
                             <div className="rounded-lg border border-white/10 bg-black/10 p-3">
-                              <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">{track.hasTooLostPreview ? 'Too Lost Credits' : 'Credits'}</p>
+                              <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">{track.hasTooLostPreview ? 'Delivery API Credits' : 'Credits'}</p>
                               <p className="text-sm text-white whitespace-pre-wrap break-words">{track.creditsText}</p>
                             </div>
                           </div>
@@ -1797,7 +1805,7 @@ export default function AdminExport() {
                     )}
                     {toolostStatus?.is_sandbox
                       ? isTooLostDraftReady(selectedRelease, true) ? 'Submit Sandbox Draft' : 'Prepare Sandbox Draft'
-                      : isTooLostDraftReady(selectedRelease, false) ? 'Publish Too Lost Draft' : 'Prepare Too Lost Draft'}
+                      : isTooLostDraftReady(selectedRelease, false) ? 'Publish Delivery API Draft' : 'Prepare Delivery API Draft'}
                   </Button>
                   <Button
                     type="button"
@@ -1814,7 +1822,7 @@ export default function AdminExport() {
                   <p className="text-xs text-amber-200">
                     {toolostStatus?.is_sandbox
                       ? 'You can test this pending release in the sandbox. The hidden test copy will not move the original release out of this queue.'
-                      : 'Admin override is available: prepare and explicitly publish it through the Too Lost API, or mark it Sent without API before moderation clears.'}
+                      : 'Admin override is available: prepare and explicitly publish it through the Delivery API, or mark it Sent without API before moderation clears.'}
                   </p>
                 )}
               </div>

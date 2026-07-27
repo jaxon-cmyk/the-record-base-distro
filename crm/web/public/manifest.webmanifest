@@ -1,0 +1,19 @@
+{
+  "name": "CRM",
+  "short_name": "CRM",
+  "description": "Your complete customer operating system.",
+  "start_url": "/crm/app/demo/dashboard",
+  "scope": "/crm/",
+  "display": "standalone",
+  "background_color": "#f5f3ee",
+  "theme_color": "#10151b",
+  "categories": ["business", "productivity"],
+  "icons": [
+    {
+      "src": "/crm/crm-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

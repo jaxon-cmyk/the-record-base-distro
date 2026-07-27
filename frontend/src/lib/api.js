@@ -777,6 +777,7 @@ export const toolsAPI = {
   createContentIdApplication: (data) => api.post('/tools/content-id-applications', data),
   createContentIdAlbumApplication: (data) => api.post('/tools/content-id-album-applications', data),
   createContentIdApplicationWithAudio: (data) => api.post('/tools/content-id-applications-with-audio', data),
+  createStandaloneContentIdApplication: (data) => api.post('/tools/content-id-standalone-applications', data),
   getContentIdApplications: () => api.get('/tools/content-id-applications'),
   rescanContentIdApplication: (id) => api.post(`/tools/content-id-applications/${id}/rescan`),
   deleteContentIdApplication: (id) => api.delete(`/tools/content-id-applications/${id}`),

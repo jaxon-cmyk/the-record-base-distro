@@ -9,6 +9,18 @@ import { adminAPI, releasesAPI } from '../../lib/api';
 
 const today = new Date().toISOString().slice(0, 10);
 
+function sanitizeProviderText(value) {
+  return String(value || '')
+    .replace(/api-sandbox\.toolost\.com/gi, 'sandbox.delivery-api.internal')
+    .replace(/api\.toolost\.com/gi, 'delivery-api.internal')
+    .replace(/too\s*lost/gi, 'Delivery API')
+    .replace(/toolost/gi, 'provider');
+}
+
+function formatProviderJson(value) {
+  return sanitizeProviderText(JSON.stringify(value, null, 2));
+}
+
 const defaultTrack = () => ({
   title: 'Sandbox Track',
   isrc: '',
@@ -17,7 +29,7 @@ const defaultTrack = () => ({
 });
 
 const initialForm = {
-  title: 'Too Lost Sandbox Test',
+  title: 'Delivery API Sandbox Test',
   artistName: 'TRB Sandbox Artist',
   genre: 'Pop',
   language: 'EN',
@@ -26,7 +38,7 @@ const initialForm = {
   upc: '',
   pLine: `${new Date().getFullYear()} The Record Base`,
   cLine: `${new Date().getFullYear()} The Record Base`,
-  notes: 'Too Lost sandbox API test release. Hidden from public catalog.',
+  notes: 'Delivery API sandbox API test release. Hidden from public catalog.',
   submitToQueue: true,
   tracks: [defaultTrack()],
 };
@@ -62,7 +74,7 @@ export default function AdminSandboxUpload() {
       const { data } = await adminAPI.getTooLostSandboxStatus();
       setToolostStatus(data);
     } catch (error) {
-      setToolostMessage(error.response?.data?.detail || error.message || 'Failed to load Too Lost sandbox status.');
+      setToolostMessage(error.response?.data?.detail || error.message || 'Failed to load Delivery API sandbox status.');
     }
   };
 
@@ -86,11 +98,11 @@ export default function AdminSandboxUpload() {
     const params = new URLSearchParams(window.location.search);
     const callbackStatus = params.get('toolost');
     if (callbackStatus === 'connected') {
-      setToolostMessage('Too Lost sandbox OAuth connected.');
+      setToolostMessage('Delivery API sandbox OAuth connected.');
       window.history.replaceState({}, document.title, window.location.pathname);
     }
     if (callbackStatus === 'error') {
-      setToolostMessage(params.get('message') || 'Too Lost sandbox OAuth failed.');
+      setToolostMessage(params.get('message') || 'Delivery API sandbox OAuth failed.');
       window.history.replaceState({}, document.title, window.location.pathname);
     }
   }, []);
@@ -208,14 +220,14 @@ export default function AdminSandboxUpload() {
     try {
       const { data } = await adminAPI.exportTooLostSandboxRelease(selectedExportReleaseId);
       setExportResult(data);
-      setToolostMessage('Sandbox release sent to Too Lost.');
+      setToolostMessage('Sandbox release sent to Delivery API.');
       await loadSandboxExports();
     } catch (error) {
       const detail = error.response?.data?.detail;
       setToolostMessage(
         typeof detail === 'string'
           ? detail
-          : detail?.message || error.message || 'Too Lost sandbox export failed.'
+          : detail?.message || error.message || 'Delivery API sandbox export failed.'
       );
       if (detail?.response) {
         setExportResult({ response_payload: detail.response });
@@ -235,7 +247,7 @@ export default function AdminSandboxUpload() {
       const { data } = await adminAPI.getTooLostSandboxAuthorizeUrl(mode);
       window.location.assign(data.authorize_url);
     } catch (error) {
-      setToolostMessage(error.response?.data?.detail || error.message || 'Failed to create Too Lost authorization URL.');
+      setToolostMessage(error.response?.data?.detail || error.message || 'Failed to create Delivery API authorization URL.');
       setToolostLoading(false);
     }
   };
@@ -247,9 +259,9 @@ export default function AdminSandboxUpload() {
     try {
       await adminAPI.refreshTooLostSandboxToken();
       await loadTooLostStatus();
-      setToolostMessage('Too Lost sandbox token refreshed.');
+      setToolostMessage('Delivery API sandbox token refreshed.');
     } catch (error) {
-      setToolostMessage(error.response?.data?.detail || error.message || 'Failed to refresh Too Lost sandbox token.');
+      setToolostMessage(error.response?.data?.detail || error.message || 'Failed to refresh Delivery API sandbox token.');
     } finally {
       setToolostLoading(false);
     }
@@ -263,9 +275,9 @@ export default function AdminSandboxUpload() {
       const { data } = await adminAPI.testTooLostSandboxMe();
       setToolostTestResult(data.data);
       await loadTooLostStatus();
-      setToolostMessage('Too Lost sandbox /me test succeeded.');
+      setToolostMessage('Delivery API sandbox /me test succeeded.');
     } catch (error) {
-      setToolostMessage(error.response?.data?.detail || error.message || 'Too Lost sandbox /me test failed.');
+      setToolostMessage(error.response?.data?.detail || error.message || 'Delivery API sandbox /me test failed.');
     } finally {
       setToolostLoading(false);
     }
@@ -276,10 +288,10 @@ export default function AdminSandboxUpload() {
       <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
         <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="text-xs uppercase tracking-[0.22em] text-[#66a8ff]">Too Lost Sandbox</p>
+            <p className="text-xs uppercase tracking-[0.22em] text-[#66a8ff]">Delivery API Sandbox</p>
             <h1 className="mt-2 font-unbounded text-3xl font-bold text-white">Sandbox Upload</h1>
             <p className="mt-3 max-w-2xl text-sm leading-6 text-white/60">
-              Create hidden admin-only releases for Too Lost sandbox API testing.
+              Create hidden admin-only releases for Delivery API sandbox API testing.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -296,10 +308,10 @@ export default function AdminSandboxUpload() {
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <p className="text-xs uppercase tracking-[0.18em] text-white/45">Sandbox API Credentials</p>
-              <h2 className="mt-2 font-unbounded text-xl font-semibold text-white">Too Lost OAuth</h2>
+              <h2 className="mt-2 font-unbounded text-xl font-semibold text-white">Delivery API OAuth</h2>
               <p className="mt-2 text-sm text-white/60">
                 {toolostStatus?.connected
-                  ? 'Connected to the Too Lost sandbox. Use the test button before delivery trials.'
+                  ? 'Connected to the Delivery API sandbox. Use the test button before delivery trials.'
                   : 'Add the client secret to backend.env, restart the API, then connect OAuth.'}
               </p>
             </div>
@@ -340,11 +352,11 @@ export default function AdminSandboxUpload() {
             <p className="mt-3 text-xs text-white/45">Token expires: {toolostStatus.token.expires_at}</p>
           )}
           {toolostMessage && (
-            <div className="mt-4 rounded-lg border border-[#0070f3]/30 bg-[#0070f3]/10 p-3 text-sm text-blue-100">{toolostMessage}</div>
+            <div className="mt-4 rounded-lg border border-[#0070f3]/30 bg-[#0070f3]/10 p-3 text-sm text-blue-100">{sanitizeProviderText(toolostMessage)}</div>
           )}
           {toolostTestResult && (
             <pre className="mt-4 max-h-64 overflow-auto rounded-lg border border-white/10 bg-black/30 p-3 text-xs text-white/70">
-              {JSON.stringify(toolostTestResult, null, 2)}
+              {formatProviderJson(toolostTestResult)}
             </pre>
           )}
         </div>
@@ -353,9 +365,9 @@ export default function AdminSandboxUpload() {
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <p className="text-xs uppercase tracking-[0.18em] text-white/45">Sandbox Export</p>
-              <h2 className="mt-2 font-unbounded text-xl font-semibold text-white">Send to Too Lost Sandbox</h2>
+              <h2 className="mt-2 font-unbounded text-xl font-semibold text-white">Send to Delivery API Sandbox</h2>
               <p className="mt-2 max-w-2xl text-sm text-white/60">
-                Test the live Too Lost sandbox API using hidden sandbox releases. This does not mark production releases exported.
+                Test the live Delivery API sandbox API using hidden sandbox releases. This does not mark production releases exported.
               </p>
             </div>
             <Button
@@ -392,7 +404,7 @@ export default function AdminSandboxUpload() {
                   <p className="font-semibold text-white">{release.title}</p>
                   <p className="mt-1 text-xs text-white/50">{release.primary_artists?.join(', ') || 'No artist'} • {release.status}</p>
                   {release.toolost_sandbox_release_id && (
-                    <p className="mt-2 break-all text-xs text-emerald-200">Too Lost ID: {release.toolost_sandbox_release_id}</p>
+                    <p className="mt-2 break-all text-xs text-emerald-200">Delivery API ID: {release.toolost_sandbox_release_id}</p>
                   )}
                   {release.toolost_latest_export?.status && (
                     <p className="mt-2 text-xs text-white/45">Last export: {release.toolost_latest_export.status}</p>
@@ -410,17 +422,17 @@ export default function AdminSandboxUpload() {
               </div>
               <pre className="mt-3 max-h-80 overflow-auto rounded-lg border border-white/10 bg-black/30 p-3 text-xs text-white/70">
                 {selectedExportRelease?.toolost_export_payload
-                  ? JSON.stringify(selectedExportRelease.toolost_export_payload, null, 2)
-                  : 'Select a sandbox release to preview the Too Lost request.'}
+                  ? formatProviderJson(selectedExportRelease.toolost_export_payload)
+                  : 'Select a sandbox release to preview the Delivery API request.'}
               </pre>
             </div>
           </div>
 
           {exportResult && (
             <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-4">
-              <h3 className="font-unbounded text-sm font-semibold text-white">Too Lost response</h3>
+              <h3 className="font-unbounded text-sm font-semibold text-white">Delivery API response</h3>
               <pre className="mt-3 max-h-72 overflow-auto rounded-lg border border-white/10 bg-black/30 p-3 text-xs text-white/70">
-                {JSON.stringify(exportResult.response_payload || exportResult, null, 2)}
+                {formatProviderJson(exportResult.response_payload || exportResult)}
               </pre>
             </div>
           )}
@@ -460,7 +472,7 @@ export default function AdminSandboxUpload() {
             <Field label="Release time UTC">
               <Input type="time" value={form.releaseTime} onChange={(event) => updateField('releaseTime', event.target.value)} className="bg-surface border-white/10 text-white" />
             </Field>
-            <Field label="UPC" helper="Optional. Leave blank to use the normal internal placeholder until Too Lost assigns one.">
+            <Field label="UPC" helper="Optional. Leave blank to use the normal internal placeholder until Delivery API assigns one.">
               <Input value={form.upc} onChange={(event) => updateField('upc', event.target.value)} className="bg-surface border-white/10 text-white" />
             </Field>
             <Field label="Artwork">
@@ -525,7 +537,7 @@ export default function AdminSandboxUpload() {
           </label>
 
           {errorMessage && (
-            <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">{errorMessage}</div>
+            <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">{sanitizeProviderText(errorMessage)}</div>
           )}
 
           {createdRelease && (
