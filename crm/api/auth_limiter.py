@@ -145,5 +145,129 @@ class LoginRateLimiter:
                 headers={"Retry-After": str(self.settings.signup_window_seconds)},
             )
 
+    async def check_account_action(
+        self, ip_address: str, email: str, purpose: str
+    ) -> None:
+        """Rate-limit reset/verification delivery without sharing login counters."""
+
+        keys = (
+            f"crm:account-action:{purpose}:ip:{self._digest(ip_address or 'unknown')}",
+            f"crm:account-action:{purpose}:email:{self._digest(email.lower())}",
+        )
+        limits = (self.settings.login_ip_attempt_limit, self.settings.login_attempt_limit)
+        if self.redis:
+            try:
+                async with self.redis.pipeline(transaction=True) as pipeline:
+                    for key in keys:
+                        pipeline.incr(key)
+                        pipeline.expire(key, self.settings.login_window_seconds, nx=True)
+                    results = await pipeline.execute()
+                allowed = int(results[0]) <= limits[0] and int(results[2]) <= limits[1]
+            except RedisError as exc:
+                if self.settings.environment.lower() == "production":
+                    raise HTTPException(
+                        status_code=503,
+                        detail="Authentication protection is temporarily unavailable",
+                    ) from exc
+                allowed = await self._memory_check(
+                    keys, limits=limits, window_seconds=self.settings.login_window_seconds
+                )
+        else:
+            allowed = await self._memory_check(
+                keys, limits=limits, window_seconds=self.settings.login_window_seconds
+            )
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail="Too many requests; try again later",
+                headers={"Retry-After": str(self.settings.login_window_seconds)},
+            )
+
 
 login_rate_limiter = LoginRateLimiter()
+
+
+class PublicWriteRateLimiter:
+    """Bound anonymous state-creating requests without retaining raw PII."""
+
+    def __init__(self) -> None:
+        self.settings = get_settings()
+        self.redis = (
+            Redis.from_url(self.settings.redis_url, decode_responses=True)
+            if self.settings.redis_url
+            else None
+        )
+        self._memory: dict[str, tuple[int, float]] = {}
+        self._lock = asyncio.Lock()
+
+    @staticmethod
+    def _digest(value: str) -> str:
+        return hashlib.sha256(value.encode("utf-8")).hexdigest()[:32]
+
+    async def _memory_increment(self, key: str, limit: int) -> bool:
+        now = time.monotonic()
+        async with self._lock:
+            count, expires_at = self._memory.get(key, (0, 0.0))
+            if expires_at <= now:
+                count = 0
+                expires_at = now + self.settings.public_write_window_seconds
+            count += 1
+            self._memory[key] = (count, expires_at)
+            return count <= limit
+
+    async def _increment(self, key: str, limit: int) -> bool:
+        if self.redis:
+            try:
+                async with self.redis.pipeline(transaction=True) as pipeline:
+                    pipeline.incr(key)
+                    pipeline.expire(
+                        key, self.settings.public_write_window_seconds, nx=True
+                    )
+                    results = await pipeline.execute()
+                return int(results[0]) <= limit
+            except RedisError as exc:
+                if self.settings.environment.lower() == "production":
+                    raise HTTPException(
+                        status_code=503,
+                        detail="Public request protection is temporarily unavailable",
+                    ) from exc
+        return await self._memory_increment(key, limit)
+
+    async def check(
+        self,
+        *,
+        purpose: str,
+        ip_address: str,
+        target: str,
+        identity: str,
+    ) -> None:
+        purpose_key = self._digest(purpose)
+        ip_key = f"crm:public-write:{purpose_key}:ip:{self._digest(ip_address or 'unknown')}"
+        if not await self._increment(ip_key, self.settings.public_write_ip_limit):
+            raise HTTPException(
+                status_code=429,
+                detail="Too many public requests; try again later",
+                headers={"Retry-After": str(self.settings.public_write_window_seconds)},
+            )
+
+        identity_key = (
+            f"crm:public-write:{purpose_key}:identity:"
+            f"{self._digest(f'{target.lower()}:{identity.lower()}')}"
+        )
+        if not await self._increment(
+            identity_key, self.settings.public_write_identity_limit
+        ):
+            raise HTTPException(
+                status_code=429,
+                detail="Too many public requests; try again later",
+                headers={"Retry-After": str(self.settings.public_write_window_seconds)},
+            )
+
+    async def clear_local_state(self) -> None:
+        """Reset only the process-local fallback used by isolated test runs."""
+
+        async with self._lock:
+            self._memory.clear()
+
+
+public_write_rate_limiter = PublicWriteRateLimiter()

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Activity,
@@ -21,6 +21,7 @@ import {
   Phone,
   Plus,
   Search,
+  ShieldCheck,
   Sparkles,
   Target,
   UserRoundPlus,
@@ -29,7 +30,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useCRM } from '../state/CRMContext';
-import type { Contact, Opportunity, Task } from '../lib/types';
+import type { ConsentChannel, Contact, Opportunity, Task } from '../lib/types';
 import { Avatar, Button, EmptyState, MetricCard, Modal, PageHeader, Pill } from '../components/UI';
 
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -132,19 +133,43 @@ export function DashboardPage() {
 }
 
 export function ContactsPage() {
-  const { contacts, createContact } = useCRM();
+  const { contacts, createContact, consentsByContact, loadConsents, recordConsent } = useCRM();
   const [searchParams, setSearchParams] = useSearchParams();
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('All');
   const [selected, setSelected] = useState<Contact | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [consentOpen, setConsentOpen] = useState(false);
+  const [consentForm, setConsentForm] = useState<{ channel: ConsentChannel; status: 'opted_in' | 'opted_out'; evidence: string }>({ channel: 'email', status: 'opted_out', evidence: '' });
   const [form, setForm] = useState({ first_name: '', last_name: '', email: '', phone: '', company_name: '', status: 'Lead' });
   const addOpen = searchParams.get('new') === '1';
   const filtered = useMemo(() => contacts.filter((contact) => {
     const haystack = `${contact.first_name} ${contact.last_name} ${contact.email} ${contact.company_name || ''}`.toLowerCase();
     return haystack.includes(query.toLowerCase()) && (status === 'All' || contact.status === status);
   }), [contacts, query, status]);
+  const selectedConsents = selected ? consentsByContact[selected.id] || [] : [];
+
+  useEffect(() => {
+    if (selected) void loadConsents(selected.id).catch((loadError) => setError(loadError instanceof Error ? loadError.message : 'Consent history could not be loaded.'));
+  }, [selected?.id]);
+
+  async function saveConsent(event: React.FormEvent) {
+    event.preventDefault();
+    if (!selected) return;
+    setSaving(true); setError('');
+    try {
+      await recordConsent(selected.id, {
+        channel: consentForm.channel,
+        status: consentForm.status,
+        source: 'manual_workspace_update',
+        evidence: { note: consentForm.evidence || 'Recorded manually by a workspace member.' },
+      });
+      setConsentOpen(false);
+      setConsentForm({ channel: 'email', status: 'opted_out', evidence: '' });
+    } catch (consentError) { setError(consentError instanceof Error ? consentError.message : 'Consent could not be recorded.'); }
+    finally { setSaving(false); }
+  }
 
   function closeAdd() {
     searchParams.delete('new');
@@ -196,7 +221,8 @@ export function ContactsPage() {
 
       {addOpen && <Modal title="Add a contact" description="Create a clean customer record. You can enrich it later." onClose={closeAdd}><form className="modal-form" onSubmit={submit}><div className="form-row"><label>First name<input required value={form.first_name} onChange={(event) => setForm({ ...form, first_name: event.target.value })} placeholder="Maya" /></label><label>Last name<input required value={form.last_name} onChange={(event) => setForm({ ...form, last_name: event.target.value })} placeholder="Chen" /></label></div><label>Email<input required type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="maya@company.com" /></label><div className="form-row"><label>Phone<input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="(720) 555-0123" /></label><label>Company<input value={form.company_name} onChange={(event) => setForm({ ...form, company_name: event.target.value })} placeholder="Atlas & Co." /></label></div><label>Status<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}><option>Lead</option><option>Qualified</option><option>Customer</option></select></label>{error && <div className="form-error">{error}</div>}<div className="modal-form__actions"><Button type="button" variant="ghost" onClick={closeAdd}>Cancel</Button><Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Add contact'}</Button></div></form></Modal>}
 
-      {selected && <div className="drawer-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setSelected(null)}><aside className="record-drawer"><header><button className="icon-button" onClick={() => setSelected(null)}><X size={19} /></button><button className="icon-button"><MoreHorizontal size={18} /></button></header><div className="record-drawer__identity"><Avatar name={`${selected.first_name} ${selected.last_name}`} size="lg" /><h2>{selected.first_name} {selected.last_name}</h2><p>{selected.title || 'Contact'} at {selected.company_name || '—'}</p><Pill tone={selected.status === 'Customer' ? 'green' : 'purple'}>{selected.status}</Pill></div><div className="record-actions"><button><Mail size={17} /> Email</button><button><Phone size={17} /> Call</button><button><MessageSquareText size={17} /> Text</button></div><section><span className="eyebrow">CONTACT DETAILS</span><dl><div><dt>Email</dt><dd>{selected.email}</dd></div><div><dt>Phone</dt><dd>{selected.phone || 'Not added'}</dd></div><div><dt>Owner</dt><dd>{selected.owner_name || 'Unassigned'}</dd></div><div><dt>Source</dt><dd>{selected.source || 'Manual'}</dd></div></dl></section><section><span className="eyebrow">RECENT ACTIVITY</span><div className="drawer-timeline"><div><span /><p><strong>Email opened</strong><small>Proposal follow-up · 12 min ago</small></p></div><div><span /><p><strong>Opportunity updated</strong><small>Moved to Qualified · 2 days ago</small></p></div><div><span /><p><strong>Contact created</strong><small>From {selected.source || 'manual entry'}</small></p></div></div></section></aside></div>}
+      {selected && <div className="drawer-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setSelected(null)}><aside className="record-drawer"><header><button className="icon-button" onClick={() => setSelected(null)}><X size={19} /></button><button className="icon-button"><MoreHorizontal size={18} /></button></header><div className="record-drawer__identity"><Avatar name={`${selected.first_name} ${selected.last_name}`} size="lg" /><h2>{selected.first_name} {selected.last_name}</h2><p>{selected.title || 'Contact'} at {selected.company_name || '—'}</p><Pill tone={selected.status === 'Customer' ? 'green' : 'purple'}>{selected.status}</Pill></div><div className="record-actions"><button><Mail size={17} /> Email</button><button><Phone size={17} /> Call</button><button><MessageSquareText size={17} /> Text</button></div><section><span className="eyebrow">CONTACT DETAILS</span><dl><div><dt>Email</dt><dd>{selected.email}</dd></div><div><dt>Phone</dt><dd>{selected.phone || 'Not added'}</dd></div><div><dt>Owner</dt><dd>{selected.owner_name || 'Unassigned'}</dd></div><div><dt>Source</dt><dd>{selected.source || 'Manual'}</dd></div></dl></section><section className="consent-section"><div className="drawer-section-head"><span className="eyebrow">CHANNEL CONSENT</span><button onClick={() => setConsentOpen(true)}>Record change</button></div>{selectedConsents.length ? <div className="consent-list">{selectedConsents.map((consent) => <div key={consent.id}><span><ShieldCheck size={15} /></span><div><strong>{consent.channel.toUpperCase()}</strong><small>{consent.source} · {shortDate(consent.captured_at || consent.created_at)}</small></div><Pill tone={consent.status === 'opted_in' ? 'green' : 'rose'}>{consent.status === 'opted_in' ? 'Opted in' : 'Opted out'}</Pill></div>)}</div> : <p className="consent-empty"><ShieldCheck size={15} /> No channel permission is recorded. Outbound messaging should remain blocked until evidence is captured.</p>}</section><section><span className="eyebrow">RECENT ACTIVITY</span><div className="drawer-timeline"><div><span /><p><strong>Opportunity updated</strong><small>Pipeline activity is retained in CRM</small></p></div><div><span /><p><strong>Contact created</strong><small>From {selected.source || 'manual entry'}</small></p></div></div></section></aside></div>}
+      {selected && consentOpen && <Modal title="Record a consent change" description="Use the exact customer instruction and source. Opt-outs take effect immediately across human and automated sends." onClose={() => setConsentOpen(false)}><form className="modal-form" onSubmit={saveConsent}><div className="form-row"><label>Channel<select value={consentForm.channel} onChange={(event) => setConsentForm({ ...consentForm, channel: event.target.value as ConsentChannel })}><option value="email">Email</option><option value="sms">SMS</option><option value="voice">Voice</option><option value="whatsapp">WhatsApp</option></select></label><label>Status<select value={consentForm.status} onChange={(event) => setConsentForm({ ...consentForm, status: event.target.value as 'opted_in' | 'opted_out' })}><option value="opted_out">Opted out</option><option value="opted_in">Opted in</option></select></label></div><label>Evidence<textarea required value={consentForm.evidence} onChange={(event) => setConsentForm({ ...consentForm, evidence: event.target.value })} placeholder="For example: Customer replied STOP by SMS at 2:14 PM." /></label><div className="safety-note"><ShieldCheck size={17} /><span><strong>Manual opt-ins require real evidence.</strong> Do not mark someone opted in based on an assumption or a pre-checked box.</span></div>{error && <div className="form-error">{error}</div>}<div className="modal-form__actions"><Button type="button" variant="ghost" onClick={() => setConsentOpen(false)}>Cancel</Button><Button type="submit" disabled={saving}>{saving ? 'Recording…' : 'Record consent'}</Button></div></form></Modal>}
     </div>
   );
 }

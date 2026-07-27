@@ -42,7 +42,7 @@ async def health(db: Annotated[AsyncSession, Depends(get_db)]) -> dict[str, str]
 async def list_plans(db: Annotated[AsyncSession, Depends(get_db)]) -> list[PlanVersion]:
     result = await db.scalars(
         select(PlanVersion)
-        .where(PlanVersion.active.is_(True))
+        .where(PlanVersion.active.is_(True), PlanVersion.self_serve.is_(True))
         .order_by(PlanVersion.monthly_cents.asc())
     )
     return list(result)

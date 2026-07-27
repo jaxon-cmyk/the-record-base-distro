@@ -22,6 +22,7 @@ class UserRead(VersionedRead):
     full_name: str
     email_verified_at: datetime | None
     is_active: bool
+    is_platform_owner: bool
 
 
 class OrganizationRead(VersionedRead):
@@ -57,6 +58,7 @@ class PlanRead(ORMModel):
     monthly_cents: int
     annual_cents: int
     trial_days: int
+    self_serve: bool
     entitlements: dict[str, Any]
     effective_from: datetime
 
@@ -358,5 +360,423 @@ class UsageSummary(BaseModel):
     plan_entitlements: dict[str, Any]
 
 
+BillingInterval = Literal["monthly", "annual"]
+
+
+class BillingPlanOption(BaseModel):
+    code: str
+    display_name: str
+    monthly_cents: int
+    annual_cents: int
+    checkout_available: bool
+    sales_assisted: bool
+
+
+class BillingSubscriptionRead(VersionedRead):
+    plan_code: str
+    plan_version: int
+    billing_interval: str
+    status: str
+    cancel_at_period_end: bool
+    current_period_start: datetime | None
+    current_period_end: datetime | None
+    trial_start: datetime | None
+    trial_end: datetime | None
+    canceled_at: datetime | None
+    ended_at: datetime | None
+    currency: str
+    unit_amount_cents: int
+
+
+class BillingSummary(BaseModel):
+    organization_id: str
+    plan_code: str
+    plan_version: int
+    organization_status: str
+    trial_ends_at: datetime | None
+    stripe_configured: bool
+    enterprise_sales_url: str | None
+    subscription: BillingSubscriptionRead | None
+    plans: list[BillingPlanOption]
+
+
+class CheckoutSessionCreate(BaseModel):
+    plan_code: Literal["starter", "pro", "agency"]
+    billing_interval: BillingInterval
+
+
+class CheckoutSessionRead(BaseModel):
+    session_id: str
+    url: str
+    expires_at: datetime | None
+
+
+class PortalSessionRead(BaseModel):
+    session_id: str
+    url: str
+
+
+class BillingInvoiceRead(ORMModel):
+    id: str
+    status: str
+    currency: str
+    subtotal_cents: int
+    total_cents: int
+    amount_due_cents: int
+    amount_paid_cents: int
+    amount_remaining_cents: int
+    hosted_invoice_url: str | None
+    invoice_pdf_url: str | None
+    period_start: datetime | None
+    period_end: datetime | None
+    due_at: datetime | None
+    paid_at: datetime | None
+    created_at: datetime
+
+
+class BillingInvoicePage(BaseModel):
+    items: list[BillingInvoiceRead]
+    next_cursor: str | None
+
+
+class OrganizationUsageSummary(BaseModel):
+    organization_id: str
+    period_start: datetime
+    period_end: datetime
+    customer_cost_cents: int
+    provider_cost_cents: int
+    platform_fee_cents: int
+    workspace_count: int
+
+
+class PlatformBillingOverview(BaseModel):
+    organizations_total: int
+    subscriptions_total: int
+    active_subscriptions: int
+    trialing_subscriptions: int
+    past_due_subscriptions: int
+    canceled_subscriptions: int
+    monthly_recurring_revenue_cents: int
+    annualized_recurring_revenue_cents: int
+    invoice_revenue_cents: int
+    outstanding_cents: int
+    currency: str
+
+
+class PlatformSubscriptionRead(BillingSubscriptionRead):
+    organization_id: str
+    organization_name: str
+    stripe_customer_id: str | None
+    stripe_subscription_id: str | None
+
+
+class PlatformSubscriptionPage(BaseModel):
+    items: list[PlatformSubscriptionRead]
+    next_cursor: str | None
+
+
+class PlatformTransactionRead(BillingInvoiceRead):
+    organization_id: str
+    organization_name: str
+    stripe_invoice_id: str
+
+
+class PlatformTransactionPage(BaseModel):
+    items: list[PlatformTransactionRead]
+    next_cursor: str | None
+
+
+class EnterpriseSubscriptionProvision(BaseModel):
+    organization_id: str = Field(min_length=36, max_length=36)
+    stripe_subscription_id: str = Field(min_length=5, max_length=100, pattern=r"^sub_")
+    confirmation: Literal["LINK_APPROVED_ENTERPRISE_SUBSCRIPTION"]
+
+
+class StripeWebhookResponse(BaseModel):
+    received: bool = True
+    duplicate: bool = False
+
+
 class MessageResponse(BaseModel):
     message: str
+
+
+class EmailRequest(BaseModel):
+    email: EmailStr | None = None
+
+
+class TokenConfirm(BaseModel):
+    token: str = Field(min_length=32, max_length=500)
+
+
+class PasswordResetConfirm(TokenConfirm):
+    password: str = Field(min_length=10, max_length=256)
+
+    @field_validator("password")
+    @classmethod
+    def password_complexity(cls, value: str) -> str:
+        if not any(character.isalpha() for character in value):
+            raise ValueError("password must include a letter")
+        if not any(character.isdigit() for character in value):
+            raise ValueError("password must include a number")
+        return value
+
+
+class DevelopmentMessage(MessageResponse):
+    development_token: str | None = None
+
+
+class InvitationCreate(BaseModel):
+    email: EmailStr
+    role: RoleName
+    workspace_ids: list[str] = Field(default_factory=list, max_length=100)
+    permissions: list[str] = Field(default_factory=list, max_length=100)
+
+
+class InvitationAccept(BaseModel):
+    token: str = Field(min_length=32, max_length=500)
+    full_name: str | None = Field(default=None, min_length=1, max_length=160)
+    password: str | None = Field(default=None, min_length=10, max_length=256)
+
+    @field_validator("password")
+    @classmethod
+    def optional_password_complexity(cls, value: str | None) -> str | None:
+        if value is not None and (
+            not any(character.isalpha() for character in value)
+            or not any(character.isdigit() for character in value)
+        ):
+            raise ValueError("password must include a letter and a number")
+        return value
+
+
+class InvitationRead(ORMModel):
+    id: str
+    organization_id: str
+    email: EmailStr
+    role: str
+    workspace_ids: list[str]
+    permissions: list[str]
+    status: str
+    expires_at: datetime
+    accepted_at: datetime | None
+    created_at: datetime
+    development_token: str | None = None
+
+
+ConsentChannel = Literal["email", "sms", "voice", "whatsapp"]
+ConsentStatus = Literal["opted_in", "opted_out"]
+
+
+class ConsentCreate(BaseModel):
+    channel: ConsentChannel
+    status: ConsentStatus
+    source: str = Field(min_length=1, max_length=80)
+    evidence: dict[str, Any] = Field(default_factory=dict)
+    legal_basis: str | None = Field(default=None, max_length=80)
+
+
+class ConsentRead(ORMModel):
+    id: str
+    workspace_id: str
+    contact_id: str
+    channel: str
+    status: str
+    source: str
+    evidence: dict[str, Any]
+    legal_basis: str | None
+    recorded_by_user_id: str | None
+    created_at: datetime
+
+
+class LeadFormCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    slug: str | None = Field(default=None, min_length=2, max_length=120)
+    fields: list[dict[str, Any]] = Field(default_factory=list, max_length=100)
+    pipeline_id: str | None = None
+    stage_id: str | None = None
+    create_opportunity: bool = False
+    opportunity_name: str = Field(default="New lead", min_length=1, max_length=180)
+
+
+class LeadFormRead(VersionedRead):
+    workspace_id: str
+    name: str
+    slug: str
+    status: str
+    fields: list[dict[str, Any]]
+    pipeline_id: str | None
+    stage_id: str | None
+    create_opportunity: bool
+    opportunity_name: str
+
+
+class PublicLeadForm(BaseModel):
+    name: str
+    slug: str
+    fields: list[dict[str, Any]]
+
+
+class PublicLeadSubmission(BaseModel):
+    first_name: str = Field(default="", max_length=100)
+    last_name: str = Field(default="", max_length=100)
+    email: EmailStr | None = None
+    phone: str | None = Field(default=None, max_length=40)
+    company_name: str | None = Field(default=None, max_length=160)
+    custom_fields: dict[str, Any] = Field(default_factory=dict)
+    consents: dict[ConsentChannel, bool] = Field(default_factory=dict)
+
+    @field_validator("phone")
+    @classmethod
+    def trim_phone(cls, value: str | None) -> str | None:
+        return value.strip() if value else value
+
+
+class LeadSubmissionResponse(BaseModel):
+    submission_id: str
+    contact_id: str
+    contact_created: bool
+    opportunity_id: str | None
+
+
+class ConversationCreate(BaseModel):
+    contact_id: str
+    channel: ConsentChannel = "email"
+
+
+class ConversationRead(VersionedRead):
+    workspace_id: str
+    contact_id: str
+    channel: str
+    status: str
+    last_message_at: datetime | None
+
+
+class ConversationPage(BaseModel):
+    items: list[ConversationRead]
+    next_cursor: str | None
+
+
+class ConversationMessageCreate(BaseModel):
+    body: str = Field(min_length=1, max_length=20_000)
+    channel: ConsentChannel | None = None
+
+
+class ConversationMessageRead(ORMModel):
+    id: str
+    workspace_id: str
+    conversation_id: str
+    contact_id: str
+    channel: str
+    direction: str
+    body: str
+    status: str
+    sent_by_user_id: str | None
+    created_at: datetime
+
+
+class MessagePage(BaseModel):
+    items: list[ConversationMessageRead]
+    next_cursor: str | None
+
+
+class CalendarCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    slug: str | None = Field(default=None, min_length=2, max_length=120)
+    timezone: str = Field(default="America/New_York", min_length=1, max_length=64)
+    duration_minutes: int = Field(default=30, ge=5, le=480)
+    availability: dict[str, list[dict[str, str]]] = Field(default_factory=dict)
+
+
+class CalendarRead(VersionedRead):
+    workspace_id: str
+    name: str
+    slug: str
+    timezone: str
+    duration_minutes: int
+    availability: dict[str, Any]
+    is_active: bool
+
+
+class PublicCalendar(BaseModel):
+    name: str
+    slug: str
+    timezone: str
+    duration_minutes: int
+
+
+class AvailabilitySlots(BaseModel):
+    date: str
+    timezone: str
+    slots: list[datetime]
+
+
+class BookingCreate(BaseModel):
+    start_at: datetime
+    first_name: str = Field(default="", max_length=100)
+    last_name: str = Field(default="", max_length=100)
+    email: EmailStr
+    phone: str | None = Field(default=None, max_length=40)
+    timezone: str | None = Field(default=None, max_length=64)
+
+
+class AppointmentRead(VersionedRead):
+    workspace_id: str
+    calendar_id: str
+    contact_id: str
+    start_at: datetime
+    end_at: datetime
+    timezone: str
+    status: str
+
+
+class AppointmentPage(BaseModel):
+    items: list[AppointmentRead]
+    next_cursor: str | None
+
+
+class BookingResponse(BaseModel):
+    appointment_id: str
+    contact_id: str
+    start_at: datetime
+    end_at: datetime
+    status: str
+
+
+WorkflowTrigger = Literal["lead.created"]
+
+
+class WorkflowCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    trigger: WorkflowTrigger = "lead.created"
+    actions: list[dict[str, Any]] = Field(default_factory=list, max_length=100)
+
+
+class WorkflowRead(VersionedRead):
+    workspace_id: str
+    name: str
+    trigger: str
+    actions: list[dict[str, Any]]
+    status: str
+    published_version: int | None
+
+
+class WorkflowSimulateRequest(BaseModel):
+    contact_id: str | None = None
+
+
+class WorkflowSimulation(BaseModel):
+    trigger: str
+    actions: list[dict[str, Any]]
+    actions_count: int
+    estimated_cost_cents: int
+
+
+class WorkflowRunRequest(BaseModel):
+    contact_id: str
+    event: WorkflowTrigger = "lead.created"
+
+
+class WorkflowRunRead(BaseModel):
+    run_id: str
+    status: str
+    actions_executed: int

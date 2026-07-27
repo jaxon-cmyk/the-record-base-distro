@@ -2,7 +2,7 @@
   "name": "CRM",
   "short_name": "CRM",
   "description": "Your complete customer operating system.",
-  "start_url": "/crm/app/demo/dashboard",
+  "start_url": "/crm/app",
   "scope": "/crm/",
   "display": "standalone",
   "background_color": "#f5f3ee",

@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   AlarmClock,
   ArrowRight,
@@ -44,15 +45,9 @@ import {
   WandSparkles,
   Zap,
 } from 'lucide-react';
-import { Avatar, Button, EmptyState, PageHeader, Pill, ReadinessPanel } from '../components/UI';
-
-const conversations = [
-  { id: 'm1', name: 'Maya Chen', company: 'Atlas & Co.', channel: 'sms', preview: 'Thursday at 2 works perfectly. Can you send…', time: '12m', unread: 2, status: 'Hot lead', tone: 'rose' },
-  { id: 'm2', name: 'Theo Bennett', company: 'Roam Works', channel: 'email', preview: 'The team loved the kickoff. One question about…', time: '48m', unread: 0, status: 'Customer', tone: 'green' },
-  { id: 'm3', name: 'Priya Shah', company: 'Kinship Home', channel: 'whatsapp', preview: 'Could we include the east coast locations in…', time: '2h', unread: 1, status: 'Qualified', tone: 'purple' },
-  { id: 'm4', name: 'Jordan Lee', company: 'Modest Goods', channel: 'chat', preview: 'Thanks for the webinar! I’m curious about the…', time: '4h', unread: 0, status: 'Lead', tone: 'blue' },
-  { id: 'm5', name: 'Sofia Martinez', company: 'Copper Lane', channel: 'email', preview: 'Legal sent over two small revisions. Attached…', time: 'Yesterday', unread: 0, status: 'Decision', tone: 'amber' },
-];
+import { Avatar, Button, EmptyState, Modal, PageHeader, Pill, ReadinessPanel } from '../components/UI';
+import { useCRM } from '../state/CRMContext';
+import type { ConversationChannel, LeadFormField, WorkflowAction, WorkflowSimulation } from '../lib/types';
 
 function ChannelIcon({ channel }: { channel: string }) {
   if (channel === 'sms') return <MessageSquareText size={13} />;
@@ -62,57 +57,199 @@ function ChannelIcon({ channel }: { channel: string }) {
 }
 
 export function InboxPage() {
-  const [selectedId, setSelectedId] = useState('m1');
+  const { contacts, conversations, messages, loadMessages, loadConsents, createConversation, sendMessage, mode } = useCRM();
+  const [selectedId, setSelectedId] = useState('');
   const [filter, setFilter] = useState('All');
+  const [query, setQuery] = useState('');
   const [reply, setReply] = useState('');
-  const [sent, setSent] = useState<string[]>([]);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  const [newOpen, setNewOpen] = useState(false);
+  const [newConversation, setNewConversation] = useState<{ contactId: string; channel: ConversationChannel }>({ contactId: '', channel: 'email' });
   const selected = conversations.find((item) => item.id === selectedId) || conversations[0];
-  const visible = conversations.filter((item) => filter === 'All' || (filter === 'Unread' ? item.unread : item.channel === filter.toLowerCase()));
+  const history = selected ? messages[selected.id] || [] : [];
+  const visible = conversations.filter((item) => {
+    const matchesFilter = filter === 'All' || (filter === 'Unread' ? (item.unread_count || 0) > 0 : item.channel === filter.toLowerCase());
+    return matchesFilter && `${item.contact_name || ''} ${item.company_name || ''} ${item.last_message_preview || ''}`.toLowerCase().includes(query.toLowerCase());
+  });
 
-  function sendReply() {
+  useEffect(() => {
+    if (!selectedId && conversations[0]) setSelectedId(conversations[0].id);
+  }, [conversations, selectedId]);
+
+  useEffect(() => {
+    if (selected) {
+      void loadMessages(selected.id).catch((loadError) => setError(loadError instanceof Error ? loadError.message : 'Messages could not be loaded.'));
+      void loadConsents(selected.contact_id).catch((loadError) => setError(loadError instanceof Error ? loadError.message : 'Consent history could not be loaded.'));
+    }
+  }, [selected?.id]);
+
+  async function sendReply() {
     const trimmed = reply.trim();
-    if (!trimmed) return;
-    setSent((items) => [...items, trimmed]);
-    setReply('');
+    if (!trimmed || !selected) return;
+    setSending(true); setError('');
+    try { await sendMessage(selected.id, trimmed); setReply(''); }
+    catch (sendError) { setError(sendError instanceof Error ? sendError.message : 'The sandbox message could not be recorded.'); }
+    finally { setSending(false); }
   }
 
-  return <div className="inbox-page"><PageHeader eyebrow="OMNICHANNEL" title="Inbox" description="One customer conversation, regardless of where it happens." actions={<><Button variant="secondary"><UsersRound size={16} /> My queue</Button><Button><Plus size={16} /> New message</Button></>} /><section className="inbox-shell panel"><aside className="conversation-sidebar"><div className="conversation-sidebar__toolbar"><label className="search-field"><Search size={15} /><input placeholder="Search conversations" /></label><button className="icon-button"><Filter size={16} /></button></div><div className="conversation-filters">{['All', 'Unread', 'SMS', 'Email'].map((item) => <button className={filter === item ? 'active' : ''} onClick={() => setFilter(item)} key={item}>{item}{item === 'Unread' && <span>3</span>}</button>)}</div><div className="conversation-list">{visible.map((item) => <button key={item.id} className={selectedId === item.id ? 'active' : ''} onClick={() => setSelectedId(item.id)}><div className="conversation-avatar"><Avatar name={item.name} /><span><ChannelIcon channel={item.channel} /></span></div><div><header><strong>{item.name}</strong><small>{item.time}</small></header><p>{item.preview}</p><footer><span>{item.company}</span><Pill tone={item.tone}>{item.status}</Pill></footer></div>{item.unread > 0 && <em>{item.unread}</em>}</button>)}</div></aside><main className="message-thread"><header className="thread-header"><div><Avatar name={selected.name} /><span><strong>{selected.name}</strong><small>{selected.company} · <span className="online-dot" /> Active now</small></span></div><div><button className="icon-button"><Phone size={17} /></button><button className="icon-button"><Video size={17} /></button><button className="icon-button"><MoreHorizontal size={17} /></button></div></header><div className="thread-context"><Pill tone="green"><ShieldCheck size={12} /> SMS consent verified</Pill><span>Assigned to Alex Morgan</span><button>View contact <ArrowRight size={13} /></button></div><div className="message-history"><div className="message-day"><span>Today</span></div><div className="message-bubble message-bubble--out"><p>Hi Maya! I just sent the updated scope with the phased launch you asked for. Want to walk through it together?</p><small>Delivered · 10:04 AM</small></div><div className="message-bubble message-bubble--in"><p>Yes, it looks great. I think we’re close. Is Thursday still open?</p><small>10:18 AM</small></div><div className="message-bubble message-bubble--out"><p>I have 2:00 or 3:30 available. Which works better for you?</p><small>Delivered · 10:20 AM</small></div><div className="message-bubble message-bubble--in"><p>Thursday at 2 works perfectly. Can you send an invite to me and Jordan?</p><small>10:24 AM</small></div>{sent.map((message, index) => <div className="message-bubble message-bubble--out" key={`${message}-${index}`}><p>{message}</p><small>Sending…</small></div>)}</div><div className="ai-reply-suggestion"><Sparkles size={16} /><span><strong>Suggested reply</strong><p>Absolutely—I’ll send that over now and include Jordan.</p></span><button onClick={() => setReply('Absolutely—I’ll send that over now and include Jordan.')}>Use</button></div><div className="composer"><div className="composer__mode"><button className="active">Reply</button><button>Internal note</button><span>via SMS <ChevronDown size={13} /></span></div><textarea value={reply} onChange={(event) => setReply(event.target.value)} placeholder={`Reply to ${selected.name}…`} /><footer><div><button><Paperclip size={17} /></button><button><Sparkles size={17} /></button><button><LayoutTemplate size={17} /></button></div><button className="send-button" onClick={sendReply} disabled={!reply.trim()}><Send size={16} /> Send</button></footer></div></main><aside className="conversation-context"><div className="context-profile"><Avatar name={selected.name} size="lg" /><h3>{selected.name}</h3><p>{selected.company}</p><Pill tone={selected.tone}>{selected.status}</Pill></div><div className="context-actions"><button><Mail size={16} /><span>Email</span></button><button><Phone size={16} /><span>Call</span></button><button><CalendarDays size={16} /><span>Book</span></button></div><section><span className="eyebrow">OPPORTUNITY</span><div className="context-deal"><span>Brand expansion</span><strong>$6,800</strong><small>New lead · 20%</small></div></section><section><span className="eyebrow">NEXT UP</span><div className="context-task"><Circle size={15} /><span><strong>Send discovery invite</strong><small>Due today</small></span></div></section></aside></section></div>;
-}
+  async function beginConversation(event: React.FormEvent) {
+    event.preventDefault(); setError('');
+    try { const created = await createConversation(newConversation.contactId, newConversation.channel); setSelectedId(created.id); setNewOpen(false); }
+    catch (createError) { setError(createError instanceof Error ? createError.message : 'Conversation could not be created.'); }
+  }
 
-const calendarEvents = [
-  { day: 0, top: 80, height: 70, time: '9:30', title: 'Team pipeline review', type: 'team', attendees: '6 people' },
-  { day: 0, top: 245, height: 84, time: '1:00', title: 'Roam Works kickoff', type: 'customer', attendees: 'Theo + 3' },
-  { day: 1, top: 132, height: 72, time: '10:30', title: 'Brightpath discovery', type: 'sales', attendees: 'Noah Williams' },
-  { day: 1, top: 340, height: 70, time: '3:15', title: 'Focus block', type: 'focus', attendees: 'Private' },
-  { day: 2, top: 80, height: 72, time: '9:30', title: 'Client delivery standup', type: 'team', attendees: '8 people' },
-  { day: 2, top: 288, height: 86, time: '2:00', title: 'Atlas proposal review', type: 'sales', attendees: 'Maya + Jordan' },
-  { day: 3, top: 184, height: 70, time: '11:30', title: 'Kinship planning', type: 'customer', attendees: 'Priya Shah' },
-  { day: 4, top: 132, height: 72, time: '10:30', title: 'Weekly operations', type: 'team', attendees: '5 people' },
-];
+  return <div className="inbox-page">
+    <PageHeader eyebrow="SANDBOX INBOX" title="Inbox" description="Record safe test conversations now. Connect an approved provider before real delivery." actions={<><Pill tone="amber">{mode === 'demo' ? 'Demo sandbox' : 'Provider sandbox'}</Pill><Button onClick={() => { setNewConversation({ contactId: contacts[0]?.id || '', channel: 'email' }); setNewOpen(true); }}><Plus size={16} /> New conversation</Button></>} />
+    <section className="sandbox-notice"><ShieldCheck size={17} /><span><strong>No external message is sent from this inbox yet.</strong> Outbound replies are persisted as sandbox events and still enforce recorded channel opt-outs.</span></section>
+    <section className="inbox-shell panel"><aside className="conversation-sidebar"><div className="conversation-sidebar__toolbar"><label className="search-field"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search conversations" /></label></div><div className="conversation-filters">{['All', 'Unread', 'SMS', 'Email'].map((item) => <button className={filter === item ? 'active' : ''} onClick={() => setFilter(item)} key={item}>{item}{item === 'Unread' && <span>{conversations.reduce((sum, conversation) => sum + (conversation.unread_count || 0), 0)}</span>}</button>)}</div><div className="conversation-list">{visible.map((item) => <button key={item.id} className={selected?.id === item.id ? 'active' : ''} onClick={() => setSelectedId(item.id)}><div className="conversation-avatar"><Avatar name={item.contact_name || 'Contact'} /><span><ChannelIcon channel={item.channel} /></span></div><div><header><strong>{item.contact_name || 'Unknown contact'}</strong><small>{item.last_message_at ? new Date(item.last_message_at).toLocaleDateString([], { month: 'short', day: 'numeric' }) : ''}</small></header><p>{item.last_message_preview || 'No messages yet'}</p><footer><span>{item.company_name || item.channel.toUpperCase()}</span><Pill tone={item.consent_status === 'opted_out' ? 'rose' : item.consent_status === 'opted_in' ? 'green' : 'amber'}>{item.consent_status === 'opted_out' ? 'Opted out' : item.consent_status === 'opted_in' ? 'Consent on file' : 'Permission unknown'}</Pill></footer></div>{(item.unread_count || 0) > 0 && <em>{item.unread_count}</em>}</button>)}</div></aside>
+      {selected ? <main className="message-thread"><header className="thread-header"><div><Avatar name={selected.contact_name || 'Contact'} /><span><strong>{selected.contact_name || 'Unknown contact'}</strong><small>{selected.company_name || 'CRM contact'} · {selected.channel.toUpperCase()}</small></span></div><Pill tone="amber">Sandbox</Pill></header><div className="thread-context"><Pill tone={selected.consent_status === 'opted_out' ? 'rose' : selected.consent_status === 'opted_in' ? 'green' : 'amber'}><ShieldCheck size={12} /> {selected.channel.toUpperCase()} {selected.consent_status === 'opted_out' ? 'opted out' : selected.consent_status === 'opted_in' ? 'consent verified' : 'permission unknown'}</Pill><span>External provider: not connected</span></div><div className="message-history"><div className="message-day"><span>Recorded conversation</span></div>{history.map((message) => <div className={`message-bubble message-bubble--${message.direction === 'outbound' ? 'out' : 'in'}`} key={message.id}><p>{message.body}</p><small>{(message.sandbox || message.status.startsWith('sandbox')) && message.direction === 'outbound' ? 'Sandboxed · ' : ''}{new Date(message.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</small></div>)}{!history.length && <EmptyState title="No messages yet" description="Write the first sandbox message. It will be saved without external delivery." />}</div><div className="composer"><div className="composer__mode"><button className="active">Sandbox reply</button><span>via {selected.channel.toUpperCase()} <ChevronDown size={13} /></span></div><textarea value={reply} onChange={(event) => setReply(event.target.value)} placeholder={`Write a sandbox reply to ${selected.contact_name || 'this contact'}…`} /><footer><span className="composer-note">Saved in CRM · never externally delivered</span><button className="send-button" onClick={() => void sendReply()} disabled={!reply.trim() || sending || selected.consent_status === 'opted_out'}><Send size={16} /> {sending ? 'Saving…' : 'Save sandbox reply'}</button></footer></div></main> : <main className="message-thread"><EmptyState title="No conversations yet" description="Start a sandbox conversation with an existing contact." action={<Button onClick={() => setNewOpen(true)}>New conversation</Button>} /></main>}
+      {selected && <aside className="conversation-context"><div className="context-profile"><Avatar name={selected.contact_name || 'Contact'} size="lg" /><h3>{selected.contact_name}</h3><p>{selected.company_name}</p><Pill tone="neutral">{selected.channel.toUpperCase()}</Pill></div><section><span className="eyebrow">DELIVERY STATUS</span><div className="context-deal"><span>CRM sandbox</span><strong>Not connected</strong><small>Connect a provider in Integrations after verification.</small></div></section><section><span className="eyebrow">CONSENT</span><div className="context-task"><ShieldCheck size={15} /><span><strong>{selected.consent_status === 'opted_out' ? 'Sending blocked' : 'Permission recorded'}</strong><small>Enforced before every send</small></span></div></section></aside>}
+    </section>
+    {error && <div className="toast-error" onClick={() => setError('')}>{error}</div>}
+    {newOpen && <Modal title="New sandbox conversation" description="Choose a contact and channel. No external message will be sent." onClose={() => setNewOpen(false)}><form className="modal-form" onSubmit={beginConversation}><label>Contact<select required value={newConversation.contactId} onChange={(event) => setNewConversation({ ...newConversation, contactId: event.target.value })}><option value="">Choose a contact</option>{contacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.first_name} {contact.last_name} · {contact.email}</option>)}</select></label><label>Channel<select value={newConversation.channel} onChange={(event) => setNewConversation({ ...newConversation, channel: event.target.value as ConversationChannel })}><option value="email">Email sandbox</option><option value="sms">SMS sandbox</option></select></label>{error && <div className="form-error">{error}</div>}<div className="modal-form__actions"><Button type="button" variant="ghost" onClick={() => setNewOpen(false)}>Cancel</Button><Button type="submit">Create conversation</Button></div></form></Modal>}
+  </div>;
+}
 
 export function CalendarPage() {
-  const [view, setView] = useState('Week');
-  const days = ['Mon 27', 'Tue 28', 'Wed 29', 'Thu 30', 'Fri 31'];
-  return <div><PageHeader eyebrow="SCHEDULING" title="Calendar" description="Bookings, team availability, and customer moments in one place." actions={<><Button variant="secondary"><Settings2 size={16} /> Booking pages</Button><Button><Plus size={16} /> New event</Button></>} /><section className="panel calendar-panel"><header className="calendar-toolbar"><div><button className="icon-button"><ChevronLeft size={17} /></button><button className="icon-button"><ChevronRight size={17} /></button><button className="button button--secondary button--sm">Today</button><h2>July 27 – 31, 2026</h2></div><div className="filter-tabs">{['Day', 'Week', 'Month'].map((item) => <button className={view === item ? 'active' : ''} onClick={() => setView(item)} key={item}>{item}</button>)}</div></header><div className="calendar-meta"><span><span className="calendar-dot calendar-dot--sales" /> Sales</span><span><span className="calendar-dot calendar-dot--customer" /> Customer</span><span><span className="calendar-dot calendar-dot--team" /> Team</span><span><span className="calendar-dot calendar-dot--focus" /> Focus</span><button>America/Denver <ChevronDown size={13} /></button></div><div className="week-calendar"><div className="week-calendar__corner" />{days.map((day, index) => <div className={`week-calendar__day ${index === 0 ? 'today' : ''}`} key={day}><small>{day.split(' ')[0]}</small><strong>{day.split(' ')[1]}</strong></div>)}<div className="week-calendar__times">{['9 AM', '10 AM', '11 AM', '12 PM', '1 PM', '2 PM', '3 PM', '4 PM', '5 PM'].map((time) => <span key={time}>{time}</span>)}</div>{days.map((day, dayIndex) => <div className="week-calendar__column" key={day}>{[0, 1, 2, 3, 4, 5, 6, 7, 8].map((row) => <i key={row} />)}{calendarEvents.filter((event) => event.day === dayIndex).map((event) => <button key={event.title} className={`calendar-event calendar-event--${event.type}`} style={{ top: event.top, height: event.height }}><small>{event.time}</small><strong>{event.title}</strong><span>{event.attendees}</span></button>)}</div>)}</div></section><div className="calendar-bottom-grid"><section className="panel upcoming-panel"><header className="panel__header"><div><span className="eyebrow">NEXT EVENT</span><h2>Atlas proposal review</h2></div><Pill tone="purple">In 2 days</Pill></header><div><span className="event-time-block"><strong>2:00</strong><small>PM · 45 min</small></span><span><strong>Maya Chen + Jordan Lee</strong><small>Google Meet · Proposal review</small></span><button className="button button--secondary button--sm">Open prep brief</button></div></section><section className="panel availability-panel"><span className="eyebrow">BOOKING HEALTH</span><h2>6.5 hours open this week</h2><div><span style={{ width: '68%' }} /></div><p><CheckCircle2 size={15} /> No scheduling conflicts detected</p></section></div></div>;
+  const { calendars, appointments, createCalendar, workspace, mode } = useCRM();
+  const [createOpen, setCreateOpen] = useState(false);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+  const [form, setForm] = useState({ name: 'Discovery call', slug: 'discovery-call', timezone: workspace?.timezone || 'America/Denver', duration: '30' });
+  const upcoming = appointments.filter((item) => new Date(item.start_at).getTime() >= Date.now()).sort((a, b) => a.start_at.localeCompare(b.start_at));
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault(); setError('');
+    try {
+      await createCalendar({
+        name: form.name,
+        slug: form.slug,
+        timezone: form.timezone,
+        duration_minutes: Number(form.duration),
+        availability: {
+          monday: [{ start: '09:00', end: '17:00' }], tuesday: [{ start: '09:00', end: '17:00' }],
+          wednesday: [{ start: '09:00', end: '17:00' }], thursday: [{ start: '09:00', end: '17:00' }], friday: [{ start: '09:00', end: '15:00' }],
+        },
+      });
+      setCreateOpen(false); setSaved(true);
+    } catch (submitError) { setError(submitError instanceof Error ? submitError.message : 'Calendar could not be created.'); }
+  }
+
+  return <div><PageHeader eyebrow="SCHEDULING" title="Calendars & bookings" description="Publish availability, prevent double booking, and keep each appointment on the customer timeline." actions={<><Pill tone="amber">{mode === 'demo' ? 'Demo scheduler' : 'CRM scheduler'}</Pill><Button onClick={() => setCreateOpen(true)}><Plus size={16} /> New calendar</Button></>} />
+    {saved && <section className="success-banner"><CheckCircle2 size={17} /> Booking calendar created. It is available through its public CRM link.</section>}
+    <section className="calendar-resource-grid">{calendars.map((calendar) => {
+      const publicSlug = calendar.public_id || calendar.slug;
+      const publicPath = `/book/${mode === 'demo' ? 'demo' : workspace?.slug || 'workspace'}/${publicSlug}`;
+      return <article className="panel calendar-resource" key={calendar.id}><header><span><CalendarDays size={20} /></span><Pill tone={calendar.provider_status === 'connected' ? 'green' : 'amber'}>{calendar.provider_status === 'connected' ? 'Provider connected' : 'CRM-only calendar'}</Pill></header><h2>{calendar.name}</h2><p>{calendar.duration_minutes} minutes · {calendar.timezone}</p><div><span>Public booking link</span><code>{publicPath}</code></div><footer><Link className="button button--secondary button--sm" target="_blank" to={publicPath}>Open booking page <ArrowRight size={14} /></Link><button className="button button--ghost button--sm" onClick={() => void navigator.clipboard?.writeText(`${window.location.origin}/crm${publicPath}`)}><Copy size={14} /> Copy link</button></footer></article>;
+    })}{!calendars.length && <EmptyState title="Create your first booking calendar" description="Set a duration and weekly availability, then share the public link." action={<Button onClick={() => setCreateOpen(true)}>Create calendar</Button>} />}</section>
+    <section className="panel appointment-list"><header className="panel__header"><div><span className="eyebrow">UPCOMING</span><h2>Booked appointments</h2></div><Pill tone="purple">{upcoming.length} scheduled</Pill></header>{upcoming.map((appointment) => <div key={appointment.id}><span className="appointment-date"><strong>{new Date(appointment.start_at).toLocaleDateString([], { day: '2-digit' })}</strong><small>{new Date(appointment.start_at).toLocaleDateString([], { month: 'short' })}</small></span><div><strong>{appointment.contact_name || `${appointment.first_name || ''} ${appointment.last_name || ''}`.trim() || appointment.email || 'Booked guest'}</strong><small>{new Date(appointment.start_at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })} · {appointment.timezone || workspace?.timezone}</small></div><Pill tone="green">{appointment.status}</Pill><span>{appointment.source === 'public_booking' ? 'Public booking page' : appointment.source || 'CRM'}</span></div>)}{!upcoming.length && <EmptyState title="No appointments yet" description="Share a public booking link to receive your first appointment." />}</section>
+    <section className="sandbox-notice"><ShieldCheck size={17} /><span><strong>External calendar sync is not connected by default.</strong> CRM prevents duplicate bookings in its own calendar. Google or Microsoft invitations begin only after that workspace provider is approved and connected.</span></section>
+    {createOpen && <Modal title="Create a booking calendar" description="This first alpha version uses a weekday availability template you can refine later." onClose={() => setCreateOpen(false)}><form className="modal-form" onSubmit={submit}><label>Calendar name<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label><label>Public slug<input required pattern="[a-z0-9-]+" value={form.slug} onChange={(event) => setForm({ ...form, slug: event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-') })} /></label><div className="form-row"><label>Duration<select value={form.duration} onChange={(event) => setForm({ ...form, duration: event.target.value })}><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60">60 minutes</option></select></label><label>Timezone<input required value={form.timezone} onChange={(event) => setForm({ ...form, timezone: event.target.value })} /></label></div>{error && <div className="form-error">{error}</div>}<div className="modal-form__actions"><Button type="button" variant="ghost" onClick={() => setCreateOpen(false)}>Cancel</Button><Button type="submit">Create calendar</Button></div></form></Modal>}
+  </div>;
 }
 
-const automationRows = [
-  { name: 'New lead speed-to-contact', trigger: 'Form submitted', status: 'Live', enrolled: '184', conversion: '42.4%', updated: '2h ago' },
-  { name: 'Appointment reminders', trigger: 'Appointment booked', status: 'Live', enrolled: '93', conversion: '88.1%', updated: 'Yesterday' },
-  { name: 'Proposal follow-up', trigger: 'Stage changed', status: 'Canary', enrolled: '12', conversion: '33.3%', updated: '3d ago' },
-  { name: 'Customer onboarding', trigger: 'Opportunity won', status: 'Draft', enrolled: '—', conversion: '—', updated: '4d ago' },
-  { name: 'At-risk deal rescue', trigger: 'No activity for 5 days', status: 'Paused', enrolled: '27', conversion: '18.5%', updated: '1w ago' },
+export function AutomationsPage() {
+  const { workflows, createWorkflow, simulateWorkflow, publishWorkflow, mode } = useCRM();
+  const [createOpen, setCreateOpen] = useState(false);
+  const [selectedId, setSelectedId] = useState('');
+  const [simulation, setSimulation] = useState<WorkflowSimulation | null>(null);
+  const [simulating, setSimulating] = useState(false);
+  const [error, setError] = useState('');
+  const [form, setForm] = useState({ name: 'New lead follow-up', createTask: true, sendMessage: false });
+  const selectedWorkflow = workflows.find((item) => item.id === selectedId);
+  const published = workflows.filter((item) => item.status === 'published');
+  const totalRuns = workflows.reduce((sum, item) => sum + (item.run_count || 0), 0);
+
+  async function create(event: React.FormEvent) {
+    event.preventDefault(); setError('');
+    const actions: WorkflowAction[] = [];
+    if (form.createTask) actions.push({ type: 'create_task', title: 'Review new lead', priority: 'high' });
+    if (form.sendMessage) actions.push({ type: 'send_sandbox_message', channel: 'email', body: 'Thanks for reaching out. We will follow up soon.' });
+    if (!actions.length) { setError('Choose at least one action.'); return; }
+    try { const workflow = await createWorkflow({ name: form.name, trigger: 'lead.created', actions }); setSelectedId(workflow.id); setCreateOpen(false); }
+    catch (createError) { setError(createError instanceof Error ? createError.message : 'Workflow could not be created.'); }
+  }
+
+  async function simulate(id: string) {
+    setSelectedId(id); setSimulation(null); setSimulating(true); setError('');
+    try { setSimulation(await simulateWorkflow(id)); }
+    catch (simulateError) { setError(simulateError instanceof Error ? simulateError.message : 'Simulation could not run.'); }
+    finally { setSimulating(false); }
+  }
+
+  async function publish(id: string) {
+    setError('');
+    try { await publishWorkflow(id); setSimulation(null); }
+    catch (publishError) { setError(publishError instanceof Error ? publishError.message : 'Workflow could not be published.'); }
+  }
+
+  return <div><PageHeader eyebrow="SAFE AUTOMATION" title="Automations" description="Lead-created workflows persist, simulate their side effects, and publish as immutable runnable versions." actions={<><Pill tone="amber">{mode === 'demo' ? 'Demo engine' : 'Alpha engine'}</Pill><Button onClick={() => setCreateOpen(true)}><Plus size={16} /> New workflow</Button></>} />
+    <section className="automation-stats"><article><span><GitBranch size={18} /></span><div><strong>{workflows.length}</strong><small>total workflows</small></div></article><article><span><CheckCircle2 size={18} /></span><div><strong>{published.length}</strong><small>published versions</small></div></article><article><span><Zap size={18} /></span><div><strong>{totalRuns}</strong><small>lead runs recorded</small></div></article><article><span><CircleDollarSign size={18} /></span><div><strong>$0.00</strong><small>external provider spend</small></div></article></section>
+    <section className="sandbox-notice"><ShieldCheck size={17} /><span><strong>Alpha workflows run only approved built-in actions.</strong> Message actions remain sandboxed; publishing cannot send through an external provider.</span></section>
+    <section className="panel data-panel"><div className="data-table-wrap"><table className="data-table automation-table"><thead><tr><th>Workflow</th><th>Trigger</th><th>Status</th><th>Actions</th><th>Runs</th><th>Updated</th><th /></tr></thead><tbody>{workflows.map((workflow) => <tr key={workflow.id}><td><div className="automation-name"><span><GitBranch size={16} /></span><strong>{workflow.name}</strong></div></td><td>Lead created</td><td><Pill tone={workflow.status === 'published' ? 'green' : 'neutral'}>{workflow.status === 'published' && <span className="pulse-dot" />}{workflow.status}</Pill></td><td>{workflow.actions.length}</td><td>{workflow.run_count || 0}</td><td>{workflow.updated_at ? new Date(workflow.updated_at).toLocaleDateString() : '—'}</td><td><Button variant="secondary" size="sm" onClick={() => void simulate(workflow.id)} disabled={simulating && selectedId === workflow.id}><Play size={14} /> {simulating && selectedId === workflow.id ? 'Testing…' : 'Simulate'}</Button></td></tr>)}</tbody></table></div>{!workflows.length && <EmptyState title="No workflows yet" description="Create a lead-created workflow, test every side effect, then publish it." action={<Button onClick={() => setCreateOpen(true)}>Create workflow</Button>} />}</section>
+    {error && <div className="toast-error" onClick={() => setError('')}>{error}</div>}
+    {createOpen && <Modal title="Create a basic workflow" description="For external alpha, workflows start when a lead is created and use a small safe action set." onClose={() => setCreateOpen(false)}><form className="modal-form" onSubmit={create}><label>Workflow name<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label><div className="workflow-trigger-card"><span><Zap size={16} /></span><div><strong>Trigger: lead created</strong><p>Runs after a public form creates or updates a lead.</p></div></div><fieldset className="workflow-actions-field"><legend>Actions</legend><label><input type="checkbox" checked={form.createTask} onChange={(event) => setForm({ ...form, createTask: event.target.checked })} /><span><strong>Create a review task</strong><small>Assigned inside CRM with high priority.</small></span></label><label><input type="checkbox" checked={form.sendMessage} onChange={(event) => setForm({ ...form, sendMessage: event.target.checked })} /><span><strong>Save a sandbox email</strong><small>Records the intended reply without external delivery.</small></span></label></fieldset>{error && <div className="form-error">{error}</div>}<div className="modal-form__actions"><Button type="button" variant="ghost" onClick={() => setCreateOpen(false)}>Cancel</Button><Button type="submit">Create draft</Button></div></form></Modal>}
+    {simulation && selectedWorkflow && <div className="drawer-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setSimulation(null)}><aside className="simulation-drawer"><header><div><span className="eyebrow">FIXTURE TEST</span><h2>{selectedWorkflow.name}</h2></div><button className="icon-button" onClick={() => setSimulation(null)}>×</button></header><div className="simulation-status"><span><Play size={16} /></span><div><strong>Simulation {simulation.status}</strong><p>Fixture: sample lead · all provider side effects mocked</p></div><Pill tone={simulation.status === 'passed' ? 'green' : 'rose'}>{simulation.status}</Pill></div><div className="simulation-timeline"><div><span><Check size={14} /></span><div><strong>Trigger</strong><p>Lead created fixture accepted</p></div><small>0:00</small></div>{simulation.actions.map((action, index) => <div key={`${action.type}-${index}`}><span><Check size={14} /></span><div><strong>{action.type.replaceAll('_', ' ')}</strong><p>{action.detail}</p></div><small>{action.status}</small></div>)}</div><div className="simulation-cost"><div><span>Estimated provider cost</span><strong>${((simulation.estimated_cost_cents || 0) / 100).toFixed(2)}</strong></div><div><span>External effects</span><strong>Mocked</strong></div></div><footer><Button variant="secondary" onClick={() => void simulate(selectedWorkflow.id)}><RotateCcw size={15} /> Run again</Button>{selectedWorkflow.status !== 'published' && <Button onClick={() => void publish(selectedWorkflow.id)}>Publish workflow</Button>}</footer></aside></div>}
+  </div>;
+}
+
+const defaultLeadFields: LeadFormField[] = [
+  { key: 'first_name', label: 'First name', type: 'text', required: true },
+  { key: 'last_name', label: 'Last name', type: 'text', required: true },
+  { key: 'email', label: 'Work email', type: 'email', required: true },
+  { key: 'phone', label: 'Mobile phone', type: 'tel' },
+  { key: 'company_name', label: 'Company', type: 'text' },
 ];
 
-export function AutomationsPage() {
-  const [simulation, setSimulation] = useState(false);
-  return <div><PageHeader eyebrow="SAFE AUTOMATION" title="Automations" description="Build powerful customer journeys you can test, inspect, and reverse." actions={<><Button variant="secondary" onClick={() => setSimulation(true)}><Play size={16} /> Run simulation</Button><Button><Plus size={16} /> New workflow</Button></>} /><section className="automation-stats"><article><span><Zap size={18} /></span><div><strong>316</strong><small>active enrollments</small></div></article><article><span><CheckCircle2 size={18} /></span><div><strong>98.7%</strong><small>successful actions</small></div></article><article><span><Clock3 size={18} /></span><div><strong>12.4 hrs</strong><small>saved this week</small></div></article><article><span><CircleDollarSign size={18} /></span><div><strong>$28.16</strong><small>provider cost this month</small></div></article></section><section className="panel data-panel"><div className="table-toolbar"><label className="search-field"><Search size={16} /><input placeholder="Search workflows…" /></label><button className="button button--secondary button--sm"><Filter size={15} /> Status</button></div><div className="data-table-wrap"><table className="data-table automation-table"><thead><tr><th>Workflow</th><th>Trigger</th><th>Status</th><th>Enrolled</th><th>Goal rate</th><th>Updated</th><th /></tr></thead><tbody>{automationRows.map((row) => <tr key={row.name}><td><div className="automation-name"><span><GitBranch size={16} /></span><strong>{row.name}</strong></div></td><td>{row.trigger}</td><td><Pill tone={row.status === 'Live' ? 'green' : row.status === 'Canary' ? 'purple' : row.status === 'Draft' ? 'neutral' : 'amber'}>{row.status === 'Live' && <span className="pulse-dot" />}{row.status}</Pill></td><td>{row.enrolled}</td><td>{row.conversion}</td><td>{row.updated}</td><td><button className="icon-button"><MoreHorizontal size={16} /></button></td></tr>)}</tbody></table></div></section><section className="automation-callout"><div><span><WandSparkles size={20} /></span><div><h3>Build from plain language</h3><p>Describe the outcome. AI will draft a workflow with test fixtures, cost estimates, and approval gates.</p></div></div><button className="button button--secondary">Describe a workflow <ArrowRight size={15} /></button></section>{simulation && <div className="drawer-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setSimulation(false)}><aside className="simulation-drawer"><header><div><span className="eyebrow">VIRTUAL TEST RUN</span><h2>New lead speed-to-contact</h2></div><button className="icon-button" onClick={() => setSimulation(false)}>×</button></header><div className="simulation-status"><span><Play size={16} /></span><div><strong>Simulation passed</strong><p>Fixture: Qualified website lead · Virtual time: 2 days</p></div><Pill tone="green">No errors</Pill></div><div className="simulation-timeline">{[['Trigger', 'Form “Book a consultation” submitted', '0:00'], ['AI qualify', 'Score 84 · reason: budget and timeline matched', '0:01'], ['Human approval', 'Mock approval granted by workspace admin', '0:03'], ['Send SMS', 'Mocked · consent valid · quiet hours clear', '0:04'], ['Wait', 'Virtual time advanced', '+2 hrs'], ['Create task', 'Follow up with Maya Chen', '2:00']].map(([name, detail, time], index) => <div key={name}><span>{index < 6 ? <Check size={14} /> : index + 1}</span><div><strong>{name}</strong><p>{detail}</p></div><small>{time}</small></div>)}</div><div className="simulation-cost"><div><span>Estimated provider cost</span><strong>$0.018 / enrollment</strong></div><div><span>Estimated for 1,000 contacts</span><strong>$18.00</strong></div><div><span>Budget cap</span><strong>$25.00</strong></div></div><footer><button className="button button--secondary"><RotateCcw size={15} /> Change fixture</button><button className="button button--primary">Publish to 5% canary</button></footer></aside></div>}</div>;
+export function FormsPage() {
+  const { leadForms, pipelines, createLeadForm, publishLeadForm, workspace, mode } = useCRM();
+  const [createOpen, setCreateOpen] = useState(false);
+  const [error, setError] = useState('');
+  const [publishing, setPublishing] = useState('');
+  const pipeline = pipelines[0];
+  const [form, setForm] = useState({ name: 'Book a consultation', slug: 'book-a-consultation', createOpportunity: true });
+
+  async function create(event: React.FormEvent) {
+    event.preventDefault(); setError('');
+    try {
+      await createLeadForm({
+        name: form.name,
+        slug: form.slug,
+        fields: defaultLeadFields,
+        pipeline_id: pipeline?.id,
+        stage_id: pipeline?.stages[0]?.id,
+        create_opportunity: form.createOpportunity,
+        opportunity_name: form.name,
+      });
+      setCreateOpen(false);
+    } catch (createError) { setError(createError instanceof Error ? createError.message : 'Lead form could not be created.'); }
+  }
+
+  async function publish(id: string) {
+    setPublishing(id); setError('');
+    try { await publishLeadForm(id); }
+    catch (publishError) { setError(publishError instanceof Error ? publishError.message : 'Lead form could not be published.'); }
+    finally { setPublishing(''); }
+  }
+
+  return <div><PageHeader eyebrow="LEAD CAPTURE" title="Lead forms" description="Create public forms that deduplicate contacts, capture channel consent, and optionally open pipeline opportunities." actions={<Button onClick={() => setCreateOpen(true)}><Plus size={16} /> New lead form</Button>} />
+    <section className="sandbox-notice"><ShieldCheck size={17} /><span><strong>Consent is never implied.</strong> Every public form shows separate email and SMS choices and stores the disclosure, source, form version, and timestamp with the contact.</span></section>
+    <div className="lead-form-grid">{leadForms.map((leadForm) => {
+      const publicSlug = leadForm.public_id || leadForm.slug || leadForm.id;
+      const publicPath = `/forms/${mode === 'demo' ? 'demo' : workspace?.slug || 'workspace'}/${publicSlug}`;
+      return <article className="panel lead-form-card" key={leadForm.id}><header><span className="lead-form-icon"><FileText size={20} /></span><Pill tone={leadForm.status === 'published' ? 'green' : 'neutral'}>{leadForm.status}</Pill></header><h2>{leadForm.name}</h2><p>{leadForm.fields.length} fields · {leadForm.create_opportunity ? 'Creates an opportunity' : 'Contact only'}</p><div className="lead-form-metrics"><span><strong>{leadForm.submission_count || 0}</strong><small>submissions</small></span><span><strong>{leadForm.status === 'published' ? 'On' : 'Off'}</strong><small>public capture</small></span></div><div className="lead-form-link"><code>{publicPath}</code><button onClick={() => void navigator.clipboard?.writeText(`${window.location.origin}/crm${publicPath}`)}><Copy size={14} /> Copy</button></div><footer>{leadForm.status === 'published' ? <Link target="_blank" className="button button--secondary button--sm" to={publicPath}>Open public form <ArrowRight size={14} /></Link> : <Button size="sm" onClick={() => void publish(leadForm.id)} disabled={publishing === leadForm.id}>{publishing === leadForm.id ? 'Publishing…' : 'Publish form'}</Button>}<span>{leadForm.updated_at ? `Updated ${new Date(leadForm.updated_at).toLocaleDateString()}` : 'Ready to configure'}</span></footer></article>;
+    })}</div>
+    {!leadForms.length && <section className="panel"><EmptyState title="Create your first lead form" description="Start with contact details, explicit channel consent, and optional opportunity creation." action={<Button onClick={() => setCreateOpen(true)}>Create form</Button>} /></section>}
+    {error && <div className="toast-error" onClick={() => setError('')}>{error}</div>}
+    {createOpen && <Modal title="Create a lead form" description="The alpha form starts with five standard contact fields and explicit consent choices." onClose={() => setCreateOpen(false)}><form className="modal-form" onSubmit={create}><label>Form name<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label><label>Public slug<input required pattern="[a-z0-9-]+" value={form.slug} onChange={(event) => setForm({ ...form, slug: event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-') })} /></label><div className="field-preview"><span className="eyebrow">INCLUDED FIELDS</span>{defaultLeadFields.map((field) => <span key={field.key}><Check size={13} /> {field.label}{field.required ? ' · required' : ''}</span>)}</div><label className="checkbox-row"><input type="checkbox" checked={form.createOpportunity} onChange={(event) => setForm({ ...form, createOpportunity: event.target.checked })} /><span>Create an opportunity in {pipeline?.name || 'the default pipeline'} after submission.</span></label>{error && <div className="form-error">{error}</div>}<div className="modal-form__actions"><Button type="button" variant="ghost" onClick={() => setCreateOpen(false)}>Cancel</Button><Button type="submit">Create draft</Button></div></form></Modal>}
+  </div>;
 }
 
 export function SitesPage() {
   const [tab, setTab] = useState('Sites');
   const assets = [{ name: 'Northstar homepage', type: 'Website', status: 'Published', updated: '2 days ago', visits: '2,481', conversion: '4.8%' }, { name: 'Strategy call funnel', type: 'Funnel', status: 'Published', updated: '5 days ago', visits: '884', conversion: '12.3%' }, { name: 'Q3 growth guide', type: 'Landing page', status: 'Draft', updated: 'Yesterday', visits: '—', conversion: '—' }];
-  return <div><PageHeader eyebrow="CREATE & ACQUIRE" title="Sites & campaigns" description="Create customer experiences from one reusable, accessible block system." actions={<Button><Plus size={16} /> Create new</Button>} /><div className="section-tabs">{['Sites', 'Email', 'Forms', 'Social', 'Templates'].map((item) => <button key={item} onClick={() => setTab(item)} className={tab === item ? 'active' : ''}>{item}</button>)}</div>{tab === 'Sites' ? <><div className="asset-grid">{assets.map((asset, index) => <article className="asset-card" key={asset.name}><div className={`asset-card__preview asset-card__preview--${index + 1}`}><div className="mini-browser"><span /><span /><span /></div><div className="mini-page"><i /><strong /><p /><p /><button /></div><span className="asset-type"><Globe2 size={13} /> {asset.type}</span></div><div className="asset-card__body"><header><div><h3>{asset.name}</h3><span>Updated {asset.updated}</span></div><button className="icon-button"><MoreHorizontal size={16} /></button></header><div><Pill tone={asset.status === 'Published' ? 'green' : 'neutral'}>{asset.status}</Pill><span><strong>{asset.visits}</strong> visits</span><span><strong>{asset.conversion}</strong> conversion</span></div></div></article>)}</div><ReadinessPanel icon={<LayoutTemplate size={30} />} eyebrow="UNIFIED BLOCK ENGINE" title="Build once, reuse everywhere." description="The same responsive sections will power sites, funnels, emails, forms, stores, courses, and portals—without trapping your source in generated HTML." bullets={['Responsive, accessible output by default', 'Version history, preview, and one-click rollback', 'Reusable sections, variables, experiments, and custom domains']} action={<Button variant="secondary">Explore the builder roadmap <ArrowRight size={15} /></Button>} /></> : <ReadinessPanel icon={tab === 'Email' ? <Mail size={30} /> : tab === 'Forms' ? <FileText size={30} /> : <LayoutTemplate size={30} />} title={`${tab} workspace is ready for configuration.`} description="The shared builder foundation is in place. Connect the appropriate provider and choose a starting template to activate this module." bullets={['Uses the same CRM records and segmentation', 'Draft, preview, approval, and rollback built in', 'Analytics return to the complete customer timeline']} action={<Button>Configure {tab.toLowerCase()}</Button>} />}</div>;
+  return <div><PageHeader eyebrow="CREATE & ACQUIRE" title="Sites & campaigns" description="Create customer experiences from one reusable, accessible block system." actions={<Button><Plus size={16} /> Create new</Button>} /><div className="section-tabs">{['Sites', 'Email', 'Forms', 'Social', 'Templates'].map((item) => <button key={item} onClick={() => setTab(item)} className={tab === item ? 'active' : ''}>{item}</button>)}</div>{tab === 'Sites' ? <><div className="asset-grid">{assets.map((asset, index) => <article className="asset-card" key={asset.name}><div className={`asset-card__preview asset-card__preview--${index + 1}`}><div className="mini-browser"><span /><span /><span /></div><div className="mini-page"><i /><strong /><p /><p /><button /></div><span className="asset-type"><Globe2 size={13} /> {asset.type}</span></div><div className="asset-card__body"><header><div><h3>{asset.name}</h3><span>Updated {asset.updated}</span></div><button className="icon-button"><MoreHorizontal size={16} /></button></header><div><Pill tone={asset.status === 'Published' ? 'green' : 'neutral'}>{asset.status}</Pill><span><strong>{asset.visits}</strong> visits</span><span><strong>{asset.conversion}</strong> conversion</span></div></div></article>)}</div><ReadinessPanel icon={<LayoutTemplate size={30} />} eyebrow="UNIFIED BLOCK ENGINE" title="Build once, reuse everywhere." description="The same responsive sections will power sites, funnels, emails, stores, courses, and portals—without trapping your source in generated HTML." bullets={['Responsive, accessible output by default', 'Version history, preview, and one-click rollback', 'Reusable sections, variables, experiments, and custom domains']} action={<Button variant="secondary">Explore the builder roadmap <ArrowRight size={15} /></Button>} /></> : tab === 'Forms' ? <ReadinessPanel icon={<FileText size={30} />} eyebrow="WORKING IN EXTERNAL ALPHA" title="Lead forms are live in their own workspace." description="Create, publish, and test consent-aware lead capture without waiting for the broader site builder." bullets={['Public forms create or deduplicate contacts', 'Separate email and SMS consent evidence', 'Optional opportunity and workflow enrollment']} action={<Link className="button button--primary" to="../forms">Open lead forms <ArrowRight size={15} /></Link>} /> : <ReadinessPanel icon={tab === 'Email' ? <Mail size={30} /> : <LayoutTemplate size={30} />} title={`${tab} workspace is ready for configuration.`} description="The shared builder foundation is in place. Connect the appropriate provider and choose a starting template to activate this module." bullets={['Uses the same CRM records and segmentation', 'Draft, preview, approval, and rollback built in', 'Analytics return to the complete customer timeline']} action={<Button>Configure {tab.toLowerCase()}</Button>} />}</div>;
 }
 
 const projects = [{ name: 'Roam Works lifecycle launch', client: 'Roam Works', progress: 72, status: 'On track', due: 'Aug 14', tasks: '18 / 25' }, { name: 'Copper Lane revenue ops', client: 'Copper Lane', progress: 48, status: 'At risk', due: 'Aug 28', tasks: '12 / 31' }, { name: 'Kinship multi-location rollout', client: 'Kinship Home', progress: 24, status: 'On track', due: 'Sep 18', tasks: '7 / 29' }, { name: 'Atlas brand expansion', client: 'Atlas & Co.', progress: 8, status: 'Planning', due: 'Oct 02', tasks: '2 / 24' }];

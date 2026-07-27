@@ -1,13 +1,38 @@
 import type {
   ApiErrorShape,
+  Appointment,
   AuthPayload,
+  BillingInvoice,
+  BillingInterval,
+  BillingPlanCode,
+  BillingSummary,
+  BillingSubscription,
+  BillingUsageSummary,
+  BookingSlot,
+  Calendar,
   Contact,
+  ConsentRecord,
+  ConsentChannel,
+  Conversation,
+  ConversationMessage,
+  Invitation,
+  LeadForm,
+  LeadSubmission,
   MePayload,
+  MessageResponse,
   Opportunity,
   Paginated,
   Pipeline,
+  PlatformBillingMetrics,
+  PlatformBillingTransaction,
+  PublicBookingCalendar,
+  PublicLeadForm,
   Task,
+  Workflow,
+  WorkflowRun,
+  WorkflowSimulation,
   Workspace,
+  HostedBillingSession,
 } from './types';
 
 const API_BASE = (import.meta.env.VITE_CRM_API_BASE || '/api/crm/v1').replace(/\/$/, '');
@@ -128,11 +153,27 @@ export const crmApi = {
     me: () => request<MePayload>('/auth/me'),
     refresh: () => request<{ access_expires_at: string }>('/auth/refresh', json('POST')),
     logout: () => request<void>('/auth/logout', json('POST')),
+    requestEmailVerification: (email?: string) =>
+      request<MessageResponse>('/auth/email-verification/request', json('POST', email ? { email } : {})),
+    confirmEmailVerification: (token: string) =>
+      request<MessageResponse>('/auth/email-verification/confirm', json('POST', { token })),
+    requestPasswordReset: (email: string) =>
+      request<MessageResponse>('/auth/password-reset/request', json('POST', { email })),
+    confirmPasswordReset: (token: string, password: string) =>
+      request<MessageResponse>('/auth/password-reset/confirm', json('POST', { token, password })),
+    acceptInvitation: (payload: { token: string; full_name?: string; password?: string }) =>
+      request<MessageResponse>('/invitations/accept', json('POST', payload, true)),
   },
   organizations: {
     list: () => request<unknown[]>('/organizations'),
     createWorkspace: (organizationId: string, payload: { name: string; slug?: string; timezone?: string }) =>
       request<Workspace>(`/organizations/${organizationId}/workspaces`, json('POST', payload, true)),
+    invitations: (organizationId: string) =>
+      request<Invitation[]>(`/organizations/${organizationId}/invitations`),
+    invite: (
+      organizationId: string,
+      payload: { email: string; role: string; workspace_ids: string[]; permissions?: string[] },
+    ) => request<Invitation>(`/organizations/${organizationId}/invitations`, json('POST', payload, true)),
   },
   contacts: {
     list: (workspaceId: string, query = '') =>
@@ -186,6 +227,164 @@ export const crmApi = {
       request<Task>(
         `/workspaces/${workspaceId}/tasks/${taskId}/status`,
         json('POST', { status, version }, true),
+      ),
+  },
+  consents: {
+    list: (workspaceId: string, contactId: string) =>
+      request<ConsentRecord[]>(`/workspaces/${workspaceId}/contacts/${contactId}/consents`),
+    record: (
+      workspaceId: string,
+      contactId: string,
+      payload: Pick<ConsentRecord, 'channel' | 'status' | 'source'> & Partial<ConsentRecord>,
+    ) => request<ConsentRecord>(
+      `/workspaces/${workspaceId}/contacts/${contactId}/consents`,
+      json('POST', payload, true),
+    ),
+  },
+  leadForms: {
+    list: (workspaceId: string) => request<LeadForm[]>(`/workspaces/${workspaceId}/lead-forms`),
+    create: (
+      workspaceId: string,
+      payload: Pick<LeadForm, 'name'> & Partial<LeadForm>,
+    ) => request<LeadForm>(`/workspaces/${workspaceId}/lead-forms`, json('POST', payload, true)),
+    publish: (workspaceId: string, formId: string) =>
+      request<LeadForm>(`/workspaces/${workspaceId}/lead-forms/${formId}/publish`, json('POST', {}, true)),
+    publicGet: (slug: string) => request<PublicLeadForm>(`/public/forms/${encodeURIComponent(slug)}`),
+    submit: (
+      slug: string,
+      payload: {
+        first_name: string;
+        last_name: string;
+        email?: string;
+        phone?: string;
+        company_name?: string;
+        custom_fields?: Record<string, unknown>;
+        consents?: Partial<Record<ConsentChannel, boolean>>;
+      },
+    ) => request<LeadSubmission>(`/public/forms/${encodeURIComponent(slug)}/submissions`, json('POST', payload, true)),
+  },
+  conversations: {
+    list: (workspaceId: string) =>
+      list<Conversation>(`/workspaces/${workspaceId}/conversations`).then((result) => result.items),
+    create: (workspaceId: string, contactId: string, channel: Conversation['channel']) =>
+      request<Conversation>(`/workspaces/${workspaceId}/conversations`, json('POST', { contact_id: contactId, channel }, true)),
+    messages: (workspaceId: string, conversationId: string) =>
+      list<ConversationMessage>(`/workspaces/${workspaceId}/conversations/${conversationId}/messages`).then((result) =>
+        result.items.slice().reverse().map((message) => ({ ...message, sandbox: message.status.startsWith('sandbox') })),
+      ),
+    send: (workspaceId: string, conversationId: string, body: string, channel?: Conversation['channel']) =>
+      request<ConversationMessage>(
+        `/workspaces/${workspaceId}/conversations/${conversationId}/messages`,
+        json('POST', { body, channel }, true),
+      ),
+  },
+  calendars: {
+    list: (workspaceId: string) => request<Calendar[]>(`/workspaces/${workspaceId}/calendars`),
+    create: (
+      workspaceId: string,
+      payload: Pick<Calendar, 'name' | 'slug' | 'timezone' | 'duration_minutes' | 'availability'>,
+    ) => request<Calendar>(`/workspaces/${workspaceId}/calendars`, json('POST', payload, true)),
+    appointments: (workspaceId: string) =>
+      list<Appointment>(`/workspaces/${workspaceId}/appointments`).then((result) => result.items),
+    publicGet: (slug: string) =>
+      request<PublicBookingCalendar>(`/public/booking/${encodeURIComponent(slug)}`),
+    slots: async (slug: string, date: string) => {
+      const result = await request<{ date: string; timezone: string; slots: string[] }>(
+        `/public/booking/${encodeURIComponent(slug)}/slots?date=${encodeURIComponent(date)}`,
+      );
+      return result.slots.map((startAt) => ({ start_at: startAt, end_at: startAt } satisfies BookingSlot));
+    },
+    book: (
+      slug: string,
+      payload: {
+        start_at: string;
+        first_name: string;
+        last_name: string;
+        email: string;
+        phone?: string;
+        timezone?: string;
+      },
+    ) => request<{
+      appointment_id: string;
+      contact_id: string;
+      start_at: string;
+      end_at: string;
+      status: string;
+    }>(`/public/booking/${encodeURIComponent(slug)}/bookings`, json('POST', payload, true)),
+  },
+  workflows: {
+    list: (workspaceId: string) => request<Workflow[]>(`/workspaces/${workspaceId}/workflows`),
+    create: (
+      workspaceId: string,
+      payload: Pick<Workflow, 'name' | 'trigger' | 'actions'>,
+    ) => request<Workflow>(`/workspaces/${workspaceId}/workflows`, json('POST', payload, true)),
+    simulate: async (workspaceId: string, workflowId: string, contactId?: string) => {
+      const result = await request<{
+        trigger: string;
+        actions: Workflow['actions'];
+        actions_count: number;
+        estimated_cost_cents: number;
+      }>(
+        `/workspaces/${workspaceId}/workflows/${workflowId}/simulate`,
+        json('POST', contactId ? { contact_id: contactId } : {}, true),
+      );
+      return {
+        status: 'passed',
+        estimated_cost_cents: result.estimated_cost_cents,
+        actions: result.actions.map((action) => ({
+          type: action.type,
+          status: 'mocked',
+          detail: action.type === 'create_task' ? `Create task: ${action.title || 'Untitled task'}` : action.type === 'send_sandbox_message' ? `Save sandbox ${action.channel || 'message'} without delivery.` : `Apply ${action.type}.`,
+        })),
+      } satisfies WorkflowSimulation;
+    },
+    publish: (workspaceId: string, workflowId: string) =>
+      request<Workflow>(`/workspaces/${workspaceId}/workflows/${workflowId}/publish`, json('POST', {}, true)),
+    run: (workspaceId: string, workflowId: string, contactId: string) =>
+      request<WorkflowRun>(
+        `/workspaces/${workspaceId}/workflows/${workflowId}/run`,
+        json('POST', { contact_id: contactId, event: 'lead.created' }, true),
+      ),
+  },
+  billing: {
+    summary: (organizationId: string) =>
+      request<BillingSummary>(`/organizations/${organizationId}/billing/summary`),
+    invoices: (organizationId: string) =>
+      list<BillingInvoice>(`/organizations/${organizationId}/billing/invoices?limit=25`),
+    usage: (organizationId: string, periodStart?: string, periodEnd?: string) => {
+      const query = new URLSearchParams();
+      if (periodStart) query.set('period_start', periodStart);
+      if (periodEnd) query.set('period_end', periodEnd);
+      const suffix = query.size ? `?${query.toString()}` : '';
+      return request<BillingUsageSummary>(`/organizations/${organizationId}/billing/usage${suffix}`);
+    },
+    createCheckoutSession: (
+      organizationId: string,
+      payload: { plan_code: Exclude<BillingPlanCode, 'enterprise'>; billing_interval: BillingInterval },
+    ) => request<HostedBillingSession>(
+      `/organizations/${organizationId}/billing/checkout`,
+      json('POST', payload, true),
+    ),
+    createPortalSession: (organizationId: string) =>
+      request<HostedBillingSession>(
+        `/organizations/${organizationId}/billing/portal`,
+        json('POST', {}, true),
+      ),
+  },
+  platformBilling: {
+    overview: () => request<PlatformBillingMetrics>('/admin/billing/overview'),
+    subscriptions: (status?: string) =>
+      list<BillingSubscription>(`/admin/billing/subscriptions${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+    transactions: (status?: string) =>
+      list<PlatformBillingTransaction>(`/admin/billing/transactions${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+    linkEnterpriseSubscription: (organizationId: string, stripeSubscriptionId: string) =>
+      request<BillingSubscription>(
+        '/admin/billing/subscriptions/enterprise',
+        json('POST', {
+          organization_id: organizationId,
+          stripe_subscription_id: stripeSubscriptionId,
+          confirmation: 'LINK_APPROVED_ENTERPRISE_SUBSCRIPTION',
+        }, true),
       ),
   },
 };

@@ -63,6 +63,16 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def create_action_token(identifier: str, purpose: str, subject: str) -> str:
+    """Create a reproducible opaque token without persisting raw token material."""
+
+    settings = get_settings()
+    secret = settings.action_token_secret or settings.refresh_secret
+    message = f"{identifier}:{purpose}:{subject}".encode("utf-8")
+    signature = hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
+    return f"{identifier}.{signature}"
+
+
 def new_csrf_token() -> str:
     return secrets.token_urlsafe(32)
 

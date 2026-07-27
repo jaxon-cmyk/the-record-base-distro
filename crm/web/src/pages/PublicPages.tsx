@@ -1,12 +1,16 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
+  AlertTriangle,
+  BadgeCheck,
   Bot,
+  Building2,
   Check,
   ChevronRight,
   CircleCheck,
   Clock3,
+  CreditCard,
   Eye,
   EyeOff,
   GitBranch,
@@ -20,12 +24,13 @@ import {
   Quote,
   ShieldCheck,
   Sparkles,
+  ServerCog,
   UsersRound,
   WalletCards,
   X,
   Zap,
 } from 'lucide-react';
-import { brand, plans } from '../config/brand';
+import { brand, planComparison, plans } from '../config/brand';
 import { useCRM } from '../state/CRMContext';
 import { BrandMark, Button, Pill } from '../components/UI';
 
@@ -125,10 +130,11 @@ export function LandingPage() {
               <button className="button button--secondary" onClick={openDemo}><Play size={16} fill="currentColor" /> Explore live demo</button>
             </div>
             <div className="hero__proof">
-              <span><Check size={14} /> No credit card</span>
-              <span><Check size={14} /> Setup in minutes</span>
+              <span><Check size={14} /> 14-day trial</span>
+              <span><Check size={14} /> Secure Stripe checkout</span>
               <span><Check size={14} /> Cancel anytime</span>
             </div>
+            <p className="hero__roadmap-note"><ShieldCheck size={14} /> Core CRM and Stripe billing are in external alpha. AI operators, builders, omnichannel providers, and client operations are staged roadmap modules.</p>
           </div>
           <ProductPreview />
         </section>
@@ -148,7 +154,7 @@ export function LandingPage() {
             <article className="feature-card feature-card--large feature-card--dark">
               <span className="feature-card__icon"><Bot size={21} /></span>
               <div>
-                <span className="eyebrow">SAFE AI OPERATORS</span>
+                <span className="eyebrow">SAFE AI OPERATORS · ROADMAP</span>
                 <h3>AI that works with your team—not around it.</h3>
                 <p>Qualify, draft, schedule, forecast, and follow up with clear permissions, budgets, evidence, and human approvals.</p>
               </div>
@@ -160,21 +166,21 @@ export function LandingPage() {
             </article>
             <article className="feature-card feature-card--mint">
               <span className="feature-card__icon"><MessagesSquare size={21} /></span>
-              <span className="eyebrow">ONE INBOX</span>
+              <span className="eyebrow">ONE INBOX · SANDBOX NOW</span>
               <h3>Every conversation stays connected.</h3>
               <p>Email, text, voice, chat, and social—all on one customer timeline.</p>
               <div className="channel-row"><span>SMS</span><span>Email</span><span>WhatsApp</span><span>Voice</span></div>
             </article>
             <article className="feature-card">
               <span className="feature-card__icon"><GitBranch size={21} /></span>
-              <span className="eyebrow">SAFE AUTOMATION</span>
+              <span className="eyebrow">SAFE AUTOMATION · BASIC ALPHA</span>
               <h3>Test before anything goes live.</h3>
               <p>Simulate timing, branches, side effects, and cost. Canary, pause, replay, or roll back with confidence.</p>
               <div className="workflow-mini"><span>New lead</span><i /><span>AI qualify</span><i /><span>Human approve</span></div>
             </article>
             <article className="feature-card">
               <span className="feature-card__icon"><Network size={21} /></span>
-              <span className="eyebrow">UNIVERSAL RECORDS</span>
+              <span className="eyebrow">UNIVERSAL RECORDS · ROADMAP</span>
               <h3>Your business model, not ours.</h3>
               <p>Connect people, companies, projects, properties, subscriptions, or any object you invent.</p>
               <div className="object-network"><span>Contact</span><i /><span>Project</span><i /><span>Invoice</span></div>
@@ -182,7 +188,7 @@ export function LandingPage() {
             <article className="feature-card feature-card--large feature-card--sand">
               <div>
                 <span className="feature-card__icon"><Layers3 size={21} /></span>
-                <span className="eyebrow">CLIENT OPERATIONS</span>
+                <span className="eyebrow">CLIENT OPERATIONS · ROADMAP</span>
                 <h3>Close the deal, then deliver the promise.</h3>
                 <p>Projects, tickets, files, approvals, invoices, and a polished customer portal live beside the sale.</p>
               </div>
@@ -235,21 +241,25 @@ export function LandingPage() {
           </div>
           <div className="pricing-grid">
             {plans.map((plan) => (
-              <article className={`pricing-card ${plan.featured ? 'pricing-card--featured' : ''}`} key={plan.code}>
+              <article className={`pricing-card ${plan.featured ? 'pricing-card--featured' : ''} ${plan.salesAssisted ? 'pricing-card--enterprise' : ''}`} key={plan.code}>
                 {plan.featured && <span className="pricing-card__flag">MOST POPULAR</span>}
                 <div className="pricing-card__head">
                   <h3>{plan.name}</h3>
                   <p>{plan.description}</p>
-                  <div className="price"><strong>${annual ? Math.round(plan.annual / 12) : plan.monthly}</strong><span>/ month</span></div>
-                  {annual && <small>Billed ${plan.annual.toLocaleString()} annually</small>}
+                  <div className="price"><strong>{plan.salesAssisted ? 'Custom' : `$${annual ? Math.round(plan.annual / 12) : plan.monthly}`}</strong>{!plan.salesAssisted && <span>/ month</span>}</div>
+                  {plan.salesAssisted ? <small>Tailored agreement and rollout</small> : annual && <small>Billed ${plan.annual.toLocaleString()} annually</small>}
                 </div>
                 <div className="pricing-card__scale">{plan.scale}</div>
                 <ul>{plan.features.map((feature) => <li key={feature}><Check size={15} /> {feature}</li>)}</ul>
-                <Link className={`button ${plan.featured ? 'button--primary' : 'button--secondary'}`} to={`/signup?plan=${plan.code}`}>Start free <ArrowRight size={16} /></Link>
+                <Link className={`button ${plan.featured ? 'button--primary' : 'button--secondary'}`} to={plan.salesAssisted ? '/enterprise' : `/signup?plan=${plan.code}`}>{plan.salesAssisted ? 'Talk to sales' : 'Start free'} <ArrowRight size={16} /></Link>
               </article>
             ))}
           </div>
           <p className="pricing-note">Additional staff: $10/month · Additional active contacts: $10 per 10,000 · Managed provider usage: provider cost + 20%</p>
+          <div className="plan-comparison">
+            <header><div><span className="eyebrow">PLAN COMPARISON</span><h3>See what changes as you grow.</h3></div><span>Every plan includes secure data export, audit history, and budget controls.</span></header>
+            <div className="plan-comparison__scroll"><table><thead><tr><th>Capability</th>{plans.map((plan) => <th key={plan.code}>{plan.name}</th>)}</tr></thead><tbody>{planComparison.map((row) => <tr key={row.feature}><th>{row.feature}</th><td>{row.starter}</td><td>{row.pro}</td><td>{row.agency}</td><td>{row.enterprise}</td></tr>)}</tbody></table></div>
+          </div>
         </section>
 
         <section className="security-section" id="security">
@@ -275,12 +285,33 @@ export function LandingPage() {
       <footer className="public-footer">
         <div><BrandMark /><p>{brand.tagline}</p></div>
         <div><strong>Product</strong><a href="#platform">Platform</a><a href="#pricing">Pricing</a><Link to="/login">Log in</Link></div>
-        <div><strong>Company</strong><a href="#why">Why CRM</a><a href="#security">Security</a><a href="mailto:hello@yourcrm.com">Contact</a></div>
+        <div><strong>Company</strong><a href="#why">Why CRM</a><a href="#security">Security</a><a href={brand.enterpriseSalesUrl}>Contact</a></div>
         <div><strong>Legal</strong><a href="#">Privacy</a><a href="#">Terms</a><a href="#">Status</a></div>
         <small>© {new Date().getFullYear()} CRM. All rights reserved.</small>
       </footer>
     </div>
   );
+}
+
+export function EnterprisePage() {
+  return <div className="enterprise-site">
+    <header className="enterprise-nav"><Link to="/"><BrandMark /></Link><nav><Link to="/">Platform</Link><Link to="/#pricing">Plans</Link><Link to="/login">Log in</Link><a className="button button--primary button--sm" href={brand.enterpriseSalesUrl}>Talk to sales</a></nav></header>
+    <main>
+      <section className="enterprise-hero">
+        <div className="enterprise-hero__glow" />
+        <div><Pill tone="lime"><Building2 size={13} /> CRM Enterprise</Pill><h1>Customer operations,<br /><span>built around your organization.</span></h1><p>Enterprise is a sales-assisted roadmap package combining the CRM foundation with tailored governance, migrations, environments, and a dedicated success program as those capabilities reach production readiness.</p><div className="enterprise-hero__actions"><a className="button button--primary" href={brand.enterpriseSalesUrl}>Request a consultation <ArrowRight size={16} /></a><Link className="button button--dark-ghost" to="/">Explore the platform</Link></div><small>No instant checkout. Your agreement, rollout, security requirements, and scale are reviewed together.</small></div>
+        <aside><span className="eyebrow">ENTERPRISE CONTROL PLANE</span>{[['Identity', 'SAML SSO · SCIM · custom roles'], ['Infrastructure', 'Dedicated environments · regional controls'], ['Governance', 'Policy inheritance · audit exports'], ['Reliability', 'Contracted SLA · named escalation']].map(([label, value]) => <div key={label}><BadgeCheck size={17} /><span><strong>{label}</strong><small>{value}</small></span></div>)}</aside>
+      </section>
+      <section className="enterprise-proof"><span>DESIGNED FOR COMPLEX OPERATING MODELS</span><div>{[['SAML + SCIM', 'Centralize identity and lifecycle controls.'], ['Dedicated scale', 'Shape capacity, environments, and recovery targets.'], ['Migration program', 'Plan, validate, reconcile, and roll back.'], ['Success partnership', 'Named technical and operational ownership.']].map(([title, text], index) => <article key={title}><i>0{index + 1}</i><strong>{title}</strong><p>{text}</p></article>)}</div></section>
+      <section className="enterprise-capabilities">
+        <div><span className="eyebrow">GOVERN WITHOUT SLOWING DOWN</span><h2>A platform your teams can trust—and your operators can control.</h2><p>Enterprise starts with Agency capabilities, then adds the security, deployment, support, and commercial flexibility required by larger organizations.</p></div>
+        <div className="enterprise-capability-grid"><article><ShieldCheck size={22} /><h3>Security partnership</h3><p>Security review support, identity lifecycle controls, permission design, audit exports, and incident escalation.</p></article><article><ServerCog size={22} /><h3>Deployment architecture</h3><p>Dedicated environment options, migration rehearsals, capacity planning, recovery objectives, and release coordination.</p></article><article><UsersRound size={22} /><h3>Operating model design</h3><p>Map business units, client workspaces, roles, blueprints, budgets, and reporting into one clear hierarchy.</p></article><article><WalletCards size={22} /><h3>Commercial flexibility</h3><p>Annual agreements, custom scale allowances, rollout schedules, procurement support, and consolidated billing.</p></article></div>
+      </section>
+      <section className="enterprise-process"><div><span className="eyebrow">A CLEAR PATH TO LAUNCH</span><h2>From requirements to a measured rollout.</h2></div><ol><li><span>1</span><div><strong>Discovery</strong><p>Align on scale, workflows, security, migration, and success criteria.</p></div></li><li><span>2</span><div><strong>Solution design</strong><p>Receive a written architecture, implementation path, agreement, and rollout plan.</p></div></li><li><span>3</span><div><strong>Validation</strong><p>Configure a safe environment, migrate representative data, and run acceptance checks.</p></div></li><li><span>4</span><div><strong>Staged launch</strong><p>Roll out by team or workspace with monitoring, training, and named support.</p></div></li></ol></section>
+      <section className="enterprise-cta" id="contact"><Pill tone="lime"><Sparkles size={13} /> Sales-assisted by design</Pill><h2>Let’s design the right CRM rollout.</h2><p>Tell us about your teams, customer volume, required integrations, and timeline. We’ll turn that into a concrete plan.</p>{brand.enterpriseSalesConfigured ? <a className="button button--primary" href={brand.enterpriseSalesUrl}>Contact enterprise sales <ArrowRight size={16} /></a> : <div className="enterprise-contact-unconfigured"><AlertTriangle size={18} /><div><strong>Enterprise contact destination is not configured yet.</strong><span>The platform owner should set <code>VITE_CRM_ENTERPRISE_SALES_URL</code>. No inquiry form is shown because there is no sales-inquiry API to receive it safely.</span></div></div>}</section>
+    </main>
+    <footer className="enterprise-footer"><BrandMark /><span>{brand.tagline}</span><Link to="/">Back to CRM</Link></footer>
+  </div>;
 }
 
 type AuthVariant = 'login' | 'signup' | 'reset';
@@ -300,10 +331,11 @@ export function AuthPage({ variant }: { variant: AuthVariant }) {
     password: '',
     accepted: false,
   });
+  const requestedPlan = plans.find((plan) => plan.code === searchParams.get('plan') && !plan.salesAssisted) || plans.find((plan) => plan.code === 'pro')!;
 
   const copy = {
     login: { eyebrow: 'WELCOME BACK', title: 'Log in to your workspace', description: 'Pick up exactly where your team left off.' },
-    signup: { eyebrow: '14 DAYS FREE', title: 'Build your customer command center', description: 'No credit card. No setup fee. Your data stays yours.' },
+    signup: { eyebrow: '14-DAY TRIAL', title: 'Build your customer command center', description: 'Secure Stripe checkout. Cancel anytime. Your data stays yours.' },
     reset: { eyebrow: 'ACCOUNT RECOVERY', title: 'Reset your password', description: 'Secure self-service recovery is being activated for CRM accounts.' },
   }[variant];
 
@@ -331,9 +363,9 @@ export function AuthPage({ variant }: { variant: AuthVariant }) {
           full_name: form.fullName,
           organization_name: form.company,
           workspace_name: form.company,
-          plan_code: searchParams.get('plan') || 'pro',
+          plan_code: requestedPlan.code,
         });
-        navigate('/onboarding');
+        navigate(`/verify-email?email=${encodeURIComponent(form.email)}`);
       }
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : 'Something went wrong. Please try again.');
@@ -391,9 +423,9 @@ export function AuthPage({ variant }: { variant: AuthVariant }) {
                   <span className="password-field"><input required minLength={variant === 'signup' ? 10 : 1} pattern={variant === 'signup' ? '(?=.*[A-Za-z])(?=.*\\d).{10,}' : undefined} title={variant === 'signup' ? 'Use at least 10 characters with a letter and number.' : undefined} type={showPassword ? 'text' : 'password'} autoComplete={variant === 'login' ? 'current-password' : 'new-password'} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder={variant === 'signup' ? '10+ characters with a letter and number' : 'Your password'} /><button type="button" onClick={() => setShowPassword((value) => !value)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></span>
                 </label>
               )}
-              {variant === 'signup' && <label className="checkbox-row"><input type="checkbox" checked={form.accepted} onChange={(event) => setForm({ ...form, accepted: event.target.checked })} /><span>I agree to the Terms and Privacy Policy.</span></label>}
+              {variant === 'signup' && <><div className="signup-plan-summary"><span><strong>{requestedPlan.name} plan</strong><small>${requestedPlan.monthly}/month after the 14-day trial</small></span><Link to="/#pricing">Change plan</Link><p><CreditCard size={14} /> After email verification, a billing admin completes secure Stripe Checkout. A payment method is required to start the trial.</p></div><label className="checkbox-row"><input type="checkbox" checked={form.accepted} onChange={(event) => setForm({ ...form, accepted: event.target.checked })} /><span>I agree to the Terms and Privacy Policy.</span></label></>}
               {error && <div className="form-error">{error}</div>}
-              <Button type="submit" disabled={loading}>{loading ? 'Please wait…' : variant === 'login' ? 'Log in' : variant === 'signup' ? 'Create my workspace' : 'Check recovery status'} {!loading && <ArrowRight size={16} />}</Button>
+              <Button type="submit" disabled={loading}>{loading ? 'Please wait…' : variant === 'login' ? 'Log in' : variant === 'signup' ? 'Create account' : 'Check recovery status'} {!loading && <ArrowRight size={16} />}</Button>
             </form>
           )}
 

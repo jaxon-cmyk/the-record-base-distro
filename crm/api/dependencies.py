@@ -28,6 +28,12 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "tasks.read",
         "tasks.write",
         "audit.read",
+        "conversations.read",
+        "conversations.write",
+        "calendars.read",
+        "calendars.write",
+        "forms.read",
+        "workflows.read",
     },
     "marketing": {
         "workspace.read",
@@ -36,6 +42,13 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "pipelines.read",
         "opportunities.read",
         "tasks.read",
+        "forms.read",
+        "forms.write",
+        "workflows.read",
+        "workflows.write",
+        "conversations.read",
+        "conversations.write",
+        "calendars.read",
     },
     "support": {
         "workspace.read",
@@ -43,6 +56,9 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "opportunities.read",
         "tasks.read",
         "tasks.write",
+        "conversations.read",
+        "conversations.write",
+        "calendars.read",
     },
     "operations": {
         "workspace.read",
@@ -54,6 +70,14 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "tasks.write",
         "usage.read",
         "audit.read",
+        "forms.read",
+        "forms.write",
+        "workflows.read",
+        "workflows.write",
+        "conversations.read",
+        "conversations.write",
+        "calendars.read",
+        "calendars.write",
     },
     "analyst": {
         "workspace.read",
@@ -63,6 +87,10 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "tasks.read",
         "usage.read",
         "audit.read",
+        "forms.read",
+        "workflows.read",
+        "conversations.read",
+        "calendars.read",
     },
     "viewer": {
         "workspace.read",
@@ -70,6 +98,10 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "pipelines.read",
         "opportunities.read",
         "tasks.read",
+        "forms.read",
+        "workflows.read",
+        "conversations.read",
+        "calendars.read",
     },
     "portal_customer": set(),
 }
@@ -143,6 +175,17 @@ async def get_current_user(
 
 
 CurrentUserDep = Annotated[CurrentUser, Depends(get_current_user)]
+
+
+async def require_platform_owner(current: CurrentUserDep) -> CurrentUser:
+    """Authorize CRM platform operations independently from tenant roles."""
+
+    if not current.user.is_platform_owner:
+        raise HTTPException(status_code=404, detail="Platform resource not found")
+    return current
+
+
+PlatformOwnerDep = Annotated[CurrentUser, Depends(require_platform_owner)]
 
 
 def require_workspace_permission(permission: str):

@@ -2,18 +2,45 @@
 
 The CRM is an independent SaaS product mounted at `https://therecordbase.com/crm`. It shares only the repository and canonical domain with The Record Base. Its web bundle, API process, worker, database, credentials, sessions, billing configuration, storage, logs, and backups must remain separate from TRB.
 
+The current codebase is a working external alpha, not complete GoHighLevel
+parity. See [`docs/phase-1-status.md`](docs/phase-1-status.md) for the exact
+working flows, preview-only modules, and next release gate.
+
 ## Local development
 
 Requirements: Docker with Compose, Python 3.11+, and Node/npm.
 
+The shortest path to the complete local stack is:
+
+```bash
+ops/crm/start-local.sh
+```
+
+The command creates `crm/infra/.env` with generated local-only secrets when it
+does not exist, builds the isolated application containers, waits for the API
+and web health gates, and prints the CRM URL. Stop the stack with
+`ops/crm/stop-local.sh`. Database and object-storage volumes are preserved.
+
 1. Copy `crm/infra/environment.template` to `crm/infra/.env` and replace every `CHANGE_ME` value with local-only random values. The resulting `.env` file is ignored by Git.
-2. Start the supporting services:
+2. Start the complete local CRM stack:
 
    ```bash
-   docker compose --env-file crm/infra/.env -f crm/infra/docker-compose.yml up -d
+   docker compose --env-file crm/infra/.env -f crm/infra/docker-compose.yml up -d --build
    ```
 
-3. Create the independent Python environment and run migrations:
+   This starts the web app, API, migrations, Temporal worker, PostgreSQL,
+   Redis, Temporal, OpenSearch, ClickHouse, and private object storage. Open
+   `http://localhost:5174/crm/` when every health check is ready.
+
+   To run only the dependency services for host-based development, use:
+
+   ```bash
+   docker compose --env-file crm/infra/.env -f crm/infra/docker-compose.yml up -d \
+     postgres redis temporal temporal-ui opensearch clickhouse minio minio-init
+   ```
+
+3. For host-based development instead of the complete container stack, create
+   the independent Python environment and run migrations:
 
    ```bash
    python3 -m venv .venv-crm
@@ -56,12 +83,55 @@ The local defaults bind every infrastructure port to loopback only:
 
 OpenSearch security is disabled only in this loopback-bound development stack. Do not use this Compose configuration as a production deployment.
 
+## Stripe and provider connections
+
+The CRM subscription service supports hosted Stripe Checkout, the Stripe
+Customer Portal, signed/deduplicated billing webhooks, and owner-only billing
+operations when its test or production catalog is configured. It does not
+contain a live Stripe key or live Product/Price IDs.
+
+Follow these guides in order:
+
+1. [`docs/integrations-setup.md`](docs/integrations-setup.md) — required versus
+   optional services, secret ownership, callback status, environment promotion,
+   and health checks.
+2. [`docs/stripe-setup.md`](docs/stripe-setup.md) — restricted keys, the
+   Starter/Pro/Agency catalog, sales-led Enterprise, Checkout, Customer Portal,
+   webhook, Stripe CLI tests, owner access, and test-to-live checklist.
+3. [`docs/stripe-connect-recommendation.md`](docs/stripe-connect-recommendation.md)
+   — the later Accounts v2 direct-charge design for workspace commerce.
+
+Catalog provisioning is dry-run by default and refuses a live key without two
+explicit flags:
+
+```bash
+export CRM_STRIPE_RESTRICTED_KEY='rk_test_...'
+ops/crm/provision-stripe-catalog.sh
+ops/crm/provision-stripe-catalog.sh --apply
+```
+
+After copying the returned test Product/Price IDs and webhook signing secret
+into the ignored local environment, validate the shape without making a network
+request:
+
+```bash
+set -a
+source crm/infra/.env
+set +a
+ops/crm/check-stripe-config.sh
+```
+
+The platform-owner revenue dashboard is available at
+`/crm/app/:workspaceSlug/platform-billing` only to a database-audited
+`is_platform_owner` user. Organization owners and billing admins use their own
+organization billing page and cannot grant platform-owner access.
+
 ## Production operations
 
-1. Provision dedicated production PostgreSQL, Redis, Temporal, OpenSearch, ClickHouse, and S3-compatible storage with private networking, encryption, monitoring, backups, and independently scoped CRM credentials.
+1. Provision dedicated production PostgreSQL, Redis, Temporal, OpenSearch, ClickHouse, S3-compatible storage, and a dedicated CRM Stripe account with private networking where applicable, encryption, monitoring, backups, and independently scoped CRM credentials.
 2. Copy `crm/infra/production-environment.template` to `/etc/therecordbase/crm.env`, replace every placeholder, and set ownership to `root:root` with mode `0600`. `CRM_DATABASE_URL` must use a non-owner runtime role without `SUPERUSER` or `BYPASSRLS`. Never copy values from `/etc/therecordbase/backend.env`.
 3. Copy `crm/infra/production-migration-environment.template` to `/etc/therecordbase/crm-migrate.env` with the same ownership and mode. This second file contains the schema-owner URL used only by Alembic; systemd never loads it.
-4. Grant the runtime role `CONNECT` on the CRM database, `USAGE` on its application schema, DML on mutable application tables, and usage on sequences. Grant only `SELECT, INSERT` on `audit_events` and `usage_entries`; migration-installed triggers also reject updates and deletes on both append-only ledgers. Set matching default privileges from the schema-owner role for future tables and sequences. Revoke `CREATE` on the application schema from the runtime role and from `PUBLIC`.
+4. Grant the runtime role `CONNECT` on the CRM database, `USAGE` on its application schema, DML on mutable application tables, and usage on sequences. Grant only `SELECT, INSERT` on `audit_events`, `usage_entries`, `consent_records`, `lead_submissions`, and `workflow_versions`; migration-installed triggers also reject updates and deletes on these append-only ledgers. Set matching default privileges from the schema-owner role for future tables and sequences. Revoke `CREATE` on the application schema from the runtime role and from `PUBLIC`.
 5. Run `ops/deploy/redeploy-production.sh` through the existing production deployment procedure.
 
 Until `/etc/therecordbase/crm.env` exists, the shared redeploy script skips the

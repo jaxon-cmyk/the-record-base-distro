@@ -29,6 +29,9 @@ knowledge, custom code, imports, webhooks, and files are untrusted.
   code cannot execute on the API or worker runtime.
 - Per-IP, account, organization, workspace, provider, and destination rate
   limits. New accounts receive conservative outbound and AI limits.
+- Anonymous form and booking writes use fail-closed Redis limits keyed by
+  client and destination identity; production edge controls add an adaptive
+  challenge before those routes are exposed broadly.
 
 ## Consent ledger
 
@@ -83,4 +86,3 @@ Stripe-provided interfaces.
   payloads.
 - Rate-limit and budget races under concurrent workers.
 - Backup restore into an isolated environment and tenant-scoped export/deletion.
-

@@ -63,6 +63,44 @@ load_env_file() {
   done < <(sudo cat "$env_file")
 }
 
+load_public_web_build_env() {
+  local env_file="$1"
+  local line key value
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ -z "$line" || "$line" == \#* || "$line" != *=* ]] && continue
+    key="${line%%=*}"
+    value="${line#*=}"
+    key="${key//[[:space:]]/}"
+    [[ "$key" == "CRM_STRIPE_ENTERPRISE_SALES_URL" ]] || continue
+    if [[ "$value" =~ ^\"(.*)\"$ ]]; then
+      value="${BASH_REMATCH[1]}"
+    elif [[ "$value" =~ ^\'(.*)\'$ ]]; then
+      value="${BASH_REMATCH[1]}"
+    fi
+    if [[ "$value" != https://* \
+      || "$value" == *REPLACE* \
+      || "$value" == *replace* \
+      || "$value" == *CHANGE_ME* \
+      || "$value" == *change_me* \
+      || "$value" == *PLACEHOLDER* \
+      || "$value" == *placeholder* \
+      || "$value" == *EXAMPLE* \
+      || "$value" == *example* ]]; then
+      echo "CRM_STRIPE_ENTERPRISE_SALES_URL must be an HTTPS destination for the production CRM web build." >&2
+      exit 1
+    fi
+    # This is the only crm.env value exposed to Vite. Stripe keys, webhook
+    # secrets, catalog IDs, and all other server settings remain unavailable to
+    # the frontend build process.
+    export "VITE_CRM_ENTERPRISE_SALES_URL=$value"
+    return
+  done < <(sudo cat "$env_file")
+
+  echo "Missing CRM_STRIPE_ENTERPRISE_SALES_URL in $env_file." >&2
+  exit 1
+}
+
 mkdir -p "$STATE_DIR"
 chmod 0700 "$STATE_DIR"
 
@@ -123,10 +161,12 @@ rsync -a \
 python3 -m venv "$NEW_RELEASE/venv"
 "$NEW_RELEASE/venv/bin/pip" install --disable-pip-version-check -r crm/api/requirements.txt
 
+load_public_web_build_env "$CRM_ENV_FILE"
 cd crm/web
 npm ci --no-audit --no-fund
 npm run build
 cd "$REPO_ROOT"
+unset VITE_CRM_ENTERPRISE_SALES_URL
 
 if [[ ! -s crm/web/dist/index.html ]]; then
   echo "CRM web build did not produce crm/web/dist/index.html." >&2

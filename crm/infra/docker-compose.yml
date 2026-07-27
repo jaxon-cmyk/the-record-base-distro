@@ -167,6 +167,118 @@ services:
     networks:
       - crm_private
 
+  migrate:
+    build:
+      context: ../..
+      dockerfile: crm/api/Dockerfile
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: &crm_application_environment
+      CRM_ENVIRONMENT: development
+      CRM_DATABASE_URL: postgresql+asyncpg://${CRM_POSTGRES_USER:-crm_local}:${CRM_POSTGRES_PASSWORD:?Set CRM_POSTGRES_PASSWORD in crm/infra/.env}@postgres:5432/${CRM_POSTGRES_DB:-crm}
+      CRM_MIGRATION_DATABASE_URL: postgresql+asyncpg://${CRM_POSTGRES_USER:-crm_local}:${CRM_POSTGRES_PASSWORD:?Set CRM_POSTGRES_PASSWORD in crm/infra/.env}@postgres:5432/${CRM_POSTGRES_DB:-crm}
+      CRM_REDIS_URL: redis://:${CRM_REDIS_PASSWORD:?Set CRM_REDIS_PASSWORD in crm/infra/.env}@redis:6379/0
+      CRM_JWT_SECRET: ${CRM_JWT_SECRET:?Set CRM_JWT_SECRET in crm/infra/.env}
+      CRM_REFRESH_SECRET: ${CRM_REFRESH_SECRET:?Set CRM_REFRESH_SECRET in crm/infra/.env}
+      CRM_ACTION_TOKEN_SECRET: ${CRM_ACTION_TOKEN_SECRET:?Set CRM_ACTION_TOKEN_SECRET in crm/infra/.env}
+      CRM_PUBLIC_WRITE_WINDOW_SECONDS: ${CRM_PUBLIC_WRITE_WINDOW_SECONDS:-3600}
+      CRM_PUBLIC_WRITE_IP_LIMIT: ${CRM_PUBLIC_WRITE_IP_LIMIT:-30}
+      CRM_PUBLIC_WRITE_IDENTITY_LIMIT: ${CRM_PUBLIC_WRITE_IDENTITY_LIMIT:-6}
+      CRM_COOKIE_SECURE: "false"
+      CRM_COOKIE_SAMESITE: lax
+      CRM_ALLOWED_ORIGINS: http://localhost:${CRM_WEB_PORT:-5174}
+      CRM_TEMPORAL_ADDRESS: temporal:7233
+      CRM_TEMPORAL_NAMESPACE: ${CRM_TEMPORAL_NAMESPACE:-default}
+      CRM_TEMPORAL_TASK_QUEUE: ${CRM_TEMPORAL_TASK_QUEUE:-crm-tasks}
+      CRM_STRIPE_RESTRICTED_KEY: ${CRM_STRIPE_RESTRICTED_KEY:-}
+      CRM_STRIPE_WEBHOOK_SECRET: ${CRM_STRIPE_WEBHOOK_SECRET:-}
+      CRM_STRIPE_API_VERSION: ${CRM_STRIPE_API_VERSION:-2026-06-24.dahlia}
+      CRM_STRIPE_PRODUCT_STARTER: ${CRM_STRIPE_PRODUCT_STARTER:-}
+      CRM_STRIPE_PRODUCT_PRO: ${CRM_STRIPE_PRODUCT_PRO:-}
+      CRM_STRIPE_PRODUCT_AGENCY: ${CRM_STRIPE_PRODUCT_AGENCY:-}
+      CRM_STRIPE_PRODUCT_ENTERPRISE: ${CRM_STRIPE_PRODUCT_ENTERPRISE:-}
+      CRM_STRIPE_PRICE_STARTER_MONTHLY: ${CRM_STRIPE_PRICE_STARTER_MONTHLY:-}
+      CRM_STRIPE_PRICE_STARTER_ANNUAL: ${CRM_STRIPE_PRICE_STARTER_ANNUAL:-}
+      CRM_STRIPE_PRICE_PRO_MONTHLY: ${CRM_STRIPE_PRICE_PRO_MONTHLY:-}
+      CRM_STRIPE_PRICE_PRO_ANNUAL: ${CRM_STRIPE_PRICE_PRO_ANNUAL:-}
+      CRM_STRIPE_PRICE_AGENCY_MONTHLY: ${CRM_STRIPE_PRICE_AGENCY_MONTHLY:-}
+      CRM_STRIPE_PRICE_AGENCY_ANNUAL: ${CRM_STRIPE_PRICE_AGENCY_ANNUAL:-}
+      CRM_STRIPE_CHECKOUT_SUCCESS_URL: ${CRM_STRIPE_CHECKOUT_SUCCESS_URL:-}
+      CRM_STRIPE_CHECKOUT_CANCEL_URL: ${CRM_STRIPE_CHECKOUT_CANCEL_URL:-}
+      CRM_STRIPE_PORTAL_RETURN_URL: ${CRM_STRIPE_PORTAL_RETURN_URL:-}
+      CRM_STRIPE_ENTERPRISE_SALES_URL: ${CRM_STRIPE_ENTERPRISE_SALES_URL:-}
+    command:
+      - python
+      - -m
+      - alembic
+      - -c
+      - crm/migrations/alembic.ini
+      - upgrade
+      - head
+    networks:
+      - crm_private
+
+  api:
+    build:
+      context: ../..
+      dockerfile: crm/api/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    environment: *crm_application_environment
+    ports:
+      - "127.0.0.1:${CRM_API_PORT:-8010}:8010"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/api/crm/v1/health', timeout=3).read()"
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    networks:
+      - crm_private
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: crm/api/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      temporal:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment: *crm_application_environment
+    command:
+      - python
+      - -m
+      - crm.api.worker
+    networks:
+      - crm_private
+
+  web:
+    build:
+      context: ../..
+      dockerfile: crm/web/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${CRM_WEB_PORT:-5174}:80"
+    networks:
+      - crm_private
+
 networks:
   crm_private:
     driver: bridge

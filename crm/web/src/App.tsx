@@ -1,10 +1,20 @@
+import { useEffect } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { useCRM } from './state/CRMContext';
-import { AuthPage, LandingPage, OnboardingPage } from './pages/PublicPages';
+import { AuthPage, EnterprisePage, LandingPage, OnboardingPage } from './pages/PublicPages';
 import { ContactsPage, DashboardPage, PipelinesPage, TasksPage } from './pages/CorePages';
-import { AutomationsPage, CalendarPage, InboxPage, ProjectsPage, ReportsPage, SitesPage, TicketsPage } from './pages/WorkspacePages';
-import { AgencyPage, AIControlRoomPage, BillingPage, IntegrationsPage, PortalPage, SettingsPage } from './pages/ManagementPages';
+import { AutomationsPage, CalendarPage, FormsPage, InboxPage, ProjectsPage, ReportsPage, SitesPage, TicketsPage } from './pages/WorkspacePages';
+import { AgencyPage, AIControlRoomPage, PortalPage, SettingsPage } from './pages/ManagementPages';
+import { BillingPage, PlatformBillingGuard, PlatformBillingPage } from './pages/BillingPages';
+import { IntegrationsPage } from './pages/IntegrationPages';
+import {
+  EmailVerificationPage,
+  InvitationAcceptPage,
+  PasswordResetPage,
+  PublicBookingPage,
+  PublicLeadFormPage,
+} from './pages/AlphaPublicPages';
 
 function LoadingScreen() {
   return <div className="loading-screen"><span className="brand-symbol"><span /><span /><span /></span><p>Preparing your workspace…</p></div>;
@@ -23,12 +33,25 @@ function WorkspaceIndex() {
   return <Navigate to={`/app/${workspace?.slug || 'workspace'}/dashboard`} replace />;
 }
 
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  }, [pathname]);
+  return null;
+}
+
 export default function App() {
-  return <Routes>
+  return <><ScrollToTop /><Routes>
     <Route path="/" element={<LandingPage />} />
     <Route path="/login" element={<AuthPage variant="login" />} />
     <Route path="/signup" element={<AuthPage variant="signup" />} />
-    <Route path="/reset-password" element={<AuthPage variant="reset" />} />
+    <Route path="/enterprise" element={<EnterprisePage />} />
+    <Route path="/reset-password" element={<PasswordResetPage />} />
+    <Route path="/verify-email" element={<EmailVerificationPage />} />
+    <Route path="/accept-invitation" element={<InvitationAcceptPage />} />
+    <Route path="/forms/:workspaceSlug/:formSlug" element={<PublicLeadFormPage />} />
+    <Route path="/book/:workspaceSlug/:calendarSlug" element={<PublicBookingPage />} />
     <Route path="/onboarding" element={<OnboardingPage />} />
     <Route path="/portal/:workspaceSlug/*" element={<PortalPage />} />
     <Route path="/app" element={<ProtectedShell />}>
@@ -42,6 +65,7 @@ export default function App() {
         <Route path="inbox" element={<InboxPage />} />
         <Route path="calendar" element={<CalendarPage />} />
         <Route path="automations" element={<AutomationsPage />} />
+        <Route path="forms" element={<FormsPage />} />
         <Route path="sites" element={<SitesPage />} />
         <Route path="projects" element={<ProjectsPage />} />
         <Route path="tickets" element={<TicketsPage />} />
@@ -50,9 +74,10 @@ export default function App() {
         <Route path="agency" element={<AgencyPage />} />
         <Route path="integrations" element={<IntegrationsPage />} />
         <Route path="billing" element={<BillingPage />} />
+        <Route path="platform-billing" element={<PlatformBillingGuard><PlatformBillingPage /></PlatformBillingGuard>} />
         <Route path="settings" element={<SettingsPage />} />
       </Route>
     </Route>
     <Route path="*" element={<Navigate to="/" replace />} />
-  </Routes>;
+  </Routes></>;
 }

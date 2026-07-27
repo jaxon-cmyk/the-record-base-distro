@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import os
+import uuid
+from datetime import datetime, timedelta, timezone
 
 import asyncpg
 
@@ -16,6 +18,22 @@ TENANT_TABLES = (
     "audit_events",
     "usage_budgets",
     "usage_entries",
+    "auth_action_tokens",
+    "organization_invitations",
+    "consent_records",
+    "lead_forms",
+    "lead_submissions",
+    "conversations",
+    "conversation_messages",
+    "calendars",
+    "appointments",
+    "workflow_definitions",
+    "workflow_versions",
+    "workflow_runs",
+    "outbox_events",
+    "organization_subscriptions",
+    "billing_invoices",
+    "stripe_webhook_events",
 )
 
 
@@ -106,6 +124,24 @@ async def verify() -> None:
                 "CRM runtime role cannot see every expected tenant table after migration"
             )
 
+        stripe_event_privileges = await connection.fetchrow(
+            """
+            SELECT
+              has_table_privilege(current_user, 'stripe_webhook_events', 'UPDATE')
+                AS can_update,
+              has_table_privilege(current_user, 'stripe_webhook_events', 'DELETE')
+                AS can_delete
+            """
+        )
+        if not stripe_event_privileges or not stripe_event_privileges["can_update"]:
+            raise RuntimeError(
+                "CRM runtime role cannot finish processing Stripe webhook events"
+            )
+        if stripe_event_privileges["can_delete"]:
+            raise RuntimeError(
+                "CRM runtime role must not be able to delete Stripe webhook evidence"
+            )
+
         immutable_triggers = await connection.fetchval(
             """
             SELECT count(*)
@@ -113,15 +149,300 @@ async def verify() -> None:
             WHERE NOT tgisinternal
               AND tgname IN (
                 'crm_audit_events_append_only',
-                'crm_usage_entries_append_only'
+                'crm_usage_entries_append_only',
+                'crm_consent_records_append_only',
+                'crm_lead_submissions_append_only',
+                'crm_workflow_versions_append_only',
+                'crm_stripe_webhook_events_immutable'
               )
               AND tgenabled <> 'D'
             """
         )
-        if immutable_triggers != 2:
+        if immutable_triggers != 6:
             raise RuntimeError("CRM append-only ledger triggers are not active")
+
+        await _exercise_external_alpha_policies(connection)
     finally:
         await connection.close()
+
+
+async def _expect_immutable_failure(
+    connection: asyncpg.Connection, statement: str
+) -> None:
+    try:
+        async with connection.transaction():
+            await connection.execute(statement)
+    except asyncpg.PostgresError as exc:
+        # Production should revoke UPDATE/DELETE from append-only tables. The
+        # migration trigger remains a second line of defense for roles that do
+        # have those privileges during administration or migration checks.
+        if exc.sqlstate not in {"42501", "55000"}:
+            raise
+    else:
+        raise RuntimeError("CRM append-only trigger accepted a mutation")
+
+
+async def _exercise_external_alpha_policies(connection: asyncpg.Connection) -> None:
+    """Run rollback-only public/invitation flows as the real runtime role."""
+
+    suffix = uuid.uuid4().hex
+    now = datetime.now(timezone.utc)
+    ids = {name: str(uuid.uuid4()) for name in (
+        "owner", "invitee", "org", "workspace", "owner_org_membership",
+        "owner_workspace_membership", "invitation", "form", "contact", "consent",
+        "submission", "calendar", "booking_contact", "appointment", "workflow",
+        "workflow_version", "outbox",
+    )}
+    transaction = connection.transaction()
+    await transaction.start()
+    try:
+        await connection.execute(
+            """
+            INSERT INTO users
+              (id,email,full_name,password_hash,email_verified_at,is_active,
+               created_at,updated_at,version,deleted_at)
+            VALUES ($1,$2,'RLS Owner','not-a-login-hash',$3,true,$3,$3,1,NULL)
+            """,
+            ids["owner"],
+            f"rls-owner-{suffix}@example.invalid",
+            now,
+        )
+        await connection.execute(
+            """
+            INSERT INTO organizations
+              (id,name,slug,plan_code,plan_version,trial_ends_at,status,
+               active_contact_count,created_at,updated_at,version,deleted_at)
+            VALUES ($1,'RLS Smoke',$2,'starter',1,$3,'trialing',0,$4,$4,1,NULL)
+            """,
+            ids["org"],
+            f"rls-smoke-{suffix}",
+            now + timedelta(days=1),
+            now,
+        )
+        await connection.execute(
+            """
+            INSERT INTO memberships
+              (id,user_id,organization_id,workspace_id,role,permissions,
+               created_at,updated_at,version,deleted_at)
+            VALUES ($1,$2,$3,NULL,'organization_owner','[]'::jsonb,$4,$4,1,NULL)
+            """,
+            ids["owner_org_membership"], ids["owner"], ids["org"], now,
+        )
+        await connection.execute(
+            "SELECT set_config('crm.user_id', $1, true)", ids["owner"]
+        )
+        await connection.execute(
+            """
+            INSERT INTO workspaces
+              (id,organization_id,name,slug,timezone,currency,
+               created_at,updated_at,version,deleted_at)
+            VALUES ($1,$2,'RLS Workspace',$3,'UTC','USD',$4,$4,1,NULL)
+            """,
+            ids["workspace"], ids["org"], f"rls-workspace-{suffix}", now,
+        )
+        await connection.execute(
+            """
+            INSERT INTO memberships
+              (id,user_id,organization_id,workspace_id,role,permissions,
+               created_at,updated_at,version,deleted_at)
+            VALUES ($1,$2,$3,$4,'workspace_admin','[]'::jsonb,$5,$5,1,NULL)
+            """,
+            ids["owner_workspace_membership"], ids["owner"], ids["org"],
+            ids["workspace"], now,
+        )
+        invitation_hash = uuid.uuid4().hex + uuid.uuid4().hex
+        await connection.execute(
+            """
+            INSERT INTO organization_invitations
+              (id,organization_id,email,role,workspace_ids,permissions,token_hash,
+               status,expires_at,accepted_at,invited_by_user_id,idempotency_key,
+               created_at,updated_at)
+            VALUES ($1,$2,$3,'sales',$4::jsonb,'[]'::jsonb,$5,'pending',$6,NULL,
+                    $7,$8,$9,$9)
+            """,
+            ids["invitation"], ids["org"], f"rls-invitee-{suffix}@example.invalid",
+            f'["{ids["workspace"]}"]', invitation_hash,
+            now + timedelta(days=1), ids["owner"], f"invite-{suffix}", now,
+        )
+        await connection.execute(
+            "SELECT set_config('crm.user_id', '', true), "
+            "set_config('crm.invitation_token_hash', $1, true)",
+            invitation_hash,
+        )
+        accepted = await connection.fetchval(
+            "SELECT id FROM organization_invitations WHERE token_hash=$1",
+            invitation_hash,
+        )
+        if accepted != ids["invitation"]:
+            raise RuntimeError("CRM invitation token policy denied its exact invitation")
+        await connection.execute(
+            "UPDATE organization_invitations SET status='accepted', accepted_at=$1 "
+            "WHERE id=$2",
+            now, ids["invitation"],
+        )
+        await connection.execute(
+            """
+            INSERT INTO users
+              (id,email,full_name,password_hash,email_verified_at,is_active,
+               created_at,updated_at,version,deleted_at)
+            VALUES ($1,$2,'RLS Invitee','not-a-login-hash',$3,true,$3,$3,1,NULL)
+            """,
+            ids["invitee"], f"rls-invitee-{suffix}@example.invalid", now,
+        )
+        await connection.execute(
+            """
+            INSERT INTO memberships
+              (id,user_id,organization_id,workspace_id,role,permissions,
+               created_at,updated_at,version,deleted_at)
+            VALUES ($1,$2,$3,$4,'sales','[]'::jsonb,$5,$5,1,NULL)
+            """,
+            str(uuid.uuid4()), ids["invitee"], ids["org"], ids["workspace"], now,
+        )
+
+        await connection.execute(
+            "SELECT set_config('crm.user_id', $1, true), "
+            "set_config('crm.invitation_token_hash', '', true)", ids["owner"]
+        )
+        form_slug = f"rls-form-{suffix}"
+        await connection.execute(
+            """
+            INSERT INTO lead_forms
+              (id,workspace_id,name,slug,status,fields,pipeline_id,stage_id,
+               create_opportunity,opportunity_name,created_at,updated_at,version,deleted_at)
+            VALUES ($1,$2,'RLS Form',$3,'published','[]'::jsonb,NULL,NULL,false,
+                    'New lead',$4,$4,1,NULL)
+            """,
+            ids["form"], ids["workspace"], form_slug, now,
+        )
+        calendar_slug = f"rls-calendar-{suffix}"
+        await connection.execute(
+            """
+            INSERT INTO calendars
+              (id,workspace_id,name,slug,timezone,duration_minutes,availability,is_active,
+               created_at,updated_at,version,deleted_at)
+            VALUES ($1,$2,'RLS Calendar',$3,'UTC',30,'{}'::jsonb,true,$4,$4,1,NULL)
+            """,
+            ids["calendar"], ids["workspace"], calendar_slug, now,
+        )
+        await connection.execute(
+            """
+            INSERT INTO workflow_definitions
+              (id,workspace_id,name,trigger,actions,status,published_version,last_publish_key,
+               created_at,updated_at,version,deleted_at)
+            VALUES ($1,$2,'RLS Workflow','lead.created','[]'::jsonb,'published',1,NULL,
+                    $3,$3,1,NULL)
+            """,
+            ids["workflow"], ids["workspace"], now,
+        )
+        await connection.execute(
+            """
+            INSERT INTO workflow_versions
+              (id,workspace_id,workflow_id,version,trigger,actions,published_by_user_id,created_at)
+            VALUES ($1,$2,$3,1,'lead.created','[]'::jsonb,$4,$5)
+            """,
+            ids["workflow_version"], ids["workspace"], ids["workflow"], ids["owner"], now,
+        )
+
+        await connection.execute(
+            "SELECT set_config('crm.user_id', '', true), "
+            "set_config('crm.public_form', $1, true)", form_slug,
+        )
+        if await connection.fetchval(
+            "SELECT id FROM lead_forms WHERE slug=$1", form_slug
+        ) != ids["form"]:
+            raise RuntimeError("CRM public form policy denied its exact published form")
+        await connection.execute(
+            """
+            INSERT INTO contacts
+              (id,workspace_id,first_name,last_name,email,phone,company_name,status,
+               owner_user_id,tags,custom_fields,created_at,updated_at,version,deleted_at)
+            VALUES ($1,$2,'RLS','Lead',$3,NULL,NULL,'lead',NULL,'[]'::jsonb,'{}'::jsonb,
+                    $4,$4,1,NULL)
+            """,
+            ids["contact"], ids["workspace"], f"lead-{suffix}@example.invalid", now,
+        )
+        await connection.execute(
+            """
+            INSERT INTO consent_records
+              (id,workspace_id,contact_id,channel,status,source,evidence,legal_basis,
+               recorded_by_user_id,created_at)
+            VALUES ($1,$2,$3,'email','opted_in','hosted_lead_form','{}'::jsonb,NULL,NULL,$4)
+            """,
+            ids["consent"], ids["workspace"], ids["contact"], now,
+        )
+        await connection.execute(
+            """
+            INSERT INTO lead_submissions
+              (id,workspace_id,form_id,contact_id,opportunity_id,idempotency_key,payload,
+               provenance,contact_created,created_at)
+            VALUES ($1,$2,$3,$4,NULL,$5,'{}'::jsonb,'{}'::jsonb,true,$6)
+            """,
+            ids["submission"], ids["workspace"], ids["form"], ids["contact"],
+            f"submission-{suffix}", now,
+        )
+
+        await connection.execute(
+            "SELECT set_config('crm.public_form', '', true), "
+            "set_config('crm.public_calendar', $1, true)", calendar_slug,
+        )
+        if await connection.fetchval(
+            "SELECT id FROM calendars WHERE slug=$1", calendar_slug
+        ) != ids["calendar"]:
+            raise RuntimeError("CRM public calendar policy denied its exact calendar")
+        await connection.execute(
+            """
+            INSERT INTO contacts
+              (id,workspace_id,first_name,last_name,email,phone,company_name,status,
+               owner_user_id,tags,custom_fields,created_at,updated_at,version,deleted_at)
+            VALUES ($1,$2,'RLS','Booker',$3,NULL,NULL,'lead',NULL,'[]'::jsonb,'{}'::jsonb,
+                    $4,$4,1,NULL)
+            """,
+            ids["booking_contact"], ids["workspace"], f"booker-{suffix}@example.invalid", now,
+        )
+        await connection.execute(
+            """
+            INSERT INTO appointments
+              (id,workspace_id,calendar_id,contact_id,start_at,end_at,timezone,status,
+               idempotency_key,created_at,updated_at,version,deleted_at)
+            VALUES ($1,$2,$3,$4,$5,$6,'UTC','confirmed',$7,$8,$8,1,NULL)
+            """,
+            ids["appointment"], ids["workspace"], ids["calendar"],
+            ids["booking_contact"], now + timedelta(hours=1), now + timedelta(hours=2),
+            f"booking-{suffix}", now,
+        )
+        await connection.execute(
+            """
+            INSERT INTO outbox_events
+              (id,organization_id,workspace_id,event_type,aggregate_type,aggregate_id,
+               payload,status,attempts,available_at,processed_at,created_at)
+            VALUES ($1,$2,$3,'appointment.booked','appointment',$4,'{}'::jsonb,
+                    'pending',0,$5,NULL,$5)
+            """,
+            ids["outbox"], ids["org"], ids["workspace"], ids["appointment"], now,
+        )
+        if await connection.fetchval(
+            "SELECT count(*) FROM outbox_events WHERE id=$1", ids["outbox"]
+        ) != 0:
+            raise RuntimeError("CRM API runtime role can read insert-only outbox rows")
+
+        await connection.execute(
+            "SELECT set_config('crm.public_calendar', '', true), "
+            "set_config('crm.user_id', $1, true)", ids["owner"],
+        )
+        await _expect_immutable_failure(
+            connection,
+            f"UPDATE consent_records SET source='changed' WHERE id='{ids['consent']}'",
+        )
+        await _expect_immutable_failure(
+            connection,
+            f"DELETE FROM lead_submissions WHERE id='{ids['submission']}'",
+        )
+        await _expect_immutable_failure(
+            connection,
+            f"UPDATE workflow_versions SET trigger='changed' WHERE id='{ids['workflow_version']}'",
+        )
+    finally:
+        await transaction.rollback()
 
 
 if __name__ == "__main__":

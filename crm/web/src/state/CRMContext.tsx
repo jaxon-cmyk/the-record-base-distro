@@ -8,8 +8,24 @@ import {
   useState,
 } from 'react';
 import { crmApi } from '../lib/api';
+import {
+  demoAppointments,
+  demoCalendars,
+  demoConversations,
+  demoInvitations,
+  demoLeadForms,
+  demoMessages,
+  demoWorkflows,
+} from '../data/demoAlpha';
 import type {
+  Appointment,
+  Calendar,
   Contact,
+  ConsentRecord,
+  Conversation,
+  ConversationMessage,
+  Invitation,
+  LeadForm,
   Membership,
   MePayload,
   Opportunity,
@@ -17,6 +33,9 @@ import type {
   Pipeline,
   Task,
   User,
+  Workflow,
+  WorkflowAction,
+  WorkflowSimulation,
   Workspace,
 } from '../lib/types';
 
@@ -42,6 +61,14 @@ type CRMContextValue = {
   pipelines: Pipeline[];
   opportunities: Opportunity[];
   tasks: Task[];
+  invitations: Invitation[];
+  leadForms: LeadForm[];
+  conversations: Conversation[];
+  messages: Record<string, ConversationMessage[]>;
+  calendars: Calendar[];
+  appointments: Appointment[];
+  workflows: Workflow[];
+  consentsByContact: Record<string, ConsentRecord[]>;
   syncing: boolean;
   dataError: string;
   login: (email: string, password: string) => Promise<void>;
@@ -55,6 +82,19 @@ type CRMContextValue = {
   createTask: (input: Partial<Task>) => Promise<Task>;
   moveOpportunity: (opportunityId: string, stageId: string) => Promise<void>;
   toggleTask: (taskId: string) => Promise<void>;
+  refreshAlpha: () => Promise<void>;
+  inviteMember: (input: { email: string; role: string; workspace_ids: string[] }) => Promise<Invitation>;
+  createLeadForm: (input: Pick<LeadForm, 'name'> & Partial<LeadForm>) => Promise<LeadForm>;
+  publishLeadForm: (formId: string) => Promise<LeadForm>;
+  loadMessages: (conversationId: string) => Promise<void>;
+  createConversation: (contactId: string, channel: Conversation['channel']) => Promise<Conversation>;
+  sendMessage: (conversationId: string, body: string) => Promise<ConversationMessage>;
+  createCalendar: (input: Pick<Calendar, 'name' | 'slug' | 'timezone' | 'duration_minutes' | 'availability'>) => Promise<Calendar>;
+  createWorkflow: (input: { name: string; trigger: string; actions: WorkflowAction[] }) => Promise<Workflow>;
+  simulateWorkflow: (workflowId: string) => Promise<WorkflowSimulation>;
+  publishWorkflow: (workflowId: string) => Promise<Workflow>;
+  loadConsents: (contactId: string) => Promise<ConsentRecord[]>;
+  recordConsent: (contactId: string, input: Pick<ConsentRecord, 'channel' | 'status' | 'source'> & Partial<ConsentRecord>) => Promise<ConsentRecord>;
 };
 
 const CRMContext = createContext<CRMContextValue | null>(null);
@@ -62,7 +102,7 @@ const CRMContext = createContext<CRMContextValue | null>(null);
 const now = new Date();
 const day = 86_400_000;
 
-const demoUser: User = { id: 'demo-user', email: 'alex@northstar.co', full_name: 'Alex Morgan' };
+const demoUser: User = { id: 'demo-user', email: 'alex@northstar.co', full_name: 'Alex Morgan', is_platform_owner: true };
 const demoOrganization: Organization = {
   id: 'demo-org',
   name: 'Northstar Studio',
@@ -132,6 +172,14 @@ export function CRMProvider({ children }: PropsWithChildren) {
   const [pipelines, setPipelines] = useState<Pipeline[]>([]);
   const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [invitations, setInvitations] = useState<Invitation[]>([]);
+  const [leadForms, setLeadForms] = useState<LeadForm[]>([]);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [messages, setMessages] = useState<Record<string, ConversationMessage[]>>({});
+  const [calendars, setCalendars] = useState<Calendar[]>([]);
+  const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [workflows, setWorkflows] = useState<Workflow[]>([]);
+  const [consentsByContact, setConsentsByContact] = useState<Record<string, ConsentRecord[]>>({});
   const [syncing, setSyncing] = useState(false);
   const [dataError, setDataError] = useState('');
 
@@ -195,9 +243,65 @@ export function CRMProvider({ children }: PropsWithChildren) {
     }
   }
 
+  async function refreshAlpha() {
+    if (!workspace) return;
+    if (mode === 'demo') {
+      setInvitations(demoInvitations);
+      setLeadForms(demoLeadForms);
+      setConversations(demoConversations);
+      setMessages(demoMessages);
+      setCalendars(demoCalendars);
+      setAppointments(demoAppointments);
+      setWorkflows(demoWorkflows);
+      return;
+    }
+    if (mode !== 'authenticated' || !organization) return;
+    const canReadInvitations = membership?.role === 'organization_owner' || membership?.role === 'organization_admin';
+    const results = await Promise.allSettled([
+      canReadInvitations ? crmApi.organizations.invitations(organization.id) : Promise.resolve([]),
+      crmApi.leadForms.list(workspace.id),
+      crmApi.conversations.list(workspace.id),
+      crmApi.calendars.list(workspace.id),
+      crmApi.calendars.appointments(workspace.id),
+      crmApi.workflows.list(workspace.id),
+    ]);
+    const [invitationResult, formResult, conversationResult, calendarResult, appointmentResult, workflowResult] = results;
+    if (invitationResult.status === 'fulfilled') setInvitations(invitationResult.value);
+    if (formResult.status === 'fulfilled') setLeadForms(formResult.value);
+    if (conversationResult.status === 'fulfilled') setConversations(conversationResult.value);
+    if (calendarResult.status === 'fulfilled') setCalendars(calendarResult.value);
+    if (appointmentResult.status === 'fulfilled') setAppointments(appointmentResult.value);
+    if (workflowResult.status === 'fulfilled') setWorkflows(workflowResult.value);
+    const rejected = results.find((result) => result.status === 'rejected');
+    if (rejected?.status === 'rejected') {
+      setDataError(rejected.reason instanceof Error ? rejected.reason.message : 'Some alpha workspace tools could not sync.');
+    }
+  }
+
   useEffect(() => {
-    if (workspace && (mode === 'authenticated' || mode === 'demo')) void refreshCore();
-  }, [workspace?.id, mode]);
+    if (workspace && (mode === 'authenticated' || mode === 'demo')) {
+      void refreshCore();
+      void refreshAlpha();
+    }
+  }, [workspace?.id, mode, organization?.id]);
+
+  useEffect(() => {
+    if (!contacts.length) return;
+    setConversations((items) => items.map((conversation) => {
+      const contact = contacts.find((item) => item.id === conversation.contact_id);
+      const channelConsent = consentsByContact[conversation.contact_id]?.find((item) => item.channel === conversation.channel);
+      return {
+        ...conversation,
+        contact_name: contact ? `${contact.first_name} ${contact.last_name}`.trim() : conversation.contact_name,
+        company_name: contact?.company_name || conversation.company_name,
+        consent_status: channelConsent?.status || conversation.consent_status || 'unknown',
+      };
+    }));
+    setAppointments((items) => items.map((appointment) => {
+      const contact = contacts.find((item) => item.id === appointment.contact_id);
+      return { ...appointment, contact_name: contact ? `${contact.first_name} ${contact.last_name}`.trim() : appointment.contact_name };
+    }));
+  }, [contacts, consentsByContact]);
 
   function applyAuth(payload: {
     user: User;
@@ -279,6 +383,14 @@ export function CRMProvider({ children }: PropsWithChildren) {
     setPipelines([]);
     setOpportunities([]);
     setTasks([]);
+    setInvitations([]);
+    setLeadForms([]);
+    setConversations([]);
+    setMessages({});
+    setCalendars([]);
+    setAppointments([]);
+    setWorkflows([]);
+    setConsentsByContact({});
     setMode('anonymous');
   }
 
@@ -398,6 +510,217 @@ export function CRMProvider({ children }: PropsWithChildren) {
     }
   }
 
+  async function inviteMember(input: { email: string; role: string; workspace_ids: string[] }) {
+    if (!organization) throw new Error('Choose an organization first.');
+    const invitation = mode === 'demo'
+      ? {
+          id: crypto.randomUUID(),
+          organization_id: organization.id,
+          email: input.email,
+          role: input.role,
+          workspace_ids: input.workspace_ids,
+          status: 'pending',
+          created_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 7 * day).toISOString(),
+        } satisfies Invitation
+      : await crmApi.organizations.invite(organization.id, input);
+    setInvitations((items) => [invitation, ...items.filter((item) => item.id !== invitation.id)]);
+    return invitation;
+  }
+
+  async function createLeadForm(input: Pick<LeadForm, 'name'> & Partial<LeadForm>) {
+    if (!workspace) throw new Error('Choose a workspace first.');
+    const created = mode === 'demo'
+      ? {
+          id: crypto.randomUUID(),
+          public_id: input.slug || input.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+          slug: input.slug || input.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+          name: input.name,
+          status: 'draft',
+          fields: input.fields || [
+            { key: 'first_name', label: 'First name', type: 'text', required: true },
+            { key: 'last_name', label: 'Last name', type: 'text', required: true },
+            { key: 'email', label: 'Email', type: 'email', required: true },
+          ],
+          pipeline_id: input.pipeline_id,
+          stage_id: input.stage_id,
+          create_opportunity: input.create_opportunity ?? true,
+          opportunity_name: input.opportunity_name || input.name,
+          submission_count: 0,
+          updated_at: new Date().toISOString(),
+          version: 1,
+        } satisfies LeadForm
+      : await crmApi.leadForms.create(workspace.id, input);
+    setLeadForms((items) => [created, ...items]);
+    return created;
+  }
+
+  async function publishLeadForm(formId: string) {
+    if (!workspace) throw new Error('Choose a workspace first.');
+    const current = leadForms.find((item) => item.id === formId);
+    if (!current) throw new Error('Lead form not found.');
+    const published = mode === 'demo'
+      ? { ...current, status: 'published', updated_at: new Date().toISOString(), version: (current.version || 0) + 1 }
+      : await crmApi.leadForms.publish(workspace.id, formId);
+    setLeadForms((items) => items.map((item) => item.id === formId ? published : item));
+    return published;
+  }
+
+  async function loadMessages(conversationId: string) {
+    if (!workspace || messages[conversationId]) return;
+    const loaded = mode === 'demo'
+      ? demoMessages[conversationId] || []
+      : await crmApi.conversations.messages(workspace.id, conversationId);
+    setMessages((items) => ({ ...items, [conversationId]: loaded }));
+  }
+
+  async function createConversation(contactId: string, channel: Conversation['channel']) {
+    if (!workspace) throw new Error('Choose a workspace first.');
+    const contact = contacts.find((item) => item.id === contactId);
+    if (!contact) throw new Error('Choose a contact first.');
+    const created = mode === 'demo'
+      ? {
+          id: crypto.randomUUID(),
+          contact_id: contactId,
+          contact_name: `${contact.first_name} ${contact.last_name}`.trim(),
+          company_name: contact.company_name,
+          channel,
+          status: 'open',
+          unread_count: 0,
+          last_message_preview: 'New sandbox conversation',
+          last_message_at: new Date().toISOString(),
+          consent_status: 'opted_in',
+          sandbox: true,
+          created_at: new Date().toISOString(),
+        } satisfies Conversation
+      : await crmApi.conversations.create(workspace.id, contactId, channel);
+    setConversations((items) => [created, ...items]);
+    setMessages((items) => ({ ...items, [created.id]: [] }));
+    return created;
+  }
+
+  async function sendMessage(conversationId: string, body: string) {
+    if (!workspace) throw new Error('Choose a workspace first.');
+    const conversation = conversations.find((item) => item.id === conversationId);
+    if (!conversation) throw new Error('Conversation not found.');
+    if (conversation.consent_status === 'opted_out') throw new Error(`${conversation.channel.toUpperCase()} consent is opted out. Nothing was sent.`);
+    const sent = mode === 'demo'
+      ? {
+          id: crypto.randomUUID(),
+          conversation_id: conversationId,
+          direction: 'outbound',
+          channel: conversation.channel,
+          body,
+          status: 'sandboxed',
+          sandbox: true,
+          created_at: new Date().toISOString(),
+        } satisfies ConversationMessage
+      : await crmApi.conversations.send(workspace.id, conversationId, body, conversation.channel);
+    setMessages((items) => ({ ...items, [conversationId]: [...(items[conversationId] || []), sent] }));
+    setConversations((items) => items.map((item) => item.id === conversationId
+      ? { ...item, last_message_preview: body, last_message_at: sent.created_at }
+      : item));
+    return sent;
+  }
+
+  async function createCalendar(input: Pick<Calendar, 'name' | 'slug' | 'timezone' | 'duration_minutes' | 'availability'>) {
+    if (!workspace) throw new Error('Choose a workspace first.');
+    const created = mode === 'demo'
+      ? {
+          id: crypto.randomUUID(),
+          ...input,
+          public_id: input.slug,
+          provider: 'CRM scheduler',
+          provider_status: 'sandbox',
+          created_at: new Date().toISOString(),
+        } satisfies Calendar
+      : await crmApi.calendars.create(workspace.id, input);
+    setCalendars((items) => [created, ...items]);
+    return created;
+  }
+
+  async function createWorkflow(input: { name: string; trigger: string; actions: WorkflowAction[] }) {
+    if (!workspace) throw new Error('Choose a workspace first.');
+    const created = mode === 'demo'
+      ? {
+          id: crypto.randomUUID(),
+          name: input.name,
+          trigger: input.trigger,
+          actions: input.actions,
+          status: 'draft',
+          run_count: 0,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          version: 1,
+        } satisfies Workflow
+      : await crmApi.workflows.create(workspace.id, input as Pick<Workflow, 'name' | 'trigger' | 'actions'>);
+    setWorkflows((items) => [created, ...items]);
+    return created;
+  }
+
+  async function simulateWorkflow(workflowId: string) {
+    if (!workspace) throw new Error('Choose a workspace first.');
+    const workflow = workflows.find((item) => item.id === workflowId);
+    if (!workflow) throw new Error('Workflow not found.');
+    if (mode !== 'demo') return crmApi.workflows.simulate(workspace.id, workflowId, contacts[0]?.id);
+    return {
+      status: 'passed',
+      estimated_cost_cents: workflow.actions.some((action) => action.type.includes('message')) ? 2 : 0,
+      actions: workflow.actions.map((action) => ({
+        type: action.type,
+        status: 'mocked',
+        detail: action.type === 'create_task' ? 'Task would be created.' : 'Provider side effect stayed in sandbox.',
+      })),
+    } satisfies WorkflowSimulation;
+  }
+
+  async function publishWorkflow(workflowId: string) {
+    if (!workspace) throw new Error('Choose a workspace first.');
+    const current = workflows.find((item) => item.id === workflowId);
+    if (!current) throw new Error('Workflow not found.');
+    const published = mode === 'demo'
+      ? { ...current, status: 'published', version: (current.version || 0) + 1, updated_at: new Date().toISOString() }
+      : await crmApi.workflows.publish(workspace.id, workflowId);
+    setWorkflows((items) => items.map((item) => item.id === workflowId ? published : item));
+    return published;
+  }
+
+  async function loadConsents(contactId: string) {
+    if (!workspace) return [];
+    if (consentsByContact[contactId]) return consentsByContact[contactId];
+    const contactConversations = conversations.filter((item) => item.contact_id === contactId);
+    const loaded = mode === 'demo'
+      ? contactConversations.map((item) => ({
+          id: `demo-consent-${item.id}`,
+          contact_id: contactId,
+          channel: item.channel === 'webchat' ? 'email' : item.channel as ConsentRecord['channel'],
+          status: item.consent_status === 'opted_out' ? 'opted_out' : 'opted_in',
+          source: 'Demo lead form',
+          evidence: { note: 'Disclosure accepted during sample form submission.' },
+          captured_at: new Date(Date.now() - day).toISOString(),
+        } satisfies ConsentRecord))
+      : await crmApi.consents.list(workspace.id, contactId);
+    setConsentsByContact((items) => ({ ...items, [contactId]: loaded }));
+    return loaded;
+  }
+
+  async function recordConsent(contactId: string, input: Pick<ConsentRecord, 'channel' | 'status' | 'source'> & Partial<ConsentRecord>) {
+    if (!workspace) throw new Error('Choose a workspace first.');
+    const recorded = mode === 'demo'
+      ? {
+          id: crypto.randomUUID(),
+          contact_id: contactId,
+          ...input,
+          captured_at: new Date().toISOString(),
+        } satisfies ConsentRecord
+      : await crmApi.consents.record(workspace.id, contactId, input);
+    setConsentsByContact((items) => ({
+      ...items,
+      [contactId]: [recorded, ...(items[contactId] || []).filter((item) => item.channel !== recorded.channel)],
+    }));
+    return recorded;
+  }
+
   const value = useMemo<CRMContextValue>(
     () => ({
       mode,
@@ -410,6 +733,14 @@ export function CRMProvider({ children }: PropsWithChildren) {
       pipelines,
       opportunities,
       tasks,
+      invitations,
+      leadForms,
+      conversations,
+      messages,
+      calendars,
+      appointments,
+      workflows,
+      consentsByContact,
       syncing,
       dataError,
       login,
@@ -423,8 +754,21 @@ export function CRMProvider({ children }: PropsWithChildren) {
       createTask,
       moveOpportunity,
       toggleTask,
+      refreshAlpha,
+      inviteMember,
+      createLeadForm,
+      publishLeadForm,
+      loadMessages,
+      createConversation,
+      sendMessage,
+      createCalendar,
+      createWorkflow,
+      simulateWorkflow,
+      publishWorkflow,
+      loadConsents,
+      recordConsent,
     }),
-    [mode, user, organization, membership, workspace, workspaces, contacts, pipelines, opportunities, tasks, syncing, dataError],
+    [mode, user, organization, membership, workspace, workspaces, contacts, pipelines, opportunities, tasks, invitations, leadForms, conversations, messages, calendars, appointments, workflows, consentsByContact, syncing, dataError],
   );
 
   return <CRMContext.Provider value={value}>{children}</CRMContext.Provider>;

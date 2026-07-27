@@ -9,15 +9,16 @@ Statuses: `foundation`, `planned`, `in_progress`, `verified`, `blocked`.
 | Suite | Public-launch capability | Initial status | CRM advantage required |
 |---|---|---:|---|
 | Agency | Organizations, client workspaces, roles, SaaS plan resale, white-label domains, rebilling | foundation | Versioned blueprints, drift detection, staged rollout and rollback |
+| SaaS billing | Starter/Pro/Agency Checkout, sales-assisted Enterprise, Customer Portal, subscription/invoice reconciliation and owner reporting | in_progress | Versioned entitlements, transparent usage economics and tenant-aware revenue operations |
 | CRM data | Contacts, companies, custom fields, tags, smart lists, duplicate management | foundation | Source provenance and reversible bulk merges |
 | Custom objects | Definitions, validation, associations, search, reporting and automation | planned | One entity interface across every product suite |
 | Sales | Multiple pipelines, opportunities, ownership, scoring, forecasting and tasks | foundation | Explainable scoring and forecast confidence |
-| Conversations | Email, SMS/MMS, voice, voicemail, WhatsApp, webchat and supported social messaging | planned | SLA queues, collision control, cited AI summaries and workload routing |
-| Scheduling | Personal, team, round-robin, service and resource calendars with payments | planned | Capacity planning and explainable routing |
-| Automation | Visual triggers, actions, branches, waits, goals, webhooks and marketplace steps | planned | Deterministic simulation, cost preview, canary, replay and rollback |
+| Conversations | Email, SMS/MMS, voice, voicemail, WhatsApp, webchat and supported social messaging | in_progress | SLA queues, collision control, cited AI summaries and workload routing |
+| Scheduling | Personal, team, round-robin, service and resource calendars with payments | in_progress | Capacity planning and explainable routing |
+| Automation | Visual triggers, actions, branches, waits, goals, webhooks and marketplace steps | in_progress | Deterministic simulation, cost preview, canary, replay and rollback |
 | AI | Conversation, voice, knowledge, content, workflow and analytics assistants | planned | Per-action guardrails, approvals, evidence, budgets and kill switches |
 | Campaigns | Segments, templates, bulk email/SMS, drip, attribution and suppression | planned | Cross-channel consent enforcement and spend prediction |
-| Sites | Websites, funnels, landing pages, forms, surveys, quizzes and A/B tests | planned | Canonical schema, accessible output and revision rollback |
+| Sites | Websites, funnels, landing pages, forms, surveys, quizzes and A/B tests | in_progress | Canonical schema, accessible output and revision rollback |
 | Social and ads | Scheduling, analytics, Meta/Google/LinkedIn connectors and lead intake | planned | Unified attribution and connector health |
 | Reputation | Review requests, replies, widgets, analytics and competitor views | planned | Case routing for negative feedback and source-level attribution |
 | Commerce | Products, stores, orders, invoices, subscriptions, payments and deposits | planned | CRM-to-delivery lifecycle and transparent merchant economics |
@@ -39,4 +40,3 @@ and provider-failure behavior all pass in staging.
 
 Public launch requires every row to be `verified`, with no unresolved critical
 or high security findings and no provider operating approval outstanding.
-

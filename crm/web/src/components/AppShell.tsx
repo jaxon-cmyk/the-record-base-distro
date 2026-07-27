@@ -13,8 +13,10 @@ import {
   Columns3,
   ContactRound,
   CreditCard,
+  FileText,
   GitBranch,
   Inbox,
+  Landmark,
   LayoutDashboard,
   Menu,
   Network,
@@ -46,6 +48,7 @@ const navigation = [
       { label: 'Inbox', path: 'inbox', icon: Inbox, badge: '6' },
       { label: 'Calendar', path: 'calendar', icon: CalendarDays },
       { label: 'Automations', path: 'automations', icon: GitBranch },
+      { label: 'Lead forms', path: 'forms', icon: FileText },
     ],
   },
   {
@@ -183,6 +186,16 @@ export function AppShell() {
               })}
             </div>
           ))}
+          {(mode === 'demo' || user?.is_platform_owner) && (
+            <div className="nav-group nav-group--platform">
+              <div className="nav-group__label">Platform owner</div>
+              <NavLink to={`${basePath}/platform-billing`} className={({ isActive }) => `nav-item nav-item--platform ${isActive ? 'nav-item--active' : ''}`}>
+                <Landmark size={17} strokeWidth={1.8} />
+                <span>Revenue admin</span>
+                <span className="nav-item__owner">Owner</span>
+              </NavLink>
+            </div>
+          )}
         </nav>
 
         <div className="sidebar__footer">
@@ -242,6 +255,12 @@ export function AppShell() {
           <div className="demo-banner">
             <span><Sparkles size={15} /> You’re exploring a private demo workspace. Changes stay on this device.</span>
             <Link to="/signup">Start your 14-day trial <span aria-hidden="true">→</span></Link>
+          </div>
+        )}
+        {mode === 'authenticated' && (
+          <div className="alpha-banner">
+            <span><Sparkles size={15} /> <strong>External alpha:</strong> core CRM and Stripe subscription billing are API-backed when their services are configured.</span>
+            <span>Messaging providers, builders, AI operators, and the remaining modules are previews.</span>
           </div>
         )}
         {dataError && <div className="error-banner">Some workspace data could not sync: {dataError}</div>}

@@ -90,6 +90,7 @@ class PlanVersion(Base, IdentityMixin, TimestampMixin):
         JSONType, default=dict, nullable=False
     )
     active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    self_serve: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     effective_from: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
     )
@@ -103,6 +104,7 @@ class User(Base, IdentityMixin, MutableMixin):
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     email_verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_platform_owner: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
 
 class Organization(Base, IdentityMixin, MutableMixin):
@@ -117,6 +119,101 @@ class Organization(Base, IdentityMixin, MutableMixin):
     active_contact_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     workspaces: Mapped[list["Workspace"]] = relationship(back_populates="organization")
+
+
+class OrganizationSubscription(Base, IdentityMixin, MutableMixin):
+    __tablename__ = "organization_subscriptions"
+    __table_args__ = (
+        UniqueConstraint("organization_id", name="uq_subscription_organization"),
+        UniqueConstraint("organization_id", "id", name="uq_subscription_org_id"),
+        UniqueConstraint("stripe_customer_id", name="uq_subscription_stripe_customer"),
+        UniqueConstraint("stripe_subscription_id", name="uq_subscription_stripe_subscription"),
+        Index("ix_subscription_status_plan", "status", "plan_code"),
+    )
+
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False
+    )
+    stripe_customer_id: Mapped[Optional[str]] = mapped_column(String(100))
+    stripe_subscription_id: Mapped[Optional[str]] = mapped_column(String(100))
+    plan_code: Mapped[str] = mapped_column(String(32), nullable=False)
+    plan_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    billing_interval: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    cancel_at_period_end: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    current_period_start: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    current_period_end: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    trial_start: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    trial_end: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    canceled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    currency: Mapped[str] = mapped_column(String(3), default="USD", nullable=False)
+    unit_amount_cents: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    latest_stripe_event_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    latest_stripe_event_id: Mapped[Optional[str]] = mapped_column(String(100))
+
+
+class BillingInvoice(Base, IdentityMixin, TimestampMixin):
+    __tablename__ = "billing_invoices"
+    __table_args__ = (
+        UniqueConstraint("stripe_invoice_id", name="uq_billing_invoice_stripe"),
+        Index("ix_billing_invoice_org_created", "organization_id", "created_at", "id"),
+        Index("ix_billing_invoice_status", "status", "created_at"),
+        ForeignKeyConstraint(
+            ["organization_id", "subscription_id"],
+            ["organization_subscriptions.organization_id", "organization_subscriptions.id"],
+            name="fk_billing_invoice_subscription_org",
+            ondelete="RESTRICT",
+        ),
+    )
+
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False
+    )
+    subscription_id: Mapped[Optional[str]] = mapped_column(String(36))
+    stripe_invoice_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    stripe_subscription_id: Mapped[Optional[str]] = mapped_column(String(100))
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), default="USD", nullable=False)
+    subtotal_cents: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_cents: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    amount_due_cents: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    amount_paid_cents: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    amount_remaining_cents: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    hosted_invoice_url: Mapped[Optional[str]] = mapped_column(Text)
+    invoice_pdf_url: Mapped[Optional[str]] = mapped_column(Text)
+    period_start: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    period_end: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    due_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    paid_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    stripe_created_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    latest_stripe_event_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    latest_stripe_event_id: Mapped[Optional[str]] = mapped_column(String(100))
+
+
+class StripeWebhookEvent(Base, IdentityMixin):
+    __tablename__ = "stripe_webhook_events"
+    __table_args__ = (
+        UniqueConstraint("stripe_event_id", name="uq_stripe_webhook_event"),
+        Index("ix_stripe_webhook_received", "received_at"),
+    )
+
+    organization_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("organizations.id", ondelete="SET NULL")
+    )
+    stripe_event_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    object_id: Mapped[Optional[str]] = mapped_column(String(100))
+    api_version: Mapped[Optional[str]] = mapped_column(String(40))
+    livemode: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    payload_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    error_code: Mapped[Optional[str]] = mapped_column(String(80))
+    stripe_created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    processed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 
 
 class Workspace(Base, IdentityMixin, MutableMixin):
@@ -451,3 +548,365 @@ class IdempotencyRecord(Base, IdentityMixin):
         DateTime(timezone=True), default=utc_now, nullable=False
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class AuthActionToken(Base, IdentityMixin):
+    """Single-use account lifecycle token; only a SHA-256 digest is retained."""
+
+    __tablename__ = "auth_action_tokens"
+    __table_args__ = (
+        Index("ix_auth_action_user_purpose", "user_id", "purpose", "used_at"),
+        Index("ix_auth_action_expiry", "expires_at"),
+    )
+
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    purpose: Mapped[str] = mapped_column(String(40), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+
+class OrganizationInvitation(Base, IdentityMixin, TimestampMixin):
+    __tablename__ = "organization_invitations"
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id", "idempotency_key", name="uq_invitation_org_key"
+        ),
+        Index("ix_invitation_org_status", "organization_id", "status", "created_at"),
+        Index("ix_invitation_email_status", "email", "status"),
+    )
+
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    email: Mapped[str] = mapped_column(String(320), nullable=False)
+    role: Mapped[str] = mapped_column(String(40), nullable=False)
+    workspace_ids: Mapped[list[str]] = mapped_column(JSONType, default=list, nullable=False)
+    permissions: Mapped[list[str]] = mapped_column(JSONType, default=list, nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    accepted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    invited_by_user_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    idempotency_key: Mapped[str] = mapped_column(String(200), nullable=False)
+
+
+class ConsentRecord(Base, IdentityMixin):
+    __tablename__ = "consent_records"
+    __table_args__ = (
+        Index("ix_consent_contact_channel", "workspace_id", "contact_id", "channel", "created_at"),
+        ForeignKeyConstraint(
+            ["workspace_id", "contact_id"],
+            ["contacts.workspace_id", "contacts.id"],
+            name="fk_consent_contact_workspace",
+            ondelete="RESTRICT",
+        ),
+    )
+
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    contact_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    channel: Mapped[str] = mapped_column(String(24), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    source: Mapped[str] = mapped_column(String(80), nullable=False)
+    evidence: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    legal_basis: Mapped[Optional[str]] = mapped_column(String(80))
+    recorded_by_user_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+
+class LeadForm(Base, IdentityMixin, MutableMixin):
+    __tablename__ = "lead_forms"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "slug", name="uq_lead_form_workspace_slug"),
+        UniqueConstraint("workspace_id", "id", name="uq_lead_form_workspace_id"),
+        Index("ix_lead_form_workspace", "workspace_id", "status", "created_at"),
+        ForeignKeyConstraint(
+            ["workspace_id", "pipeline_id"],
+            ["pipelines.workspace_id", "pipelines.id"],
+            name="fk_lead_form_pipeline_workspace",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["workspace_id", "pipeline_id", "stage_id"],
+            ["pipeline_stages.workspace_id", "pipeline_stages.pipeline_id", "pipeline_stages.id"],
+            name="fk_lead_form_stage_workspace",
+            ondelete="RESTRICT",
+        ),
+    )
+
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    slug: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="draft", nullable=False)
+    fields: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list, nullable=False)
+    pipeline_id: Mapped[Optional[str]] = mapped_column(String(36))
+    stage_id: Mapped[Optional[str]] = mapped_column(String(36))
+    create_opportunity: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    opportunity_name: Mapped[str] = mapped_column(
+        String(180), default="New lead", nullable=False
+    )
+
+
+class LeadSubmission(Base, IdentityMixin):
+    __tablename__ = "lead_submissions"
+    __table_args__ = (
+        UniqueConstraint("form_id", "idempotency_key", name="uq_submission_form_key"),
+        Index("ix_submission_workspace_created", "workspace_id", "created_at", "id"),
+        ForeignKeyConstraint(
+            ["workspace_id", "form_id"],
+            ["lead_forms.workspace_id", "lead_forms.id"],
+            name="fk_submission_form_workspace",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["workspace_id", "contact_id"],
+            ["contacts.workspace_id", "contacts.id"],
+            name="fk_submission_contact_workspace",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["workspace_id", "opportunity_id"],
+            ["opportunities.workspace_id", "opportunities.id"],
+            name="fk_submission_opportunity_workspace",
+            ondelete="RESTRICT",
+        ),
+    )
+
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    form_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    contact_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    opportunity_id: Mapped[Optional[str]] = mapped_column(String(36))
+    idempotency_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    provenance: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    contact_created: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+
+class Conversation(Base, IdentityMixin, MutableMixin):
+    __tablename__ = "conversations"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "id", name="uq_conversation_workspace_id"),
+        UniqueConstraint("workspace_id", "idempotency_key", name="uq_conversation_workspace_key"),
+        Index("ix_conversation_workspace_updated", "workspace_id", "updated_at", "id"),
+        ForeignKeyConstraint(
+            ["workspace_id", "contact_id"],
+            ["contacts.workspace_id", "contacts.id"],
+            name="fk_conversation_contact_workspace",
+            ondelete="RESTRICT",
+        ),
+    )
+
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    contact_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    channel: Mapped[str] = mapped_column(String(24), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="open", nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    last_message_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+
+class ConversationMessage(Base, IdentityMixin):
+    __tablename__ = "conversation_messages"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "idempotency_key", name="uq_message_workspace_key"),
+        Index("ix_message_conversation_created", "conversation_id", "created_at", "id"),
+        ForeignKeyConstraint(
+            ["workspace_id", "conversation_id"],
+            ["conversations.workspace_id", "conversations.id"],
+            name="fk_message_conversation_workspace",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["workspace_id", "contact_id"],
+            ["contacts.workspace_id", "contacts.id"],
+            name="fk_message_contact_workspace",
+            ondelete="RESTRICT",
+        ),
+    )
+
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    conversation_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    contact_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    channel: Mapped[str] = mapped_column(String(24), nullable=False)
+    direction: Mapped[str] = mapped_column(String(16), default="outbound", nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="sandbox_sent", nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    sent_by_user_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+
+class Calendar(Base, IdentityMixin, MutableMixin):
+    __tablename__ = "calendars"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "slug", name="uq_calendar_workspace_slug"),
+        UniqueConstraint("workspace_id", "id", name="uq_calendar_workspace_id"),
+        Index("ix_calendar_workspace", "workspace_id", "created_at"),
+    )
+
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    slug: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False)
+    duration_minutes: Mapped[int] = mapped_column(Integer, default=30, nullable=False)
+    availability: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class Appointment(Base, IdentityMixin, MutableMixin):
+    __tablename__ = "appointments"
+    __table_args__ = (
+        UniqueConstraint("calendar_id", "idempotency_key", name="uq_appointment_calendar_key"),
+        Index("ix_appointment_calendar_start", "calendar_id", "start_at", "status"),
+        Index("ix_appointment_workspace_created", "workspace_id", "created_at", "id"),
+        ForeignKeyConstraint(
+            ["workspace_id", "calendar_id"],
+            ["calendars.workspace_id", "calendars.id"],
+            name="fk_appointment_calendar_workspace",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["workspace_id", "contact_id"],
+            ["contacts.workspace_id", "contacts.id"],
+            name="fk_appointment_contact_workspace",
+            ondelete="RESTRICT",
+        ),
+    )
+
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    calendar_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    contact_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    end_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="confirmed", nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(200), nullable=False)
+
+
+class WorkflowDefinition(Base, IdentityMixin, MutableMixin):
+    __tablename__ = "workflow_definitions"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "id", name="uq_workflow_workspace_id"),
+        Index("ix_workflow_workspace_status", "workspace_id", "status", "created_at"),
+    )
+
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    trigger: Mapped[str] = mapped_column(String(80), nullable=False)
+    actions: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="draft", nullable=False)
+    published_version: Mapped[Optional[int]] = mapped_column(Integer)
+    last_publish_key: Mapped[Optional[str]] = mapped_column(String(200))
+
+
+class WorkflowVersion(Base, IdentityMixin):
+    __tablename__ = "workflow_versions"
+    __table_args__ = (
+        UniqueConstraint("workflow_id", "version", name="uq_workflow_version"),
+        ForeignKeyConstraint(
+            ["workspace_id", "workflow_id"],
+            ["workflow_definitions.workspace_id", "workflow_definitions.id"],
+            name="fk_workflow_version_workspace",
+            ondelete="CASCADE",
+        ),
+    )
+
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workflow_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    trigger: Mapped[str] = mapped_column(String(80), nullable=False)
+    actions: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list, nullable=False)
+    published_by_user_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+
+class WorkflowRun(Base, IdentityMixin):
+    __tablename__ = "workflow_runs"
+    __table_args__ = (
+        UniqueConstraint("workflow_id", "idempotency_key", name="uq_workflow_run_key"),
+        Index("ix_workflow_run_workspace_created", "workspace_id", "created_at", "id"),
+        ForeignKeyConstraint(
+            ["workspace_id", "workflow_id"],
+            ["workflow_definitions.workspace_id", "workflow_definitions.id"],
+            name="fk_workflow_run_workspace",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["workspace_id", "contact_id"],
+            ["contacts.workspace_id", "contacts.id"],
+            name="fk_workflow_run_contact_workspace",
+            ondelete="RESTRICT",
+        ),
+    )
+
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workflow_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workflow_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    contact_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    event: Mapped[str] = mapped_column(String(80), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    actions_executed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    error: Mapped[Optional[str]] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+
+class OutboxEvent(Base, IdentityMixin):
+    __tablename__ = "outbox_events"
+    __table_args__ = (
+        Index("ix_outbox_pending", "status", "available_at", "created_at"),
+        Index("ix_outbox_workspace", "workspace_id", "created_at"),
+        ForeignKeyConstraint(
+            ["organization_id", "workspace_id"],
+            ["workspaces.organization_id", "workspaces.id"],
+            name="fk_outbox_workspace_org",
+            ondelete="CASCADE",
+        ),
+    )
+
+    organization_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE")
+    )
+    workspace_id: Mapped[Optional[str]] = mapped_column(String(36))
+    event_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    aggregate_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    aggregate_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    available_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    processed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )

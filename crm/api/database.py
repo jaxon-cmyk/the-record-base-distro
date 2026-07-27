@@ -46,6 +46,42 @@ def _restore_tenant_user(
             text("SELECT set_config('crm.user_id', :user_id, true)"),
             {"user_id": user_id},
         )
+    public_form = session.info.get("crm_public_form")
+    if public_form and connection.dialect.name == "postgresql":
+        connection.execute(
+            text("SELECT set_config('crm.public_form', :slug, true)"),
+            {"slug": public_form},
+        )
+    public_calendar = session.info.get("crm_public_calendar")
+    if public_calendar and connection.dialect.name == "postgresql":
+        connection.execute(
+            text("SELECT set_config('crm.public_calendar', :slug, true)"),
+            {"slug": public_calendar},
+        )
+    action_token_hash = session.info.get("crm_action_token_hash")
+    if action_token_hash and connection.dialect.name == "postgresql":
+        connection.execute(
+            text("SELECT set_config('crm.action_token_hash', :token_hash, true)"),
+            {"token_hash": action_token_hash},
+        )
+    invitation_token_hash = session.info.get("crm_invitation_token_hash")
+    if invitation_token_hash and connection.dialect.name == "postgresql":
+        connection.execute(
+            text("SELECT set_config('crm.invitation_token_hash', :token_hash, true)"),
+            {"token_hash": invitation_token_hash},
+        )
+    stripe_event_id = session.info.get("crm_stripe_event_id")
+    if stripe_event_id and connection.dialect.name == "postgresql":
+        connection.execute(
+            text("SELECT set_config('crm.stripe_event_id', :event_id, true)"),
+            {"event_id": stripe_event_id},
+        )
+    stripe_organization_id = session.info.get("crm_stripe_organization_id")
+    if stripe_organization_id and connection.dialect.name == "postgresql":
+        connection.execute(
+            text("SELECT set_config('crm.stripe_organization_id', :organization_id, true)"),
+            {"organization_id": stripe_organization_id},
+        )
 
 
 async def get_db() -> AsyncIterator[AsyncSession]:
@@ -65,4 +101,61 @@ async def set_tenant_user(session: AsyncSession, user_id: str) -> None:
         await session.execute(
             text("SELECT set_config('crm.user_id', :user_id, true)"),
             {"user_id": user_id},
+        )
+
+
+async def set_public_form(session: AsyncSession, slug: str) -> None:
+    session.info["crm_public_form"] = slug
+    if session.bind and session.bind.dialect.name == "postgresql":
+        await session.execute(
+            text("SELECT set_config('crm.public_form', :slug, true)"), {"slug": slug}
+        )
+
+
+async def set_public_calendar(session: AsyncSession, slug: str) -> None:
+    session.info["crm_public_calendar"] = slug
+    if session.bind and session.bind.dialect.name == "postgresql":
+        await session.execute(
+            text("SELECT set_config('crm.public_calendar', :slug, true)"),
+            {"slug": slug},
+        )
+
+
+async def set_action_token_hash(session: AsyncSession, token_hash: str) -> None:
+    session.info["crm_action_token_hash"] = token_hash
+    if session.bind and session.bind.dialect.name == "postgresql":
+        await session.execute(
+            text("SELECT set_config('crm.action_token_hash', :token_hash, true)"),
+            {"token_hash": token_hash},
+        )
+
+
+async def set_invitation_token_hash(session: AsyncSession, token_hash: str) -> None:
+    session.info["crm_invitation_token_hash"] = token_hash
+    if session.bind and session.bind.dialect.name == "postgresql":
+        await session.execute(
+            text("SELECT set_config('crm.invitation_token_hash', :token_hash, true)"),
+            {"token_hash": token_hash},
+        )
+
+
+async def set_stripe_event_identity(session: AsyncSession, event_id: str) -> None:
+    """Scope an unauthenticated, signature-verified Stripe webhook transaction."""
+
+    session.info["crm_stripe_event_id"] = event_id
+    if session.bind and session.bind.dialect.name == "postgresql":
+        await session.execute(
+            text("SELECT set_config('crm.stripe_event_id', :event_id, true)"),
+            {"event_id": event_id},
+        )
+
+
+async def set_stripe_organization(session: AsyncSession, organization_id: str) -> None:
+    """Grant a verified Stripe event access to exactly one organization."""
+
+    session.info["crm_stripe_organization_id"] = organization_id
+    if session.bind and session.bind.dialect.name == "postgresql":
+        await session.execute(
+            text("SELECT set_config('crm.stripe_organization_id', :organization_id, true)"),
+            {"organization_id": organization_id},
         )

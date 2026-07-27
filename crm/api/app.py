@@ -12,12 +12,20 @@ from .models import new_uuid
 from .routers import (
     audit_usage,
     auth,
+    auth_lifecycle,
+    billing,
+    consents,
     contacts,
+    conversations,
     health,
+    invitations,
+    lead_forms,
     opportunities,
     organizations,
     pipelines,
+    scheduling,
     tasks,
+    workflows,
 )
 
 
@@ -70,11 +78,19 @@ async def request_context(request: Request, call_next):
 for api_router in (
     health.router,
     auth.router,
+    auth_lifecycle.router,
+    billing.router,
+    invitations.router,
     organizations.router,
     contacts.router,
+    consents.router,
     pipelines.router,
     opportunities.router,
     tasks.router,
+    lead_forms.router,
+    conversations.router,
+    scheduling.router,
+    workflows.router,
     audit_usage.router,
 ):
     app.include_router(api_router, prefix="/api/crm/v1")

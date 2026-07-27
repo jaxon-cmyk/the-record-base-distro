@@ -1,0 +1,138 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { crmApi } from './api';
+import { isAllowedStripeHostedUrl } from '../pages/BillingPages';
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+describe('CRM alpha API adapters', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('submits the public consent map with an idempotency key', async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockResolvedValue(jsonResponse({
+      submission_id: 'submission-1',
+      contact_id: 'contact-1',
+      contact_created: true,
+      opportunity_id: null,
+    }, 201));
+
+    await crmApi.leadForms.submit('consultation', {
+      first_name: 'Maya',
+      last_name: 'Chen',
+      email: 'maya@example.com',
+      consents: { email: true, sms: false },
+    });
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      consents: { email: true, sms: false },
+    });
+    expect(new Headers(init?.headers).get('Idempotency-Key')).toBeTruthy();
+  });
+
+  it('unwraps cursor pages and orders messages oldest first', async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ items: [{ id: 'conversation-1', contact_id: 'contact-1', channel: 'email', status: 'open', version: 1 }], next_cursor: null }))
+      .mockResolvedValueOnce(jsonResponse({
+        items: [
+          { id: 'new', conversation_id: 'conversation-1', direction: 'outbound', channel: 'email', body: 'Second', status: 'sandbox_sent', created_at: '2026-07-27T12:01:00Z' },
+          { id: 'old', conversation_id: 'conversation-1', direction: 'inbound', channel: 'email', body: 'First', status: 'received', created_at: '2026-07-27T12:00:00Z' },
+        ],
+        next_cursor: null,
+      }));
+
+    const conversations = await crmApi.conversations.list('workspace-1');
+    const messages = await crmApi.conversations.messages('workspace-1', 'conversation-1');
+
+    expect(conversations).toHaveLength(1);
+    expect(messages.map((message) => message.id)).toEqual(['old', 'new']);
+    expect(messages[1].sandbox).toBe(true);
+  });
+
+  it('normalizes the public availability envelope into selectable slots', async () => {
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({
+      date: '2026-07-28',
+      timezone: 'America/Denver',
+      slots: ['2026-07-28T15:00:00Z', '2026-07-28T15:30:00Z'],
+    }));
+
+    const slots = await crmApi.calendars.slots('discovery', '2026-07-28');
+    expect(slots).toEqual([
+      { start_at: '2026-07-28T15:00:00Z', end_at: '2026-07-28T15:00:00Z' },
+      { start_at: '2026-07-28T15:30:00Z', end_at: '2026-07-28T15:30:00Z' },
+    ]);
+  });
+
+  it('creates a hosted Stripe Checkout session through the organization API', async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockResolvedValue(jsonResponse({
+      session_id: 'cs_test_123',
+      url: 'https://checkout.stripe.com/c/pay/cs_test_123',
+      expires_at: '2026-07-27T13:00:00Z',
+    }, 201));
+
+    await crmApi.billing.createCheckoutSession('org-1', {
+      plan_code: 'pro',
+      billing_interval: 'annual',
+    });
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain('/organizations/org-1/billing/checkout');
+    expect(JSON.parse(String(init?.body))).toEqual({ plan_code: 'pro', billing_interval: 'annual' });
+    expect(new Headers(init?.headers).get('Idempotency-Key')).toBeTruthy();
+    expect(String(init?.body)).not.toMatch(/sk_|rk_|price_/);
+  });
+
+  it('opens Customer Portal through an idempotent server session and keeps owner reporting read-only', async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ session_id: 'bps_123', url: 'https://billing.stripe.com/p/session/test' }, 201))
+      .mockResolvedValueOnce(jsonResponse({ organizations_total: 0, subscriptions_total: 0, active_subscriptions: 0, trialing_subscriptions: 0, past_due_subscriptions: 0, canceled_subscriptions: 0, monthly_recurring_revenue_cents: 0, annualized_recurring_revenue_cents: 0, invoice_revenue_cents: 0, outstanding_cents: 0, currency: 'usd' }));
+
+    await crmApi.billing.createPortalSession('org-1');
+    await crmApi.platformBilling.overview();
+
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/organizations/org-1/billing/portal');
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get('Idempotency-Key')).toBeTruthy();
+    expect(fetchMock.mock.calls[1][1]?.method).toBeUndefined();
+    expect(String(fetchMock.mock.calls[1][0])).toContain('/admin/billing/overview');
+  });
+
+  it('accepts only HTTPS Stripe-hosted redirect URLs', () => {
+    expect(isAllowedStripeHostedUrl('https://checkout.stripe.com/c/pay/test')).toBe(true);
+    expect(isAllowedStripeHostedUrl('https://billing.stripe.com/p/session/test')).toBe(true);
+    expect(isAllowedStripeHostedUrl('javascript:alert(1)')).toBe(false);
+    expect(isAllowedStripeHostedUrl('https://stripe.example.com/checkout')).toBe(false);
+    expect(isAllowedStripeHostedUrl('http://checkout.stripe.com/test')).toBe(false);
+  });
+
+  it('links only an existing approved Enterprise subscription with the required confirmation', async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockResolvedValue(jsonResponse({ id: 'local-sub-1', organization_id: 'org-1', organization_name: 'Atlas', plan_code: 'enterprise', status: 'active' }, 201));
+
+    await crmApi.platformBilling.linkEnterpriseSubscription('org-1', 'sub_enterprise_123');
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain('/admin/billing/subscriptions/enterprise');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      organization_id: 'org-1',
+      stripe_subscription_id: 'sub_enterprise_123',
+      confirmation: 'LINK_APPROVED_ENTERPRISE_SUBSCRIPTION',
+    });
+    expect(new Headers(init?.headers).get('Idempotency-Key')).toBeTruthy();
+    expect(String(init?.body)).not.toMatch(/price|amount|currency|api.key/i);
+  });
+});

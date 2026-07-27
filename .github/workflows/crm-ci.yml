@@ -1,0 +1,193 @@
+name: Standalone CRM CI
+
+on:
+  pull_request:
+    paths:
+      - "crm/**"
+      - "ops/crm/**"
+      - "ops/deploy/*crm*"
+      - "ops/deploy/redeploy-production.sh"
+      - "ops/nginx/**"
+      - ".github/workflows/crm-ci.yml"
+  push:
+    branches: [main]
+    paths:
+      - "crm/**"
+      - "ops/crm/**"
+      - "ops/deploy/*crm*"
+      - "ops/deploy/redeploy-production.sh"
+      - "ops/nginx/**"
+      - ".github/workflows/crm-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crm-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api-and-contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CRM_ENVIRONMENT: test
+      CRM_DATABASE_URL: sqlite+aiosqlite:////tmp/crm-ci.sqlite
+      CRM_MIGRATION_DATABASE_URL: sqlite+aiosqlite:////tmp/crm-ci-migration.sqlite
+      CRM_JWT_SECRET: ci-access-secret-that-is-longer-than-thirty-two-characters
+      CRM_REFRESH_SECRET: ci-refresh-secret-that-is-different-and-longer-than-thirty-two
+      CRM_ACTION_TOKEN_SECRET: ci-action-token-secret-that-is-independent-and-long-enough
+      CRM_COOKIE_SECURE: "false"
+      PYTHONPYCACHEPREFIX: /tmp/crm-pycache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: crm/api/requirements-dev.txt
+      - name: Install CRM API dependencies
+        run: python -m pip install -r crm/api/requirements-dev.txt
+      - name: Compile CRM service and migrations
+        run: python -m compileall -q crm/api crm/migrations
+      - name: Run CRM API tests
+        run: python -m pytest crm/api/tests -q
+      - name: Verify frozen migration and model parity
+        run: |
+          rm -f /tmp/crm-ci-migration.sqlite
+          python -m alembic -c crm/migrations/alembic.ini upgrade head
+          python -m alembic -c crm/migrations/alembic.ini check
+          python -m alembic -c crm/migrations/alembic.ini downgrade base
+          python -m alembic -c crm/migrations/alembic.ini upgrade head
+      - name: Verify Nginx and shell contracts
+        run: |
+          python -m pytest backend/tests/test_nginx_contract.py -q
+          bash -n \
+            ops/crm/init-local-env.sh \
+            ops/crm/check-stripe-config.sh \
+            ops/crm/provision-stripe-catalog.sh \
+            ops/crm/start-local.sh \
+            ops/crm/stop-local.sh \
+            ops/crm/start-api.sh \
+            ops/crm/start-worker.sh \
+            ops/deploy/deploy-crm-release.sh \
+            ops/deploy/rollback-crm-release.sh \
+            ops/deploy/redeploy-production.sh
+      - name: Verify CRM public web build environment isolation
+        run: |
+          grep -Fq 'load_public_web_build_env "$CRM_ENV_FILE"' ops/deploy/deploy-crm-release.sh
+          grep -Fq 'export "VITE_CRM_ENTERPRISE_SALES_URL=$value"' ops/deploy/deploy-crm-release.sh
+          if grep -Eq 'VITE_CRM_.*(KEY|SECRET|PRICE|PRODUCT)' ops/deploy/deploy-crm-release.sh; then
+            echo "A private CRM Stripe value is exposed to the Vite build." >&2
+            exit 1
+          fi
+      - name: Validate complete local Compose topology
+        run: |
+          ops/crm/init-local-env.sh
+          docker compose \
+            --env-file crm/infra/.env \
+            -f crm/infra/docker-compose.yml \
+            config --quiet
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: crm/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: crm/web/package-lock.json
+      - run: npm ci
+      - name: Run CRM frontend tests
+        run: npm test
+      - name: Build CRM frontend
+        run: npm run build
+
+  postgres-runtime-isolation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: crm
+          POSTGRES_USER: crm_schema_owner
+          POSTGRES_PASSWORD: crm-owner-ci-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U crm_schema_owner -d crm"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CRM_MIGRATION_DATABASE_URL: postgresql+asyncpg://crm_schema_owner:crm-owner-ci-password@127.0.0.1:5432/crm
+      CRM_DATABASE_URL: postgresql+asyncpg://crm_runtime:crm-runtime-ci-password@127.0.0.1:5432/crm
+      CRM_ENVIRONMENT: production
+      CRM_REDIS_URL: redis://unused.example.invalid:6379/0
+      CRM_JWT_SECRET: CI-Only-Access-Secret-7D1F9A3C5E8B2K4M6P0R
+      CRM_REFRESH_SECRET: CI-Only-Refresh-Secret-4V8X2Z6Q0N3L7J1H5T9W
+      CRM_ACTION_TOKEN_SECRET: CI-Only-Action-Token-Secret-2P6S0M4K8D1F5H9J3L7Q
+      CRM_COOKIE_SECURE: "true"
+      CRM_ALLOWED_ORIGINS: https://crm-ci.example.test
+      CRM_STRIPE_RESTRICTED_KEY: rk_live_ci_only_shape_valid_key_4H8m2Q6v0R3x7K1p
+      CRM_STRIPE_WEBHOOK_SECRET: whsec_ci_only_shape_valid_secret_6N2c8W4z0T5j9L3q
+      CRM_STRIPE_API_VERSION: 2026-06-24.dahlia
+      CRM_STRIPE_PRODUCT_STARTER: prod_ciStarter7mQ2
+      CRM_STRIPE_PRODUCT_PRO: prod_ciPro4vN8
+      CRM_STRIPE_PRODUCT_AGENCY: prod_ciAgency6tK1
+      CRM_STRIPE_PRODUCT_ENTERPRISE: prod_ciEnterprise9pR3
+      CRM_STRIPE_PRICE_STARTER_MONTHLY: price_ciStarterMonthly2fH7
+      CRM_STRIPE_PRICE_STARTER_ANNUAL: price_ciStarterAnnual8wL4
+      CRM_STRIPE_PRICE_PRO_MONTHLY: price_ciProMonthly5qB9
+      CRM_STRIPE_PRICE_PRO_ANNUAL: price_ciProAnnual1xM6
+      CRM_STRIPE_PRICE_AGENCY_MONTHLY: price_ciAgencyMonthly3dT8
+      CRM_STRIPE_PRICE_AGENCY_ANNUAL: price_ciAgencyAnnual7kV2
+      CRM_STRIPE_CHECKOUT_SUCCESS_URL: https://crm-ci.invalid/billing/success
+      CRM_STRIPE_CHECKOUT_CANCEL_URL: https://crm-ci.invalid/billing/cancel
+      CRM_STRIPE_PORTAL_RETURN_URL: https://crm-ci.invalid/settings/billing
+      CRM_STRIPE_ENTERPRISE_SALES_URL: https://crm-ci.invalid/contact-sales
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: crm/api/requirements-dev.txt
+      - name: Install migration dependencies
+        run: python -m pip install -r crm/api/requirements-dev.txt
+      - name: Create non-owner runtime role
+        env:
+          PGPASSWORD: crm-owner-ci-password
+        run: >-
+          psql -h 127.0.0.1 -U crm_schema_owner -d crm -v ON_ERROR_STOP=1
+          -c "CREATE ROLE crm_runtime LOGIN PASSWORD 'crm-runtime-ci-password' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT;"
+      - name: Apply CRM migrations as schema owner
+        run: python -m alembic -c crm/migrations/alembic.ini upgrade head
+      - name: Grant least-privilege runtime access
+        env:
+          PGPASSWORD: crm-owner-ci-password
+        run: |
+          psql -h 127.0.0.1 -U crm_schema_owner -d crm -v ON_ERROR_STOP=1 <<'SQL'
+          GRANT CONNECT ON DATABASE crm TO crm_runtime;
+          GRANT USAGE ON SCHEMA public TO crm_runtime;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO crm_runtime;
+          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO crm_runtime;
+          REVOKE UPDATE, DELETE ON audit_events, usage_entries, consent_records, lead_submissions, workflow_versions FROM crm_runtime;
+          REVOKE DELETE ON stripe_webhook_events FROM crm_runtime;
+          ALTER DEFAULT PRIVILEGES FOR ROLE crm_schema_owner IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO crm_runtime;
+          ALTER DEFAULT PRIVILEGES FOR ROLE crm_schema_owner IN SCHEMA public
+            GRANT USAGE, SELECT ON SEQUENCES TO crm_runtime;
+          SQL
+      - name: Reject unsafe runtime role and ineffective RLS
+        run: python crm/migrations/verify_runtime_role.py
+      - name: Confirm migration/model parity on PostgreSQL
+        env:
+          CRM_DATABASE_URL: postgresql+asyncpg://crm_schema_owner:crm-owner-ci-password@127.0.0.1:5432/crm
+        run: python -m alembic -c crm/migrations/alembic.ini check

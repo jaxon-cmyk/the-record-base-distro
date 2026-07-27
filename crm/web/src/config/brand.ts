@@ -3,7 +3,9 @@ export const brand = {
   wordmark: 'CRM',
   tagline: 'Command your customer journey.',
   description: 'One calm place to win leads, serve customers, and grow your business.',
-  supportEmail: 'support@yourcrm.com',
+  supportEmail: '',
+  enterpriseSalesUrl: import.meta.env.VITE_CRM_ENTERPRISE_SALES_URL?.trim() || '/crm/enterprise#contact',
+  enterpriseSalesConfigured: Boolean(import.meta.env.VITE_CRM_ENTERPRISE_SALES_URL?.trim()),
   accent: '#c7ff4a',
 } as const;
 
@@ -15,8 +17,9 @@ export const plans = [
     annual: 790,
     scale: '1 workspace · 3 staff · 10k contacts',
     description: 'A complete customer system for a focused team.',
-    features: ['CRM, pipelines, and tasks', 'Unified inbox and calendars', 'AI assistance', '10 published workflows'],
+    features: ['CRM, pipelines, and tasks', 'Sandbox inbox and CRM calendars', 'AI assistance (roadmap)', '10 published workflows'],
     featured: false,
+    salesAssisted: false,
   },
   {
     code: 'pro',
@@ -25,8 +28,9 @@ export const plans = [
     annual: 2490,
     scale: '5 workspaces · 15 staff · 100k contacts',
     description: 'Automation and operations for a growing company.',
-    features: ['Everything in Starter', 'Unlimited workflows', 'AI autopilot with guardrails', 'Commerce, reputation, and API'],
+    features: ['Everything in Starter', 'Unlimited workflows', 'AI autopilot (roadmap)', 'Commerce and reputation (roadmap)'],
     featured: true,
+    salesAssisted: false,
   },
   {
     code: 'agency',
@@ -35,7 +39,30 @@ export const plans = [
     annual: 4490,
     scale: 'Unlimited workspaces · 25 staff · 250k contacts',
     description: 'Operate, package, and resell the platform.',
-    features: ['Everything in Pro', 'Full white-label resale', 'Versioned client blueprints', 'Usage rebilling and margin views'],
+    features: ['Everything in Pro', 'White-label resale (roadmap)', 'Versioned blueprints (roadmap)', 'Usage rebilling and margins (roadmap)'],
     featured: false,
+    salesAssisted: false,
   },
+  {
+    code: 'enterprise',
+    name: 'Enterprise',
+    monthly: 0,
+    annual: 0,
+    scale: 'Custom workspaces · staff · contacts',
+    description: 'Governance, scale, and dedicated partnership for complex organizations.',
+    features: ['Everything in Agency roadmap', 'SAML SSO and SCIM (contract-gated)', 'Dedicated environments and SLA (planned)', 'Migration and success program (planned)'],
+    featured: false,
+    salesAssisted: true,
+  },
+] as const;
+
+export const planComparison = [
+  { feature: 'Customer records and pipelines', starter: 'Included', pro: 'Included', agency: 'Included', enterprise: 'Included' },
+  { feature: 'Published workflows', starter: '10', pro: 'Unlimited', agency: 'Unlimited', enterprise: 'Unlimited' },
+  { feature: 'AI operating mode', starter: 'Roadmap', pro: 'Autopilot roadmap', agency: 'Autopilot roadmap', enterprise: 'Custom policy roadmap' },
+  { feature: 'Client workspaces', starter: '1', pro: '5', agency: 'Unlimited', enterprise: 'Custom' },
+  { feature: 'White-label resale', starter: '—', pro: '—', agency: 'Roadmap', enterprise: 'Roadmap' },
+  { feature: 'API and signed webhooks', starter: '—', pro: 'Preview', agency: 'Preview', enterprise: 'Preview' },
+  { feature: 'SAML SSO and SCIM', starter: '—', pro: '—', agency: '—', enterprise: 'Contract-gated roadmap' },
+  { feature: 'Support', starter: 'Standard', pro: 'Priority', agency: 'Agency success', enterprise: 'Dedicated team + SLA' },
 ] as const;

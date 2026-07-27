@@ -146,7 +146,11 @@ async def signup(
         raise HTTPException(status_code=409, detail="An account with this email exists")
     plan = await db.scalar(
         select(PlanVersion)
-        .where(PlanVersion.code == payload.plan_code, PlanVersion.active.is_(True))
+        .where(
+            PlanVersion.code == payload.plan_code,
+            PlanVersion.active.is_(True),
+            PlanVersion.self_serve.is_(True),
+        )
         .order_by(PlanVersion.version.desc())
     )
     if not plan:
@@ -231,13 +235,41 @@ async def _primary_access(
         )
         .order_by(Membership.created_at.asc())
     )
-    if not membership or not membership.workspace_id:
-        raise HTTPException(status_code=403, detail="No CRM workspace access")
-    workspace = await db.scalar(
-        select(Workspace).where(
-            Workspace.id == membership.workspace_id, Workspace.deleted_at.is_(None)
+    if membership and membership.workspace_id:
+        workspace = await db.scalar(
+            select(Workspace).where(
+                Workspace.id == membership.workspace_id,
+                Workspace.deleted_at.is_(None),
+            )
         )
-    )
+    else:
+        # Organization-wide administrators may intentionally have no explicit
+        # workspace membership.  They still need a safe initial workspace in
+        # the session response so they can reach organization billing/admin.
+        membership = await db.scalar(
+            select(Membership)
+            .where(
+                Membership.user_id == user.id,
+                Membership.workspace_id.is_(None),
+                Membership.role.in_(
+                    ["organization_owner", "organization_admin", "billing_admin"]
+                ),
+                Membership.deleted_at.is_(None),
+            )
+            .order_by(Membership.created_at.asc())
+        )
+        workspace = None
+        if membership:
+            workspace = await db.scalar(
+                select(Workspace)
+                .where(
+                    Workspace.organization_id == membership.organization_id,
+                    Workspace.deleted_at.is_(None),
+                )
+                .order_by(Workspace.created_at.asc())
+            )
+    if not membership or not workspace:
+        raise HTTPException(status_code=403, detail="No CRM workspace access")
     organization = await db.scalar(
         select(Organization).where(
             Organization.id == membership.organization_id,
