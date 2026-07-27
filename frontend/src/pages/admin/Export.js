@@ -1010,7 +1010,7 @@ export default function AdminExport() {
         submit_to_provider: publishPreparedDraft,
         reprepare_draft: reprepareDraft,
       });
-      if (!data || typeof data !== 'object' || !data.environment || !data.release || (!data.skipped && !data.toolost_release_id) || !data.message) {
+      if (!data || typeof data !== 'object' || !data.environment || !data.release || !data.toolost_release_id || !data.message) {
         throw new Error('Too Lost returned an incomplete success response; the queue will be refreshed before retry is allowed.');
       }
       setSuccessMessage(data.message || (data.draft_ready
