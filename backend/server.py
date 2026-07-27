@@ -4001,12 +4001,15 @@ def build_toolost_delivery_payload(release: dict, lookup_data: dict) -> dict:
             if label.casefold() == "lyricfind" or store_id == "lyricfind":
                 continue
             if label.casefold() in {"soundcloud", "beatport"} or store_id in {"soundcloud", "beatport"}:
-                deferred_labels.append(f"{label} (TRB-managed; separate from Too Lost additional delivery)")
+                # These destinations are fulfilled by TRB outside Too Lost.
+                # They must never be translated into Too Lost's similarly
+                # named additional-delivery products.
                 continue
             platform = available_by_key.get(normalized_label.casefold())
             if not platform:
                 if label.casefold() in {"genius"}:
-                    deferred_labels.append(label)
+                    # Genius is also handled outside the Too Lost API.
+                    continue
                 else:
                     unavailable_labels.append(label)
                 continue
@@ -4065,6 +4068,34 @@ def build_toolost_delivery_payload(release: dict, lookup_data: dict) -> dict:
     if additional:
         delivery["additional"] = additional
     return {"delivery": delivery}
+
+
+def get_toolost_trb_managed_destination_labels(release: dict) -> list[str]:
+    """List selected destinations that keep the release in TRB's export queue."""
+    mode = str(release.get("delivery_store_mode") or "all_stores").strip().lower()
+    if mode not in {"manual", "limited"}:
+        return []
+    saved_labels = release.get("delivery_store_labels") or {}
+    managed_ids = {"soundcloud", "genius", "beatport"}
+    labels: list[str] = []
+    for raw_store_id in release.get("selected_delivery_stores") or []:
+        store_id = str(raw_store_id or "").strip()
+        label = str(
+            saved_labels.get(store_id)
+            or globals().get("DELIVERY_STORE_LABELS_BY_ID", {}).get(store_id)
+            or TOOLOST_LEGACY_STORE_LABELS.get(store_id)
+            or store_id
+        ).strip()
+        if store_id.casefold() not in managed_ids and label.casefold() not in managed_ids:
+            continue
+        display_label = (
+            f"{label} (TRB-managed; separate from Too Lost additional delivery)"
+            if store_id.casefold() in {"soundcloud", "beatport"} or label.casefold() in {"soundcloud", "beatport"}
+            else label
+        )
+        if display_label not in labels:
+            labels.append(display_label)
+    return labels
 
 
 async def prepare_toolost_flac(release: dict, track: dict, index: int) -> Path:
@@ -35772,6 +35803,27 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         raise HTTPException(status_code=404, detail="Release not found")
     if not is_release_waiting_in_admin_export_queue(source_release):
         raise HTTPException(status_code=400, detail="The release must be waiting in the admin export queue before it can be sent to Too Lost")
+    skipped_destinations = get_toolost_trb_managed_destination_labels(source_release)
+    if skipped_destinations:
+        return {
+            "message": (
+                "Skipped Too Lost export; this release remains in the export queue for: "
+                + ", ".join(skipped_destinations)
+            ),
+            "release": serialize_release(source_release),
+            "sandbox_release": None,
+            "toolost_release_id": str(source_release.get("toolost_production_release_id") or ""),
+            "response": None,
+            "draft_ready": False,
+            "provider_submitted": False,
+            "skipped": True,
+            "skip_reason": "trb_managed_destinations",
+            "skipped_destinations": skipped_destinations,
+            "manual_completion_required": False,
+            "manual_completion_checklist": [],
+            "usage": None,
+            "environment": TOOLOST_ENVIRONMENT,
+        }
     if cover_song_license_requires_payment(source_release):
         raise HTTPException(status_code=402, detail=COVER_SONG_LICENSE_PAYMENT_REQUIRED_MESSAGE)
     validate_toolost_supplemental_assets(source_release, allow_dolby=True)

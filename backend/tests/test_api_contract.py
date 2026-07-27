@@ -10995,6 +10995,69 @@ def test_toolost_delivery_payload_rejects_unsupported_destinations():
     assert "Mystery DSP" in str(exc_info.value.detail)
 
 
+def test_toolost_delivery_payload_skips_trb_managed_destinations():
+    release = {
+        "delivery_store_mode": "manual",
+        "selected_delivery_stores": ["spotify", "soundcloud", "genius", "beatport"],
+        "delivery_store_labels": {
+            "spotify": "Spotify",
+            "soundcloud": "Soundcloud",
+            "genius": "Genius",
+            "beatport": "Beatport",
+        },
+        "additional_delivery_services": [],
+        "additional_delivery_rights_confirmations": {},
+    }
+
+    assert server.build_toolost_delivery_payload(
+        release,
+        {"platforms": ["Spotify", "Apple Music"]},
+    ) == {"delivery": {"platforms": ["Spotify"]}}
+    assert server.get_toolost_trb_managed_destination_labels(release) == [
+        "Soundcloud (TRB-managed; separate from Too Lost additional delivery)",
+        "Genius",
+        "Beatport (TRB-managed; separate from Too Lost additional delivery)",
+    ]
+
+
+def test_toolost_export_skips_trb_managed_destinations_without_remote_calls(monkeypatch):
+    queued_release = {
+        "id": "trb-managed-destinations",
+        "status": "approved",
+        "distribution_mode": "music",
+        "is_exported": False,
+        "title": "TRB Managed Release",
+        "delivery_store_mode": "manual",
+        "selected_delivery_stores": ["soundcloud", "genius", "beatport"],
+        "delivery_store_labels": {
+            "soundcloud": "Soundcloud",
+            "genius": "Genius",
+            "beatport": "Beatport",
+        },
+    }
+    releases = SimpleNamespace(find_one=AsyncMock(return_value=queued_release))
+    remote_request = AsyncMock()
+    monkeypatch.setattr(server, "TOOLOST_ENVIRONMENT", "production")
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases))
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value={"_id": "admin-1"}))
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda *_args: None)
+    monkeypatch.setattr(server, "request_toolost_api", remote_request)
+
+    response = asyncio.run(server.export_admin_toolost_release(
+        queued_release["id"],
+        server.ToolostProductionExportRequest(),
+        SimpleNamespace(),
+    ))
+
+    assert response["skipped"] is True
+    assert response["skip_reason"] == "trb_managed_destinations"
+    assert response["provider_submitted"] is False
+    assert response["release"]["is_exported"] is False
+    assert "remains in the export queue" in response["message"]
+    remote_request.assert_not_awaited()
+    assert server.is_release_waiting_in_admin_export_queue(queued_release) is True
+
+
 def test_toolost_source_fingerprint_changes_only_for_delivery_relevant_data():
     release = {
         "id": "release-fingerprint",
