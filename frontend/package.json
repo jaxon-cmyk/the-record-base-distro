@@ -59,7 +59,8 @@
   },
   "scripts": {
     "start": "craco start",
-    "build": "craco build",
+    "build": "craco build && npm run build:crm",
+    "build:crm": "npm --prefix ../crm/web ci --no-audit --no-fund && npm --prefix ../crm/web run build && node scripts/install-crm-build.mjs",
     "test": "craco test"
   },
   "browserslist": {
