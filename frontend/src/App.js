@@ -668,6 +668,7 @@ function CoreApp() {
           <Route path="/features/release-command-center" element={<ReleaseCommandCenterFeature />} />
           <Route path="/features/smart-links" element={<SmartLinksFeature />} />
           <Route path="/features/team-workflow" element={<TeamWorkflowFeature />} />
+          <Route path="/crm" element={<FanCrmFeature />} />
           <Route path="/features/fan-crm" element={<FanCrmFeature />} />
           <Route path="/features/label-branding" element={<LabelBrandingFeature />} />
           <Route path="/features/bulk-upload" element={<BulkUploadFeature />} />
