@@ -301,14 +301,37 @@ Owner access procedure for the alpha:
 
 1. Create and verify the intended CRM login normally; never reuse a TRB user
    record.
-2. Have an authorized database operator identify that exact CRM user, record
-   the approval/ticket, set `is_platform_owner=true` in a transaction, and write
-   the corresponding audit evidence. Do not grant ownership from an email
-   domain or an unverified address.
+2. Have an authorized database operator use the CRM schema-owner connection and
+   the audited command below. It refuses unknown or unverified users and writes
+   an immutable audit event; do not grant ownership from an email domain.
+
+   ```bash
+   set -a
+   source /etc/therecordbase/crm.env
+   set +a
+   export CRM_DATABASE_URL='postgresql+asyncpg://CRM_SCHEMA_OWNER@HOST/CRM_DATABASE'
+   python -m crm.api.platform_owner grant \
+     --email 'exact-verified-crm-login@example.com' \
+     --confirm GRANT_PLATFORM_OWNER
+   ```
 3. Revoke the elevated database session, sign out of the CRM, sign back in, and
    confirm `/auth/me` reports platform ownership before opening the dashboard.
 4. Remove the flag through the same audited procedure when access is no longer
-   needed, then revoke active CRM sessions.
+   needed, then revoke active CRM sessions:
+
+   ```bash
+   python -m crm.api.platform_owner revoke \
+     --email 'exact-verified-crm-login@example.com' \
+     --confirm REVOKE_PLATFORM_OWNER
+   ```
+
+The owner uses the same `/crm/login` form as every customer. After login, only
+that account sees **Admin panel** in the Platform owner section. The panel's
+Customers tab lists every organization, its verified owner login, plan,
+workspace/member/contact scale, and subscription status. The remaining tabs
+cover subscriptions, trials, past-due accounts, churn, invoices, recurring
+revenue, and Enterprise linking. Tenant admins cannot discover these routes:
+the API intentionally responds with `404` when the platform-owner check fails.
 
 Organization owners and billing admins can manage only their own subscription
 through their organization billing screen and Customer Portal. Platform-owner

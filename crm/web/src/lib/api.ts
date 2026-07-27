@@ -25,6 +25,7 @@ import type {
   Pipeline,
   PlatformBillingMetrics,
   PlatformBillingTransaction,
+  PlatformCustomer,
   PublicBookingCalendar,
   PublicLeadForm,
   Task,
@@ -373,6 +374,8 @@ export const crmApi = {
   },
   platformBilling: {
     overview: () => request<PlatformBillingMetrics>('/admin/billing/overview'),
+    customers: (search?: string) =>
+      list<PlatformCustomer>(`/admin/customers${search ? `?search=${encodeURIComponent(search)}` : ''}`),
     subscriptions: (status?: string) =>
       list<BillingSubscription>(`/admin/billing/subscriptions${status ? `?status=${encodeURIComponent(status)}` : ''}`),
     transactions: (status?: string) =>

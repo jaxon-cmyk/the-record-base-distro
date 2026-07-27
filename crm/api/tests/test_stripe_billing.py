@@ -339,6 +339,7 @@ async def test_tenant_billing_roles_and_platform_owner_are_separate(
             ).status_code == 404
 
     assert (await client.get("/api/crm/v1/admin/billing/overview")).status_code == 404
+    assert (await client.get("/api/crm/v1/admin/customers")).status_code == 404
     async with SessionFactory() as db:
         owner = await db.get(User, session["user"]["id"])
         assert owner
@@ -347,6 +348,24 @@ async def test_tenant_billing_roles_and_platform_owner_are_separate(
     overview = await client.get("/api/crm/v1/admin/billing/overview")
     assert overview.status_code == 200, overview.text
     assert overview.json()["organizations_total"] == 1
+    customers = await client.get("/api/crm/v1/admin/customers?search=tenant-owner")
+    assert customers.status_code == 200, customers.text
+    assert customers.json()["items"] == [
+        {
+            "organization_id": organization_id,
+            "organization_name": "Example Company",
+            "organization_slug": "example-company",
+            "organization_status": "trialing",
+            "plan_code": "starter",
+            "owner_email": "tenant-owner@example.com",
+            "members_count": 4,
+            "workspaces_count": 1,
+            "active_contacts": 0,
+            "subscription_status": None,
+            "stripe_customer_id": None,
+            "created_at": customers.json()["items"][0]["created_at"],
+        }
+    ]
 
 
 async def test_portal_requires_customer_and_uses_fixed_return_url(

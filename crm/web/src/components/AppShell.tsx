@@ -191,7 +191,7 @@ export function AppShell() {
               <div className="nav-group__label">Platform owner</div>
               <NavLink to={`${basePath}/platform-billing`} className={({ isActive }) => `nav-item nav-item--platform ${isActive ? 'nav-item--active' : ''}`}>
                 <Landmark size={17} strokeWidth={1.8} />
-                <span>Revenue admin</span>
+                <span>Admin panel</span>
                 <span className="nav-item__owner">Owner</span>
               </NavLink>
             </div>

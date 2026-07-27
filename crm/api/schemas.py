@@ -486,6 +486,26 @@ class PlatformTransactionPage(BaseModel):
     next_cursor: str | None
 
 
+class PlatformCustomerRead(BaseModel):
+    organization_id: str
+    organization_name: str
+    organization_slug: str
+    organization_status: str
+    plan_code: str
+    owner_email: EmailStr | None
+    members_count: int
+    workspaces_count: int
+    active_contacts: int
+    subscription_status: str | None
+    stripe_customer_id: str | None
+    created_at: datetime
+
+
+class PlatformCustomerPage(BaseModel):
+    items: list[PlatformCustomerRead]
+    next_cursor: str | None
+
+
 class EnterpriseSubscriptionProvision(BaseModel):
     organization_id: str = Field(min_length=36, max_length=36)
     stripe_subscription_id: str = Field(min_length=5, max_length=100, pattern=r"^sub_")

@@ -424,3 +424,18 @@ export type PlatformBillingTransaction = BillingInvoice & {
   organization_name: string;
   stripe_invoice_id?: string;
 };
+
+export type PlatformCustomer = {
+  organization_id: ID;
+  organization_name: string;
+  organization_slug: string;
+  organization_status: string;
+  plan_code: string;
+  owner_email?: string | null;
+  members_count: number;
+  workspaces_count: number;
+  active_contacts: number;
+  subscription_status?: string | null;
+  stripe_customer_id?: string | null;
+  created_at: string;
+};

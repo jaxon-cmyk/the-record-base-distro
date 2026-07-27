@@ -847,6 +847,9 @@ kbd { padding: 3px 5px; border: 1px solid #e0ded8; border-radius: 4px; backgroun
 .platform-ledger-panel { overflow: hidden; }
 .platform-ledger-panel > header { min-height: 62px; padding: 0 18px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #e9e7e0; }
 .platform-ledger-panel > header > a { display: flex; align-items: center; gap: 5px; color: var(--purple); font-size: 8px; font-weight: 800; }
+.platform-customer-search { min-height: 54px; padding: 10px 16px; display: flex; align-items: center; gap: 9px; border-bottom: 1px solid #e9e7e0; background: #fbfaf7; color: var(--muted); }
+.platform-customer-search input { min-width: 0; flex: 1; height: 34px; padding: 0 11px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); font-size: 9px; }
+.platform-customer-search > span { font: 500 8px 'DM Mono', monospace; white-space: nowrap; }
 .platform-view-tabs { display: flex; gap: 3px; }
 .platform-view-tabs button { min-height: 34px; padding: 0 11px; display: flex; align-items: center; gap: 6px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 8px; font-weight: 800; cursor: pointer; }
 .platform-view-tabs button.active { background: #ece8fa; color: #654eb7; }
@@ -858,6 +861,8 @@ kbd { padding: 3px 5px; border: 1px solid #e0ded8; border-radius: 4px; backgroun
 .platform-billing-table td:last-child { color: var(--ink); text-align: right; }
 .organization-cell { display: flex; align-items: center; gap: 8px; color: var(--ink); }
 .organization-cell i { width: 29px; height: 29px; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: #eae6f8; color: #624bb5; font-style: normal; font-weight: 800; }
+.organization-cell > span { display: flex; flex-direction: column; gap: 3px; }.organization-cell > span small { color: var(--muted); font-size: 7px; }
+.platform-customer-table td:last-child { text-align: left; }
 .plan-cell { display: flex; flex-direction: column; gap: 3px; color: var(--ink); }.plan-cell small { color: var(--muted); font-size: 7px; }
 .platform-billing-table code { color: #5f676d; font: 500 8px 'DM Mono', monospace; }
 .platform-admin-footnote { margin-top: 12px; padding: 15px 17px; display: flex; align-items: center; gap: 11px; border: 1px solid #cfe4d8; border-radius: 10px; background: #f0f9f4; color: var(--green); }

@@ -47,6 +47,8 @@ from ..schemas import (
     EnterpriseSubscriptionProvision,
     OrganizationUsageSummary,
     PlatformBillingOverview,
+    PlatformCustomerPage,
+    PlatformCustomerRead,
     PlatformSubscriptionPage,
     PlatformSubscriptionRead,
     PlatformTransactionPage,
@@ -1195,6 +1197,123 @@ def _platform_transaction_read(
         organization_id=organization.id,
         organization_name=organization.name,
         stripe_invoice_id=invoice.stripe_invoice_id,
+    )
+
+
+@router.get("/admin/customers", response_model=PlatformCustomerPage)
+async def platform_customers(
+    _owner: PlatformOwnerDep,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    search: str | None = Query(default=None, min_length=1, max_length=160),
+    cursor: str | None = None,
+    limit: int = Query(default=50, ge=1, le=100),
+) -> PlatformCustomerPage:
+    """Return a tenant-safe customer directory for the platform owner console."""
+
+    owner_email = (
+        select(User.email)
+        .join(Membership, Membership.user_id == User.id)
+        .where(
+            Membership.organization_id == Organization.id,
+            Membership.workspace_id.is_(None),
+            Membership.role == "organization_owner",
+            Membership.deleted_at.is_(None),
+            User.deleted_at.is_(None),
+        )
+        .order_by(Membership.created_at.asc())
+        .limit(1)
+        .correlate(Organization)
+        .scalar_subquery()
+    )
+    members_count = (
+        select(func.count(func.distinct(Membership.user_id)))
+        .where(
+            Membership.organization_id == Organization.id,
+            Membership.deleted_at.is_(None),
+        )
+        .correlate(Organization)
+        .scalar_subquery()
+    )
+    workspaces_count = (
+        select(func.count(Workspace.id))
+        .where(
+            Workspace.organization_id == Organization.id,
+            Workspace.deleted_at.is_(None),
+        )
+        .correlate(Organization)
+        .scalar_subquery()
+    )
+    query = (
+        select(
+            Organization,
+            OrganizationSubscription,
+            owner_email.label("owner_email"),
+            members_count.label("members_count"),
+            workspaces_count.label("workspaces_count"),
+        )
+        .outerjoin(
+            OrganizationSubscription,
+            and_(
+                OrganizationSubscription.organization_id == Organization.id,
+                OrganizationSubscription.deleted_at.is_(None),
+            ),
+        )
+        .where(Organization.deleted_at.is_(None))
+    )
+    if search:
+        pattern = f"%{search.strip().lower()}%"
+        query = query.where(
+            or_(
+                func.lower(Organization.name).like(pattern),
+                func.lower(Organization.slug).like(pattern),
+                func.lower(func.coalesce(owner_email, "")).like(pattern),
+            )
+        )
+    if cursor:
+        try:
+            created_at, entity_id = decode_cursor(cursor)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid cursor") from exc
+        query = query.where(
+            or_(
+                Organization.created_at < created_at,
+                and_(
+                    Organization.created_at == created_at,
+                    Organization.id < entity_id,
+                ),
+            )
+        )
+    rows = (
+        await db.execute(
+            query.order_by(Organization.created_at.desc(), Organization.id.desc()).limit(
+                limit + 1
+            )
+        )
+    ).all()
+    page = rows[:limit]
+    return PlatformCustomerPage(
+        items=[
+            PlatformCustomerRead(
+                organization_id=organization.id,
+                organization_name=organization.name,
+                organization_slug=organization.slug,
+                organization_status=organization.status,
+                plan_code=organization.plan_code,
+                owner_email=email,
+                members_count=int(member_count or 0),
+                workspaces_count=int(workspace_count or 0),
+                active_contacts=organization.active_contact_count,
+                subscription_status=subscription.status if subscription else None,
+                stripe_customer_id=(subscription.stripe_customer_id if subscription else None),
+                created_at=organization.created_at,
+            )
+            for organization, subscription, email, member_count, workspace_count in page
+        ],
+        next_cursor=(
+            encode_cursor(page[-1][0].created_at, page[-1][0].id)
+            if len(rows) > limit and page
+            else None
+        ),
     )
 
 

@@ -121,10 +121,13 @@ set +a
 ops/crm/check-stripe-config.sh
 ```
 
-The platform-owner revenue dashboard is available at
+The platform-owner administration dashboard is available at
 `/crm/app/:workspaceSlug/platform-billing` only to a database-audited
 `is_platform_owner` user. Organization owners and billing admins use their own
-organization billing page and cannot grant platform-owner access.
+organization billing page and cannot grant platform-owner access. It uses the
+normal `/crm/login` form and includes a protected customer directory plus the
+cross-tenant billing ledger. See the owner access procedure in
+[`docs/stripe-setup.md`](docs/stripe-setup.md#8-owner-billing-dashboard).
 
 ## Production operations
 

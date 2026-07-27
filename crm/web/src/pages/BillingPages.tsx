@@ -17,6 +17,7 @@ import {
   LoaderCircle,
   ReceiptText,
   RefreshCw,
+  Search,
   ShieldCheck,
   Sparkles,
   TrendingUp,
@@ -33,6 +34,7 @@ import type {
   BillingUsageSummary,
   PlatformBillingMetrics,
   PlatformBillingTransaction,
+  PlatformCustomer,
 } from '../lib/types';
 import { useCRM } from '../state/CRMContext';
 import { Button, Modal, PageHeader, Pill } from '../components/UI';
@@ -108,6 +110,12 @@ const demoAdminSubscriptions: BillingSubscription[] = [
 const demoTransactions: PlatformBillingTransaction[] = [
   { id: 'in_1', organization_id: 'org_1', organization_name: 'Northstar Studio', status: 'paid', currency: 'usd', subtotal_cents: 33318, total_cents: 33318, amount_due_cents: 33318, amount_paid_cents: 33318, amount_remaining_cents: 0, created_at: '2026-07-27T15:20:00Z' },
   { id: 'in_2', organization_id: 'org_2', organization_name: 'Harbor Group', status: 'open', currency: 'usd', subtotal_cents: 449000, total_cents: 449000, amount_due_cents: 449000, amount_paid_cents: 0, amount_remaining_cents: 449000, created_at: '2026-07-27T14:02:00Z' },
+];
+
+const demoCustomers: PlatformCustomer[] = [
+  { organization_id: 'org_1', organization_name: 'Northstar Studio', organization_slug: 'northstar-studio', organization_status: 'active', plan_code: 'pro', owner_email: 'owner@northstar.example', members_count: 8, workspaces_count: 3, active_contacts: 18420, subscription_status: 'active', stripe_customer_id: 'cus_demo_1', created_at: '2026-04-12T00:00:00Z' },
+  { organization_id: 'org_2', organization_name: 'Harbor Group', organization_slug: 'harbor-group', organization_status: 'trialing', plan_code: 'agency', owner_email: 'admin@harbor.example', members_count: 14, workspaces_count: 7, active_contacts: 34700, subscription_status: 'trialing', stripe_customer_id: 'cus_demo_2', created_at: '2026-06-08T00:00:00Z' },
+  { organization_id: 'org_3', organization_name: 'Brightpath Labs', organization_slug: 'brightpath-labs', organization_status: 'past_due', plan_code: 'starter', owner_email: 'team@brightpath.example', members_count: 3, workspaces_count: 1, active_contacts: 4210, subscription_status: 'past_due', stripe_customer_id: 'cus_demo_3', created_at: '2026-07-02T00:00:00Z' },
 ];
 
 function money(cents = 0, currency = 'usd') {
@@ -266,7 +274,7 @@ export function BillingPage() {
   </div>;
 }
 
-type AdminView = 'subscriptions' | 'trials' | 'past_due' | 'churn' | 'transactions';
+type AdminView = 'customers' | 'subscriptions' | 'trials' | 'past_due' | 'churn' | 'transactions';
 
 export function PlatformBillingGuard({ children }: { children: React.ReactNode }) {
   const { mode, user, workspace } = useCRM();
@@ -278,10 +286,12 @@ export function PlatformBillingGuard({ children }: { children: React.ReactNode }
 export function PlatformBillingPage() {
   const { mode, user } = useCRM();
   const { workspaceSlug } = useParams();
-  const [view, setView] = useState<AdminView>('subscriptions');
+  const [view, setView] = useState<AdminView>('customers');
   const [metrics, setMetrics] = useState<PlatformBillingMetrics | null>(mode === 'demo' ? demoAdminMetrics : null);
   const [subscriptions, setSubscriptions] = useState<BillingSubscription[]>(mode === 'demo' ? demoAdminSubscriptions : []);
   const [transactions, setTransactions] = useState<PlatformBillingTransaction[]>(mode === 'demo' ? demoTransactions : []);
+  const [customers, setCustomers] = useState<PlatformCustomer[]>(mode === 'demo' ? demoCustomers : []);
+  const [customerSearch, setCustomerSearch] = useState('');
   const [loading, setLoading] = useState(mode !== 'demo');
   const [error, setError] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
@@ -292,11 +302,11 @@ export function PlatformBillingPage() {
   const [enterpriseForm, setEnterpriseForm] = useState({ organizationId: '', subscriptionId: '', confirmed: false });
 
   useEffect(() => {
-    if (mode === 'demo') { setMetrics(demoAdminMetrics); setSubscriptions(demoAdminSubscriptions); setTransactions(demoTransactions); setLoading(false); return; }
+    if (mode === 'demo') { setMetrics(demoAdminMetrics); setSubscriptions(demoAdminSubscriptions); setTransactions(demoTransactions); setCustomers(demoCustomers); setLoading(false); return; }
     if (!user?.is_platform_owner) return;
     let active = true; setLoading(true); setError('');
-    Promise.all([crmApi.platformBilling.overview(), crmApi.platformBilling.subscriptions(), crmApi.platformBilling.transactions()])
-      .then(([overview, subscriptionPage, transactionPage]) => { if (!active) return; setMetrics(overview); setSubscriptions(subscriptionPage.items); setTransactions(transactionPage.items); })
+    Promise.all([crmApi.platformBilling.overview(), crmApi.platformBilling.subscriptions(), crmApi.platformBilling.transactions(), crmApi.platformBilling.customers()])
+      .then(([overview, subscriptionPage, transactionPage, customerPage]) => { if (!active) return; setMetrics(overview); setSubscriptions(subscriptionPage.items); setTransactions(transactionPage.items); setCustomers(customerPage.items); })
       .catch((loadError) => { if (active) setError(loadError instanceof Error ? loadError.message : 'Platform billing could not be loaded.'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -309,6 +319,11 @@ export function PlatformBillingPage() {
     return subscriptions;
   }, [subscriptions, view]);
   const churnRate = metrics?.subscriptions_total ? (metrics.canceled_subscriptions / metrics.subscriptions_total) * 100 : 0;
+  const visibleCustomers = useMemo(() => {
+    const query = customerSearch.trim().toLowerCase();
+    if (!query) return customers;
+    return customers.filter((customer) => [customer.organization_name, customer.organization_slug, customer.owner_email || '', customer.plan_code].some((value) => value.toLowerCase().includes(query)));
+  }, [customers, customerSearch]);
 
   async function linkEnterprise(event: React.FormEvent) {
     event.preventDefault(); setEnterpriseError(''); setEnterpriseDone('');
@@ -328,7 +343,7 @@ export function PlatformBillingPage() {
 
   return <div className="platform-billing-page">
     <div className="platform-admin-kicker"><Landmark size={15} /><span>PLATFORM OWNER</span><i />This view is isolated from organization billing roles.</div>
-    <PageHeader eyebrow="STRIPE COMMAND CENTER" title="Platform revenue" description="Subscription health, recurring revenue, trials, collections, and invoice activity across CRM." actions={<><Button size="sm" onClick={() => setEnterpriseOpen(true)}><Link2 size={15} /> Link Enterprise</Button><Button variant="secondary" size="sm" onClick={() => setRefreshKey((key) => key + 1)} disabled={loading}><RefreshCw className={loading ? 'spin' : ''} size={15} /> Refresh</Button></>} />
+    <PageHeader eyebrow="CRM OWNER CONSOLE" title="Platform administration" description="Manage CRM customers, subscription health, recurring revenue, trials, collections, and invoice activity from one protected view." actions={<><Button size="sm" onClick={() => setEnterpriseOpen(true)}><Link2 size={15} /> Link Enterprise</Button><Button variant="secondary" size="sm" onClick={() => setRefreshKey((key) => key + 1)} disabled={loading}><RefreshCw className={loading ? 'spin' : ''} size={15} /> Refresh</Button></>} />
     {mode === 'demo' && <div className="billing-alert"><Sparkles size={18} /><div><strong>Admin demo data</strong><span>This private demo shows the platform-owner experience without exposing a Stripe account.</span></div></div>}
     {error && <div className="billing-alert billing-alert--error"><AlertTriangle size={18} /><div><strong>Revenue data unavailable</strong><span>{error}</span></div></div>}
     <section className="platform-revenue-hero">
@@ -344,8 +359,9 @@ export function PlatformBillingPage() {
     </section>
 
     <section className="panel platform-ledger-panel">
-      <header><div className="platform-view-tabs">{([['subscriptions', 'Subscriptions'], ['trials', 'Trials'], ['past_due', 'Past due'], ['churn', 'Churn'], ['transactions', 'Transactions']] as const).map(([id, label]) => <button key={id} className={view === id ? 'active' : ''} onClick={() => setView(id)}>{label}{id === 'past_due' && !!metrics?.past_due_subscriptions && <span>{metrics.past_due_subscriptions}</span>}</button>)}</div><Link to={`/app/${workspaceSlug}/billing`}>Customer billing view <ArrowRight size={14} /></Link></header>
-      {loading ? <div className="platform-table-loading"><LoaderCircle className="spin" size={20} /> Loading Stripe ledger…</div> : view === 'transactions' ? <div className="data-table-wrap"><table className="platform-billing-table"><thead><tr><th>Organization</th><th>Invoice</th><th>Status</th><th>Created</th><th>Amount</th></tr></thead><tbody>{transactions.map((transaction) => <tr key={transaction.id}><td><span className="organization-cell"><i>{transaction.organization_name.slice(0, 1)}</i><strong>{transaction.organization_name}</strong></span></td><td><code>{transaction.stripe_invoice_id || transaction.id}</code></td><td><StatusPill status={transaction.status} /></td><td>{shortDate(transaction.created_at)}</td><td><strong>{money(transaction.total_cents, transaction.currency)}</strong></td></tr>)}</tbody></table></div> : <div className="data-table-wrap"><table className="platform-billing-table"><thead><tr><th>Organization</th><th>Plan</th><th>Status</th><th>{view === 'trials' ? 'Trial ends' : view === 'churn' ? 'Canceled' : 'Current period'}</th><th>Value</th></tr></thead><tbody>{visibleSubscriptions.map((subscription) => <tr key={subscription.id}><td><span className="organization-cell"><i>{subscription.organization_name?.slice(0, 1) || 'O'}</i><strong>{subscription.organization_name || subscription.organization_id}</strong></span></td><td><span className="plan-cell"><strong>{titleCase(subscription.plan_code)}</strong><small>{titleCase(subscription.billing_interval || 'monthly')}</small></span></td><td><StatusPill status={subscription.status} /></td><td>{shortDate(view === 'trials' ? subscription.trial_end : view === 'churn' ? subscription.canceled_at : subscription.current_period_end)}</td><td><strong>{money(subscription.unit_amount_cents, subscription.currency)}</strong></td></tr>)}</tbody></table>{!visibleSubscriptions.length && <div className="billing-empty"><CheckCircle2 size={22} /><div><strong>No records in this view</strong><span>The Stripe-synced ledger has no matching subscriptions.</span></div></div>}</div>}
+      <header><div className="platform-view-tabs">{([['customers', 'Customers'], ['subscriptions', 'Subscriptions'], ['trials', 'Trials'], ['past_due', 'Past due'], ['churn', 'Churn'], ['transactions', 'Transactions']] as const).map(([id, label]) => <button key={id} className={view === id ? 'active' : ''} onClick={() => setView(id)}>{label}{id === 'past_due' && !!metrics?.past_due_subscriptions && <span>{metrics.past_due_subscriptions}</span>}</button>)}</div><Link to={`/app/${workspaceSlug}/billing`}>Customer billing view <ArrowRight size={14} /></Link></header>
+      {view === 'customers' && <div className="platform-customer-search"><Search size={15} /><input value={customerSearch} onChange={(event) => setCustomerSearch(event.target.value)} placeholder="Search organization, owner email, slug, or plan" aria-label="Search CRM customers" /><span>{visibleCustomers.length} customer{visibleCustomers.length === 1 ? '' : 's'}</span></div>}
+      {loading ? <div className="platform-table-loading"><LoaderCircle className="spin" size={20} /> Loading protected admin data…</div> : view === 'customers' ? <div className="data-table-wrap"><table className="platform-billing-table platform-customer-table"><thead><tr><th>Customer</th><th>Owner login</th><th>Plan</th><th>Scale</th><th>Status</th></tr></thead><tbody>{visibleCustomers.map((customer) => <tr key={customer.organization_id}><td><span className="organization-cell"><i>{customer.organization_name.slice(0, 1)}</i><span><strong>{customer.organization_name}</strong><small>{customer.organization_slug}</small></span></span></td><td><code>{customer.owner_email || 'No owner found'}</code></td><td><span className="plan-cell"><strong>{titleCase(customer.plan_code)}</strong><small>{customer.active_contacts.toLocaleString()} contacts</small></span></td><td>{customer.workspaces_count} workspace{customer.workspaces_count === 1 ? '' : 's'} · {customer.members_count} member{customer.members_count === 1 ? '' : 's'}</td><td><StatusPill status={customer.subscription_status || customer.organization_status} /></td></tr>)}</tbody></table>{!visibleCustomers.length && <div className="billing-empty"><Search size={22} /><div><strong>No customers found</strong><span>Try a different customer name, email, slug, or plan.</span></div></div>}</div> : view === 'transactions' ? <div className="data-table-wrap"><table className="platform-billing-table"><thead><tr><th>Organization</th><th>Invoice</th><th>Status</th><th>Created</th><th>Amount</th></tr></thead><tbody>{transactions.map((transaction) => <tr key={transaction.id}><td><span className="organization-cell"><i>{transaction.organization_name.slice(0, 1)}</i><strong>{transaction.organization_name}</strong></span></td><td><code>{transaction.stripe_invoice_id || transaction.id}</code></td><td><StatusPill status={transaction.status} /></td><td>{shortDate(transaction.created_at)}</td><td><strong>{money(transaction.total_cents, transaction.currency)}</strong></td></tr>)}</tbody></table></div> : <div className="data-table-wrap"><table className="platform-billing-table"><thead><tr><th>Organization</th><th>Plan</th><th>Status</th><th>{view === 'trials' ? 'Trial ends' : view === 'churn' ? 'Canceled' : 'Current period'}</th><th>Value</th></tr></thead><tbody>{visibleSubscriptions.map((subscription) => <tr key={subscription.id}><td><span className="organization-cell"><i>{subscription.organization_name?.slice(0, 1) || 'O'}</i><strong>{subscription.organization_name || subscription.organization_id}</strong></span></td><td><span className="plan-cell"><strong>{titleCase(subscription.plan_code)}</strong><small>{titleCase(subscription.billing_interval || 'monthly')}</small></span></td><td><StatusPill status={subscription.status} /></td><td>{shortDate(view === 'trials' ? subscription.trial_end : view === 'churn' ? subscription.canceled_at : subscription.current_period_end)}</td><td><strong>{money(subscription.unit_amount_cents, subscription.currency)}</strong></td></tr>)}</tbody></table>{!visibleSubscriptions.length && <div className="billing-empty"><CheckCircle2 size={22} /><div><strong>No records in this view</strong><span>The Stripe-synced ledger has no matching subscriptions.</span></div></div>}</div>}
     </section>
     <section className="platform-admin-footnote"><ShieldCheck size={19} /><div><strong>Platform-owner authorization is enforced twice.</strong><span>The link is hidden in the client and every admin API request still requires the server-issued platform-owner claim.</span></div><Pill tone="green">Protected</Pill></section>
     {enterpriseOpen && <Modal title="Link approved Enterprise subscription" description="This connects an existing Stripe subscription to one CRM organization. It does not create a Quote, Customer, Price, or Subscription." onClose={() => setEnterpriseOpen(false)}><form className="enterprise-link-form" onSubmit={linkEnterprise}><div className="enterprise-link-order"><strong>Complete in Stripe first</strong><ol><li>Create and approve the Enterprise Quote.</li><li>Create its subscription with the approved Enterprise recurring Price.</li><li>Set subscription metadata <code>organization_id</code> to the exact CRM organization ID.</li><li>Confirm the Stripe customer, USD currency, and recognized status.</li></ol></div><label>CRM organization ID<input required value={enterpriseForm.organizationId} onChange={(event) => setEnterpriseForm({ ...enterpriseForm, organizationId: event.target.value })} placeholder="019f…" /></label><label>Existing Stripe subscription ID<input required value={enterpriseForm.subscriptionId} onChange={(event) => setEnterpriseForm({ ...enterpriseForm, subscriptionId: event.target.value })} placeholder="sub_…" /></label><label className="enterprise-link-confirm"><input type="checkbox" checked={enterpriseForm.confirmed} onChange={(event) => setEnterpriseForm({ ...enterpriseForm, confirmed: event.target.checked })} /><span><strong>I confirm this is the sales-approved Enterprise subscription.</strong><small>The server retrieves Stripe directly and requires the approved product, USD currency, customer, recognized status, and an exact organization_id metadata match. No client-supplied price or plan is trusted.</small></span></label>{enterpriseError && <div className="form-error">{enterpriseError}</div>}{enterpriseDone && <div className="success-banner"><CheckCircle2 size={16} /> {enterpriseDone}</div>}<footer><Button type="button" variant="ghost" onClick={() => setEnterpriseOpen(false)}>Close</Button><Button type="submit" disabled={enterpriseSaving || !enterpriseForm.confirmed}>{enterpriseSaving ? <><LoaderCircle className="spin" size={15} /> Validating in Stripe…</> : 'Validate and link'}</Button></footer></form></Modal>}
