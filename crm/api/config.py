@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from functools import lru_cache
 import json
 from urllib.parse import urlparse
@@ -30,6 +31,9 @@ class Settings(BaseSettings):
     refresh_secret: str = Field(min_length=32, alias="CRM_REFRESH_SECRET")
     action_token_secret: str | None = Field(
         default=None, min_length=32, alias="CRM_ACTION_TOKEN_SECRET"
+    )
+    integration_encryption_key: SecretStr | None = Field(
+        default=None, alias="CRM_INTEGRATION_ENCRYPTION_KEY"
     )
 
     cookie_secure: bool = Field(default=True, alias="CRM_COOKIE_SECURE")
@@ -193,6 +197,31 @@ class Settings(BaseSettings):
             )
         if self.jwt_secret == self.refresh_secret:
             raise ValueError("CRM signing secrets must be different")
+        if (
+            self.integration_encryption_key
+            and self.integration_encryption_key.get_secret_value().strip()
+        ):
+            encryption_key = self.integration_encryption_key.get_secret_value().strip()
+            try:
+                decoded_encryption_key = base64.b64decode(
+                    encryption_key.encode("ascii"), altchars=b"-_", validate=True
+                )
+            except (UnicodeEncodeError, ValueError) as exc:
+                raise ValueError(
+                    "CRM_INTEGRATION_ENCRYPTION_KEY must be URL-safe base64"
+                ) from exc
+            if len(decoded_encryption_key) != 32:
+                raise ValueError(
+                    "CRM_INTEGRATION_ENCRYPTION_KEY must encode exactly 32 bytes"
+                )
+            if encryption_key in {
+                self.jwt_secret,
+                self.refresh_secret,
+                self.action_token_secret,
+            }:
+                raise ValueError(
+                    "CRM integration encryption key must be independent of signing secrets"
+                )
         if self.stripe_api_version != "2026-06-24.dahlia":
             raise ValueError("CRM_STRIPE_API_VERSION must be 2026-06-24.dahlia")
         configured_products = [
@@ -234,6 +263,52 @@ class Settings(BaseSettings):
                     raise ValueError(
                         "CRM_GEMINI_API_KEY must be a real restricted provider key"
                     )
+            google_values: tuple[object | None, ...] = (
+                self.google_client_id,
+                self.google_client_secret,
+                self.google_redirect_url,
+            )
+            def configured_provider_value(value: object | None) -> bool:
+                if isinstance(value, SecretStr):
+                    return bool(value.get_secret_value().strip())
+                return bool(isinstance(value, str) and value.strip())
+
+            if any(configured_provider_value(value) for value in google_values):
+                if not self.google_oauth_configured:
+                    raise ValueError(
+                        "Production Google OAuth requires client ID, client secret, "
+                        "redirect URL, and CRM integration encryption key"
+                    )
+                google_secret = self.google_client_secret.get_secret_value()
+                encryption_key = self.integration_encryption_key.get_secret_value()
+                decoded_encryption_key = base64.b64decode(
+                    encryption_key.encode("ascii"), altchars=b"-_", validate=True
+                )
+                if any(
+                    marker in value.lower()
+                    for value in (
+                        self.google_client_id or "",
+                        google_secret,
+                        self.google_redirect_url or "",
+                        encryption_key,
+                    )
+                    for marker in forbidden
+                ):
+                    raise ValueError("Production Google OAuth configuration contains placeholders")
+                if len(set(decoded_encryption_key)) < 12:
+                    raise ValueError(
+                        "CRM_INTEGRATION_ENCRYPTION_KEY must be a high-entropy random key"
+                    )
+                google_redirect = urlparse(self.google_redirect_url or "")
+                if (
+                    google_redirect.scheme != "https"
+                    or not google_redirect.netloc
+                    or google_redirect.username
+                    or google_redirect.password
+                    or google_redirect.query
+                    or google_redirect.fragment
+                ):
+                    raise ValueError("CRM_GOOGLE_REDIRECT_URL must be an exact HTTPS URL")
             for origin in self.allowed_origins:
                 parsed = urlparse(origin)
                 if (
@@ -299,6 +374,19 @@ class Settings(BaseSettings):
     def gemini_configured(self) -> bool:
         return bool(
             self.gemini_api_key and self.gemini_api_key.get_secret_value().strip()
+        )
+
+    @property
+    def google_oauth_configured(self) -> bool:
+        return bool(
+            self.google_client_id
+            and self.google_client_id.strip()
+            and self.google_client_secret
+            and self.google_client_secret.get_secret_value().strip()
+            and self.google_redirect_url
+            and self.google_redirect_url.strip()
+            and self.integration_encryption_key
+            and self.integration_encryption_key.get_secret_value().strip()
         )
 
     @property
@@ -407,7 +495,7 @@ class Settings(BaseSettings):
                 self.resend_from_address,
                 self.resend_webhook_secret,
             )),
-            "google": False,
+            "google": self.google_oauth_configured,
             "microsoft": False,
             "meta": False,
             "gemini": self.gemini_configured,

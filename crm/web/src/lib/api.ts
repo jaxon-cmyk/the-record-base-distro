@@ -17,6 +17,9 @@ import type {
   ConversationMessage,
   Invitation,
   IntegrationStatus,
+  GoogleAuthorizationSession,
+  GoogleCalendarConnectionTest,
+  GoogleDisconnectResult,
   AIAgentRun,
   AIPolicy,
   LeadForm,
@@ -362,6 +365,12 @@ export const crmApi = {
   integrations: {
     list: (workspaceId: string) =>
       request<IntegrationStatus[]>(`/workspaces/${workspaceId}/integrations`),
+    authorizeGoogle: (workspaceId: string) =>
+      request<GoogleAuthorizationSession>(`/workspaces/${workspaceId}/integrations/google/authorize`, json('POST')),
+    testGoogle: (workspaceId: string) =>
+      request<GoogleCalendarConnectionTest>(`/workspaces/${workspaceId}/integrations/google/test`, json('POST')),
+    disconnectGoogle: (workspaceId: string) =>
+      request<GoogleDisconnectResult>(`/workspaces/${workspaceId}/integrations/google`, json('DELETE', undefined, true)),
   },
   ai: {
     policy: (workspaceId: string) =>

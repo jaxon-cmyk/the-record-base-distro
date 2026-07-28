@@ -73,26 +73,27 @@ def upgrade() -> None:
     op.create_index(
         "ix_provider_webhook_workspace", "provider_webhook_events", ["workspace_id", "received_at"]
     )
-    op.execute("ALTER TABLE integration_connections ENABLE ROW LEVEL SECURITY")
-    op.execute(
-        "CREATE POLICY crm_workspace_isolation ON integration_connections "
-        "USING (crm_can_access_workspace(workspace_id)) "
-        "WITH CHECK (crm_can_access_workspace(workspace_id))"
-    )
-    op.execute("ALTER TABLE provider_webhook_events ENABLE ROW LEVEL SECURITY")
-    op.execute(
-        """
-        CREATE POLICY crm_provider_event_isolation ON provider_webhook_events
-        USING (
-          (workspace_id IS NOT NULL AND crm_can_access_workspace(workspace_id))
-          OR provider_event_id = current_setting('crm.provider_event_id', true)
+    if op.get_bind().dialect.name == "postgresql":
+        op.execute("ALTER TABLE integration_connections ENABLE ROW LEVEL SECURITY")
+        op.execute(
+            "CREATE POLICY crm_workspace_isolation ON integration_connections "
+            "USING (crm_can_access_workspace(workspace_id)) "
+            "WITH CHECK (crm_can_access_workspace(workspace_id))"
         )
-        WITH CHECK (
-          (workspace_id IS NOT NULL AND crm_can_access_workspace(workspace_id))
-          OR provider_event_id = current_setting('crm.provider_event_id', true)
+        op.execute("ALTER TABLE provider_webhook_events ENABLE ROW LEVEL SECURITY")
+        op.execute(
+            """
+            CREATE POLICY crm_provider_event_isolation ON provider_webhook_events
+            USING (
+              (workspace_id IS NOT NULL AND crm_can_access_workspace(workspace_id))
+              OR provider_event_id = current_setting('crm.provider_event_id', true)
+            )
+            WITH CHECK (
+              (workspace_id IS NOT NULL AND crm_can_access_workspace(workspace_id))
+              OR provider_event_id = current_setting('crm.provider_event_id', true)
+            )
+            """
         )
-        """
-    )
 
 
 def downgrade() -> None:

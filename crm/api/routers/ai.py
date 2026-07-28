@@ -302,6 +302,19 @@ def _run_read(run: AIAgentRun) -> AIAgentRunRead:
     return AIAgentRunRead.model_validate(run, from_attributes=True)
 
 
+def _idempotent_run_or_conflict(
+    run: AIAgentRun, payload: AISalesAgentRequest
+) -> AIAgentRunRead:
+    if (
+        run.contact_id != payload.contact_id
+        or run.task != payload.task
+        or run.channel != payload.channel
+        or run.goal != payload.goal.strip()
+    ):
+        raise HTTPException(status_code=409, detail="Idempotency-Key payload conflict")
+    return _run_read(run)
+
+
 @router.post("/sales-agent", response_model=AIAgentRunRead)
 async def run_sales_agent(
     payload: AISalesAgentRequest,
@@ -317,18 +330,23 @@ async def run_sales_agent(
         )
     )
     if existing:
-        if (
-            existing.contact_id != payload.contact_id
-            or existing.task != payload.task
-            or existing.channel != payload.channel
-            or existing.goal != payload.goal.strip()
-        ):
-            raise HTTPException(status_code=409, detail="Idempotency-Key payload conflict")
-        return _run_read(existing)
+        return _idempotent_run_or_conflict(existing, payload)
 
     # Serializing on the policy row makes the daily cap a hard provider-spend
     # boundary in PostgreSQL instead of a best-effort counter.
     policy = await _policy(db, context.workspace.id, lock=True)
+    # Another request can create the run after the optimistic lookup above but
+    # before this request obtains the policy lock. Recheck while serialized so
+    # concurrent retries never become an unhandled unique-key failure or a
+    # duplicate Gemini call.
+    existing = await db.scalar(
+        select(AIAgentRun).where(
+            AIAgentRun.workspace_id == context.workspace.id,
+            AIAgentRun.idempotency_key == key,
+        )
+    )
+    if existing:
+        return _idempotent_run_or_conflict(existing, payload)
     if policy.kill_switch:
         raise HTTPException(status_code=409, detail="AI is paused by the workspace kill switch")
     if payload.task == "draft" and policy.mode == "observe":

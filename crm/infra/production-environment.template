@@ -37,6 +37,9 @@ CRM_S3_SECRET_KEY=REPLACE_WITH_DEDICATED_CRM_SECRET
 CRM_JWT_SECRET=REPLACE_WITH_AT_LEAST_32_RANDOM_BYTES
 CRM_REFRESH_SECRET=REPLACE_WITH_A_DIFFERENT_32_RANDOM_BYTES
 CRM_ACTION_TOKEN_SECRET=REPLACE_WITH_A_THIRD_INDEPENDENT_32_RANDOM_BYTE_SECRET
+# Required when any OAuth provider credentials are enabled. Generate a distinct
+# Fernet key per environment and store it only in the CRM secret manager.
+CRM_INTEGRATION_ENCRYPTION_KEY=
 CRM_PUBLIC_WRITE_WINDOW_SECONDS=3600
 CRM_PUBLIC_WRITE_IP_LIMIT=30
 CRM_PUBLIC_WRITE_IDENTITY_LIMIT=6
@@ -65,31 +68,40 @@ CRM_STRIPE_PORTAL_RETURN_URL=https://therecordbase.com/crm/app
 # page deliberately shows no fake inquiry form when this is not configured.
 CRM_STRIPE_ENTERPRISE_SALES_URL=https://REPLACE_WITH_ENTERPRISE_CONTACT_DESTINATION
 
-# Provider platform configuration. Install only the providers being enabled;
-# workspace credentials and OAuth refresh tokens belong in the CRM secret
-# manager and are referenced by integration_connections.secret_reference.
-CRM_STRIPE_CONNECT_CLIENT_ID=ca_REPLACE_WITH_CONNECT_CLIENT_ID
-CRM_STRIPE_CONNECT_RETURN_URL=https://therecordbase.com/api/crm/v1/integrations/stripe-connect/return
-CRM_STRIPE_CONNECT_REFRESH_URL=https://therecordbase.com/api/crm/v1/integrations/stripe-connect/refresh
-CRM_RESEND_API_KEY=re_REPLACE_WITH_RESTRICTED_KEY
-CRM_RESEND_FROM_ADDRESS=CRM <crm@REPLACE_WITH_VERIFIED_DOMAIN>
+# Provider platform configuration. Install only the providers being enabled.
+# Workspace credentials use the CRM provider credential store or an opaque
+# secret-manager reference; never place workspace tokens in this global file.
+# Accounts v2 is not Connect OAuth. Keep these empty until the implemented
+# hosted/embedded onboarding routes provide exact return and refresh URLs.
+CRM_STRIPE_CONNECT_CLIENT_ID=
+CRM_STRIPE_CONNECT_RETURN_URL=
+CRM_STRIPE_CONNECT_REFRESH_URL=
+# Use a Sending access key restricted to this verified sending domain.
+CRM_RESEND_API_KEY=re_REPLACE_WITH_DOMAIN_RESTRICTED_SENDING_KEY
+CRM_RESEND_FROM_ADDRESS='CRM <crm@REPLACE_WITH_VERIFIED_DOMAIN>'
 CRM_RESEND_WEBHOOK_SECRET=whsec_REPLACE_WITH_RESEND_SIGNING_SECRET
 CRM_TWILIO_PUBLIC_BASE_URL=https://therecordbase.com
 # One auth token per isolated Twilio customer subaccount. Prefer a secret
 # manager-rendered value and rotate the registry without exposing it to Vite.
 CRM_TWILIO_WEBHOOK_ACCOUNTS_JSON=REPLACE_WITH_SECRET_JSON_REGISTRY
+# Google OAuth connect/test/disconnect is implemented. Install these only after
+# configuring Google's consent screen and this exact production callback. The
+# integration encryption key above is required whenever these are populated.
 CRM_GOOGLE_CLIENT_ID=REPLACE_WITH_GOOGLE_CLIENT_ID
 CRM_GOOGLE_CLIENT_SECRET=REPLACE_WITH_GOOGLE_CLIENT_SECRET
 CRM_GOOGLE_REDIRECT_URL=https://therecordbase.com/api/crm/v1/integrations/google/callback
-CRM_MICROSOFT_CLIENT_ID=REPLACE_WITH_ENTRA_CLIENT_ID
-CRM_MICROSOFT_CLIENT_SECRET=REPLACE_WITH_ENTRA_CLIENT_SECRET
+# Microsoft and Meta routes are not implemented. Leave these blank and do not
+# register guessed callback URLs or install production secrets yet.
+CRM_MICROSOFT_CLIENT_ID=
+CRM_MICROSOFT_CLIENT_SECRET=
 CRM_MICROSOFT_TENANT=common
-CRM_MICROSOFT_REDIRECT_URL=https://therecordbase.com/api/crm/v1/integrations/microsoft/callback
-CRM_META_APP_ID=REPLACE_WITH_META_APP_ID
-CRM_META_APP_SECRET=REPLACE_WITH_META_APP_SECRET
-CRM_META_WEBHOOK_VERIFY_TOKEN=REPLACE_WITH_RANDOM_VERIFY_TOKEN
+CRM_MICROSOFT_REDIRECT_URL=
+CRM_META_APP_ID=
+CRM_META_APP_SECRET=
+CRM_META_WEBHOOK_VERIFY_TOKEN=
 
-# CRM-only Gemini credential. Never reuse or read The Record Base's Gemini key.
-CRM_GEMINI_API_KEY=REPLACE_WITH_CRM_ONLY_RESTRICTED_GEMINI_KEY
+# CRM-only Gemini authorization key or explicitly Gemini-restricted standard
+# key. Never reuse or read The Record Base's Gemini key.
+CRM_GEMINI_API_KEY=REPLACE_WITH_CRM_ONLY_GEMINI_AUTH_OR_RESTRICTED_KEY
 CRM_GEMINI_MODEL=gemini-3.6-flash
 CRM_GEMINI_TIMEOUT_SECONDS=30

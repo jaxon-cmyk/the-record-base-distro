@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { crmApi, hasCRMAuthSession } from '../lib/api';
@@ -183,6 +184,23 @@ export function CRMProvider({ children }: PropsWithChildren) {
   const [consentsByContact, setConsentsByContact] = useState<Record<string, ConsentRecord[]>>({});
   const [syncing, setSyncing] = useState(false);
   const [dataError, setDataError] = useState('');
+  const activeWorkspaceIdRef = useRef<string | null>(null);
+
+  function clearWorkspaceData() {
+    setContacts([]);
+    setPipelines([]);
+    setOpportunities([]);
+    setTasks([]);
+    setInvitations([]);
+    setLeadForms([]);
+    setConversations([]);
+    setMessages({});
+    setCalendars([]);
+    setAppointments([]);
+    setWorkflows([]);
+    setConsentsByContact({});
+    setDataError('');
+  }
 
   useEffect(() => {
     let active = true;
@@ -214,6 +232,7 @@ export function CRMProvider({ children }: PropsWithChildren) {
 
   async function refreshCore() {
     if (!workspace) return;
+    const workspaceId = workspace.id;
     if (mode === 'demo') {
       setContacts(demoContacts);
       setPipelines([demoPipeline]);
@@ -226,11 +245,12 @@ export function CRMProvider({ children }: PropsWithChildren) {
     setDataError('');
     try {
       const [contactResult, pipelineResult, opportunityResult, taskResult] = await Promise.all([
-        crmApi.contacts.list(workspace.id),
-        crmApi.pipelines.list(workspace.id),
-        crmApi.opportunities.list(workspace.id),
-        crmApi.tasks.list(workspace.id),
+        crmApi.contacts.list(workspaceId),
+        crmApi.pipelines.list(workspaceId),
+        crmApi.opportunities.list(workspaceId),
+        crmApi.tasks.list(workspaceId),
       ]);
+      if (activeWorkspaceIdRef.current !== workspaceId) return;
       setContacts(contactResult.items);
       setPipelines(pipelineResult);
       setOpportunities(opportunityResult.items.map((opportunity) => {
@@ -245,14 +265,18 @@ export function CRMProvider({ children }: PropsWithChildren) {
       }));
       setTasks(taskResult.items);
     } catch (error) {
-      setDataError(error instanceof Error ? error.message : 'The workspace could not be synced.');
+      if (activeWorkspaceIdRef.current === workspaceId) {
+        setDataError(error instanceof Error ? error.message : 'The workspace could not be synced.');
+      }
     } finally {
-      setSyncing(false);
+      if (activeWorkspaceIdRef.current === workspaceId) setSyncing(false);
     }
   }
 
   async function refreshAlpha() {
     if (!workspace) return;
+    const workspaceId = workspace.id;
+    const organizationId = organization?.id;
     if (mode === 'demo') {
       setInvitations(demoInvitations);
       setLeadForms(demoLeadForms);
@@ -266,13 +290,14 @@ export function CRMProvider({ children }: PropsWithChildren) {
     if (mode !== 'authenticated' || !organization) return;
     const canReadInvitations = membership?.role === 'organization_owner' || membership?.role === 'organization_admin';
     const results = await Promise.allSettled([
-      canReadInvitations ? crmApi.organizations.invitations(organization.id) : Promise.resolve([]),
-      crmApi.leadForms.list(workspace.id),
-      crmApi.conversations.list(workspace.id),
-      crmApi.calendars.list(workspace.id),
-      crmApi.calendars.appointments(workspace.id),
-      crmApi.workflows.list(workspace.id),
+      canReadInvitations ? crmApi.organizations.invitations(organizationId!) : Promise.resolve([]),
+      crmApi.leadForms.list(workspaceId),
+      crmApi.conversations.list(workspaceId),
+      crmApi.calendars.list(workspaceId),
+      crmApi.calendars.appointments(workspaceId),
+      crmApi.workflows.list(workspaceId),
     ]);
+    if (activeWorkspaceIdRef.current !== workspaceId) return;
     const [invitationResult, formResult, conversationResult, calendarResult, appointmentResult, workflowResult] = results;
     if (invitationResult.status === 'fulfilled') setInvitations(invitationResult.value);
     if (formResult.status === 'fulfilled') setLeadForms(formResult.value);
@@ -318,6 +343,8 @@ export function CRMProvider({ children }: PropsWithChildren) {
     membership: Membership;
   }) {
     sessionStorage.removeItem('crm_demo_session');
+    if (activeWorkspaceIdRef.current !== payload.workspace.id) clearWorkspaceData();
+    activeWorkspaceIdRef.current = payload.workspace.id;
     setUser(payload.user);
     setOrganization(payload.organization);
     setMembership(payload.membership);
@@ -335,6 +362,8 @@ export function CRMProvider({ children }: PropsWithChildren) {
     const allWorkspaces = payload.organizations.flatMap((entry) => entry.workspaces);
     const selected = allWorkspaces.find((item) => item.id === preferredWorkspaceId) || allWorkspaces[0] || null;
     const access = payload.organizations.find((entry) => entry.workspaces.some((item) => item.id === selected?.id));
+    if (activeWorkspaceIdRef.current !== selected?.id) clearWorkspaceData();
+    activeWorkspaceIdRef.current = selected?.id || null;
     setUser(payload.user);
     setOrganizationAccesses(payload.organizations);
     setWorkspaces(allWorkspaces);
@@ -361,6 +390,8 @@ export function CRMProvider({ children }: PropsWithChildren) {
   }
 
   function activateDemo() {
+    if (activeWorkspaceIdRef.current !== demoWorkspaces[0].id) clearWorkspaceData();
+    activeWorkspaceIdRef.current = demoWorkspaces[0].id;
     setUser(demoUser);
     setOrganization(demoOrganization);
     setMembership(demoMembership);
@@ -382,6 +413,7 @@ export function CRMProvider({ children }: PropsWithChildren) {
   async function logout() {
     if (mode === 'authenticated') await crmApi.auth.logout().catch(() => undefined);
     sessionStorage.removeItem('crm_demo_session');
+    activeWorkspaceIdRef.current = null;
     setUser(null);
     setOrganization(null);
     setMembership(null);
@@ -404,11 +436,14 @@ export function CRMProvider({ children }: PropsWithChildren) {
   }
 
   function setWorkspace(nextWorkspace: Workspace) {
+    const changed = activeWorkspaceIdRef.current !== nextWorkspace.id;
     const access = organizationAccesses.find((entry) => entry.workspaces.some((item) => item.id === nextWorkspace.id));
     if (access) {
       setOrganization(access.organization);
       setMembership(access.membership);
     }
+    if (changed) clearWorkspaceData();
+    activeWorkspaceIdRef.current = nextWorkspace.id;
     setWorkspaceState(nextWorkspace);
   }
 

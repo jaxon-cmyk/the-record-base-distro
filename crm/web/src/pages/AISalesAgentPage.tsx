@@ -73,17 +73,17 @@ export function AISalesAgentPage() {
   useEffect(() => {
     let active = true;
     if (!workspace || mode !== 'authenticated') {
-      if (mode === 'demo') { setPolicy(demoPolicy); setLoading(false); }
+      if (mode === 'demo') { setPolicy(demoPolicy); setRuns([]); setSelectedRun(null); setLoading(false); }
       return () => { active = false; };
     }
-    setLoading(true); setError('');
+    setPolicy(null); setRuns([]); setSelectedRun(null); setLoading(true); setError('');
     void Promise.all([crmApi.ai.policy(workspace.id), crmApi.ai.runs(workspace.id)]).then(([nextPolicy, nextRuns]) => {
       if (active) { setPolicy(nextPolicy); setRuns(nextRuns); }
     }).catch((loadError: unknown) => {
       if (active) setError(loadError instanceof Error ? loadError.message : 'Gemini sales agent could not be loaded.');
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [mode, workspace]);
+  }, [mode, workspace?.id]);
 
   const selectedContact = useMemo(() => contacts.find((item) => item.id === request.contactId), [contacts, request.contactId]);
 

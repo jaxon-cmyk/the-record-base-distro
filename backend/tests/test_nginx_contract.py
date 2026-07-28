@@ -54,6 +54,37 @@ def test_store_api_preserves_backend_json_errors():
         assert "proxy_set_header Connection $trb_connection_upgrade;" in store_text
 
 
+def test_crm_routes_are_canonical_host_only_and_deployment_checks_the_boundary():
+    config = NGINX_CONFIG.read_text(encoding="utf-8")
+    deploy_text = DEPLOY_SCRIPT.read_text(encoding="utf-8")
+
+    # The address fallback, canonical/shared vhost, and admin vhost must each
+    # handle CRM paths explicitly. The shared vhost gates them by Host while
+    # the other two return 404, so they can never fall through to a TRB SPA.
+    assert config.count("location = /api/crm {") == 3
+    assert config.count("location ^~ /api/crm/ {") == 3
+    assert config.count("location = /crm {") == 3
+    assert config.count("location ^~ /crm/ {") == 3
+    assert config.count("if ($host != therecordbase.com) {") >= 6
+
+    for store_config in STORE_NGINX_CONFIGS:
+        store_text = store_config.read_text(encoding="utf-8")
+        assert "location = /api/crm {\n        return 404;\n    }" in store_text
+        assert "location ^~ /api/crm/ {\n        return 404;\n    }" in store_text
+        assert "location = /crm {\n        return 404;\n    }" in store_text
+        assert "location ^~ /crm/ {\n        return 404;\n    }" in store_text
+
+    for blocked_host in [
+        "admin.therecordbase.com",
+        "portal.therecordbase.com",
+        "support.therecordbase.com",
+        "b2b.therecordbase.com",
+        "store.therecordbase.com",
+    ]:
+        assert blocked_host in deploy_text
+    assert "for CRM_BLOCKED_PATH in crm/login api/crm/v1/health" in deploy_text
+
+
 def test_deploy_installs_and_checks_every_managed_site_surface():
     deploy_text = DEPLOY_SCRIPT.read_text(encoding="utf-8")
 

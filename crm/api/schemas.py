@@ -60,6 +60,33 @@ class IntegrationStatusRead(BaseModel):
     last_error_code: str | None = None
 
 
+class OAuthAuthorizationRead(BaseModel):
+    authorization_url: str
+    expires_at: datetime
+
+
+class GoogleCalendarSummary(BaseModel):
+    id: str
+    summary: str
+    primary: bool = False
+    access_role: str
+    timezone: str | None = None
+
+
+class GoogleConnectionTestRead(BaseModel):
+    provider: Literal["google"] = "google"
+    connected: bool
+    account_hint: str | None = None
+    calendars: list[GoogleCalendarSummary] = Field(default_factory=list)
+    checked_at: datetime
+
+
+class IntegrationDisconnectRead(BaseModel):
+    provider: str
+    connection_status: Literal["disconnected"] = "disconnected"
+    revoked: bool
+
+
 class AIPolicyUpdate(BaseModel):
     version: int = Field(ge=1)
     mode: Literal["observe", "draft", "autopilot"] = "observe"

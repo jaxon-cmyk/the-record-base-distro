@@ -44,6 +44,9 @@ CRM_DATABASE_URL=postgresql+asyncpg://crm_local:CHANGE_ME_LOCAL_POSTGRES_PASSWOR
 CRM_JWT_SECRET=CHANGE_ME_GENERATE_AT_LEAST_32_RANDOM_BYTES
 CRM_REFRESH_SECRET=CHANGE_ME_GENERATE_A_DIFFERENT_32_RANDOM_BYTES
 CRM_ACTION_TOKEN_SECRET=CHANGE_ME_GENERATE_A_THIRD_32_RANDOM_BYTE_SECRET
+# Generate once per environment with Fernet.generate_key(). Existing encrypted
+# provider tokens require a migration or reconnect before this key is rotated.
+CRM_INTEGRATION_ENCRYPTION_KEY=
 CRM_PUBLIC_WRITE_WINDOW_SECONDS=3600
 CRM_PUBLIC_WRITE_IP_LIMIT=30
 CRM_PUBLIC_WRITE_IDENTITY_LIMIT=6
@@ -72,21 +75,28 @@ CRM_STRIPE_ENTERPRISE_SALES_URL=
 
 # Optional provider platform configuration. Leave blank until the matching
 # callback route and provider test account are ready.
+# Accounts v2 does not use a Connect OAuth client ID. Keep these blank until
+# the hosted/embedded onboarding routes are implemented.
 CRM_STRIPE_CONNECT_CLIENT_ID=
-CRM_STRIPE_CONNECT_RETURN_URL=http://localhost:8010/api/crm/v1/integrations/stripe-connect/return
-CRM_STRIPE_CONNECT_REFRESH_URL=http://localhost:8010/api/crm/v1/integrations/stripe-connect/refresh
+CRM_STRIPE_CONNECT_RETURN_URL=
+CRM_STRIPE_CONNECT_REFRESH_URL=
+# Use a Resend Sending access key restricted to the verified CRM domain.
 CRM_RESEND_API_KEY=
 CRM_RESEND_FROM_ADDRESS=
 CRM_RESEND_WEBHOOK_SECRET=
 CRM_TWILIO_PUBLIC_BASE_URL=http://localhost:8010
 CRM_TWILIO_WEBHOOK_ACCOUNTS_JSON=
+# Google OAuth connect/test/disconnect is implemented. Calendar event sync,
+# push channels, free/busy merging, and Gmail watch are not implemented.
 CRM_GOOGLE_CLIENT_ID=
 CRM_GOOGLE_CLIENT_SECRET=
 CRM_GOOGLE_REDIRECT_URL=http://localhost:8010/api/crm/v1/integrations/google/callback
+# Microsoft and Meta OAuth/webhook routes do not exist yet. Keep their values
+# blank and do not register guessed callback URLs in provider consoles.
 CRM_MICROSOFT_CLIENT_ID=
 CRM_MICROSOFT_CLIENT_SECRET=
 CRM_MICROSOFT_TENANT=common
-CRM_MICROSOFT_REDIRECT_URL=http://localhost:8010/api/crm/v1/integrations/microsoft/callback
+CRM_MICROSOFT_REDIRECT_URL=
 CRM_META_APP_ID=
 CRM_META_APP_SECRET=
 CRM_META_WEBHOOK_VERIFY_TOKEN=

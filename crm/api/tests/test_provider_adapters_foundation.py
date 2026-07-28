@@ -15,6 +15,10 @@ import pytest
 from twilio.request_validator import RequestValidator
 
 from crm.api.providers import (
+    GOOGLE_SCOPES,
+    GoogleCalendarOAuthClient,
+    GoogleOAuthConfig,
+    IntegrationCredentialCipher,
     MessageDispatch,
     MessageDispatcher,
     ProviderDispatchError,
@@ -69,6 +73,77 @@ def test_message_dispatch_accepts_canonical_outbox_payload_without_repr_leakage(
     assert dispatch.body == "do not log this body"
     assert "private@example.com" not in repr(dispatch)
     assert "do not log this body" not in repr(dispatch)
+
+
+@pytest.mark.asyncio
+async def test_google_calendar_adapter_uses_exact_scopes_and_sanitizes_credentials():
+    captured: list[httpx.Request] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        if request.url.path == "/token":
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "private-access",
+                    "refresh_token": "private-refresh",
+                    "expires_in": 3600,
+                    "scope": " ".join(GOOGLE_SCOPES),
+                    "token_type": "Bearer",
+                },
+            )
+        if request.url.path == "/v1/userinfo":
+            return httpx.Response(
+                200, json={"sub": "google-subject", "email": "owner@example.com"}
+            )
+        if request.url.path.endswith("/calendarList"):
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {
+                            "id": "primary@example.com",
+                            "summary": "Primary",
+                            "primary": True,
+                            "accessRole": "owner",
+                            "timeZone": "UTC",
+                        }
+                    ]
+                },
+            )
+        raise AssertionError(f"Unexpected Google request: {request.url}")
+
+    config = GoogleOAuthConfig(
+        client_id="google-client-id",
+        client_secret="private-client-secret",
+        redirect_uri="https://crm.example.com/api/crm/v1/integrations/google/callback",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        adapter = GoogleCalendarOAuthClient(config, http_client=http_client)
+        authorization = urlsplit(
+            adapter.authorization_url(state="signed-state", code_challenge="challenge")
+        )
+        query = parse_qs(authorization.query)
+        assert query["scope"] == [" ".join(GOOGLE_SCOPES)]
+        assert "calendar.events" not in query["scope"][0]
+        token = await adapter.exchange_code(code="provider-code", code_verifier="verifier")
+        identity = await adapter.identity(token.access_token)
+        calendars = await adapter.list_calendars(token.access_token)
+
+    assert identity.subject == "google-subject"
+    assert calendars[0].primary is True
+    assert "private-client-secret" in captured[0].content.decode()
+    assert "private-client-secret" not in repr(config)
+    assert "private-access" not in repr(token)
+
+    cipher = IntegrationCredentialCipher(
+        "Y3JtLXRlc3QtaW50ZWdyYXRpb24ta2V5LTMyYnl0ZSE="
+    )
+    ciphertext = cipher.encrypt_mapping({"access_token": "private-access"})
+    assert "private-access" not in ciphertext
+    assert cipher.decrypt_mapping(ciphertext) == {"access_token": "private-access"}
+    with pytest.raises(ValueError, match="cannot be decrypted"):
+        cipher.decrypt_mapping(ciphertext[:-1] + ("A" if ciphertext[-1] != "A" else "B"))
 
 
 @pytest.mark.asyncio

@@ -34,6 +34,12 @@ TENANT_TABLES = (
     "organization_subscriptions",
     "billing_invoices",
     "stripe_webhook_events",
+    "integration_connections",
+    "integration_credentials",
+    "integration_oauth_states",
+    "provider_webhook_events",
+    "ai_workspace_policies",
+    "ai_agent_runs",
 )
 
 
@@ -191,7 +197,8 @@ async def _exercise_external_alpha_policies(connection: asyncpg.Connection) -> N
         "owner", "invitee", "org", "workspace", "owner_org_membership",
         "owner_workspace_membership", "invitation", "form", "contact", "consent",
         "submission", "calendar", "booking_contact", "appointment", "workflow",
-        "workflow_version", "outbox",
+        "workflow_version", "outbox", "integration", "integration_credential",
+        "integration_oauth_state",
     )}
     transaction = connection.transaction()
     await transaction.start()
@@ -342,6 +349,46 @@ async def _exercise_external_alpha_policies(connection: asyncpg.Connection) -> N
             """,
             ids["workflow_version"], ids["workspace"], ids["workflow"], ids["owner"], now,
         )
+        await connection.execute(
+            """
+            INSERT INTO integration_connections
+              (id,workspace_id,provider,status,external_account_id,secret_reference,
+               scopes,capabilities,last_health_at,last_event_at,last_error_code,
+               created_at,updated_at,version,deleted_at)
+            VALUES ($1,$2,'google','pending',NULL,NULL,'[]'::jsonb,'{}'::jsonb,
+                    NULL,NULL,NULL,$3,$3,1,NULL)
+            """,
+            ids["integration"], ids["workspace"], now,
+        )
+        await connection.execute(
+            """
+            INSERT INTO integration_credentials
+              (id,workspace_id,integration_connection_id,provider,ciphertext,key_version,
+               created_at,updated_at)
+            VALUES ($1,$2,$3,'google','rls-smoke-ciphertext','v1',$4,$4)
+            """,
+            ids["integration_credential"], ids["workspace"], ids["integration"], now,
+        )
+        await connection.execute(
+            """
+            INSERT INTO integration_oauth_states
+              (id,user_id,workspace_id,provider,token_hash,code_verifier_ciphertext,
+               expires_at,used_at,created_at)
+            VALUES ($1,$2,$3,'google',$4,'rls-smoke-verifier',$5,NULL,$6)
+            """,
+            ids["integration_oauth_state"], ids["owner"], ids["workspace"],
+            uuid.uuid4().hex + uuid.uuid4().hex, now + timedelta(minutes=10), now,
+        )
+        if await connection.fetchval(
+            "SELECT count(*) FROM integration_credentials WHERE id=$1",
+            ids["integration_credential"],
+        ) != 1:
+            raise RuntimeError("CRM integration credential RLS denied its workspace owner")
+        if await connection.fetchval(
+            "SELECT count(*) FROM integration_oauth_states WHERE id=$1",
+            ids["integration_oauth_state"],
+        ) != 1:
+            raise RuntimeError("CRM OAuth state RLS denied its initiating user")
 
         await connection.execute(
             "SELECT set_config('crm.user_id', '', true), "

@@ -112,6 +112,9 @@ class User(Base, IdentityMixin, MutableMixin):
 
 class Organization(Base, IdentityMixin, MutableMixin):
     __tablename__ = "organizations"
+    __table_args__ = (
+        Index("ix_organization_internal", "is_internal", "deleted_at"),
+    )
 
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     slug: Mapped[str] = mapped_column(String(100), unique=True, index=True, nullable=False)
@@ -242,14 +245,15 @@ class Workspace(Base, IdentityMixin, MutableMixin):
 class IntegrationConnection(Base, IdentityMixin, MutableMixin):
     """Non-secret workspace connection metadata.
 
-    Provider credentials live in the CRM secret manager. ``secret_reference``
-    is an opaque pointer and is never returned by the public API.
+    Provider credentials live either in the CRM secret manager or the separate
+    RLS-protected encrypted credential table. ``secret_reference`` remains an
+    opaque locator and is never returned by the public API.
     """
 
     __tablename__ = "integration_connections"
     __table_args__ = (
         UniqueConstraint("workspace_id", "provider", name="uq_integration_workspace_provider"),
-        UniqueConstraint("provider", "external_account_id", name="uq_integration_provider_account"),
+        Index("uq_integration_workspace_id", "workspace_id", "id", unique=True),
         Index("ix_integration_workspace_status", "workspace_id", "status", "provider"),
     )
 
@@ -265,6 +269,62 @@ class IntegrationConnection(Base, IdentityMixin, MutableMixin):
     last_health_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     last_event_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     last_error_code: Mapped[Optional[str]] = mapped_column(String(80))
+
+
+class IntegrationCredential(Base, IdentityMixin, TimestampMixin):
+    """Authenticated ciphertext for one workspace provider connection."""
+
+    __tablename__ = "integration_credentials"
+    __table_args__ = (
+        UniqueConstraint(
+            "integration_connection_id", name="uq_integration_credential_connection"
+        ),
+        Index("ix_integration_credential_workspace", "workspace_id", "provider"),
+        ForeignKeyConstraint(
+            ["workspace_id", "integration_connection_id"],
+            ["integration_connections.workspace_id", "integration_connections.id"],
+            name="fk_integration_credential_connection_workspace",
+            ondelete="CASCADE",
+        ),
+    )
+
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    integration_connection_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    provider: Mapped[str] = mapped_column(String(40), nullable=False)
+    ciphertext: Mapped[str] = mapped_column(Text, nullable=False)
+    key_version: Mapped[str] = mapped_column(String(40), default="v1", nullable=False)
+
+
+class IntegrationOAuthState(Base, IdentityMixin):
+    """One-time OAuth state; raw state and PKCE verifier are never persisted."""
+
+    __tablename__ = "integration_oauth_states"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_integration_oauth_state_hash"),
+        Index(
+            "ix_integration_oauth_state_lookup",
+            "user_id",
+            "workspace_id",
+            "provider",
+            "used_at",
+        ),
+        Index("ix_integration_oauth_state_expiry", "expires_at"),
+    )
+
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    provider: Mapped[str] = mapped_column(String(40), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    code_verifier_ciphertext: Mapped[str] = mapped_column(Text, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
 
 
 class ProviderWebhookEvent(Base, IdentityMixin):

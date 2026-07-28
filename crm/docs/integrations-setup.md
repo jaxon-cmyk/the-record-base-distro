@@ -5,6 +5,9 @@ For the AI sales agent, follow [gemini-sales-agent.md](gemini-sales-agent.md).
 This map distinguishes endpoints that exist from provider surfaces that are
 only planned. Do not register a callback URL until its row says **implemented**
 and the deployed route passes its signature and tenant-isolation tests.
+Provider requirements and links in this guide were reviewed against official
+documentation on 2026-07-28; recheck them before each provider launch because
+approval rules, scopes, API versions, and subscription lifetimes can change.
 
 ## Service map
 
@@ -17,7 +20,7 @@ and the deployed route passes its signature and tenant-isolation tests.
 | Stripe Connect | Required for workspace commerce and agency payment routing | Accounts v2 design selected; onboarding and money movement are not yet active | CRM platform plus each workspace |
 | Resend | Required before real verification/recovery email | Outbound adapter plus signed, deduplicated public event receipt implemented; account-email worker wiring is still gated | CRM platform/sending domain |
 | Twilio | Optional paid SMS/voice channel | SMS adapter plus signed, subaccount-mapped, deduplicated public callback receipt implemented; provisioning and inbound normalization remain gated | Dedicated workspace subaccount |
-| Google | Optional calendar/mail connection | Product contract only; OAuth, sync, token persistence, and UI are not implemented | User/workspace connection |
+| Google | Optional calendar/mail connection | OAuth connect, encrypted offline-token persistence, CalendarList health test, revocation, and disconnect implemented; calendar/mail data operations are not | User/workspace connection |
 | Microsoft | Optional calendar/mail connection | Product contract only; OAuth, sync, token persistence, and UI are not implemented | User/workspace connection |
 | Meta | Optional WhatsApp/Facebook/Instagram channels | Product contract only; app review, OAuth, webhooks, and messaging adapter are not implemented | CRM Meta app plus workspace assets |
 | Google Gemini | Optional AI sales agent | Server-side structured generation, workspace policy, consent checks, audit history, and UI implemented; requires a restricted CRM Gemini key | CRM platform |
@@ -32,7 +35,8 @@ be added to provider allowlists until strict host-to-tenant routing is complete.
 | Stripe Billing | `https://therecordbase.com/api/crm/v1/billing/webhooks/stripe` | Implemented; configure separate test/staging/live signing secrets |
 | Twilio messaging | `https://therecordbase.com/api/crm/v1/webhooks/twilio` | Implemented; register only after the subaccount SID/token registry and deployed HTTPS signature test pass |
 | Resend | `https://therecordbase.com/api/crm/v1/webhooks/resend` | Implemented; register only after the endpoint secret is installed and a signed test event is stored |
-| Google OAuth/calendar/Gmail | Not assigned | OAuth callback and notification receiver are not implemented |
+| Google OAuth | `https://therecordbase.com/api/crm/v1/integrations/google/callback` | Implemented OAuth callback; this is not a Calendar or Gmail notification receiver |
+| Google Calendar/Gmail notifications | Not assigned | Calendar push/watch, event sync, free/busy merge, booking-event creation, and Gmail watch/receiver are not implemented |
 | Microsoft OAuth/Graph | Not assigned | OAuth callback and change-notification receiver are not implemented |
 | Meta OAuth/messaging | Not assigned | OAuth callback, verification challenge, and event receiver are not implemented |
 
@@ -51,13 +55,23 @@ Google-managed Pub/Sub topic; a guessed HTTP callback is not a substitute.
   `/etc/therecordbase/crm-migrate.env`; application services never receive it.
 - Stripe's platform key and webhook secret are global CRM platform secrets.
   Test, staging, and live use different values.
+- `CRM_INTEGRATION_ENCRYPTION_KEY` is a CRM-only Fernet key used to encrypt
+  provider access and refresh tokens at rest. Generate a different key for each
+  environment, store its recovery copy separately from database backups, and
+  never reuse a TRB key. A database restore also requires the matching key. Do
+  not rotate it without a token re-encryption migration or a controlled
+  reconnect; otherwise existing provider connections become unreadable.
 - `CRM_STRIPE_ENTERPRISE_SALES_URL` is a non-secret HTTPS destination. The
   production deploy passes only that one CRM environment value to Vite as
   `VITE_CRM_ENTERPRISE_SALES_URL`; no Stripe credential or catalog ID is made
   available to the web build.
-- Workspace/provider credentials and OAuth refresh tokens belong in the CRM
-  secret manager. `integration_connections.secret_reference` stores only an
-  opaque pointer; status responses never return that pointer or a credential.
+- Workspace/provider credentials must use a provider-specific encrypted store
+  or a CRM secret-manager reference. The Google foundation stores Fernet
+  ciphertext in the tenant-keyed `integration_credentials` table;
+  `integration_connections` retains non-secret status and account hints plus an
+  opaque `dbenc://` credential reference. `secret_reference` may also point to
+  an external CRM secret-manager entry. Status responses never return either a
+  reference or credential material.
 - `CRM_TWILIO_WEBHOOK_ACCOUNTS_JSON` is a temporary secret-manager-rendered
   registry for signature verification. It maps each isolated subaccount SID to
   its auth token and workspace ID. Never place it in the browser or commit it.
@@ -74,61 +88,196 @@ Follow [`stripe-setup.md`](stripe-setup.md). Create the isolated catalog,
 restricted key, Customer Portal configuration, and webhook in test mode first.
 CRM subscription requests use the platform account; future workspace commerce
 uses the separate Accounts v2 direct-charge model in
-[`stripe-connect-recommendation.md`](stripe-connect-recommendation.md).
+[`stripe-connect-recommendation.md`](stripe-connect-recommendation.md). Accounts
+v2 development uses a Stripe Sandbox. It creates platform-controlled Accounts
+and uses Stripe-hosted Account Links or embedded onboarding; it does not use a
+Connect OAuth `client_id`. Keep `CRM_STRIPE_CONNECT_CLIENT_ID` empty unless a
+separate, reviewed legacy OAuth flow is intentionally introduced.
 
 ### Resend
 
-The adapter needs a CRM-only restricted API key and verified from
-address/domain. Configure `CRM_RESEND_WEBHOOK_SECRET`, then register
-`/api/crm/v1/webhooks/resend`. The handler verifies the raw request with Svix,
-deduplicates by `svix-id`, and stores only event metadata plus a SHA-256 payload
-digest. Do not enable real account emails until the worker records dispatch
-outcomes and suppression/delivery tests pass.
+Use a CRM-only **Sending access** API key restricted to the verified sending
+domain for `CRM_RESEND_API_KEY`. Verify SPF and DKIM, add DMARC, and prefer a
+dedicated subdomain so CRM mail has an isolated sending reputation. Quote a
+display-name address in shell-compatible environment files, for example
+`CRM_RESEND_FROM_ADDRESS='CRM <crm@example.com>'`.
+
+Configure `CRM_RESEND_WEBHOOK_SECRET`, then register
+`/api/crm/v1/webhooks/resend`. The handler verifies the untouched body with the
+`svix-id`, `svix-timestamp`, and `svix-signature` headers, deduplicates by
+`svix-id`, and stores only event metadata plus a SHA-256 payload digest. Resend
+delivery is at least once and not ordered, so downstream state must use event
+timestamps and idempotent transitions.
+
+Inbound email is a separate future capability. It requires a receiving domain
+or subdomain with Resend's MX record. An `email.received` webhook contains
+metadata, not the body or attachment bytes; a worker must retrieve those with
+the Receiving API. That retrieval requires a separate Full access server key,
+not the Sending access key above. Do not add that broader key until the inbound
+worker, malware scanning, retention, and tenant-routing tests exist.
 
 ### Twilio
 
 The SMS adapter expects a workspace-specific Account SID, API Key SID and
 secret, and exactly one Messaging Service SID or sending number. Managed
 production workspaces use separate Twilio subaccounts and purpose-specific
-Messaging Services. Add every callback-auth Account SID, auth token, and exact
-workspace ID to the secret registry, set `CRM_TWILIO_PUBLIC_BASE_URL` to the
-externally visible origin, then register `/api/crm/v1/webhooks/twilio`. The
-handler rejects unknown accounts or invalid signatures and stores no message
-body.
+Messaging Services. Use API keys for outbound REST calls. Keep each
+subaccount's Auth Token only for Twilio request-signature verification.
 
-### Google and Microsoft
+For US application-to-person traffic, complete the ISV's Primary Customer
+Profile and each customer's Secondary Customer Profile, Brand, and Campaign.
+Map each customer to its own subaccount and each messaging purpose to its own
+Messaging Service. Do not send until the sender type and campaign are approved,
+the disclosed opt-in flow is captured, and opt-out/help behavior is tested.
 
-Create separate OAuth applications for local/staging/production only when the
-callback routes exist. The later integration must use OAuth state/PKCE where
-supported, encrypted refresh tokens, least scopes, incremental calendar/mail
-sync, watch renewal, disconnect/revocation, and reconciliation. There is no
-working OAuth connection UI in this alpha.
+Add every callback-auth Account SID, auth token, and exact workspace ID to the
+secret registry, set `CRM_TWILIO_PUBLIC_BASE_URL` to the exact externally
+visible HTTPS origin used by Twilio, then register
+`/api/crm/v1/webhooks/twilio`. Twilio signs the full external URL and all form
+parameters with `X-Twilio-Signature`; proxy host/scheme rewriting must not
+change the URL used for validation. The handler rejects unknown accounts or
+invalid signatures and stores no message body.
+
+Programmable Voice is not implemented by the current SMS adapter. Before it is
+enabled, add and test separate inbound TwiML, call-status, and recording-status
+callbacks; document legally required call-recording consent; protect or
+customer-key-encrypt recording media; and define retention/deletion. Do not
+claim emergency calling support until addresses, eligible numbers, caller ID,
+return-call webhooks, and the provider's non-emergency test flow are configured.
+
+### Google Calendar and Gmail
+
+The current foundation implements Google's web-server authorization-code flow,
+one-time `state` plus PKCE, offline token exchange, encrypted access/refresh-token
+storage, a CalendarList health check, token revocation, and disconnect. It does
+not yet read or write events. Create separate OAuth web applications for
+local/staging/production and register these exact redirect URIs as applicable:
+
+- local: `http://localhost:8010/api/crm/v1/integrations/google/callback`;
+- production: `https://therecordbase.com/api/crm/v1/integrations/google/callback`.
+
+Generate the CRM-only encryption key once per environment:
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Store its output as `CRM_INTEGRATION_ENCRYPTION_KEY`, then set
+`CRM_GOOGLE_CLIENT_ID`, `CRM_GOOGLE_CLIENT_SECRET`, and the matching exact
+`CRM_GOOGLE_REDIRECT_URL`. Restart the API and confirm Google reports
+`platform_configured: true` through the workspace integration-status endpoint.
+An authenticated member with `calendars.write` can then use:
+
+| Action | API route | Requirement |
+|---|---|---|
+| Begin connection | `POST /api/crm/v1/workspaces/{workspace_id}/integrations/google/authorize` | Open the returned Google authorization URL in the same user's browser |
+| OAuth return | `GET /api/crm/v1/integrations/google/callback` | Google invokes this exact registered URI; the one-time state binds it to the initiating workspace/member |
+| Health test | `POST /api/crm/v1/workspaces/{workspace_id}/integrations/google/test` | Confirms refresh/token use and CalendarList access; it does not prove event sync |
+| Disconnect | `DELETE /api/crm/v1/workspaces/{workspace_id}/integrations/google` | Send a unique `Idempotency-Key`; the server revokes Google credentials and removes the stored connection |
+
+The current scope is Calendar read-only connection health. Before adding event
+read/write behavior, request only the narrowest Calendar scopes that the
+implemented feature needs and add incremental authorization rather than
+front-loading mail or broad calendar access. Typical future scheduling needs
+`calendar.events` plus `calendar.freebusy`; do not request broad `calendar`
+access unless the implemented UI actually manages calendars and sharing. A
+public app using sensitive or restricted scopes needs the applicable Google
+brand/scope verification, verified domains, privacy disclosures, and possibly
+a security assessment before production.
+
+Calendar push channels require a public HTTPS receiver with a valid
+certificate. Persist the unique channel ID, opaque resource ID, non-sensitive
+random channel token, owning workspace, and expiration. Validate those headers,
+handle the initial `sync` notification, and treat every notification as a wakeup
+hint: Calendar sends no message body, so fetch changes through the Calendar API
+with the stored sync token. Handle an invalid sync token (`410 Gone`) with a
+new full sync. Replace channels before expiration; Calendar channels do not
+renew automatically and message numbers are not contiguous.
+
+Gmail push is not a direct Calendar-style callback. It requires a Google Cloud
+Pub/Sub topic and subscription, with publisher access granted to
+`gmail-api-push@system.gserviceaccount.com`. Renew each mailbox `watch` at least
+every seven days (Google recommends daily), consume `historyId` with
+`history.list`, and run reconciliation because notifications can be delayed or
+dropped. For a push subscription, enable authenticated push and validate the
+Google-signed OIDC token's signature, issuer, audience, expected service-account
+email, and `email_verified` claim. Calendar push/watch, event synchronization,
+free/busy merging, booking-event creation, and Gmail watch/notification routes
+remain unimplemented; a successful OAuth health test must not be represented as
+those features being available.
+
+### Microsoft 365
+
+Create a separate Microsoft Entra app registration only when the callback and
+notification routes exist. Use authorization code flow through MSAL, exact
+redirect URIs, `state` and PKCE, and delegated least privilege. Request
+`offline_access` only because background renewal needs a refresh token. Use
+`Calendars.ReadWrite` only for calendars the signed-in user can access;
+separately request `Mail.Read` or `Mail.ReadWrite` according to actual mailbox
+mutations and `Mail.Send` only when sending is enabled.
+
+Graph notification receivers must be public HTTPS. Return the URL-decoded
+`validationToken` as `text/plain` within 10 seconds, validate the stored random
+`clientState` on every event, durably queue valid notifications, and normally
+return `200` or `202` within three seconds. Outlook message/event subscriptions
+expire in under seven days, or under one day when resource data is included;
+renew them early and implement lifecycle notifications. Use event/message delta
+queries for initial sync, missed-event repair, replay handling, and the `410`
+full-resync case. There is no working Microsoft OAuth or notification UI in
+this alpha.
 
 ### Meta
 
-Create the CRM Meta business app and request only the products/scopes actually
-implemented. Business verification, app review, phone/page/account selection,
-template approval, webhook verification, and workspace consent controls must
-all pass before enabling a channel. There is no working Meta connection UI in
-this alpha.
+Create the CRM Meta business app and request only the products and permissions
+actually implemented. WhatsApp Cloud API needs a Meta business portfolio,
+WhatsApp Business Account, business phone number, and normally
+`whatsapp_business_management` plus `whatsapp_business_messaging`; subscribe
+the WABA once rather than every phone number. Facebook Page messaging needs a
+Page access token and `pages_messaging` plus `pages_manage_metadata` (and
+`pages_read_engagement` when conversation reads require it). Instagram
+messaging is only for professional accounts and its permission set depends on
+the selected Instagram Login or Facebook Login flow; pin that choice in the
+implementation instead of mixing scope families.
+
+The future HTTPS webhook must answer the `hub.verify_token` challenge with
+`hub.challenge`, verify the raw event payload's `X-Hub-Signature-256` HMAC with
+`CRM_META_APP_SECRET`, return success within five seconds after durable queueing,
+deduplicate retries, and order work using provider timestamps. Business
+verification, Advanced Access/app review for non-role customers, asset
+selection, WhatsApp template approval, and workspace consent controls must all
+pass before enabling a channel. There is no working Meta connection UI in this
+alpha.
+
+### Google Gemini
+
+Follow [`gemini-sales-agent.md`](gemini-sales-agent.md). Use a dedicated Google
+AI Studio authorization key or an explicitly Gemini-restricted standard key,
+keep it server-side, and restrict its source IPs where supported. The pinned
+`gemini-3.6-flash` model is stable as of this review. Do not add the deprecated
+`temperature`, `top_p`, or `top_k` parameters to this model. Keep structured
+output schema validation, semantic human review, per-workspace run limits, a
+platform spend cap, and the organization kill switch in place.
 
 ## Local to production sequence
 
 1. Start the isolated local stack and confirm the API/database boundary.
 2. Connect only Stripe test/Sandbox resources; run Checkout, Portal, webhook,
    idempotency, replay, and owner-access tests.
-3. Wire Resend and Twilio to sandbox/test resources after their public webhook
+3. Connect a test Google OAuth application through the implemented callback and
+   run the CalendarList health test. Do not enable calendar booking/sync or Gmail
+   claims until their separate data and notification routes land.
+4. Wire Resend and Twilio to sandbox/test resources after their public webhook
    routers and durable workers land. Never test real outbound messages against
    an unapproved destination.
-4. Deploy to a non-production CRM host/account with separate secrets. Confirm
+5. Deploy to a non-production CRM host/account with separate secrets. Confirm
    provider redirects return only to the exact registered host and no callback
    can cross workspaces.
-5. Complete provider/business approvals, security review, production runbooks,
+6. Complete provider/business approvals, security review, production runbooks,
    reconciliation, spend caps, and alerting.
-6. Create fresh production credentials and callback registrations. Never copy
+7. Create fresh production credentials and callback registrations. Never copy
    local/test keys, signing secrets, customer IDs, Price IDs, connected account
    IDs, or OAuth tokens into production.
-7. Enable each integration behind its own feature flag and small canary, verify
+8. Enable each integration behind its own feature flag and small canary, verify
    its ledger/health, then expand availability.
 
 ## Health and verification
@@ -150,11 +299,50 @@ curl -fsS --cookie CRM_SESSION_COOKIES \
 
 For Stripe, also run `ops/crm/check-stripe-config.sh`, a test Checkout, a signed
 test webhook, and an authenticated platform-owner overview read. For Resend and
-Twilio, send a signed test event and confirm a deduplicated receipt. Google,
-Microsoft, Meta, and Stripe Connect remain setup-only/foundation states until
-their onboarding callbacks, token lifecycle, provider health polling, and
-end-to-end tests land.
+Twilio, send a signed test event and confirm a deduplicated receipt. Google has
+an OAuth/CalendarList health foundation only. Microsoft, Meta, and Stripe
+Connect remain setup-only/foundation states until their onboarding callbacks,
+token lifecycle, provider health polling, and end-to-end tests land.
 
 Provider health must eventually report environment, connection owner, last
 success, last verified event, capability/approval state, and a sanitized error;
 it must never return credentials or raw tokens.
+
+## Official provider references
+
+- Google: [web-server OAuth](https://developers.google.com/identity/protocols/oauth2/web-server),
+  [Calendar scopes](https://developers.google.com/workspace/calendar/api/auth),
+  [Calendar push notifications](https://developers.google.com/workspace/calendar/api/guides/push),
+  [Calendar incremental sync](https://developers.google.com/workspace/calendar/api/guides/sync),
+  [Gmail push notifications](https://developers.google.com/workspace/gmail/api/guides/push),
+  [authenticated Pub/Sub push](https://cloud.google.com/pubsub/docs/authenticate-push-subscriptions),
+  and [OAuth verification](https://developers.google.com/identity/protocols/oauth2/production-readiness/policy-compliance).
+- Microsoft: [delegated OAuth](https://learn.microsoft.com/en-us/graph/auth-v2-user),
+  [webhook delivery](https://learn.microsoft.com/en-us/graph/change-notifications-delivery-webhooks),
+  [subscription lifetimes](https://learn.microsoft.com/en-us/graph/change-notifications-overview),
+  and [delta query](https://learn.microsoft.com/en-us/graph/delta-query-overview).
+- Twilio: [production API credentials](https://www.twilio.com/docs/usage/requests-to-twilio),
+  [request validation](https://www.twilio.com/docs/usage/security),
+  [ISV A2P 10DLC onboarding](https://www.twilio.com/docs/messaging/compliance/a2p-10dlc/onboarding-isv),
+  [recording consent guidance](https://help.twilio.com/articles/360011522553),
+  [voice recording encryption](https://www.twilio.com/docs/voice/tutorials/voice-recording-encryption),
+  and [emergency calling](https://www.twilio.com/docs/voice/tutorials/emergency-calling-for-programmable-voice).
+- Resend: [API-key permissions](https://resend.com/docs/dashboard/api-keys/introduction),
+  [domain verification](https://resend.com/docs/dashboard/domains/introduction),
+  [webhook verification](https://resend.com/docs/webhooks/verify-webhooks-requests),
+  [delivery behavior](https://resend.com/docs/webhooks/introduction), and
+  [receiving email](https://resend.com/docs/dashboard/receiving/introduction),
+  including [retrieving the received body](https://resend.com/docs/api-reference/emails/retrieve-received-email).
+- Meta: [official WhatsApp Cloud API collection](https://www.postman.com/meta/whatsapp-business-platform/collection/wlk6lh4/whatsapp-cloud-api),
+  [WABA webhook subscriptions](https://www.postman.com/meta/whatsapp-business-platform/folder/ypn8q0n/webhook-subscriptions),
+  [Messenger webhooks](https://www.postman.com/meta/messenger-platform-api/folder/22794852-b5d97624-14d8-4e67-a2e4-529add49ca58), and
+  [Instagram messaging](https://www.postman.com/meta/instagram/folder/23987686-f05b6c9f-a4be-4511-9f88-1cd94828fdf3).
+- Stripe: [API versioning](https://docs.stripe.com/api/versioning),
+  [subscription webhooks](https://docs.stripe.com/billing/subscriptions/webhooks),
+  [API-key safety](https://docs.stripe.com/keys-best-practices),
+  [Accounts v2](https://docs.stripe.com/connect/accounts-v2), and
+  [Connect onboarding](https://docs.stripe.com/connect/onboarding).
+- Gemini: [API keys](https://ai.google.dev/gemini-api/docs/api-key),
+  [model lifecycle](https://ai.google.dev/gemini-api/docs/deprecations),
+  [latest-model requirements](https://ai.google.dev/gemini-api/docs/latest-model),
+  and [structured outputs](https://ai.google.dev/gemini-api/docs/structured-output).

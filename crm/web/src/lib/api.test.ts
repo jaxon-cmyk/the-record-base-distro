@@ -165,6 +165,27 @@ describe('CRM alpha API adapters', () => {
     expect(JSON.stringify(fetchMock.mock.calls[0])).not.toMatch(/auth.token|client.secret|api.key/i);
   });
 
+  it('uses the server-only Google OAuth, health test, and idempotent disconnect contracts', async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ authorization_url: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=test', expires_at: '2026-07-28T19:00:00Z' }))
+      .mockResolvedValueOnce(jsonResponse({ provider: 'google', connected: true, account_hint: 'owne••••.com', calendars: [], checked_at: '2026-07-28T18:00:00Z' }))
+      .mockResolvedValueOnce(jsonResponse({ provider: 'google', connection_status: 'disconnected', revoked: true }));
+
+    await crmApi.integrations.authorizeGoogle('workspace-1');
+    await crmApi.integrations.testGoogle('workspace-1');
+    await crmApi.integrations.disconnectGoogle('workspace-1');
+
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/workspaces/workspace-1/integrations/google/authorize');
+    expect(fetchMock.mock.calls[0][1]?.method).toBe('POST');
+    expect(String(fetchMock.mock.calls[1][0])).toContain('/workspaces/workspace-1/integrations/google/test');
+    expect(fetchMock.mock.calls[1][1]?.method).toBe('POST');
+    expect(String(fetchMock.mock.calls[2][0])).toContain('/workspaces/workspace-1/integrations/google');
+    expect(fetchMock.mock.calls[2][1]?.method).toBe('DELETE');
+    expect(new Headers(fetchMock.mock.calls[2][1]?.headers).get('Idempotency-Key')).toBeTruthy();
+    expect(JSON.stringify(fetchMock.mock.calls)).not.toMatch(/client.secret|refresh.token|access.token/i);
+  });
+
   it('runs the Gemini sales agent through an idempotent CRM endpoint without a browser key', async () => {
     const fetchMock = vi.mocked(fetch);
     fetchMock.mockResolvedValue(jsonResponse({

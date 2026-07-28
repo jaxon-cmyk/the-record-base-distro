@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
   CalendarDays,
@@ -15,10 +15,12 @@ import {
   MessageSquareText,
   Phone,
   PlugZap,
+  RefreshCw,
   Search,
   Sparkles,
   ShieldCheck,
   TestTube2,
+  Unplug,
   Webhook,
 } from 'lucide-react';
 import { useCRM } from '../state/CRMContext';
@@ -31,7 +33,7 @@ const integrations = [
   { id: 'stripe-connect', name: 'Stripe Connect', group: 'Customer payments', text: 'Workspace merchant onboarding, invoices, payouts, refunds, and agency resale.', icon: CreditCard, status: 'Next phase', tone: 'purple', functional: false },
   { id: 'twilio', name: 'Twilio', group: 'Messaging & voice', text: 'SMS, MMS, voice, voicemail, and workspace-isolated phone numbers.', icon: Phone, status: 'Preview', tone: 'neutral', functional: false },
   { id: 'resend', name: 'Resend', group: 'Email', text: 'Managed sending domains, campaigns, transactional mail, and inbound routing.', icon: Mail, status: 'Preview', tone: 'neutral', functional: false },
-  { id: 'google', name: 'Google Workspace', group: 'Email & calendar', text: 'Gmail sync, calendars, availability, and booking.', icon: CalendarDays, status: 'Preview', tone: 'neutral', functional: false },
+  { id: 'google', name: 'Google Calendar', group: 'Calendar connection', text: 'Live OAuth, account verification, and read-only calendar discovery. Gmail sync remains planned.', icon: CalendarDays, status: 'Primary connector', tone: 'purple', functional: true },
   { id: 'microsoft', name: 'Microsoft 365', group: 'Email & calendar', text: 'Outlook mail, calendars, teams, and room resources.', icon: Cloud, status: 'Preview', tone: 'neutral', functional: false },
   { id: 'meta', name: 'Meta Business', group: 'Social messaging', text: 'WhatsApp, Instagram, and Facebook conversations.', icon: MessageSquareText, status: 'Approval needed', tone: 'amber', functional: false },
   { id: 'gemini', name: 'Google Gemini', group: 'AI sales agent', text: 'Tenant-grounded lead analysis, qualification, next-best actions, and consent-aware outreach drafts.', icon: Sparkles, status: 'API-backed', tone: 'green', functional: true },
@@ -67,10 +69,10 @@ const guides: Record<string, { title: string; intro: string; requirements: strin
     boundary: 'No email provider call is made by the current alpha workspace.',
   },
   google: {
-    title: 'Connect Google Workspace', intro: 'Google OAuth will authorize selected mailboxes and calendars without sharing account passwords.',
-    requirements: ['Google Cloud project', 'OAuth consent screen', 'Approved redirect URLs', 'Minimum Gmail and Calendar scopes'],
-    steps: ['Create separate staging and production OAuth clients.', 'Configure the exact CRM callback URLs.', 'Request only required mailbox and calendar scopes.', 'Connect a test user and validate token refresh.', 'Verify push notification renewal and disconnect cleanup.'],
-    boundary: 'OAuth connection controls are preview-only in external alpha.',
+    title: 'Connect Google Calendar', intro: 'The live Google OAuth flow authorizes read-only calendar discovery without asking a workspace user for a password or secret.',
+    requirements: ['A Google Cloud project owned by the CRM platform', 'OAuth consent screen and exact CRM callback URL', 'CRM Google client ID and secret stored only on the API server', 'A Google account allowed by the consent-screen publishing state'],
+    steps: ['The platform owner configures the Google OAuth client and callback URL on the CRM API.', 'A workspace admin selects Connect Google below.', 'Google hosts the consent screen and returns a short-lived authorization code to the CRM API.', 'The CRM verifies OAuth state, exchanges the code server-side, and stores the encrypted workspace connection.', 'Select Test connection to verify the account and list readable calendars; Disconnect revokes the provider grant and removes stored tokens.'],
+    boundary: 'Google Calendar OAuth, account verification, calendar discovery, health testing, and disconnect are available. Gmail sync, calendar write-back, availability blocking, and watch renewal are not represented as live yet.',
   },
   microsoft: {
     title: 'Connect Microsoft 365', intro: 'Microsoft Graph will sync authorized Outlook mailboxes, calendars, and resources.',
@@ -105,58 +107,163 @@ const guides: Record<string, { title: string; intro: string; requirements: strin
   },
 };
 
+type StatusContext = {
+  mode: 'loading' | 'anonymous' | 'authenticated' | 'demo';
+  loading: boolean;
+  error: boolean;
+  fallback: string;
+};
+
+export function integrationDisplayStatus(status: IntegrationStatus | undefined, context: StatusContext) {
+  if (context.mode === 'demo') return { label: 'Demo preview', tone: 'neutral' as const };
+  if (!status) {
+    if (context.loading) return { label: 'Checking…', tone: 'neutral' as const };
+    if (context.error) return { label: 'Status unavailable', tone: 'amber' as const };
+    return { label: 'Not reported', tone: 'neutral' as const };
+  }
+  if (status.connection_status === 'connected') return { label: 'Connected', tone: 'green' as const };
+  if (status.connection_status === 'degraded') return { label: 'Needs attention', tone: 'amber' as const };
+  if (status.connection_status === 'pending') return { label: 'Pending approval', tone: 'amber' as const };
+  if (!status.platform_configured) return { label: 'Platform setup needed', tone: 'amber' as const };
+  if (status.implementation === 'live') return { label: 'Server ready', tone: 'purple' as const };
+  if (status.implementation === 'foundation') return { label: 'Foundation configured', tone: 'neutral' as const };
+  return { label: 'Setup recorded', tone: 'neutral' as const };
+}
+
+export function isAllowedGoogleAuthorizationUrl(value: string) {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' && parsed.hostname === 'accounts.google.com';
+  } catch {
+    return false;
+  }
+}
+
+function readableDate(value?: string | null) {
+  if (!value) return 'Not checked yet';
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? 'Unavailable' : parsed.toLocaleString();
+}
+
 export function IntegrationsPage() {
   const { workspace, mode } = useCRM();
+  const [searchParams] = useSearchParams();
   const [query, setQuery] = useState('');
-  const [selected, setSelected] = useState('stripe-billing');
+  const [selected, setSelected] = useState('google');
   const [statuses, setStatuses] = useState<Record<string, IntegrationStatus>>({});
   const [statusError, setStatusError] = useState('');
   const [loadingStatuses, setLoadingStatuses] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [action, setAction] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [actionNotice, setActionNotice] = useState('');
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+
   useEffect(() => {
     let active = true;
+    setStatuses({});
+    setStatusError('');
     if (!workspace || mode !== 'authenticated') {
-      setStatuses({});
-      setStatusError('');
+      setLoadingStatuses(false);
       return () => { active = false; };
     }
     setLoadingStatuses(true);
-    setStatusError('');
     void crmApi.integrations.list(workspace.id).then((items) => {
       if (active) setStatuses(Object.fromEntries(items.map((item) => [item.provider, item])));
     }).catch((error: unknown) => {
-      if (active) setStatusError(error instanceof Error ? error.message : 'Integration status is unavailable.');
+      if (active) {
+        setStatuses({});
+        setStatusError(error instanceof Error ? error.message : 'Integration status is unavailable.');
+      }
     }).finally(() => {
       if (active) setLoadingStatuses(false);
     });
     return () => { active = false; };
-  }, [mode, workspace]);
-  const visible = useMemo(() => integrations.filter((item) => `${item.name} ${item.group}`.toLowerCase().includes(query.toLowerCase())), [query]);
+  }, [mode, workspace?.id, refreshKey]);
+
+  useEffect(() => {
+    setAction('');
+    setActionError('');
+    setActionNotice('');
+    setConfirmDisconnect(false);
+  }, [workspace?.id]);
+
+  useEffect(() => {
+    if (searchParams.get('provider') === 'google') setSelected('google');
+  }, [searchParams]);
+
+  const normalizedQuery = query.trim().toLowerCase();
+  const visible = useMemo(() => integrations.filter((item) => `${item.name} ${item.group} ${item.text}`.toLowerCase().includes(normalizedQuery)), [normalizedQuery]);
+  useEffect(() => {
+    if (visible.length && !visible.some((item) => item.id === selected)) setSelected(visible[0].id);
+  }, [selected, visible]);
+
   const guide = guides[selected];
+  const selectedDefinition = integrations.find((item) => item.id === selected);
+  const selectedStatus = statuses[selected];
   const connectedCount = Object.values(statuses).filter((item) => item.connection_status === 'connected').length;
   const readyCount = Object.values(statuses).filter((item) => item.platform_configured).length;
-  const displayStatus = (id: string, fallback: string) => {
-    const status = statuses[id];
-    if (!status) return { label: loadingStatuses ? 'Checking…' : fallback, tone: 'neutral' as const };
-    if (status.connection_status === 'connected') return { label: 'Connected', tone: 'green' as const };
-    if (status.connection_status === 'degraded') return { label: 'Needs attention', tone: 'amber' as const };
-    if (status.connection_status === 'pending') return { label: 'Pending approval', tone: 'amber' as const };
-    if (!status.platform_configured) return { label: 'Platform setup needed', tone: 'amber' as const };
-    if (id === 'stripe-billing') return { label: 'API ready', tone: 'green' as const };
-    return { label: 'Ready to connect', tone: 'purple' as const };
-  };
   const implementationLabel = (implementation: IntegrationStatus['implementation']) => ({
-    live: 'API-backed',
-    foundation: 'foundation',
-    setup_only: 'setup only',
+    live: 'live connector',
+    foundation: 'server foundation',
+    setup_only: 'setup guide only',
   }[implementation]);
+
+  async function runGoogleAction(nextAction: 'connect' | 'test' | 'disconnect') {
+    if (!workspace || mode !== 'authenticated') return;
+    setAction(nextAction);
+    setActionError('');
+    setActionNotice('');
+    try {
+      if (nextAction === 'connect') {
+        const session = await crmApi.integrations.authorizeGoogle(workspace.id);
+        if (!isAllowedGoogleAuthorizationUrl(session.authorization_url)) throw new Error('The CRM API returned an invalid Google authorization URL.');
+        window.location.assign(session.authorization_url);
+        return;
+      }
+      if (nextAction === 'test') {
+        const result = await crmApi.integrations.testGoogle(workspace.id);
+        setActionNotice(`Google connection passed. ${result.calendars.length} readable calendar${result.calendars.length === 1 ? '' : 's'} found${result.account_hint ? ` for ${result.account_hint}` : ''}.`);
+      } else {
+        const result = await crmApi.integrations.disconnectGoogle(workspace.id);
+        setActionNotice(result.revoked ? 'Google access was revoked and the workspace connection was removed.' : 'The workspace connection was removed. Google reported that the grant was already inactive.');
+        setConfirmDisconnect(false);
+      }
+      setRefreshKey((value) => value + 1);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : `Google ${nextAction} failed.`);
+    } finally {
+      setAction('');
+    }
+  }
+
+  const statusSummary = mode === 'demo'
+    ? { label: 'Demo setup', tone: 'neutral' as const }
+    : loadingStatuses
+      ? { label: 'Checking status…', tone: 'neutral' as const }
+      : statusError
+        ? { label: 'Status unavailable', tone: 'amber' as const }
+        : { label: `${connectedCount} connected · ${readyCount} configured`, tone: connectedCount ? 'green' as const : 'purple' as const };
+
+  const googleConnected = selectedStatus?.connection_status === 'connected' || selectedStatus?.connection_status === 'degraded';
+  const googleCanConnect = mode === 'authenticated' && selectedStatus?.platform_configured && !loadingStatuses && !statusError;
+  const googleCardStatus = statuses.google;
+  const googleCardConnected = googleCardStatus?.connection_status === 'connected' || googleCardStatus?.connection_status === 'degraded';
+  const googleCardCanAct = mode === 'authenticated' && Boolean(googleCardStatus?.platform_configured) && !loadingStatuses && !statusError;
+  const googleCallbackStatus = searchParams.get('provider') === 'google' ? searchParams.get('status') : null;
+
   return <div className="integrations-page">
-    <PageHeader eyebrow="CONNECTED PLATFORM" title="Integration setup center" description="Live server status, provider readiness, and the exact order for bringing each service online." actions={<Pill tone={connectedCount ? 'green' : 'purple'}><PlugZap size={13} /> {connectedCount} connected · {readyCount} configured</Pill>} />
-    {statusError && <div className="integration-boundary"><ShieldCheck size={16} /><span>Live provider status could not be loaded: {statusError}</span></div>}
+    <PageHeader eyebrow="CONNECTED PLATFORM" title="Integration setup center" description={mode === 'demo' ? 'Explore provider setup guides in a clearly marked demo. No external accounts are connected.' : 'Verified server readiness, workspace connection state, and supported provider controls.'} actions={<Pill tone={statusSummary.tone}><PlugZap size={13} /> {statusSummary.label}</Pill>} />
+    {statusError && <div className="integration-boundary integration-boundary--action"><ShieldCheck size={16} /><span>Provider status could not be loaded: {statusError}</span><button className="button button--secondary button--sm" onClick={() => setRefreshKey((value) => value + 1)} disabled={loadingStatuses}><RefreshCw size={14} /> Retry</button></div>}
+    {actionError && <div className="integration-boundary integration-boundary--action"><ShieldCheck size={16} /><span>{actionError}</span><button onClick={() => setActionError('')} className="button button--ghost button--sm">Dismiss</button></div>}
+    {googleCallbackStatus === 'error' && <div className="integration-boundary"><ShieldCheck size={16} /><span>Google did not connect. Review the server OAuth configuration, then try the provider-hosted consent flow again.</span></div>}
+    {googleCallbackStatus === 'connected' && !actionNotice && <div className="integration-success"><CheckCircle2 size={16} /><span>Google returned successfully. The live workspace status below confirms whether the connection was stored.</span></div>}
+    {actionNotice && <div className="integration-success"><CheckCircle2 size={16} /><span>{actionNotice}</span><button onClick={() => setActionNotice('')}>Dismiss</button></div>}
     <section className="connection-architecture"><div><span><LockKeyhole size={18} /></span><div><strong>Browser</strong><small>No provider secrets</small></div></div><ChevronRight size={17} /><div><span><ShieldCheck size={18} /></span><div><strong>CRM API</strong><small>Authorization + audit</small></div></div><ChevronRight size={17} /><div><span><Webhook size={18} /></span><div><strong>Provider adapter</strong><small>Retries + signatures</small></div></div><ChevronRight size={17} /><div><span><CheckCircle2 size={18} /></span><div><strong>Workspace</strong><small>Normalized activity</small></div></div></section>
     <section className="integration-quickstart panel"><header><div><span className="eyebrow">CONNECTION ORDER</span><h2>Bring services online safely</h2></div><Pill tone="green">Server-first setup</Pill></header><ol>{[['1', 'Provision secrets', 'Platform owner stores restricted credentials in the CRM server secret store.'], ['2', 'Authorize', 'Use provider-hosted OAuth or onboarding whenever available.'], ['3', 'Verify events', 'Register signed webhooks, deduplication, retries, and health checks.'], ['4', 'Test then activate', 'Pass sandbox fixtures and one controlled end-to-end journey.']].map(([number, title, text]) => <li key={number}><span>{number}</span><div><strong>{title}</strong><p>{text}</p></div></li>)}</ol></section>
-    <div className="integration-toolbar"><label className="search-field"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search providers and capabilities…" /></label><span><ShieldCheck size={14} /> Secrets are never entered in this UI</span></div>
-    <div className="integration-setup-layout"><div className="integration-grid integration-grid--selectable">{visible.map(({ icon: Icon, ...item }) => { const live = statuses[item.id]; const display = displayStatus(item.id, item.status); return <button key={item.id} className={selected === item.id ? 'selected' : ''} onClick={() => setSelected(item.id)}><header><span className="integration-icon"><Icon size={22} /></span><Pill tone={display.tone}>{display.label}</Pill></header><span className="eyebrow">{item.group.toUpperCase()}</span><h3>{item.name}</h3><p>{item.text}</p><footer>{live ? <span>{live.connection_status === 'connected' ? <CheckCircle2 size={14} /> : <TestTube2 size={14} />} {live.platform_configured ? 'Server configured' : 'Code status'} · {implementationLabel(live.implementation)}</span> : item.functional ? <span><CheckCircle2 size={14} /> Secure API flow available</span> : <span><TestTube2 size={14} /> Preview configuration</span>}<ChevronRight size={16} /></footer></button>; })}</div>
-      <aside className="integration-guide panel"><header><span className="integration-guide__icon"><KeyRound size={20} /></span><div><span className="eyebrow">SETUP PLAYBOOK</span><h2>{guide.title}</h2></div></header><p>{guide.intro}</p><section><strong>Before you start</strong><ul>{guide.requirements.map((item) => <li key={item}><CheckCircle2 size={14} /> {item}</li>)}</ul></section><section><strong>Connection steps</strong><ol>{guide.steps.map((item, index) => <li key={item}><span>{index + 1}</span>{item}</li>)}</ol></section><div className="integration-boundary"><ShieldCheck size={16} /><span>{guide.boundary}</span></div>{selected === 'stripe-billing' && <Link className="button button--primary" to={`/app/${workspace?.slug || 'workspace'}/billing`}>Open billing settings <ArrowRight size={15} /></Link>}{selected === 'gemini' && <Link className="button button--primary" to={`/app/${workspace?.slug || 'workspace'}/ai`}>Open Gemini sales agent <ArrowRight size={15} /></Link>}</aside>
+    <div className="integration-toolbar"><label className="search-field"><Search size={15} /><input aria-label="Search integrations" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search providers and capabilities…" /></label><div>{mode === 'authenticated' && <button className="button button--ghost button--sm" onClick={() => setRefreshKey((value) => value + 1)} disabled={loadingStatuses}><RefreshCw className={loadingStatuses ? 'spin' : ''} size={14} /> Refresh status</button>}<span><ShieldCheck size={14} /> Secrets are never entered in this UI</span></div></div>
+    <div className="integration-setup-layout"><div>{visible.length ? <div className="integration-grid integration-grid--selectable">{visible.map(({ icon: Icon, ...item }) => { const live = statuses[item.id]; const display = integrationDisplayStatus(live, { mode, loading: loadingStatuses, error: Boolean(statusError), fallback: item.status }); return <article key={item.id} className={selected === item.id ? 'selected' : ''}><header><span className="integration-icon"><Icon size={22} /></span><Pill tone={display.tone}>{display.label}</Pill></header><span className="eyebrow">{item.group.toUpperCase()}</span><h3>{item.name}</h3><p>{item.text}</p><footer><span>{live ? <>{live.connection_status === 'connected' ? <CheckCircle2 size={14} /> : <TestTube2 size={14} />} {live.platform_configured ? 'Platform configured' : 'Platform configuration needed'} · {implementationLabel(live.implementation)}</> : mode === 'demo' ? <><TestTube2 size={14} /> Demonstration only</> : loadingStatuses ? <><RefreshCw className="spin" size={14} /> Verifying server state</> : <><TestTube2 size={14} /> No verified readiness</>}</span><div><button className="button button--ghost button--sm" aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}>View setup</button>{item.id === 'google' && <button className="button button--primary button--sm" onClick={() => { setSelected('google'); void runGoogleAction(googleCardConnected ? 'test' : 'connect'); }} disabled={!googleCardCanAct || action !== ''}>{action && selected === 'google' ? 'Working…' : googleCardConnected ? 'Test' : googleCardStatus?.platform_configured ? 'Connect' : 'Setup required'}</button>}{item.id === 'stripe-billing' && <Link className="button button--secondary button--sm" to={`/app/${workspace?.slug || 'workspace'}/billing`}>Open billing</Link>}{item.id === 'gemini' && <Link className="button button--secondary button--sm" to={`/app/${workspace?.slug || 'workspace'}/ai`}>Open AI</Link>}</div></footer></article>; })}</div> : <section className="integration-empty panel"><Search size={24} /><h2>No integrations match “{query}”</h2><p>Try a provider name, channel, or capability.</p><button className="button button--secondary button--sm" onClick={() => setQuery('')}>Clear search</button></section>}</div>
+      {guide && selectedDefinition && <aside className="integration-guide panel"><header><span className="integration-guide__icon"><KeyRound size={20} /></span><div><span className="eyebrow">SETUP PLAYBOOK</span><h2>{guide.title}</h2></div></header><p>{guide.intro}</p>{mode === 'authenticated' && <section className="integration-live-state"><strong>Verified workspace state</strong>{loadingStatuses ? <p><RefreshCw className="spin" size={14} /> Checking {selectedDefinition.name}…</p> : statusError ? <p><ShieldCheck size={14} /> Status unavailable until the check succeeds.</p> : selectedStatus ? <dl><div><dt>Platform</dt><dd>{selectedStatus.platform_configured ? 'Configured' : 'Setup needed'}</dd></div><div><dt>Connection</dt><dd>{selectedStatus.connection_status.replaceAll('_', ' ')}</dd></div><div><dt>Implementation</dt><dd>{implementationLabel(selectedStatus.implementation)}</dd></div><div><dt>Account</dt><dd>{selectedStatus.external_account_hint || 'Not connected'}</dd></div><div><dt>Last health check</dt><dd>{readableDate(selectedStatus.last_health_at)}</dd></div>{selectedStatus.last_error_code && <div><dt>Provider error</dt><dd>{selectedStatus.last_error_code}</dd></div>}</dl> : <p><ShieldCheck size={14} /> This provider was not reported by the CRM API.</p>}</section>}<section><strong>Before you start</strong><ul>{guide.requirements.map((item) => <li key={item}><CheckCircle2 size={14} /> {item}</li>)}</ul></section><section><strong>Connection steps</strong><ol>{guide.steps.map((item, index) => <li key={item}><span>{index + 1}</span>{item}</li>)}</ol></section><div className="integration-boundary"><ShieldCheck size={16} /><span>{guide.boundary}</span></div>{selected === 'google' && <div className="integration-guide__actions">{mode === 'demo' ? <button className="button button--primary" disabled>Google connection disabled in demo</button> : !selectedStatus || loadingStatuses || statusError ? <button className="button button--primary" disabled>{loadingStatuses ? 'Checking Google status…' : 'Google status unavailable'}</button> : !selectedStatus.platform_configured ? <button className="button button--primary" disabled>Platform setup required</button> : googleConnected ? <><button className="button button--primary" onClick={() => void runGoogleAction('test')} disabled={Boolean(action)}>{action === 'test' ? 'Testing…' : 'Test connection'}</button>{confirmDisconnect ? <div className="integration-disconnect-confirm"><span>Disconnect this workspace from Google?</span><button className="button button--danger button--sm" onClick={() => void runGoogleAction('disconnect')} disabled={Boolean(action)}>{action === 'disconnect' ? 'Disconnecting…' : 'Confirm disconnect'}</button><button className="button button--ghost button--sm" onClick={() => setConfirmDisconnect(false)} disabled={Boolean(action)}>Cancel</button></div> : <button className="button button--secondary" onClick={() => setConfirmDisconnect(true)}><Unplug size={15} /> Disconnect</button>}</> : <button className="button button--primary" onClick={() => void runGoogleAction('connect')} disabled={!googleCanConnect || Boolean(action)}>{action === 'connect' ? 'Opening Google…' : 'Connect Google'}</button>}</div>}{selected === 'stripe-billing' && <Link className="button button--primary" to={`/app/${workspace?.slug || 'workspace'}/billing`}>Open billing settings <ArrowRight size={15} /></Link>}{selected === 'gemini' && <Link className="button button--primary" to={`/app/${workspace?.slug || 'workspace'}/ai`}>Open Gemini sales agent <ArrowRight size={15} /></Link>}</aside>}
     </div>
   </div>;
 }

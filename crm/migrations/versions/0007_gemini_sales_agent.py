@@ -136,18 +136,19 @@ def upgrade() -> None:
             ],
         )
 
-    op.execute("ALTER TABLE ai_workspace_policies ENABLE ROW LEVEL SECURITY")
-    op.execute(
-        "CREATE POLICY crm_workspace_isolation ON ai_workspace_policies "
-        "USING (crm_can_access_workspace(workspace_id)) "
-        "WITH CHECK (crm_can_access_workspace(workspace_id))"
-    )
-    op.execute("ALTER TABLE ai_agent_runs ENABLE ROW LEVEL SECURITY")
-    op.execute(
-        "CREATE POLICY crm_workspace_isolation ON ai_agent_runs "
-        "USING (crm_can_access_workspace(workspace_id)) "
-        "WITH CHECK (crm_can_access_workspace(workspace_id))"
-    )
+    if op.get_bind().dialect.name == "postgresql":
+        op.execute("ALTER TABLE ai_workspace_policies ENABLE ROW LEVEL SECURITY")
+        op.execute(
+            "CREATE POLICY crm_workspace_isolation ON ai_workspace_policies "
+            "USING (crm_can_access_workspace(workspace_id)) "
+            "WITH CHECK (crm_can_access_workspace(workspace_id))"
+        )
+        op.execute("ALTER TABLE ai_agent_runs ENABLE ROW LEVEL SECURITY")
+        op.execute(
+            "CREATE POLICY crm_workspace_isolation ON ai_agent_runs "
+            "USING (crm_can_access_workspace(workspace_id)) "
+            "WITH CHECK (crm_can_access_workspace(workspace_id))"
+        )
 
 
 def downgrade() -> None:

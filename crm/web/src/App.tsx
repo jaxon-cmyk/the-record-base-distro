@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect } from 'react';
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { useCRM } from './state/CRMContext';
 import { AuthPage, EnterprisePage, LandingPage, OnboardingPage } from './pages/PublicPages';
@@ -35,6 +35,26 @@ function WorkspaceIndex() {
   return <Navigate to={`/app/${workspace?.slug || 'workspace'}/dashboard`} replace />;
 }
 
+export function WorkspaceBoundary() {
+  const { workspaceSlug } = useParams();
+  const { mode, workspace, workspaces, setWorkspace } = useCRM();
+  const requestedWorkspace = workspaces.find((item) => item.slug === workspaceSlug);
+
+  useEffect(() => {
+    if (requestedWorkspace && requestedWorkspace.id !== workspace?.id) {
+      setWorkspace(requestedWorkspace);
+    }
+  }, [requestedWorkspace?.id, workspace?.id]);
+
+  if (mode === 'loading') return <LoadingScreen />;
+  if (!requestedWorkspace) {
+    const fallback = workspace || workspaces[0];
+    return <Navigate to={fallback ? `/app/${fallback.slug}/dashboard` : '/onboarding'} replace />;
+  }
+  if (workspace?.id !== requestedWorkspace.id) return <LoadingScreen />;
+  return <Outlet />;
+}
+
 function ScrollToTop() {
   const { pathname } = useLocation();
   useEffect(() => {
@@ -58,7 +78,7 @@ export default function App() {
     <Route path="/portal/:workspaceSlug/*" element={<PortalPage />} />
     <Route path="/app" element={<ProtectedShell />}>
       <Route index element={<WorkspaceIndex />} />
-      <Route path=":workspaceSlug">
+      <Route path=":workspaceSlug" element={<WorkspaceBoundary />}>
         <Route index element={<Navigate to="dashboard" replace />} />
         <Route path="dashboard" element={<DashboardPage />} />
         <Route path="contacts" element={<ContactsPage />} />

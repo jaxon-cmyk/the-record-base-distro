@@ -39,6 +39,31 @@ export type IntegrationStatus = {
   last_error_code?: string | null;
 };
 
+export type GoogleAuthorizationSession = {
+  authorization_url: string;
+  expires_at: string;
+};
+
+export type GoogleCalendarConnectionTest = {
+  provider: 'google';
+  connected: true;
+  account_hint: string | null;
+  calendars: Array<{
+    id: string;
+    summary: string;
+    primary: boolean;
+    access_role: string;
+    timezone: string | null;
+  }>;
+  checked_at: string;
+};
+
+export type GoogleDisconnectResult = {
+  provider: 'google';
+  connection_status: 'disconnected';
+  revoked: boolean;
+};
+
 export type AIPolicy = {
   id: ID;
   workspace_id: ID;

@@ -33,6 +33,7 @@ async def test_gemini_adapter_uses_server_key_structured_output_and_safety():
         payload = __import__("json").loads(request.content)
         assert payload["systemInstruction"]["parts"][0]["text"] == "system policy"
         assert payload["generationConfig"]["responseFormat"]["text"]["mimeType"] == "application/json"
+        assert payload["generationConfig"]["maxOutputTokens"] == 4_096
         assert len(payload["safetySettings"]) == 4
         assert "temperature" not in payload["generationConfig"]
         return httpx.Response(
@@ -61,6 +62,12 @@ async def test_gemini_adapter_uses_server_key_structured_output_and_safety():
     assert output == {"summary": "Grounded"}
     assert usage == GeminiUsage(input_tokens=12, output_tokens=4, total_tokens=16)
     assert "restricted-test-key" not in repr(agent)
+
+
+@pytest.mark.parametrize("limit", [0, 32_769, True])
+def test_gemini_adapter_rejects_invalid_output_token_limits(limit):
+    with pytest.raises(ValueError, match="output token limit"):
+        GeminiSalesAgent(api_key="restricted-test-key", max_output_tokens=limit)
 
 
 async def test_sales_agent_policy_consent_draft_and_idempotency(client, monkeypatch):

@@ -27,6 +27,7 @@ class GeminiSalesAgent:
     api_key: str = field(repr=False)
     model: str = "gemini-3.6-flash"
     timeout_seconds: float = 30.0
+    max_output_tokens: int = 4_096
     http_client: httpx.AsyncClient | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -36,6 +37,12 @@ class GeminiSalesAgent:
             raise ValueError("Gemini model is invalid")
         if self.timeout_seconds <= 0:
             raise ValueError("Gemini timeout must be positive")
+        if (
+            isinstance(self.max_output_tokens, bool)
+            or self.max_output_tokens < 1
+            or self.max_output_tokens > 32_768
+        ):
+            raise ValueError("Gemini output token limit is invalid")
 
     @property
     def endpoint(self) -> str:
@@ -68,6 +75,9 @@ class GeminiSalesAgent:
             "systemInstruction": {"parts": [{"text": system_instruction}]},
             "contents": [{"role": "user", "parts": [{"text": input_text}]}],
             "generationConfig": {
+                # Bound provider spend and response size even if a model or
+                # schema default changes upstream.
+                "maxOutputTokens": self.max_output_tokens,
                 "responseFormat": {
                     "text": {
                         "mimeType": "application/json",

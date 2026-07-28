@@ -26,6 +26,18 @@ else:
     _engine_options.update(pool_size=10, max_overflow=20)
 
 engine = create_async_engine(settings.database_url, **_engine_options)
+
+
+if settings.database_url.startswith("sqlite+"):
+    @event.listens_for(engine.sync_engine, "connect")
+    def _enable_sqlite_foreign_keys(dbapi_connection: object, _: object) -> None:
+        cursor = dbapi_connection.cursor()  # type: ignore[attr-defined]
+        try:
+            cursor.execute("PRAGMA foreign_keys=ON")
+        finally:
+            cursor.close()
+
+
 SessionFactory = async_sessionmaker(
     engine,
     class_=AsyncSession,

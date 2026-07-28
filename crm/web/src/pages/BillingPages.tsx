@@ -183,6 +183,7 @@ export function BillingPage() {
     }
     if (!organization?.id || mode !== 'authenticated') return;
     let active = true;
+    setSummary(null); setInvoices([]); setUsage(null);
     setLoading(true); setError(''); setLedgerWarning('');
     Promise.allSettled([
       crmApi.billing.summary(organization.id),

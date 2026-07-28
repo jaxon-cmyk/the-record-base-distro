@@ -249,6 +249,13 @@ Subscribe it to:
 - `invoice.voided`;
 - `invoice.marked_uncollectible`.
 
+Stripe's subscription guidance also calls out
+`customer.subscription.trial_will_end` and `invoice.finalization_failed` for
+customer notice and billing-recovery workflows. The current CRM handler does
+not act on those two events, so do not add them to the production endpoint or
+claim those notices are automated yet. Implement and contract-test their state
+transitions first, then add them to this list and the Stripe CLI fixture set.
+
 Pin the endpoint to `2026-06-24.dahlia`. Put its `whsec_` value in
 `CRM_STRIPE_WEBHOOK_SECRET`; it is not the API key and differs between Stripe
 CLI, staging, and production endpoints.

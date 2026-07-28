@@ -12,6 +12,18 @@ from .errors import (
     WebhookPayloadError,
     WebhookVerificationError,
 )
+from .google_calendar import (
+    GOOGLE_SCOPES,
+    REQUIRED_CALENDAR_SCOPES,
+    GoogleCalendarEntry,
+    GoogleCalendarOAuthClient,
+    GoogleIdentity,
+    GoogleOAuthConfig,
+    GoogleOAuthError,
+    GoogleTokenSet,
+    IntegrationCredentialCipher,
+    pkce_challenge,
+)
 from .resend import ResendEmailAdapter, ResendEmailConfig
 from .sandbox import SandboxMessageAdapter
 from .twilio import TwilioSmsAdapter, TwilioSmsConfig
@@ -26,6 +38,15 @@ __all__ = [
     "ProviderDispatchError",
     "ProviderErrorKind",
     "ProviderFailure",
+    "GOOGLE_SCOPES",
+    "REQUIRED_CALENDAR_SCOPES",
+    "GoogleCalendarEntry",
+    "GoogleCalendarOAuthClient",
+    "GoogleIdentity",
+    "GoogleOAuthConfig",
+    "GoogleOAuthError",
+    "GoogleTokenSet",
+    "IntegrationCredentialCipher",
     "ResendEmailAdapter",
     "ResendEmailConfig",
     "SandboxMessageAdapter",
@@ -36,6 +57,7 @@ __all__ = [
     "WebhookVerificationError",
     "dispatch_message",
     "sandbox_dispatcher",
+    "pkce_challenge",
     "verify_resend_webhook",
     "verify_twilio_webhook",
 ]

@@ -57,11 +57,15 @@ public-launch program is finished.
 - a CRM-only Gemini sales copilot with Observe and Draft modes, tenant-scoped
   evidence, consent checks, daily caps, a workspace kill switch, structured
   output validation, and auditable run history.
+- Google OAuth connect/test/disconnect with one-time state plus PKCE, encrypted
+  offline credentials, revocation, and a CalendarList health check; this is an
+  account-connection foundation and does not synchronize or mutate events.
 
 ## Preview-only modules, not live product claims
 
 Real email/SMS/voice/WhatsApp delivery, inbound messaging provider webhooks,
-connected Google/Microsoft calendars, Stripe Connect workspace commerce, AI
+Google Calendar push/sync/free-busy/event writes, connected Microsoft
+calendars, Gmail/Graph mailbox sync, Stripe Connect workspace commerce, AI
 autopilot side effects and broader AI operators, broader builders, projects,
 tickets, reports, agency resale,
 white-label custom domains, commerce, migration, marketplace, MFA, passkeys,

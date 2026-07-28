@@ -16,7 +16,14 @@ record. Every draft requires human approval.
 2. Create an authorization key or a restricted standard key.
 3. Restrict the key to the Gemini API. Do not reuse a browser, mobile, TRB, or
    unrelated Google API key.
-4. Configure provider billing alerts and conservative quotas before live use.
+4. Restrict allowed server IP addresses where the key type supports it.
+5. Configure provider billing alerts and conservative quotas before live use.
+
+Google is moving Gemini API access to authorization keys and states that
+unrestricted standard keys will be rejected in September 2026. Treat an
+unrestricted or dormant standard key as invalid now rather than waiting for the
+deadline. The [API-key guide](https://ai.google.dev/gemini-api/docs/api-key)
+is the launch source of truth.
 
 Google recommends keeping Gemini credentials on a backend and warns against
 putting API keys in client-side code. See
@@ -42,6 +49,9 @@ integration instead of borrowing another product's credential.
 experimental alias without an explicit compatibility review. Google lists
 models and deprecation status in the
 [Gemini model catalog](https://ai.google.dev/gemini-api/docs/models).
+For Gemini 3.6 Flash, do not send the deprecated `temperature`, `top_p`, or
+`top_k` sampling parameters. Re-run the adapter contract tests before changing
+the pinned model or moving from `generateContent` to the Interactions API.
 
 ## 3. Deploy and verify the CRM server
 
