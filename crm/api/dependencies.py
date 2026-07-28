@@ -9,8 +9,27 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .database import get_db, set_tenant_user
-from .models import Membership, Organization, User, Workspace, utc_now
-from .security import ACCESS_COOKIE, decode_token, require_csrf
+from .models import Membership, Organization, RefreshSession, User, Workspace, utc_now
+from .security import (
+    ACCESS_COOKIE,
+    decode_token,
+    require_csrf,
+    session_version_matches,
+)
+
+
+INITIAL_PASSWORD_SETUP_CODE = "initial_password_setup_required"
+INITIAL_PASSWORD_SETUP_DETAIL = (
+    "Choose a new password to finish setting up this account."
+)
+
+
+class InitialPasswordSetupRequired(Exception):
+    """Stop an authenticated session until its first password is replaced."""
+
+
+class SessionSecurityEpochMismatch(Exception):
+    """Reject a signed token issued before an account-security mutation."""
 
 
 ROLE_PERMISSIONS: dict[str, set[str]] = {
@@ -177,6 +196,26 @@ async def get_current_user(
     )
     if not user:
         raise HTTPException(status_code=401, detail="Session user is unavailable")
+    if not session_version_matches(payload, user.version):
+        raise SessionSecurityEpochMismatch
+    if user.password_setup_required:
+        await set_tenant_user(db, user.id)
+        active_sessions = list(
+            await db.scalars(
+                select(RefreshSession)
+                .where(
+                    RefreshSession.user_id == user.id,
+                    RefreshSession.revoked_at.is_(None),
+                )
+                .with_for_update()
+            )
+        )
+        now = utc_now()
+        for refresh_session in active_sessions:
+            refresh_session.revoked_at = now
+        if active_sessions:
+            await db.commit()
+        raise InitialPasswordSetupRequired
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         require_csrf(request, payload)
     await set_tenant_user(db, user.id)

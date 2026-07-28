@@ -6,6 +6,7 @@ export type User = {
   full_name: string;
   email_verified_at?: string | null;
   is_platform_owner?: boolean;
+  password_setup_required: boolean;
 };
 
 export type Organization = {

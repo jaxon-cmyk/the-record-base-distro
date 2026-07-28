@@ -9,7 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..alpha_services import add_outbox, require_idempotency_key
 from ..database import get_db, set_invitation_token_hash, set_tenant_user
-from ..dependencies import OrganizationContext, require_organization_permission
+from ..dependencies import (
+    InitialPasswordSetupRequired,
+    OrganizationContext,
+    SessionSecurityEpochMismatch,
+    require_organization_permission,
+)
 from ..models import (
     Membership,
     Organization,
@@ -28,6 +33,7 @@ from ..security import (
     hash_password_async,
     hash_token,
     require_csrf,
+    session_version_matches,
 )
 from ..services import record_audit
 
@@ -298,6 +304,10 @@ async def accept_invitation(
                 status_code=403,
                 detail="Invitation belongs to a different CRM account",
             )
+        if not session_version_matches(session_payload, user.version):
+            raise SessionSecurityEpochMismatch
+        if user.password_setup_required:
+            raise InitialPasswordSetupRequired
     await set_tenant_user(db, user.id)
     await _check_staff_limit(db, organization, email=user.email, role=invitation.role)
 

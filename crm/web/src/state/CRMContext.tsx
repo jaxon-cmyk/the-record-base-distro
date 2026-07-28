@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { crmApi, hasCRMAuthSession } from '../lib/api';
+import { CRMApiError, crmApi, hasCRMAuthSession } from '../lib/api';
 import {
   demoAppointments,
   demoCalendars,
@@ -104,7 +104,13 @@ const CRMContext = createContext<CRMContextValue | null>(null);
 const now = new Date();
 const day = 86_400_000;
 
-const demoUser: User = { id: 'demo-user', email: 'alex@northstar.co', full_name: 'Alex Morgan', is_platform_owner: true };
+const demoUser: User = {
+  id: 'demo-user',
+  email: 'alex@northstar.co',
+  full_name: 'Alex Morgan',
+  is_platform_owner: true,
+  password_setup_required: false,
+};
 const demoOrganization: Organization = {
   id: 'demo-org',
   name: 'Northstar Studio',
@@ -219,8 +225,23 @@ export function CRMProvider({ children }: PropsWithChildren) {
       try {
         const me = await crmApi.auth.me();
         if (!active) return;
+        if (me.user.password_setup_required) {
+          // A setup-required owner must never inherit an old browser session.
+          // The one-time credential is entered again on the login screen and
+          // stays only in that component's memory while the password changes.
+          await crmApi.auth.logout().catch(() => undefined);
+          if (active) setMode('anonymous');
+          return;
+        }
         applyMe(me);
-      } catch {
+      } catch (error) {
+        if (
+          error instanceof CRMApiError
+          && error.status === 428
+          && error.code === 'initial_password_setup_required'
+        ) {
+          await crmApi.auth.logout().catch(() => undefined);
+        }
         if (active) setMode('anonymous');
       }
     }
@@ -375,6 +396,16 @@ export function CRMProvider({ children }: PropsWithChildren) {
 
   async function login(email: string, password: string) {
     const session = await crmApi.auth.login(email, password);
+    if (session.user.password_setup_required) {
+      // The API normally signals this with a 428 response before issuing a
+      // session. Keep the client safe if an older server returns a session.
+      await crmApi.auth.logout().catch(() => undefined);
+      throw new CRMApiError(
+        'Choose a new password to finish setting up this account.',
+        428,
+        'initial_password_setup_required',
+      );
+    }
     applyAuth(session);
     try {
       applyMe(await crmApi.auth.me(), session.workspace.id);

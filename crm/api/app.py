@@ -8,6 +8,12 @@ from fastapi.responses import JSONResponse
 
 from . import __version__
 from .config import get_settings
+from .dependencies import (
+    INITIAL_PASSWORD_SETUP_CODE,
+    INITIAL_PASSWORD_SETUP_DETAIL,
+    InitialPasswordSetupRequired,
+    SessionSecurityEpochMismatch,
+)
 from .models import new_uuid
 from .routers import (
     audit_usage,
@@ -29,6 +35,7 @@ from .routers import (
     tasks,
     workflows,
 )
+from .security import clear_session_cookies
 
 
 settings = get_settings()
@@ -56,6 +63,33 @@ if settings.allowed_origins:
         allow_headers=["Content-Type", "X-CSRF-Token", "Idempotency-Key", "X-Request-ID"],
         expose_headers=["X-Request-ID"],
     )
+
+
+@app.exception_handler(InitialPasswordSetupRequired)
+async def initial_password_setup_required(
+    _: Request, __: InitialPasswordSetupRequired
+) -> JSONResponse:
+    response = JSONResponse(
+        status_code=428,
+        content={
+            "detail": INITIAL_PASSWORD_SETUP_DETAIL,
+            "code": INITIAL_PASSWORD_SETUP_CODE,
+        },
+    )
+    clear_session_cookies(response)
+    return response
+
+
+@app.exception_handler(SessionSecurityEpochMismatch)
+async def session_security_epoch_mismatch(
+    _: Request, __: SessionSecurityEpochMismatch
+) -> JSONResponse:
+    response = JSONResponse(
+        status_code=401,
+        content={"detail": "Session is no longer valid"},
+    )
+    clear_session_cookies(response)
+    return response
 
 
 @app.middleware("http")

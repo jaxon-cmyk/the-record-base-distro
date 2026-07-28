@@ -27,6 +27,7 @@ for required_file in \
   crm/migrations/alembic.ini \
   crm/web/package.json \
   crm/web/package-lock.json \
+  ops/crm/bootstrap-platform-owner.sh \
   ops/crm/start-api.sh \
   ops/crm/start-worker.sh; do
   if [[ ! -f "$required_file" ]]; then
@@ -34,6 +35,13 @@ for required_file in \
     exit 1
   fi
 done
+
+# Availability check only. A normal deploy must never create or re-arm a
+# platform owner; an authorized operator runs the bootstrap explicitly once.
+if [[ ! -x ops/crm/bootstrap-platform-owner.sh ]]; then
+  echo "CRM platform-owner bootstrap must be executable." >&2
+  exit 1
+fi
 
 if ! sudo test -r "$CRM_ENV_FILE"; then
   echo "Missing $CRM_ENV_FILE; refusing to deploy the isolated CRM." >&2

@@ -85,8 +85,17 @@ async function refreshAccessToken(): Promise<boolean> {
         credentials: 'include',
         headers: { 'X-CSRF-Token': currentCsrf },
       });
+      if (response.status === 428) {
+        const body = await response.json().catch(() => null) as ApiErrorShape | null;
+        throw new CRMApiError(
+          errorMessage(body, response.status),
+          response.status,
+          body?.code,
+        );
+      }
       return response.ok;
-    } catch {
+    } catch (error) {
+      if (error instanceof CRMApiError) throw error;
       return false;
     }
   };

@@ -63,6 +63,32 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def hash_action_credential(credential: str, purpose: str) -> str:
+    """Key a human-entered action credential before it reaches the database.
+
+    Generated action tokens already carry high entropy. Operator-selected
+    first-login credentials may not, so a keyed digest prevents a database-only
+    disclosure from becoming an inexpensive offline password check.
+    """
+
+    settings = get_settings()
+    secret = settings.action_token_secret or settings.refresh_secret
+    message = f"{purpose}\0{credential}".encode("utf-8")
+    return hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
+
+
+def action_credential_hashes(credential: str, purpose: str) -> tuple[str, ...]:
+    """Return keyed and legacy digests for a first-login credential.
+
+    The SHA-256 fallback keeps previously issued, high-entropy setup tokens
+    usable while all newly operator-selected credentials use the keyed digest.
+    """
+
+    keyed = hash_action_credential(credential, purpose)
+    legacy = hash_token(credential)
+    return (keyed,) if hmac.compare_digest(keyed, legacy) else (keyed, legacy)
+
+
 def create_action_token(identifier: str, purpose: str, subject: str) -> str:
     """Create a reproducible opaque token without persisting raw token material."""
 
@@ -78,7 +104,13 @@ def new_csrf_token() -> str:
 
 
 def create_token(
-    *, user_id: str, token_type: str, csrf_token: str, jti: str, ttl_seconds: int
+    *,
+    user_id: str,
+    user_version: int,
+    token_type: str,
+    csrf_token: str,
+    jti: str,
+    ttl_seconds: int,
 ) -> tuple[str, datetime]:
     settings = get_settings()
     now = utc_now()
@@ -86,6 +118,7 @@ def create_token(
     secret = settings.jwt_secret if token_type == "access" else settings.refresh_secret
     payload = {
         "sub": user_id,
+        "ver": user_version,
         "typ": token_type,
         "jti": jti,
         "csrf": hash_token(csrf_token),
@@ -120,6 +153,17 @@ def decode_token(token: str, expected_type: str) -> dict[str, Any]:
             detail="Invalid session token",
         )
     return payload
+
+
+def session_version_matches(payload: dict[str, Any], user_version: int) -> bool:
+    """Bind a signed session to the current mutable user security epoch."""
+
+    claimed_version = payload.get("ver")
+    return (
+        isinstance(claimed_version, int)
+        and not isinstance(claimed_version, bool)
+        and claimed_version == user_version
+    )
 
 
 def require_csrf(request: Request, payload: dict[str, Any]) -> None:

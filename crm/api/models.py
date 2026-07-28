@@ -736,7 +736,7 @@ class IdempotencyRecord(Base, IdentityMixin):
 
 
 class AuthActionToken(Base, IdentityMixin):
-    """Single-use account lifecycle token; only a SHA-256 digest is retained."""
+    """Single-use account lifecycle token; only a non-reversible digest is retained."""
 
     __tablename__ = "auth_action_tokens"
     __table_args__ = (

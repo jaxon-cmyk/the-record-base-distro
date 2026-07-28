@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 from datetime import timedelta, timezone
 from typing import Annotated
 
@@ -27,11 +28,14 @@ from ..schemas import (
 )
 from ..security import (
     ACCESS_COOKIE,
+    action_credential_hashes,
     clear_session_cookies,
     decode_token,
     create_action_token,
+    hash_action_credential,
     hash_password_async,
     hash_token,
+    session_version_matches,
 )
 from ..services import record_audit
 
@@ -59,13 +63,20 @@ async def _user_from_request(
         if token:
             try:
                 decoded = decode_token(token, "access")
-                return await db.scalar(
+                user = await db.scalar(
                     select(User).where(
                         User.id == decoded["sub"],
                         User.deleted_at.is_(None),
                         User.is_active.is_(True),
                     )
                 )
+                if (
+                    user
+                    and session_version_matches(decoded, user.version)
+                    and not user.password_setup_required
+                ):
+                    return user
+                return None
             except HTTPException:
                 return None
         return None
@@ -296,20 +307,34 @@ async def confirm_initial_password_setup(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> MessageResponse:
     await login_rate_limiter.check_account_action(
-        _client_ip(request), hash_token(payload.token), "initial-password-setup"
+        _client_ip(request),
+        hash_action_credential(
+            payload.token, "initial_password_setup_rate_limit"
+        ),
+        "initial-password-setup",
     )
-    token_hash = hash_token(payload.token)
-    await set_action_token_hash(db, token_hash)
-    token = await db.scalar(
-        select(AuthActionToken)
-        .where(
-            AuthActionToken.token_hash == token_hash,
-            AuthActionToken.purpose == "initial_password_setup",
+    token = None
+    for token_hash in action_credential_hashes(
+        payload.token, "initial_password_setup"
+    ):
+        await set_action_token_hash(db, token_hash)
+        token = await db.scalar(
+            select(AuthActionToken)
+            .where(
+                AuthActionToken.token_hash == token_hash,
+                AuthActionToken.purpose == "initial_password_setup",
+            )
+            .with_for_update()
         )
-        .with_for_update()
-    )
+        if token:
+            break
     if not token or token.used_at or _as_utc(token.expires_at) <= utc_now():
         raise HTTPException(status_code=400, detail="Invalid or expired setup credential")
+    if hmac.compare_digest(payload.token, payload.password):
+        raise HTTPException(
+            status_code=422,
+            detail="The permanent password must differ from the temporary password",
+        )
     user = await db.scalar(
         select(User).where(
             User.id == token.user_id,

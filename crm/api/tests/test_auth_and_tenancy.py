@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 import crm.api.platform_owner as platform_owner_module
+import crm.api.routers.auth_lifecycle as auth_lifecycle_module
 from crm.api.config import Settings
 from crm.api.database import SessionFactory, set_tenant_user
 from crm.api.models import (
@@ -24,10 +25,16 @@ from crm.api.models import (
 from crm.api.platform_owner import (
     create_platform_owner,
     create_platform_owner_setup,
+    provision_platform_owner_setup,
     reissue_platform_owner_setup,
     reset_platform_owner_password,
 )
-from crm.api.security import hash_token, verify_password_async
+from crm.api.security import (
+    hash_action_credential,
+    hash_password_async,
+    hash_token,
+    verify_password_async,
+)
 
 from .conftest import csrf_headers, signup
 
@@ -332,6 +339,480 @@ async def test_platform_owner_completes_single_use_first_login_setup(
     assert signed_in.status_code == 200, signed_in.text
     assert signed_in.json()["user"]["is_platform_owner"] is True
     assert signed_in.json()["user"]["password_setup_required"] is False
+
+
+async def test_operator_supplied_setup_password_is_keyed_and_must_be_replaced(
+    client: AsyncClient,
+) -> None:
+    email = "jaxon@jaxonwestmusic.com"
+    temporary_password = "SetupPass42!"
+    permanent_password = "Permanent-owner-password-4821"
+
+    assert len(temporary_password) == 12
+    assert (
+        await provision_platform_owner_setup(
+            email,
+            "Jaxon West",
+            temporary_password,
+        )
+        == 0
+    )
+
+    async with SessionFactory() as db:
+        owner = await db.scalar(select(User).where(User.email == email))
+        assert owner
+        assert owner.is_platform_owner is True
+        assert owner.password_setup_required is True
+        assert not await verify_password_async(
+            temporary_password, owner.password_hash
+        )
+        token = await db.scalar(
+            select(AuthActionToken).where(
+                AuthActionToken.user_id == owner.id,
+                AuthActionToken.purpose == "initial_password_setup",
+            )
+        )
+        assert token
+        assert token.token_hash == hash_action_credential(
+            temporary_password, "initial_password_setup"
+        )
+        assert token.token_hash != hash_token(temporary_password)
+        assert temporary_password not in token.token_hash
+
+    setup = await client.post(
+        "/api/crm/v1/auth/login",
+        json={"email": email, "password": temporary_password},
+    )
+    assert setup.status_code == 428
+    assert setup.json() == {
+        "detail": "Choose a new password to finish setting up this account.",
+        "code": "initial_password_setup_required",
+    }
+    assert not client.cookies.get("crm_access")
+
+    too_short = await client.post(
+        "/api/crm/v1/auth/initial-password-setup/confirm",
+        json={"token": "ShortPass1!", "password": permanent_password},
+    )
+    assert too_short.status_code == 422
+
+    unchanged = await client.post(
+        "/api/crm/v1/auth/initial-password-setup/confirm",
+        json={"token": temporary_password, "password": temporary_password},
+    )
+    assert unchanged.status_code == 422
+    assert (
+        unchanged.json()["detail"]
+        == "The permanent password must differ from the temporary password"
+    )
+
+    completed = await client.post(
+        "/api/crm/v1/auth/initial-password-setup/confirm",
+        json={"token": temporary_password, "password": permanent_password},
+    )
+    assert completed.status_code == 200, completed.text
+
+    signed_in = await client.post(
+        "/api/crm/v1/auth/login",
+        json={"email": email, "password": permanent_password},
+    )
+    assert signed_in.status_code == 200, signed_in.text
+    assert signed_in.json()["user"]["is_platform_owner"] is True
+    assert signed_in.json()["user"]["password_setup_required"] is False
+
+
+async def test_active_setup_credential_restores_drifted_flag_and_revokes_sessions(
+    client: AsyncClient,
+) -> None:
+    email = "drifted-owner@example.com"
+    temporary_password = "DriftedPass7!"
+    code, returned_credential = await create_platform_owner_setup(
+        email,
+        "Drifted Owner",
+        setup_credential=temporary_password,
+    )
+    assert code == 0
+    assert returned_credential == temporary_password
+
+    async with SessionFactory() as db:
+        owner = await db.scalar(select(User).where(User.email == email))
+        assert owner
+        owner.password_setup_required = False
+        owner.password_hash = await hash_password_async(temporary_password)
+        version_before = owner.version
+        stale_session = RefreshSession(
+            user_id=owner.id,
+            family_id=new_uuid(),
+            token_hash=hash_token("drifted-refresh-token"),
+            csrf_hash=hash_token("drifted-csrf-token"),
+            expires_at=utc_now() + timedelta(hours=1),
+        )
+        db.add(stale_session)
+        await db.commit()
+        stale_session_id = stale_session.id
+
+    setup = await client.post(
+        "/api/crm/v1/auth/login",
+        json={"email": email, "password": temporary_password},
+    )
+    assert setup.status_code == 428
+    assert setup.json()["code"] == "initial_password_setup_required"
+
+    async with SessionFactory() as db:
+        owner = await db.scalar(select(User).where(User.email == email))
+        assert owner
+        assert owner.password_setup_required is True
+        assert owner.version == version_before + 1
+        assert not await verify_password_async(
+            temporary_password, owner.password_hash
+        )
+        stale_session = await db.get(RefreshSession, stale_session_id)
+        assert stale_session and stale_session.revoked_at is not None
+        token = await db.scalar(
+            select(AuthActionToken).where(
+                AuthActionToken.user_id == owner.id,
+                AuthActionToken.purpose == "initial_password_setup",
+            )
+        )
+        assert token and token.used_at is None
+        audit = await db.scalar(
+            select(AuditEvent).where(
+                AuditEvent.target_id == owner.id,
+                AuditEvent.action == "auth.initial_password_setup_restored",
+            )
+        )
+        assert audit
+        assert audit.after["revoked_sessions"] == 1
+        assert audit.after["setup_credential_reactivated"] is False
+
+
+async def test_provision_rearms_only_an_existing_platform_owner(
+    client: AsyncClient,
+) -> None:
+    email = "existing-platform-owner@example.com"
+    permanent_password = "Existing-owner-password-4821"
+    temporary_password = "RearmOwner42!"
+    assert (
+        await create_platform_owner(email, "Existing Owner", permanent_password)
+        == 0
+    )
+    signed_in = await client.post(
+        "/api/crm/v1/auth/login",
+        json={"email": email, "password": permanent_password},
+    )
+    assert signed_in.status_code == 200, signed_in.text
+
+    async with SessionFactory() as db:
+        owner = await db.scalar(select(User).where(User.email == email))
+        assert owner
+        owner_id = owner.id
+        old_setup = AuthActionToken(
+            user_id=owner.id,
+            purpose="initial_password_setup",
+            token_hash=hash_token("previous-generated-setup-credential"),
+            expires_at=utc_now() + timedelta(hours=1),
+        )
+        old_reset = AuthActionToken(
+            user_id=owner.id,
+            purpose="password_reset",
+            token_hash=hash_token("previous-password-reset-credential"),
+            expires_at=utc_now() + timedelta(hours=1),
+        )
+        db.add_all([old_setup, old_reset])
+        await db.commit()
+        old_setup_id = old_setup.id
+        old_reset_id = old_reset.id
+
+    assert (
+        await provision_platform_owner_setup(
+            email,
+            "Existing Owner",
+            temporary_password,
+        )
+        == 0
+    )
+
+    async with SessionFactory() as db:
+        owner = await db.scalar(select(User).where(User.email == email))
+        assert owner and owner.id == owner_id
+        assert owner.password_setup_required is True
+        assert not await verify_password_async(
+            permanent_password, owner.password_hash
+        )
+        sessions = list(
+            await db.scalars(
+                select(RefreshSession).where(RefreshSession.user_id == owner.id)
+            )
+        )
+        assert sessions and all(item.revoked_at is not None for item in sessions)
+        old_setup = await db.get(AuthActionToken, old_setup_id)
+        old_reset = await db.get(AuthActionToken, old_reset_id)
+        assert old_setup and old_setup.used_at is not None
+        assert old_reset and old_reset.used_at is not None
+        active_setup = list(
+            await db.scalars(
+                select(AuthActionToken).where(
+                    AuthActionToken.user_id == owner.id,
+                    AuthActionToken.purpose == "initial_password_setup",
+                    AuthActionToken.used_at.is_(None),
+                )
+            )
+        )
+        assert len(active_setup) == 1
+        assert active_setup[0].token_hash == hash_action_credential(
+            temporary_password, "initial_password_setup"
+        )
+        active_setup_id = active_setup[0].id
+        total_token_count = len(
+            list(
+                await db.scalars(
+                    select(AuthActionToken).where(
+                        AuthActionToken.user_id == owner.id
+                    )
+                )
+            )
+        )
+
+    # Running the explicit operator action again with the same credential
+    # extends the same keyed setup record instead of creating duplicates.
+    assert (
+        await provision_platform_owner_setup(
+            email,
+            "Existing Owner",
+            temporary_password,
+        )
+        == 0
+    )
+    async with SessionFactory() as db:
+        tokens = list(
+            await db.scalars(
+                select(AuthActionToken).where(AuthActionToken.user_id == owner_id)
+            )
+        )
+        assert len(tokens) == total_token_count
+        active_setup = [token for token in tokens if token.used_at is None]
+        assert len(active_setup) == 1
+        assert active_setup[0].id == active_setup_id
+
+    tenant = await signup(client, email="ordinary-owner@example.com")
+    assert (
+        await provision_platform_owner_setup(
+            tenant["user"]["email"],
+            "Ordinary Owner",
+            "TenantSetup42!",
+        )
+        == 2
+    )
+    async with SessionFactory() as db:
+        ordinary = await db.get(User, tenant["user"]["id"])
+        assert ordinary
+        assert ordinary.is_platform_owner is False
+        assert ordinary.password_setup_required is False
+
+
+async def test_consumed_setup_credential_never_rearms_from_login(
+    client: AsyncClient,
+) -> None:
+    email = "consumed-owner@example.com"
+    temporary_password = "ConsumedPass8!"
+    code, _ = await create_platform_owner_setup(
+        email,
+        "Consumed Owner",
+        setup_credential=temporary_password,
+    )
+    assert code == 0
+
+    async with SessionFactory() as db:
+        owner = await db.scalar(select(User).where(User.email == email))
+        assert owner
+        token = await db.scalar(
+            select(AuthActionToken).where(AuthActionToken.user_id == owner.id)
+        )
+        assert token
+        token.used_at = utc_now()
+        owner.password_setup_required = False
+        owner.password_hash = await hash_password_async(temporary_password)
+        version_before = owner.version
+        used_at = token.used_at
+        await db.commit()
+
+    rejected = await client.post(
+        "/api/crm/v1/auth/login",
+        json={"email": email, "password": temporary_password},
+    )
+    assert rejected.status_code == 401
+    assert rejected.json()["detail"] == "Invalid email or password"
+
+    async with SessionFactory() as db:
+        owner = await db.scalar(select(User).where(User.email == email))
+        assert owner
+        assert owner.password_setup_required is False
+        assert owner.version == version_before
+        token = await db.scalar(
+            select(AuthActionToken).where(AuthActionToken.user_id == owner.id)
+        )
+        assert token and token.used_at is not None
+        assert token.used_at.replace(tzinfo=used_at.tzinfo) == used_at
+        restored_audit = await db.scalar(
+            select(AuditEvent).where(
+                AuditEvent.target_id == owner.id,
+                AuditEvent.action == "auth.initial_password_setup_restored",
+            )
+        )
+        assert restored_audit is None
+
+
+async def test_setup_required_blocks_stale_access_and_refresh_sessions(
+    client: AsyncClient,
+) -> None:
+    email = "stale-session-owner@example.com"
+    permanent_password = "Owner-current-password-4821"
+    assert (
+        await create_platform_owner(email, "Stale Session Owner", permanent_password)
+        == 0
+    )
+    signed_in = await client.post(
+        "/api/crm/v1/auth/login",
+        json={"email": email, "password": permanent_password},
+    )
+    assert signed_in.status_code == 200, signed_in.text
+    stale_access = client.cookies.get("crm_access")
+    stale_refresh = client.cookies.get("crm_refresh")
+    stale_csrf = client.cookies.get("crm_csrf")
+    assert stale_access and stale_refresh and stale_csrf
+
+    async with SessionFactory() as db:
+        owner = await db.scalar(select(User).where(User.email == email))
+        assert owner
+        owner.password_setup_required = True
+        await db.commit()
+
+    blocked_refresh = await client.post(
+        "/api/crm/v1/auth/refresh",
+        headers={"X-CSRF-Token": stale_csrf},
+    )
+    assert blocked_refresh.status_code == 428
+    assert blocked_refresh.json()["code"] == "initial_password_setup_required"
+    assert not client.cookies.get("crm_access")
+    assert not client.cookies.get("crm_refresh")
+    assert not client.cookies.get("crm_csrf")
+
+    async with SessionFactory() as db:
+        owner = await db.scalar(select(User).where(User.email == email))
+        assert owner
+        sessions = list(
+            await db.scalars(
+                select(RefreshSession).where(RefreshSession.user_id == owner.id)
+            )
+        )
+        assert sessions
+        assert all(item.revoked_at is not None for item in sessions)
+
+    client.cookies.set(
+        "crm_access",
+        stale_access,
+        domain="testserver.local",
+        path="/",
+    )
+    blocked_me = await client.get("/api/crm/v1/auth/me")
+    assert blocked_me.status_code == 428
+    assert blocked_me.json() == {
+        "detail": "Choose a new password to finish setting up this account.",
+        "code": "initial_password_setup_required",
+    }
+    assert not client.cookies.get("crm_access")
+
+
+async def test_pre_provision_access_token_cannot_revive_after_setup_completion(
+    client: AsyncClient,
+) -> None:
+    email = "epoch-owner@example.com"
+    old_password = "Epoch-owner-password-4821"
+    temporary_password = "EpochSetup42!"
+    new_password = "Epoch-owner-password-5932"
+    assert await create_platform_owner(email, "Epoch Owner", old_password) == 0
+    signed_in = await client.post(
+        "/api/crm/v1/auth/login",
+        json={"email": email, "password": old_password},
+    )
+    assert signed_in.status_code == 200, signed_in.text
+    stale_access = client.cookies.get("crm_access")
+    assert stale_access
+
+    assert (
+        await provision_platform_owner_setup(
+            email,
+            "Epoch Owner",
+            temporary_password,
+        )
+        == 0
+    )
+    completed = await client.post(
+        "/api/crm/v1/auth/initial-password-setup/confirm",
+        json={"token": temporary_password, "password": new_password},
+    )
+    assert completed.status_code == 200, completed.text
+
+    # The setup flag is now false, but the signed token still carries the user
+    # version from before provisioning and must remain permanently invalid.
+    client.cookies.set(
+        "crm_access",
+        stale_access,
+        domain="testserver.local",
+        path="/",
+    )
+    replay = await client.get("/api/crm/v1/auth/me")
+    assert replay.status_code == 401
+    assert replay.json()["detail"] == "Session is no longer valid"
+    assert not client.cookies.get("crm_access")
+
+    fresh_login = await client.post(
+        "/api/crm/v1/auth/login",
+        json={"email": email, "password": new_password},
+    )
+    assert fresh_login.status_code == 200, fresh_login.text
+
+
+async def test_setup_confirmation_rate_limit_uses_keyed_identifier(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    email = "rate-limit-owner@example.com"
+    temporary_password = "RateSetup42!"
+    permanent_password = "Rate-owner-password-4821"
+    code, _ = await create_platform_owner_setup(
+        email,
+        "Rate Limit Owner",
+        setup_credential=temporary_password,
+    )
+    assert code == 0
+    captured: dict[str, str] = {}
+
+    async def capture_identifier(
+        ip_address: str, identifier: str, purpose: str
+    ) -> None:
+        captured.update(
+            ip_address=ip_address,
+            identifier=identifier,
+            purpose=purpose,
+        )
+
+    monkeypatch.setattr(
+        auth_lifecycle_module.login_rate_limiter,
+        "check_account_action",
+        capture_identifier,
+    )
+    completed = await client.post(
+        "/api/crm/v1/auth/initial-password-setup/confirm",
+        json={"token": temporary_password, "password": permanent_password},
+    )
+    assert completed.status_code == 200, completed.text
+    assert captured["purpose"] == "initial-password-setup"
+    assert captured["identifier"] == hash_action_credential(
+        temporary_password, "initial_password_setup_rate_limit"
+    )
+    assert captured["identifier"] != hash_token(temporary_password)
+    assert temporary_password not in captured["identifier"]
 
 
 async def test_reissuing_owner_setup_invalidates_previous_credential(

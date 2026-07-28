@@ -685,6 +685,9 @@ class PasswordResetConfirm(TokenConfirm):
 
 
 class InitialPasswordSetupConfirm(TokenConfirm):
+    # Operator-provided first-login passwords may be shorter than generated
+    # action tokens, but still follow the platform's 12-character minimum.
+    token: str = Field(min_length=12, max_length=500)
     password: str = Field(min_length=12, max_length=256)
 
     @field_validator("password")

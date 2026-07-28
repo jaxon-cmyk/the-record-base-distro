@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
@@ -39,5 +39,129 @@ describe('workspace route boundary', () => {
 
     await waitFor(() => expect(screen.getByLabelText('Current route').textContent).toBe('/app/demo/dashboard'));
     expect(await screen.findByText(/Good (morning|afternoon|evening)/)).toBeTruthy();
+  });
+});
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+const ownerSession = {
+  user: {
+    id: 'owner-1',
+    email: 'owner@example.com',
+    full_name: 'Platform Owner',
+    email_verified_at: '2026-07-28T12:00:00Z',
+    is_platform_owner: true,
+    password_setup_required: true,
+  },
+  organization: {
+    id: 'organization-1',
+    name: 'CRM Platform Operations',
+    slug: 'crm-platform-operations',
+    plan_code: 'agency',
+  },
+  workspace: {
+    id: 'workspace-1',
+    organization_id: 'organization-1',
+    name: 'CRM Platform Operations',
+    slug: 'platform-operations',
+    timezone: 'America/Denver',
+  },
+  membership: {
+    id: 'membership-1',
+    organization_id: 'organization-1',
+    role: 'organization_owner',
+    workspace_ids: ['workspace-1'],
+  },
+  access_expires_at: '2026-07-28T12:15:00Z',
+};
+
+describe('platform owner first-login gate', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+    vi.stubGlobal('scrollTo', vi.fn());
+  });
+
+  afterEach(() => {
+    cleanup();
+    document.cookie = 'crm_csrf=; Max-Age=0; Path=/';
+    sessionStorage.clear();
+    vi.unstubAllGlobals();
+  });
+
+  it('switches a 428 login response to the one-time password screen without leaving login', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({
+      detail: 'Choose a new password to finish setting up this account.',
+      code: 'initial_password_setup_required',
+    }, 428));
+
+    renderApp('/login');
+    fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'owner@example.com' } });
+    fireEvent.change(screen.getByPlaceholderText('Your password'), { target: { value: 'one-time-credential' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Log in/ }));
+
+    expect(await screen.findByRole('heading', { name: 'Create your owner password' })).toBeTruthy();
+    expect(screen.getByText(/one-time credential for owner@example.com was accepted/i)).toBeTruthy();
+    expect(screen.getByLabelText('Current route').textContent).toBe('/login');
+    expect(screen.queryByText('Platform command center')).toBeNull();
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it('rejects an unexpected setup-required session and clears it before showing setup', async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(jsonResponse(ownerSession))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    renderApp('/login');
+    fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'owner@example.com' } });
+    fireEvent.change(screen.getByPlaceholderText('Your password'), { target: { value: 'one-time-credential' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Log in/ }));
+
+    expect(await screen.findByRole('heading', { name: 'Create your owner password' })).toBeTruthy();
+    expect(String(vi.mocked(fetch).mock.calls[1][0])).toContain('/auth/logout');
+    expect(screen.getByLabelText('Current route').textContent).toBe('/login');
+  });
+
+  it('revokes a stale setup-required browser session instead of opening admin', async () => {
+    document.cookie = 'crm_csrf=session-csrf-token; Path=/';
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(jsonResponse({
+        user: ownerSession.user,
+        organizations: [{
+          organization: ownerSession.organization,
+          membership: ownerSession.membership,
+          workspaces: [ownerSession.workspace],
+        }],
+      }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    renderApp('/admin');
+
+    await waitFor(() => expect(screen.getByLabelText('Current route').textContent).toBe('/login'));
+    expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain('/auth/me');
+    expect(String(vi.mocked(fetch).mock.calls[1][0])).toContain('/auth/logout');
+    expect(screen.queryByText('Platform command center')).toBeNull();
+  });
+
+  it('clears a session when auth/me reports that initial setup was re-armed', async () => {
+    document.cookie = 'crm_csrf=session-csrf-token; Path=/';
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(jsonResponse({
+        detail: 'Choose a new password to finish setting up this account.',
+        code: 'initial_password_setup_required',
+      }, 428))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    renderApp('/admin');
+
+    await waitFor(() => expect(screen.getByLabelText('Current route').textContent).toBe('/login'));
+    expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain('/auth/me');
+    expect(String(vi.mocked(fetch).mock.calls[1][0])).toContain('/auth/logout');
+    expect(screen.queryByText('Platform command center')).toBeNull();
   });
 });

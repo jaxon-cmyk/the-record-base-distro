@@ -23,10 +23,13 @@ function LoadingScreen() {
 }
 
 function ProtectedShell() {
-  const { mode } = useCRM();
+  const { mode, user } = useCRM();
   const location = useLocation();
   if (mode === 'loading') return <LoadingScreen />;
   if (mode === 'anonymous') return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  if (mode === 'authenticated' && user?.password_setup_required) {
+    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  }
   return <AppShell />;
 }
 

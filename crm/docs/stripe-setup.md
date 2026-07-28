@@ -304,53 +304,52 @@ It reads the owner-only overview, subscription, and transaction APIs. The
 granted only through an audited out-of-band operator procedure during this
 alpha. There is no public or tenant-admin endpoint that can grant it.
 
-Create the first dedicated owner account after migrations complete. This
-recommended procedure generates a high-entropy, single-use setup credential.
-Only its hash is stored in the database; the credential is printed once to the
-operator terminal, expires after 24 hours, and must never be placed in source
-control, deployment logs, chat, or environment files:
+Provision the dedicated owner only after the production release and migrations
+complete. Run the guarded one-time bootstrap from an interactive root terminal:
 
 ```bash
-set -a
-source /etc/therecordbase/crm.env
-set +a
-export CRM_DATABASE_URL='postgresql+asyncpg://CRM_SCHEMA_OWNER@HOST/CRM_DATABASE'
-python -m crm.api.platform_owner create-setup \
-  --email 'jaxon@jaxonwestmusic.com' \
-  --full-name 'Jaxon West' \
-  --confirm CREATE_PLATFORM_OWNER_SETUP
+sudo /home/ubuntu/the-record-base-distro/ops/crm/bootstrap-platform-owner.sh
 ```
 
-This creates a verified platform-owner identity inside a hidden internal
-operations organization. The internal tenant is excluded from customer counts,
-revenue metrics, and the customer directory. At `/crm/login`, enter the owner
-email and the one-time credential. The same login screen then requires a new
-permanent password and consumes the credential before signing the owner in and
-routing directly to `/crm/admin`.
+The script fixes the identity to `jaxon@jaxonwestmusic.com`, hidden-prompts for
+the temporary password twice, disables shell tracing, loads the protected CRM
+runtime and schema-owner environments without `eval`, and invokes the deployed
+CRM release. It never prints the temporary value or places it in process
+arguments. The value is stored only as a keyed action-credential digest, expires
+after 24 hours, and is valid for one initial-password setup.
 
-If the credential expires before first use, an operator can invalidate it and
-issue one replacement. This command refuses accounts that already completed
-their initial password setup:
+The provision action is deliberately idempotent for this exact identity. When
+the owner does not exist, it creates the verified platform owner inside the
+hidden internal operations organization. When the same active platform owner
+already exists, it revokes active sessions and unused setup/reset credentials,
+sets `password_setup_required`, and replaces the previous one-time credential.
+It refuses to convert an unrelated CRM user into a platform owner. Do not run
+the bootstrap automatically during normal deploys because rerunning it re-arms
+first-login setup and signs the owner out.
 
-```bash
-python -m crm.api.platform_owner reissue-setup \
-  --email 'jaxon@jaxonwestmusic.com' \
-  --confirm REISSUE_PLATFORM_OWNER_SETUP
-```
+At `/crm/login`, enter `jaxon@jaxonwestmusic.com` and the temporary password.
+The API returns only the forced-setup state—never an authenticated owner
+session—until a new permanent password is submitted. Completing setup consumes
+the one-time credential, rejects reusing it as the permanent password, keeps all
+earlier sessions revoked, and then permits a fresh login to `/crm/admin`.
 
-If the owner has completed setup but needs an operator-controlled password
-rotation, use the audited command below. It prompts for the password without
-echoing it, clears any first-login requirement, and revokes all active CRM
-sessions plus unused setup and password-reset credentials:
+For non-interactive use, a secrets manager may inject
+`CRM_PLATFORM_OWNER_TEMP_PASSWORD` into only the bootstrap process and the same
+script can be run with `sudo --preserve-env=CRM_PLATFORM_OWNER_TEMP_PASSWORD`.
+The environment form is secondary to the hidden prompt: environment variables
+can be inspected by the process owner, so never persist this value in
+`crm.env`, `crm-migrate.env`, systemd, a deployment manifest, CI variables with
+command echoing, shell history, source control, logs, or chat. Remove the
+one-shot secret immediately after the command exits.
 
-```bash
-python -m crm.api.platform_owner reset-password \
-  --email 'jaxon@jaxonwestmusic.com' \
-  --confirm RESET_PLATFORM_OWNER_PASSWORD
-```
+If the owner later needs operator-assisted recovery, rerun the same bootstrap
+with a new temporary password. The idempotent provision action revokes sessions
+and re-arms the safer forced first-login flow instead of installing a permanent
+password out of band.
 
-Never pass the password as a command-line argument or store it in a deployment
-environment file. This command affects only the standalone CRM identity store.
+Never pass either a temporary or permanent password as a command-line argument
+or store it in a deployment environment file. These commands affect only the
+standalone CRM identity store.
 
 To promote an additional existing CRM account:
 

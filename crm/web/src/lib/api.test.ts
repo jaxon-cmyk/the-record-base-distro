@@ -237,4 +237,25 @@ describe('CRM alpha API adapters', () => {
       password: 'permanent-owner-password-4821',
     });
   });
+
+  it('propagates a setup-required refresh response instead of retrying protected APIs', async () => {
+    document.cookie = 'crm_csrf=session-csrf-token; Path=/';
+    expect(hasCRMAuthSession()).toBe(true);
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ detail: 'Authentication required' }, 401))
+      .mockResolvedValueOnce(jsonResponse({
+        detail: 'Choose a new password to finish setting up this account.',
+        code: 'initial_password_setup_required',
+      }, 428));
+
+    await expect(crmApi.auth.me()).rejects.toMatchObject({
+      status: 428,
+      code: 'initial_password_setup_required',
+    });
+
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/auth/me');
+    expect(String(fetchMock.mock.calls[1][0])).toContain('/auth/refresh');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });

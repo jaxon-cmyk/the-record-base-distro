@@ -132,11 +132,20 @@ normal `/crm/login` form and includes a protected customer directory plus the
 cross-tenant billing ledger. See the owner access procedure in
 [`docs/stripe-setup.md`](docs/stripe-setup.md#8-owner-billing-dashboard).
 
-The recommended first-owner procedure uses `platform_owner create-setup`. The
-owner enters the printed single-use credential at the normal `/crm/login`
-screen, creates a permanent password there, and is signed into `/crm/admin`.
-The credential is stored only as a hash, expires after 24 hours, and cannot be
-used after setup completes.
+After the production release and migrations complete, the recommended
+first-owner procedure is the guarded one-time command:
+
+```bash
+sudo /home/ubuntu/the-record-base-distro/ops/crm/bootstrap-platform-owner.sh
+```
+
+It provisions only `jaxon@jaxonwestmusic.com`, hidden-prompts twice, never
+prints or passes the temporary password as an argument, and stores only a keyed
+credential digest. The credential expires after 24 hours and the normal
+`/crm/login` screen forces replacement with a different password before any
+`/crm/admin` session is issued. Rerunning the command safely re-arms that same
+active platform owner and revokes earlier sessions; it is intentionally not
+part of routine deployment.
 
 ## Production operations
 
@@ -145,6 +154,7 @@ used after setup completes.
 3. Copy `crm/infra/production-migration-environment.template` to `/etc/therecordbase/crm-migrate.env` with the same ownership and mode. This second file contains the schema-owner URL used only by Alembic; systemd never loads it.
 4. Grant the runtime role `CONNECT` on the CRM database, `USAGE` on its application schema, DML on mutable application tables, and usage on sequences. Grant only `SELECT, INSERT` on `audit_events`, `usage_entries`, `consent_records`, `lead_submissions`, and `workflow_versions`; migration-installed triggers also reject updates and deletes on these append-only ledgers. Set matching default privileges from the schema-owner role for future tables and sequences. Revoke `CREATE` on the application schema from the runtime role and from `PUBLIC`.
 5. Run `ops/deploy/redeploy-production.sh` through the existing production deployment procedure.
+6. From an interactive root terminal, run `ops/crm/bootstrap-platform-owner.sh` once and immediately complete the forced password change at `/crm/login`. Do not add the temporary password to either production environment file.
 
 Until `/etc/therecordbase/crm.env` exists, the shared redeploy script skips the
 CRM release and continues deploying TRB. This keeps the existing product
