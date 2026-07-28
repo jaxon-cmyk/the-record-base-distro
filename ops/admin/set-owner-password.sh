@@ -38,6 +38,13 @@ if [[ "$password" == \"*\" || "$password" == \'*\' ]]; then
 fi
 
 env_dir=$(dirname "$ENV_FILE")
+backend_user="${SUDO_USER:-ubuntu}"
+if ! id "$backend_user" >/dev/null 2>&1; then
+  echo "Backend service user does not exist: $backend_user" >&2
+  exit 1
+fi
+backend_group=$(id -gn "$backend_user")
+
 tmp_file=$(mktemp "$env_dir/.backend.env.XXXXXX")
 cleanup() {
   rm -f "$tmp_file"
@@ -71,14 +78,14 @@ done < "$ENV_FILE"
 (( found_email )) || printf 'ADMIN_EMAIL=%s\n' "$ADMIN_EMAIL" >> "$tmp_file"
 (( found_password )) || printf 'ADMIN_PASSWORD=%s\n' "$password" >> "$tmp_file"
 
-chown root:root "$tmp_file"
-chmod 0600 "$tmp_file"
+chown root:"$backend_group" "$tmp_file"
+chmod 0640 "$tmp_file"
 mv "$tmp_file" "$ENV_FILE"
 trap - EXIT
 unset password confirmation
 
-if command -v pm2 >/dev/null 2>&1 && sudo -u "${SUDO_USER:-root}" pm2 describe TheRecordBase >/dev/null 2>&1; then
-  sudo -u "${SUDO_USER:-root}" pm2 restart TheRecordBase >/dev/null
+if command -v pm2 >/dev/null 2>&1 && sudo -u "$backend_user" pm2 describe TheRecordBase >/dev/null 2>&1; then
+  sudo -u "$backend_user" pm2 restart TheRecordBase >/dev/null
 elif systemctl list-unit-files therecordbase-backend.service >/dev/null 2>&1; then
   systemctl restart therecordbase-backend
 else
@@ -87,4 +94,4 @@ else
 fi
 
 echo "Admin password saved and backend restarted for $ADMIN_EMAIL."
-unset ADMIN_EMAIL
+unset ADMIN_EMAIL backend_group backend_user

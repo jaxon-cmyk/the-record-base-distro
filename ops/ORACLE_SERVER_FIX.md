@@ -108,7 +108,8 @@ TOOLOST_TOKEN_ENCRYPTION_SECRET=<long random secret>
 
 Set or rotate the primary owner password with the hidden-input helper. It writes
 the three admin bootstrap settings to `/etc/therecordbase/backend.env`, restricts
-the file to root, and restarts the active backend:
+the file to root and the backend service group (`0640`), and restarts the active
+backend:
 
 ```bash
 sudo ./ops/admin/set-owner-password.sh
