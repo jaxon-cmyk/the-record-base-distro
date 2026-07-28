@@ -11,12 +11,23 @@ from sqlalchemy import select
 import crm.api.platform_owner as platform_owner_module
 from crm.api.config import Settings
 from crm.api.database import SessionFactory, set_tenant_user
-from crm.api.models import AuthActionToken, Membership, Organization, User, new_uuid, utc_now
+from crm.api.models import (
+    AuditEvent,
+    AuthActionToken,
+    Membership,
+    Organization,
+    RefreshSession,
+    User,
+    new_uuid,
+    utc_now,
+)
 from crm.api.platform_owner import (
+    create_platform_owner,
     create_platform_owner_setup,
     reissue_platform_owner_setup,
+    reset_platform_owner_password,
 )
-from crm.api.security import hash_token
+from crm.api.security import hash_token, verify_password_async
 
 from .conftest import csrf_headers, signup
 
@@ -347,3 +358,67 @@ async def test_reissuing_owner_setup_invalidates_previous_credential(
         json={"email": email, "password": replacement_credential},
     )
     assert replacement_login.status_code == 428
+
+
+async def test_resetting_owner_password_revokes_sessions_tokens_and_is_audited(
+    client: AsyncClient,
+) -> None:
+    email = "rotated-owner@example.com"
+    old_password = "old-owner-password-4821"
+    new_password = "new-owner-password-5932"
+    assert await create_platform_owner(email, "Rotated Owner", old_password) == 0
+
+    signed_in = await client.post(
+        "/api/crm/v1/auth/login",
+        json={"email": email, "password": old_password},
+    )
+    assert signed_in.status_code == 200, signed_in.text
+
+    async with SessionFactory() as db:
+        owner = await db.scalar(select(User).where(User.email == email))
+        assert owner
+        token = AuthActionToken(
+            user_id=owner.id,
+            purpose="password_reset",
+            token_hash=hash_token("unused-owner-reset-token"),
+            expires_at=utc_now() + timedelta(hours=1),
+        )
+        db.add(token)
+        await db.commit()
+        token_id = token.id
+
+    assert await reset_platform_owner_password(email, new_password) == 0
+
+    async with SessionFactory() as db:
+        owner = await db.scalar(select(User).where(User.email == email))
+        assert owner
+        assert await verify_password_async(new_password, owner.password_hash)
+        assert not await verify_password_async(old_password, owner.password_hash)
+        assert owner.password_setup_required is False
+        sessions = list(
+            await db.scalars(select(RefreshSession).where(RefreshSession.user_id == owner.id))
+        )
+        assert sessions
+        assert all(item.revoked_at is not None for item in sessions)
+        token = await db.get(AuthActionToken, token_id)
+        assert token and token.used_at is not None
+        audit = await db.scalar(
+            select(AuditEvent).where(
+                AuditEvent.target_id == owner.id,
+                AuditEvent.action == "auth.platform_owner_password_rotated",
+            )
+        )
+        assert audit
+        assert audit.after["revoked_sessions"] == len(sessions)
+        assert audit.after["invalidated_action_tokens"] == 1
+
+    old_login = await client.post(
+        "/api/crm/v1/auth/login",
+        json={"email": email, "password": old_password},
+    )
+    assert old_login.status_code == 401
+    new_login = await client.post(
+        "/api/crm/v1/auth/login",
+        json={"email": email, "password": new_password},
+    )
+    assert new_login.status_code == 200, new_login.text

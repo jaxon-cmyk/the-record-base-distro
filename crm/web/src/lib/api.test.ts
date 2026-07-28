@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { crmApi } from './api';
+import { crmApi, hasCRMAuthSession } from './api';
 import { isAllowedStripeHostedUrl } from '../pages/BillingPages';
 
 function jsonResponse(body: unknown, status = 200) {
@@ -16,7 +16,14 @@ describe('CRM alpha API adapters', () => {
   });
 
   afterEach(() => {
+    document.cookie = 'crm_csrf=; Max-Age=0; Path=/';
     vi.unstubAllGlobals();
+  });
+
+  it('detects a CRM session without probing auth/me for anonymous visitors', () => {
+    expect(hasCRMAuthSession()).toBe(false);
+    document.cookie = 'crm_csrf=session-csrf-token; Path=/';
+    expect(hasCRMAuthSession()).toBe(true);
   });
 
   it('submits the public consent map with an idempotency key', async () => {

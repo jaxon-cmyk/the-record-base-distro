@@ -16,6 +16,7 @@ from .models import (
     Membership,
     Organization,
     PlanVersion,
+    RefreshSession,
     User,
     new_uuid,
     utc_now,
@@ -276,6 +277,93 @@ async def reissue_platform_owner_setup(
         return 0, raw
 
 
+async def reset_platform_owner_password(email: str, password: str) -> int:
+    """Rotate an existing CRM platform owner's password and revoke its sessions."""
+
+    normalized_email = email.strip().lower()
+    _validate_password(password)
+    async with SessionFactory() as session:
+        user = await session.scalar(
+            select(User)
+            .where(User.email == normalized_email, User.deleted_at.is_(None))
+            .with_for_update()
+        )
+        if not user or not user.is_platform_owner or not user.is_active:
+            print("Active dedicated CRM platform owner not found.", file=sys.stderr)
+            return 2
+
+        await set_tenant_user(session, user.id)
+        membership = await session.scalar(
+            select(Membership)
+            .where(
+                Membership.user_id == user.id,
+                Membership.workspace_id.is_(None),
+                Membership.deleted_at.is_(None),
+            )
+            .order_by(Membership.created_at.asc())
+        )
+        if not membership:
+            print("CRM platform owner has no organization membership.", file=sys.stderr)
+            return 3
+
+        now = utc_now()
+        active_sessions = list(
+            await session.scalars(
+                select(RefreshSession)
+                .where(
+                    RefreshSession.user_id == user.id,
+                    RefreshSession.revoked_at.is_(None),
+                )
+                .with_for_update()
+            )
+        )
+        for refresh_session in active_sessions:
+            refresh_session.revoked_at = now
+
+        active_action_tokens = list(
+            await session.scalars(
+                select(AuthActionToken)
+                .where(
+                    AuthActionToken.user_id == user.id,
+                    AuthActionToken.purpose.in_(("initial_password_setup", "password_reset")),
+                    AuthActionToken.used_at.is_(None),
+                )
+                .with_for_update()
+            )
+        )
+        for token in active_action_tokens:
+            token.used_at = now
+
+        setup_was_required = user.password_setup_required
+        user.password_hash = await hash_password_async(password)
+        user.password_setup_required = False
+        user.version += 1
+        session.add(
+            AuditEvent(
+                organization_id=membership.organization_id,
+                workspace_id=None,
+                actor_user_id=user.id,
+                action="auth.platform_owner_password_rotated",
+                target_type="user",
+                target_id=user.id,
+                before={"password_setup_required": setup_was_required},
+                after={
+                    "password_setup_required": False,
+                    "revoked_sessions": len(active_sessions),
+                    "invalidated_action_tokens": len(active_action_tokens),
+                    "operator": "out_of_band_cli",
+                },
+                request_id="platform-owner-cli",
+            )
+        )
+        await session.commit()
+        print(
+            f"Rotated the dedicated CRM platform-owner password for {normalized_email}; "
+            "all existing CRM sessions and password-setup/reset credentials were revoked."
+        )
+        return 0
+
+
 async def set_platform_owner(email: str, *, enabled: bool) -> int:
     normalized_email = email.strip().lower()
     async with SessionFactory() as session:
@@ -329,10 +417,11 @@ async def set_platform_owner(email: str, *, enabled: bool) -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Create, set up, grant, or revoke the protected CRM platform-owner role."
+        description="Create, set up, reset, grant, or revoke the protected CRM platform-owner role."
     )
     parser.add_argument(
-        "action", choices=("create", "create-setup", "reissue-setup", "grant", "revoke")
+        "action",
+        choices=("create", "create-setup", "reissue-setup", "reset-password", "grant", "revoke"),
     )
     parser.add_argument("--email", required=True, help="Exact verified CRM login email")
     parser.add_argument("--full-name", help="Required display name for a new owner")
@@ -343,6 +432,7 @@ def main() -> None:
             "CREATE_PLATFORM_OWNER",
             "CREATE_PLATFORM_OWNER_SETUP",
             "REISSUE_PLATFORM_OWNER_SETUP",
+            "RESET_PLATFORM_OWNER_PASSWORD",
             "GRANT_PLATFORM_OWNER",
             "REVOKE_PLATFORM_OWNER",
         ),
@@ -353,6 +443,7 @@ def main() -> None:
         "create": "CREATE_PLATFORM_OWNER",
         "create-setup": "CREATE_PLATFORM_OWNER_SETUP",
         "reissue-setup": "REISSUE_PLATFORM_OWNER_SETUP",
+        "reset-password": "RESET_PLATFORM_OWNER_PASSWORD",
         "grant": "GRANT_PLATFORM_OWNER",
         "revoke": "REVOKE_PLATFORM_OWNER",
     }[args.action]
@@ -384,6 +475,16 @@ def main() -> None:
             parser.error("passwords do not match")
         try:
             code = asyncio.run(create_platform_owner(args.email, args.full_name, password))
+        except ValueError as exc:
+            parser.error(str(exc))
+        raise SystemExit(code)
+    if args.action == "reset-password":
+        password = getpass.getpass("New platform-owner password: ")
+        confirmation = getpass.getpass("Confirm password: ")
+        if password != confirmation:
+            parser.error("passwords do not match")
+        try:
+            code = asyncio.run(reset_platform_owner_password(args.email, password))
         except ValueError as exc:
             parser.error(str(exc))
         raise SystemExit(code)

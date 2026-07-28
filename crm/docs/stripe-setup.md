@@ -331,6 +331,20 @@ python -m crm.api.platform_owner reissue-setup \
   --confirm REISSUE_PLATFORM_OWNER_SETUP
 ```
 
+If the owner has completed setup but needs an operator-controlled password
+rotation, use the audited command below. It prompts for the password without
+echoing it, clears any first-login requirement, and revokes all active CRM
+sessions plus unused setup and password-reset credentials:
+
+```bash
+python -m crm.api.platform_owner reset-password \
+  --email 'jaxon@jaxonwestmusic.com' \
+  --confirm RESET_PLATFORM_OWNER_PASSWORD
+```
+
+Never pass the password as a command-line argument or store it in a deployment
+environment file. This command affects only the standalone CRM identity store.
+
 To promote an additional existing CRM account:
 
 1. Create and verify the intended CRM login normally; never reuse a TRB user

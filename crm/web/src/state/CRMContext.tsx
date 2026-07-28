@@ -7,7 +7,7 @@ import {
   useMemo,
   useState,
 } from 'react';
-import { crmApi } from '../lib/api';
+import { crmApi, hasCRMAuthSession } from '../lib/api';
 import {
   demoAppointments,
   demoCalendars,
@@ -189,6 +189,13 @@ export function CRMProvider({ children }: PropsWithChildren) {
     async function bootstrap() {
       if (sessionStorage.getItem('crm_demo_session') === '1') {
         if (active) activateDemo();
+        return;
+      }
+      // crm_csrf is created and cleared with the HttpOnly CRM session cookies.
+      // Avoid an expected 401 on every anonymous visit to the login page while
+      // still restoring an existing authenticated session after a reload.
+      if (!hasCRMAuthSession()) {
+        if (active) setMode('anonymous');
         return;
       }
       try {

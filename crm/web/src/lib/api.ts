@@ -55,6 +55,10 @@ function csrfToken() {
   return cookie ? decodeURIComponent(cookie.split('=').slice(1).join('=')) : '';
 }
 
+export function hasCRMAuthSession() {
+  return Boolean(csrfToken());
+}
+
 function errorMessage(body: ApiErrorShape | null, status: number) {
   if (typeof body?.detail === 'string') return body.detail;
   if (Array.isArray(body?.detail)) return body.detail.map((item) => item.msg).filter(Boolean).join(', ');
