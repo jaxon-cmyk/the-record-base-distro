@@ -73,6 +73,9 @@ class Settings(BaseSettings):
     )
 
     # CRM subscription billing uses a completely independent Stripe account/key.
+    billing_enabled: bool = Field(
+        default=True, alias="CRM_BILLING_ENABLED"
+    )
     # SecretStr prevents accidental disclosure through settings repr/debug output.
     stripe_restricted_key: SecretStr | None = Field(
         default=None, alias="CRM_STRIPE_RESTRICTED_KEY"
@@ -247,6 +250,9 @@ class Settings(BaseSettings):
                     raise ValueError(
                         "Production CRM CORS origins must be explicit HTTPS origins"
                     )
+            if not self.billing_enabled:
+                self.twilio_webhook_accounts
+                return self
             if not self.stripe_billing_configured:
                 raise ValueError(
                     "Production CRM Stripe billing credentials, catalog IDs, and URLs are required"

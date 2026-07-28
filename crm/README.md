@@ -159,6 +159,11 @@ is not provisioned yet. Authentication and core CRUD remain available, but
 workflow execution stays disabled. Full production deployments should keep the
 default `true` value and must pass the worker health gate.
 
+Set `CRM_BILLING_ENABLED=false` only when the production API must launch before
+the dedicated Stripe account and catalog are ready. Billing remains visibly
+unconfigured and provider-backed billing actions stay unavailable; production
+security, tenancy, authentication, and rate-limit checks still apply.
+
 The deploy builds a versioned CRM release under `/opt/therecordbase-crm/releases`, installs its own virtual environment and web bundle, runs Alembic, atomically moves `/opt/therecordbase-crm/current`, installs the API and worker systemd units, and verifies local and public health. If a later service, Nginx, route, or host-isolation check fails, the previous release symlink, unit files, and deployment environment are restored and the prior services are restarted.
 
 Database downgrades are deliberately not automatic. Production migrations must be backward compatible with the immediately previous application release; destructive schema cleanup belongs in a later release after the rollback window closes.

@@ -757,3 +757,20 @@ def test_stripe_environment_mode_and_placeholder_validation() -> None:
                 CRM_STRIPE_RESTRICTED_KEY="rk_live_REPLACE_WITH_REAL_KEY"
             )
         )
+
+
+def test_production_settings_allow_explicit_billing_disabled_mode() -> None:
+    settings = Settings(
+        CRM_ENVIRONMENT="production",
+        CRM_DATABASE_URL="postgresql+asyncpg://crm@localhost/crm",
+        CRM_REDIS_URL="rediss://localhost/0",
+        CRM_JWT_SECRET="vY8qZ2mN7pR4tW9xC6bK3sF1hD5jL0aQ",
+        CRM_REFRESH_SECRET="B4nM8zX2cV6lK0jH5gF9dS3aP7oI1uYq",
+        CRM_ACTION_TOKEN_SECRET="Z9vQ4mR7tY2pL8dN5cK1sH6jF3aW0xBu",
+        CRM_COOKIE_SECURE=True,
+        CRM_ALLOWED_ORIGINS="https://crm.example.test",
+        CRM_BILLING_ENABLED=False,
+    )
+
+    assert settings.billing_enabled is False
+    assert settings.stripe_billing_configured is False
