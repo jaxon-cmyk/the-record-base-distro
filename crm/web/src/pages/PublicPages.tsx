@@ -135,7 +135,7 @@ export function LandingPage() {
               <span><Check size={14} /> Secure Stripe checkout</span>
               <span><Check size={14} /> Cancel anytime</span>
             </div>
-            <p className="hero__roadmap-note"><ShieldCheck size={14} /> Core CRM and Stripe billing are in external alpha. AI operators, builders, omnichannel providers, and client operations are staged roadmap modules.</p>
+            <p className="hero__roadmap-note"><ShieldCheck size={14} /> Core CRM, Stripe billing contracts, and the approval-gated Gemini sales copilot are in external alpha. Broader AI operators, builders, omnichannel delivery, and client operations remain roadmap modules.</p>
           </div>
           <ProductPreview />
         </section>
@@ -155,9 +155,9 @@ export function LandingPage() {
             <article className="feature-card feature-card--large feature-card--dark">
               <span className="feature-card__icon"><Bot size={21} /></span>
               <div>
-                <span className="eyebrow">SAFE AI OPERATORS · ROADMAP</span>
+                <span className="eyebrow">GEMINI SALES COPILOT · EXTERNAL ALPHA</span>
                 <h3>AI that works with your team—not around it.</h3>
-                <p>Qualify, draft, schedule, forecast, and follow up with clear permissions, budgets, evidence, and human approvals.</p>
+                <p>Analyze leads and prepare consent-aware drafts with workspace policies, evidence, budgets, audit history, and human approval.</p>
               </div>
               <div className="ai-mode-card">
                 <div><span className="pulse-dot" /><strong>Draft mode</strong><small>Human approval required</small></div>

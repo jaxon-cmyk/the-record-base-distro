@@ -4769,7 +4769,13 @@ def test_delivery_store_catalog_matches_provider_list():
     ]
 
     assert [item["label"] for item in server.DELIVERY_STORE_CATALOG] == expected_labels
-    assert len(server.DELIVERY_STORE_CATALOG) == 463
+    assert len(server.DELIVERY_STORE_CATALOG) == 459
+    assert {
+        "Claro Musica",
+        "Claro Música",
+        "Friday Music (Omusic)",
+        "iTunes Ringtone",
+    }.isdisjoint(item["label"] for item in server.DELIVERY_STORE_CATALOG)
     assert sum(1 for item in server.DELIVERY_STORE_CATALOG if item["popular"]) == 25
     assert server.DELIVERY_STORE_CATALOG[0]["id"] == "spotify"
     assert server.DELIVERY_STORE_CATALOG[2]["id"] == "youtube"
@@ -11319,6 +11325,28 @@ def test_toolost_queue_export_allows_dolby_but_keeps_other_supplemental_assets_m
         )
 
     assert "Apple Digital Master" in str(exc_info.value.detail)
+
+
+def test_toolost_motion_artwork_stays_queued_for_manual_provider_upload():
+    with pytest.raises(server.HTTPException) as exc_info:
+        server.validate_toolost_supplemental_assets(
+            {
+                "apple_motion_artwork_enabled": True,
+                "apple_motion_artwork": {
+                    "1x1": {"path": "uploads/motion-square.mov", "qc_status": "passed"},
+                    "3x4": {"path": "uploads/motion-tall.mov", "qc_status": "passed"},
+                },
+                "tracks": [],
+            },
+            allow_dolby=True,
+        )
+
+    assert exc_info.value.status_code == 409
+    detail = str(exc_info.value.detail)
+    assert "Apple Motion Artwork" in detail
+    assert "1:1 and 3:4" in detail
+    assert "manual provider completion" in detail
+    assert "remains in the TRB export queue" in detail
 
 
 def test_toolost_admin_export_allows_pending_moderation_to_reach_preflight(monkeypatch):

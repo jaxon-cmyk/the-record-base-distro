@@ -227,6 +227,10 @@ if [[ "$CRM_ENABLED" == "1" ]]; then
   grep -Eiq '^content-type:.*application/json' "$PUBLIC_HEADERS"
   grep -Fq '"status":"ok"' "$PUBLIC_BODY"
   grep -Fq '"service":"crm-api"' "$PUBLIC_BODY"
+
+  curl -fsS --connect-timeout 5 --max-time 20 -D "$PUBLIC_HEADERS" -o "$PUBLIC_BODY" https://therecordbase.com/crm/manifest.webmanifest
+  grep -Eiq '^content-type:.*application/manifest\+json' "$PUBLIC_HEADERS"
+  grep -Fq '"start_url": "/crm/app"' "$PUBLIC_BODY"
 fi
 
 # Exact host-boundary checks prevent CRM paths from silently falling through

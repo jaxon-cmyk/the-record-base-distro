@@ -35975,6 +35975,17 @@ def validate_toolost_supplemental_assets(release: dict, *, allow_dolby: bool = F
     if not allow_dolby:
         supplemental_fields.insert(0, ("atmos_audio_path", "Dolby Atmos master"))
     pending_assets: list[str] = []
+    if release.get("apple_motion_artwork_enabled"):
+        motion_assets = release.get("apple_motion_artwork") or {}
+        uploaded_aspects = [
+            APPLE_MOTION_ARTWORK_SPECS[aspect]["label"]
+            for aspect in APPLE_MOTION_ARTWORK_SPECS
+            if str((motion_assets.get(aspect) or {}).get("path") or "").strip()
+        ]
+        if uploaded_aspects:
+            pending_assets.append(
+                "Apple Motion Artwork (" + " and ".join(uploaded_aspects) + ")"
+            )
     for index, track in enumerate(release.get("tracks") or [], start=1):
         if not isinstance(track, dict):
             continue
