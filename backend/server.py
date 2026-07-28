@@ -61835,6 +61835,11 @@ async def admin_export_pending_releases(request: Request):
             release.get("toolost_sandbox_test_passed") is True
             and release.get("toolost_sandbox_test_fingerprint") == build_toolost_source_fingerprint(release)
         )
+        serialized["toolost_sandbox_draft_ready"] = bool(
+            release.get("toolost_sandbox_draft_ready") is True
+            and release.get("toolost_sandbox_draft_fingerprint") == build_toolost_source_fingerprint(release)
+            and release.get("toolost_sandbox_release_id")
+        )
         serialized["toolost_export_locked"] = is_toolost_export_lock_active(release)
         serialized["toolost_payload_preview"] = build_toolost_payload_preview(release)
         serialized_releases.append(serialized)

@@ -130,9 +130,13 @@ function sanitizeDisplayUpc(value) {
 
 function isTooLostDraftReady(release, isSandbox) {
   if (!release) return false;
-  if (isSandbox) return release.toolost_sandbox_draft_ready === true;
+  if (isSandbox) {
+    return release.toolost_sandbox_draft_ready === true
+      && Boolean(release.toolost_sandbox_release_id);
+  }
   return release.toolost_production_export_status === 'draft_ready'
-    || (release.toolost_production_completed_stages || []).includes('draft_ready');
+    && (release.toolost_production_completed_stages || []).includes('draft_ready')
+    && Boolean(release.toolost_production_release_id);
 }
 
 function buildAdminReleaseEditUrl(releaseId) {

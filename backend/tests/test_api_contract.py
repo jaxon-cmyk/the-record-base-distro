@@ -10869,6 +10869,41 @@ def test_admin_export_queue_embeds_local_toolost_payload_preview(monkeypatch):
     assert preview["tracks"][0]["credits"] == [{"name": "Queue Producer", "role": ["producer"]}]
 
 
+def test_admin_export_queue_hides_stale_sandbox_draft_ready_marker(monkeypatch):
+    release = {
+        "id": "stale-sandbox-draft",
+        "title": "Edited Since Draft",
+        "genre": "Pop",
+        "language": "English",
+        "release_date": "2026-05-01",
+        "primary_artists": ["Queue Artist"],
+        "status": "approved",
+        "tracks": [{"track_number": 1, "title": "Queue Track"}],
+        "toolost_sandbox_draft_ready": True,
+        "toolost_sandbox_draft_fingerprint": "fingerprint-before-edit",
+        "toolost_sandbox_release_id": "provider-release-1",
+    }
+
+    class QueueCursor:
+        def sort(self, *_args, **_kwargs):
+            return self
+
+        async def to_list(self, _limit):
+            return [release]
+
+    class QueueReleases:
+        def find(self, *_args, **_kwargs):
+            return QueueCursor()
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=QueueReleases()))
+    monkeypatch.setattr(server, "get_current_user", AsyncMock(return_value={"_id": "admin-1", "role": "owner"}))
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda *_args, **_kwargs: None)
+
+    response = asyncio.run(server.admin_export_pending_releases(SimpleNamespace()))
+
+    assert response[0]["toolost_sandbox_draft_ready"] is False
+
+
 def test_normalize_release_tracks_keeps_artist_groups_track_specific():
     release_data = server.ReleaseCreate(
         title="Normalization Test",
