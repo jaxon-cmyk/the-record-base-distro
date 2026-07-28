@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import json
 from urllib.parse import urlparse
 
 from pydantic import Field, SecretStr, model_validator
@@ -123,6 +124,56 @@ class Settings(BaseSettings):
         default=None, alias="CRM_STRIPE_ENTERPRISE_SALES_URL"
     )
 
+    # Provider platform settings. Workspace OAuth tokens and API credentials
+    # must live in the CRM secret manager, not in these global values.
+    resend_api_key: SecretStr | None = Field(default=None, alias="CRM_RESEND_API_KEY")
+    resend_from_address: str | None = Field(default=None, alias="CRM_RESEND_FROM_ADDRESS")
+    resend_webhook_secret: SecretStr | None = Field(
+        default=None, alias="CRM_RESEND_WEBHOOK_SECRET"
+    )
+    twilio_public_base_url: str | None = Field(
+        default=None, alias="CRM_TWILIO_PUBLIC_BASE_URL"
+    )
+    twilio_webhook_accounts_json: SecretStr | None = Field(
+        default=None, alias="CRM_TWILIO_WEBHOOK_ACCOUNTS_JSON"
+    )
+    stripe_connect_client_id: str | None = Field(
+        default=None, alias="CRM_STRIPE_CONNECT_CLIENT_ID"
+    )
+    stripe_connect_return_url: str | None = Field(
+        default=None, alias="CRM_STRIPE_CONNECT_RETURN_URL"
+    )
+    stripe_connect_refresh_url: str | None = Field(
+        default=None, alias="CRM_STRIPE_CONNECT_REFRESH_URL"
+    )
+    google_client_id: str | None = Field(default=None, alias="CRM_GOOGLE_CLIENT_ID")
+    google_client_secret: SecretStr | None = Field(
+        default=None, alias="CRM_GOOGLE_CLIENT_SECRET"
+    )
+    google_redirect_url: str | None = Field(default=None, alias="CRM_GOOGLE_REDIRECT_URL")
+    microsoft_client_id: str | None = Field(default=None, alias="CRM_MICROSOFT_CLIENT_ID")
+    microsoft_client_secret: SecretStr | None = Field(
+        default=None, alias="CRM_MICROSOFT_CLIENT_SECRET"
+    )
+    microsoft_tenant: str | None = Field(default=None, alias="CRM_MICROSOFT_TENANT")
+    microsoft_redirect_url: str | None = Field(
+        default=None, alias="CRM_MICROSOFT_REDIRECT_URL"
+    )
+    meta_app_id: str | None = Field(default=None, alias="CRM_META_APP_ID")
+    meta_app_secret: SecretStr | None = Field(default=None, alias="CRM_META_APP_SECRET")
+    meta_webhook_verify_token: SecretStr | None = Field(
+        default=None, alias="CRM_META_WEBHOOK_VERIFY_TOKEN"
+    )
+    gemini_api_key: SecretStr | None = Field(
+        default=None, alias="CRM_GEMINI_API_KEY"
+    )
+    gemini_model: str = Field(
+        default="gemini-3.6-flash", alias="CRM_GEMINI_MODEL"
+    )
+    gemini_timeout_seconds: float = Field(
+        default=30.0, gt=0, le=120, alias="CRM_GEMINI_TIMEOUT_SECONDS"
+    )
+
     @model_validator(mode="after")
     def validate_isolation(self) -> "Settings":
         allowed_samesite = {"lax", "strict", "none"}
@@ -141,7 +192,6 @@ class Settings(BaseSettings):
             raise ValueError("CRM signing secrets must be different")
         if self.stripe_api_version != "2026-06-24.dahlia":
             raise ValueError("CRM_STRIPE_API_VERSION must be 2026-06-24.dahlia")
-
         configured_products = [
             value for value in self.stripe_product_ids.values() if value is not None
         ]
@@ -171,6 +221,15 @@ class Settings(BaseSettings):
                 if any(marker in lowered for marker in forbidden) or len(set(secret)) < 12:
                     raise ValueError(
                         "Production CRM signing secrets must be high-entropy generated values"
+                    )
+            if self.gemini_api_key:
+                gemini_key = self.gemini_api_key.get_secret_value().strip()
+                if (
+                    len(gemini_key) < 20
+                    or any(marker in gemini_key.lower() for marker in forbidden)
+                ):
+                    raise ValueError(
+                        "CRM_GEMINI_API_KEY must be a real restricted provider key"
                     )
             for origin in self.allowed_origins:
                 parsed = urlparse(origin)
@@ -225,7 +284,16 @@ class Settings(BaseSettings):
             "rk_live_"
         ):
             raise ValueError("Live Stripe keys are forbidden outside production")
+        # Parse at startup so a malformed secret registry never silently makes
+        # Twilio callbacks unverifiable.
+        self.twilio_webhook_accounts
         return self
+
+    @property
+    def gemini_configured(self) -> bool:
+        return bool(
+            self.gemini_api_key and self.gemini_api_key.get_secret_value().strip()
+        )
 
     @property
     def allowed_origins(self) -> list[str]:
@@ -288,6 +356,58 @@ class Settings(BaseSettings):
             return value is not None
 
         return all(configured(value) for value in required)
+
+    @property
+    def twilio_webhook_accounts(self) -> dict[str, dict[str, str]]:
+        if not self.twilio_webhook_accounts_json:
+            return {}
+        try:
+            raw = json.loads(self.twilio_webhook_accounts_json.get_secret_value())
+        except (TypeError, ValueError) as exc:
+            raise ValueError("CRM_TWILIO_WEBHOOK_ACCOUNTS_JSON must be valid JSON") from exc
+        if not isinstance(raw, dict):
+            raise ValueError("CRM_TWILIO_WEBHOOK_ACCOUNTS_JSON must be an object")
+        normalized: dict[str, dict[str, str]] = {}
+        for account_sid, entry in raw.items():
+            if not isinstance(account_sid, str) or not account_sid.startswith("AC"):
+                raise ValueError("Twilio webhook account keys must be Account SIDs")
+            if not isinstance(entry, dict) or not isinstance(entry.get("auth_token"), str):
+                raise ValueError("Each Twilio webhook account needs an auth_token")
+            workspace_id = entry.get("workspace_id")
+            if workspace_id is not None and not isinstance(workspace_id, str):
+                raise ValueError("Twilio workspace_id must be a string")
+            normalized[account_sid] = {
+                "auth_token": entry["auth_token"],
+                **({"workspace_id": workspace_id} if workspace_id else {}),
+            }
+        return normalized
+
+    @property
+    def provider_platform_readiness(self) -> dict[str, bool]:
+        def present(value: object | None) -> bool:
+            if isinstance(value, SecretStr):
+                return bool(value.get_secret_value().strip())
+            return bool(value)
+
+        return {
+            "stripe-billing": self.stripe_billing_configured,
+            # Configuration fields are documented for the next implementation
+            # slices, but readiness stays false until those callback/adapters
+            # exist. Credentials alone must never create a green status.
+            "stripe-connect": False,
+            "twilio": bool(self.twilio_public_base_url and self.twilio_webhook_accounts),
+            "resend": all(present(value) for value in (
+                self.resend_api_key,
+                self.resend_from_address,
+                self.resend_webhook_secret,
+            )),
+            "google": False,
+            "microsoft": False,
+            "meta": False,
+            "gemini": self.gemini_configured,
+            "api": True,
+            "storage": False,
+        }
 
 
 @lru_cache

@@ -308,6 +308,11 @@ async def test_hosted_form_deduplicates_records_consent_and_runs_workflow(client
         json={**body, "first_name": "Different"},
     )
     assert conflict.status_code == 409
+    workflows = await client.get(
+        f"/api/crm/v1/workspaces/{workspace_id}/workflows"
+    )
+    assert workflows.status_code == 200, workflows.text
+    assert workflows.json()[0]["run_count"] == 1
     consent = await client.get(
         f"/api/crm/v1/workspaces/{workspace_id}/contacts/{first.json()['contact_id']}/consents"
     )

@@ -304,7 +304,7 @@ async def test_tenant_billing_roles_and_platform_owner_are_separate(
     session = await signup(client, email="tenant-owner@example.com")
     organization_id = session["organization"]["id"]
     workspace_id = session["workspace"]["id"]
-    await _create_organization_member(
+    organization_admin = await _create_organization_member(
         organization_id,
         email="organization-admin@example.com",
         role="organization_admin",
@@ -366,6 +366,32 @@ async def test_tenant_billing_roles_and_platform_owner_are_separate(
             "created_at": customers.json()["items"][0]["created_at"],
         }
     ]
+    users = await client.get("/api/crm/v1/admin/users?search=organization-admin")
+    assert users.status_code == 200, users.text
+    assert users.json()["items"][0]["email"] == "organization-admin@example.com"
+    assert users.json()["items"][0]["is_active"] is True
+    suspended = await client.patch(
+        f"/api/crm/v1/admin/users/{organization_admin.id}/status",
+        headers=csrf_headers(client),
+        json={
+            "is_active": False,
+            "reason": "Approved access suspension",
+            "confirmation": "UPDATE_USER_ACCESS",
+        },
+    )
+    assert suspended.status_code == 200, suspended.text
+    assert suspended.json()["is_active"] is False
+    changed_plan = await client.patch(
+        f"/api/crm/v1/admin/organizations/{organization_id}/plan",
+        headers=csrf_headers(client),
+        json={
+            "plan_code": "pro",
+            "reason": "Approved trial upgrade",
+            "confirmation": "UPDATE_UNBILLED_PLAN",
+        },
+    )
+    assert changed_plan.status_code == 200, changed_plan.text
+    assert changed_plan.json()["plan_code"] == "pro"
 
 
 async def test_portal_requires_customer_and_uses_fixed_return_url(

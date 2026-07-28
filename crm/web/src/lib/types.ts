@@ -25,6 +25,73 @@ export type Workspace = {
   timezone?: string;
 };
 
+export type IntegrationStatus = {
+  provider: string;
+  name: string;
+  implementation: 'live' | 'foundation' | 'setup_only';
+  platform_configured: boolean;
+  connection_status: 'not_connected' | 'pending' | 'connected' | 'degraded' | 'disconnected';
+  external_account_hint?: string | null;
+  scopes: string[];
+  capabilities: Record<string, unknown>;
+  last_health_at?: string | null;
+  last_event_at?: string | null;
+  last_error_code?: string | null;
+};
+
+export type AIPolicy = {
+  id: ID;
+  workspace_id: ID;
+  version: number;
+  mode: 'observe' | 'draft' | 'autopilot';
+  kill_switch: boolean;
+  business_name: string;
+  business_summary: string;
+  offering_summary: string;
+  ideal_customer_profile: string;
+  tone: string;
+  qualification_questions: string[];
+  prohibited_claims: string[];
+  max_daily_runs: number;
+  provider: 'gemini' | string;
+  model: string;
+  provider_configured: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AISalesAgentOutput = {
+  summary: string;
+  lead_score: number;
+  qualification_state: 'unqualified' | 'nurture' | 'qualified' | 'customer' | 'unknown';
+  next_best_action: string;
+  draft_message?: string | null;
+  qualification_questions: string[];
+  evidence: string[];
+  risk_flags: string[];
+  requires_human_approval: boolean;
+};
+
+export type AIAgentRun = {
+  id: ID;
+  workspace_id: ID;
+  contact_id: ID;
+  provider: string;
+  model: string;
+  mode: string;
+  task: 'observe' | 'draft' | string;
+  channel: 'email' | 'sms' | string;
+  goal: string;
+  status: 'running' | 'completed' | 'failed' | string;
+  output?: AISalesAgentOutput | null;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  error_code?: string | null;
+  created_at: string;
+  completed_at?: string | null;
+};
+
 export type Membership = {
   id: ID;
   role: string;
@@ -120,6 +187,7 @@ export type Paginated<T> = {
 export type ApiErrorShape = {
   detail?: string | Array<{ msg?: string }>;
   message?: string;
+  code?: string;
 };
 
 export type MessageResponse = {
@@ -437,5 +505,16 @@ export type PlatformCustomer = {
   active_contacts: number;
   subscription_status?: string | null;
   stripe_customer_id?: string | null;
+  created_at: string;
+};
+
+export type PlatformUser = {
+  user_id: ID;
+  email: string;
+  full_name: string;
+  is_active: boolean;
+  is_platform_owner: boolean;
+  organization_names: string[];
+  roles: string[];
   created_at: string;
 };

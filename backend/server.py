@@ -30393,6 +30393,8 @@ class ResetPasswordRequest(BaseModel):
 # Create the app
 app = FastAPI(title="The Record Base API")
 api_router = APIRouter(prefix="/api")
+
+
 _catalog_reconciliation_task: Optional[asyncio.Task] = None
 _catalog_reconciliation_stop = asyncio.Event()
 _acrcloud_queue_task: Optional[asyncio.Task] = None

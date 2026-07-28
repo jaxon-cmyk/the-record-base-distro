@@ -135,4 +135,78 @@ describe('CRM alpha API adapters', () => {
     expect(new Headers(init?.headers).get('Idempotency-Key')).toBeTruthy();
     expect(String(init?.body)).not.toMatch(/price|amount|currency|api.key/i);
   });
+
+  it('loads integration truth from the workspace API without sending provider secrets', async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockResolvedValue(jsonResponse([{
+      provider: 'twilio',
+      name: 'Twilio',
+      implementation: 'foundation',
+      platform_configured: true,
+      connection_status: 'connected',
+      external_account_hint: 'AC12••••CDEF',
+      scopes: ['sms'],
+      capabilities: { messaging: 'active' },
+    }]));
+
+    const result = await crmApi.integrations.list('workspace-1');
+
+    expect(result[0].connection_status).toBe('connected');
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain('/workspaces/workspace-1/integrations');
+    expect(init?.method).toBeUndefined();
+    expect(JSON.stringify(fetchMock.mock.calls[0])).not.toMatch(/auth.token|client.secret|api.key/i);
+  });
+
+  it('runs the Gemini sales agent through an idempotent CRM endpoint without a browser key', async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockResolvedValue(jsonResponse({
+      id: 'ai-run-1', workspace_id: 'workspace-1', contact_id: 'contact-1',
+      provider: 'gemini', model: 'gemini-3.6-flash', mode: 'draft', task: 'draft',
+      channel: 'email', goal: 'Qualify this lead', status: 'completed',
+      output: { summary: 'Grounded result', lead_score: 70, qualification_state: 'nurture', next_best_action: 'Ask one question', draft_message: 'Hello', qualification_questions: [], evidence: [], risk_flags: [], requires_human_approval: true },
+      input_tokens: 100, output_tokens: 30, total_tokens: 130,
+      created_at: '2026-07-27T12:00:00Z', completed_at: '2026-07-27T12:00:01Z',
+    }));
+
+    await crmApi.ai.runSalesAgent('workspace-1', {
+      contact_id: 'contact-1', task: 'draft', channel: 'email', goal: 'Qualify this lead',
+    });
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain('/workspaces/workspace-1/ai/sales-agent');
+    expect(init?.method).toBe('POST');
+    expect(new Headers(init?.headers).get('Idempotency-Key')).toBeTruthy();
+    expect(String(init?.body)).not.toMatch(/api.key|gemini.api.key|x-goog/i);
+  });
+
+  it('preserves the first-login setup code and confirms the permanent password', async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({
+        detail: 'Choose a new password to finish setting up this account.',
+        code: 'initial_password_setup_required',
+      }, 428))
+      .mockResolvedValueOnce(jsonResponse({ message: 'Password created. Signing you in now.' }));
+
+    await expect(
+      crmApi.auth.login('first-owner@example.com', 'one-time-credential'),
+    ).rejects.toMatchObject({
+      status: 428,
+      code: 'initial_password_setup_required',
+    });
+
+    await crmApi.auth.confirmInitialPasswordSetup(
+      'one-time-credential',
+      'permanent-owner-password-4821',
+    );
+
+    const [url, init] = fetchMock.mock.calls[1];
+    expect(String(url)).toContain('/auth/initial-password-setup/confirm');
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      token: 'one-time-credential',
+      password: 'permanent-owner-password-4821',
+    });
+  });
 });

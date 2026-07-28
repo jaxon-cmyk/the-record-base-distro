@@ -6,6 +6,9 @@ The current codebase is a working external alpha, not complete GoHighLevel
 parity. See [`docs/phase-1-status.md`](docs/phase-1-status.md) for the exact
 working flows, preview-only modules, and next release gate.
 
+Gemini sales-agent connection and acceptance instructions are in
+[`docs/gemini-sales-agent.md`](docs/gemini-sales-agent.md).
+
 ## Local development
 
 Requirements: Docker with Compose, Python 3.11+, and Node/npm.
@@ -122,12 +125,18 @@ ops/crm/check-stripe-config.sh
 ```
 
 The platform-owner administration dashboard is available at
-`/crm/app/:workspaceSlug/platform-billing` only to a database-audited
+`/crm/admin` only to a database-audited
 `is_platform_owner` user. Organization owners and billing admins use their own
 organization billing page and cannot grant platform-owner access. It uses the
 normal `/crm/login` form and includes a protected customer directory plus the
 cross-tenant billing ledger. See the owner access procedure in
 [`docs/stripe-setup.md`](docs/stripe-setup.md#8-owner-billing-dashboard).
+
+The recommended first-owner procedure uses `platform_owner create-setup`. The
+owner enters the printed single-use credential at the normal `/crm/login`
+screen, creates a permanent password there, and is signed into `/crm/admin`.
+The credential is stored only as a hash, expires after 24 hours, and cannot be
+used after setup completes.
 
 ## Production operations
 

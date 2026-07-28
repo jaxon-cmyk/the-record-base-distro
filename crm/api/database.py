@@ -82,6 +82,12 @@ def _restore_tenant_user(
             text("SELECT set_config('crm.stripe_organization_id', :organization_id, true)"),
             {"organization_id": stripe_organization_id},
         )
+    provider_event_id = session.info.get("crm_provider_event_id")
+    if provider_event_id and connection.dialect.name == "postgresql":
+        connection.execute(
+            text("SELECT set_config('crm.provider_event_id', :event_id, true)"),
+            {"event_id": provider_event_id},
+        )
 
 
 async def get_db() -> AsyncIterator[AsyncSession]:
@@ -158,4 +164,15 @@ async def set_stripe_organization(session: AsyncSession, organization_id: str) -
         await session.execute(
             text("SELECT set_config('crm.stripe_organization_id', :organization_id, true)"),
             {"organization_id": organization_id},
+        )
+
+
+async def set_provider_event_identity(session: AsyncSession, event_id: str) -> None:
+    """Scope a signature-verified provider webhook transaction to one receipt."""
+
+    session.info["crm_provider_event_id"] = event_id
+    if session.bind and session.bind.dialect.name == "postgresql":
+        await session.execute(
+            text("SELECT set_config('crm.provider_event_id', :event_id, true)"),
+            {"event_id": event_id},
         )

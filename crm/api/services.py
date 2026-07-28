@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .models import (
     AuditEvent,
+    AIWorkspacePolicy,
     Membership,
     Pipeline,
     PipelineStage,
@@ -144,6 +145,14 @@ async def create_workspace_foundation(
         ]
     )
     now = utc_now()
+    session.add(
+        AIWorkspacePolicy(
+            workspace_id=workspace.id,
+            business_name=name,
+            mode="observe",
+            kill_switch=False,
+        )
+    )
     session.add(
         UsageBudget(
             workspace_id=workspace.id,

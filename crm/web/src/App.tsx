@@ -1,11 +1,11 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { useCRM } from './state/CRMContext';
 import { AuthPage, EnterprisePage, LandingPage, OnboardingPage } from './pages/PublicPages';
 import { ContactsPage, DashboardPage, PipelinesPage, TasksPage } from './pages/CorePages';
 import { AutomationsPage, CalendarPage, FormsPage, InboxPage, ProjectsPage, ReportsPage, SitesPage, TicketsPage } from './pages/WorkspacePages';
-import { AgencyPage, AIControlRoomPage, PortalPage, SettingsPage } from './pages/ManagementPages';
+import { AgencyPage, PortalPage, SettingsPage } from './pages/ManagementPages';
 import { BillingPage, PlatformBillingGuard, PlatformBillingPage } from './pages/BillingPages';
 import { IntegrationsPage } from './pages/IntegrationPages';
 import {
@@ -15,6 +15,8 @@ import {
   PublicBookingPage,
   PublicLeadFormPage,
 } from './pages/AlphaPublicPages';
+
+const AISalesAgentPage = lazy(() => import('./pages/AISalesAgentPage').then((module) => ({ default: module.AISalesAgentPage })));
 
 function LoadingScreen() {
   return <div className="loading-screen"><span className="brand-symbol"><span /><span /><span /></span><p>Preparing your workspace…</p></div>;
@@ -70,13 +72,16 @@ export default function App() {
         <Route path="projects" element={<ProjectsPage />} />
         <Route path="tickets" element={<TicketsPage />} />
         <Route path="reports" element={<ReportsPage />} />
-        <Route path="ai" element={<AIControlRoomPage />} />
+        <Route path="ai" element={<Suspense fallback={<LoadingScreen />}><AISalesAgentPage /></Suspense>} />
         <Route path="agency" element={<AgencyPage />} />
         <Route path="integrations" element={<IntegrationsPage />} />
         <Route path="billing" element={<BillingPage />} />
         <Route path="platform-billing" element={<PlatformBillingGuard><PlatformBillingPage /></PlatformBillingGuard>} />
         <Route path="settings" element={<SettingsPage />} />
       </Route>
+    </Route>
+    <Route path="/admin" element={<ProtectedShell />}>
+      <Route index element={<PlatformBillingGuard><PlatformBillingPage /></PlatformBillingGuard>} />
     </Route>
     <Route path="*" element={<Navigate to="/" replace />} />
   </Routes></>;

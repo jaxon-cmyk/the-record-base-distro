@@ -16,6 +16,9 @@ import type {
   Conversation,
   ConversationMessage,
   Invitation,
+  IntegrationStatus,
+  AIAgentRun,
+  AIPolicy,
   LeadForm,
   LeadSubmission,
   MePayload,
@@ -26,6 +29,7 @@ import type {
   PlatformBillingMetrics,
   PlatformBillingTransaction,
   PlatformCustomer,
+  PlatformUser,
   PublicBookingCalendar,
   PublicLeadForm,
   Task,
@@ -86,11 +90,13 @@ async function refreshAccessToken(): Promise<boolean> {
 
 export class CRMApiError extends Error {
   status: number;
+  code?: string;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.name = 'CRMApiError';
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -119,7 +125,7 @@ async function request<T>(path: string, init: RequestInit = {}, retried = false)
 
   if (response.status === 204) return undefined as T;
   const body = await response.json().catch(() => null);
-  if (!response.ok) throw new CRMApiError(errorMessage(body, response.status), response.status);
+  if (!response.ok) throw new CRMApiError(errorMessage(body, response.status), response.status, body?.code);
   return body as T;
 }
 
@@ -162,6 +168,8 @@ export const crmApi = {
       request<MessageResponse>('/auth/password-reset/request', json('POST', { email })),
     confirmPasswordReset: (token: string, password: string) =>
       request<MessageResponse>('/auth/password-reset/confirm', json('POST', { token, password })),
+    confirmInitialPasswordSetup: (token: string, password: string) =>
+      request<MessageResponse>('/auth/initial-password-setup/confirm', json('POST', { token, password })),
     acceptInvitation: (payload: { token: string; full_name?: string; password?: string }) =>
       request<MessageResponse>('/invitations/accept', json('POST', payload, true)),
   },
@@ -347,6 +355,22 @@ export const crmApi = {
         json('POST', { contact_id: contactId, event: 'lead.created' }, true),
       ),
   },
+  integrations: {
+    list: (workspaceId: string) =>
+      request<IntegrationStatus[]>(`/workspaces/${workspaceId}/integrations`),
+  },
+  ai: {
+    policy: (workspaceId: string) =>
+      request<AIPolicy>(`/workspaces/${workspaceId}/ai/policy`),
+    updatePolicy: (workspaceId: string, payload: Omit<AIPolicy, 'id' | 'workspace_id' | 'provider' | 'model' | 'provider_configured' | 'created_at' | 'updated_at'>) =>
+      request<AIPolicy>(`/workspaces/${workspaceId}/ai/policy`, json('PUT', payload)),
+    runSalesAgent: (
+      workspaceId: string,
+      payload: { contact_id: string; task: 'observe' | 'draft'; channel: 'email' | 'sms'; goal: string },
+    ) => request<AIAgentRun>(`/workspaces/${workspaceId}/ai/sales-agent`, json('POST', payload, true)),
+    runs: (workspaceId: string) =>
+      request<AIAgentRun[]>(`/workspaces/${workspaceId}/ai/runs`),
+  },
   billing: {
     summary: (organizationId: string) =>
       request<BillingSummary>(`/organizations/${organizationId}/billing/summary`),
@@ -376,6 +400,18 @@ export const crmApi = {
     overview: () => request<PlatformBillingMetrics>('/admin/billing/overview'),
     customers: (search?: string) =>
       list<PlatformCustomer>(`/admin/customers${search ? `?search=${encodeURIComponent(search)}` : ''}`),
+    users: (search?: string) =>
+      list<PlatformUser>(`/admin/users${search ? `?search=${encodeURIComponent(search)}` : ''}`),
+    updateUserStatus: (userId: string, isActive: boolean, reason: string) =>
+      request<PlatformUser>(
+        `/admin/users/${userId}/status`,
+        json('PATCH', { is_active: isActive, reason, confirmation: 'UPDATE_USER_ACCESS' }, true),
+      ),
+    updateOrganizationPlan: (organizationId: string, planCode: BillingPlanCode, reason: string) =>
+      request<PlatformCustomer>(
+        `/admin/organizations/${organizationId}/plan`,
+        json('PATCH', { plan_code: planCode, reason, confirmation: 'UPDATE_UNBILLED_PLAN' }, true),
+      ),
     subscriptions: (status?: string) =>
       list<BillingSubscription>(`/admin/billing/subscriptions${status ? `?status=${encodeURIComponent(status)}` : ''}`),
     transactions: (status?: string) =>

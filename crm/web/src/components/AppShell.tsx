@@ -45,7 +45,7 @@ const navigation = [
   {
     label: 'Engage',
     items: [
-      { label: 'Inbox', path: 'inbox', icon: Inbox, badge: '6' },
+      { label: 'Inbox', path: 'inbox', icon: Inbox },
       { label: 'Calendar', path: 'calendar', icon: CalendarDays },
       { label: 'Automations', path: 'automations', icon: GitBranch },
       { label: 'Lead forms', path: 'forms', icon: FileText },
@@ -75,7 +75,7 @@ const navigation = [
 const searchable = navigation.flatMap((group) => group.items);
 
 export function AppShell() {
-  const { mode, user, organization, workspace, workspaces, setWorkspace, logout, syncing, dataError } = useCRM();
+  const { mode, user, organization, workspace, workspaces, conversations, setWorkspace, logout, syncing, dataError } = useCRM();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -111,6 +111,7 @@ export function AppShell() {
   );
 
   const basePath = `/app/${workspace?.slug || 'workspace'}`;
+  const unreadCount = conversations.reduce((sum, conversation) => sum + (conversation.unread_count || 0), 0);
   const planName = organization?.plan_code
     ? organization.plan_code.charAt(0).toUpperCase() + organization.plan_code.slice(1)
     : 'CRM';
@@ -180,7 +181,7 @@ export function AppShell() {
                   <NavLink key={item.path} to={`${basePath}/${item.path}`} className={({ isActive }) => `nav-item ${isActive ? 'nav-item--active' : ''}`}>
                     <Icon size={17} strokeWidth={1.8} />
                     <span>{item.label}</span>
-                    {item.badge && <span className="nav-item__badge">{item.badge}</span>}
+                    {item.path === 'inbox' && unreadCount > 0 && <span className="nav-item__badge">{unreadCount}</span>}
                   </NavLink>
                 );
               })}
@@ -189,7 +190,7 @@ export function AppShell() {
           {(mode === 'demo' || user?.is_platform_owner) && (
             <div className="nav-group nav-group--platform">
               <div className="nav-group__label">Platform owner</div>
-              <NavLink to={`${basePath}/platform-billing`} className={({ isActive }) => `nav-item nav-item--platform ${isActive ? 'nav-item--active' : ''}`}>
+              <NavLink to="/admin" className={({ isActive }) => `nav-item nav-item--platform ${isActive ? 'nav-item--active' : ''}`}>
                 <Landmark size={17} strokeWidth={1.8} />
                 <span>Admin panel</span>
                 <span className="nav-item__owner">Owner</span>
@@ -229,7 +230,7 @@ export function AppShell() {
             </Button>
             <button className="icon-button icon-button--topbar" aria-label="Notifications">
               <Bell size={18} />
-              <span className="notification-dot" />
+              {unreadCount > 0 && <span className="notification-dot" />}
             </button>
             <div className="profile-menu-wrap">
               <button className="profile-trigger" onClick={() => setProfileOpen((open) => !open)} aria-expanded={profileOpen}>
@@ -260,7 +261,7 @@ export function AppShell() {
         {mode === 'authenticated' && (
           <div className="alpha-banner">
             <span><Sparkles size={15} /> <strong>External alpha:</strong> core CRM and Stripe subscription billing are API-backed when their services are configured.</span>
-            <span>Messaging providers, builders, AI operators, and the remaining modules are previews.</span>
+            <span>Gemini is API-backed when configured; messaging providers, builders, and the remaining modules are previews.</span>
           </div>
         )}
         {dataError && <div className="error-banner">Some workspace data could not sync: {dataError}</div>}

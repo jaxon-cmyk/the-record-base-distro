@@ -46,12 +46,27 @@ function shortDate(value?: string) {
 }
 
 export function DashboardPage() {
-  const { user, contacts, opportunities, tasks, workspace } = useCRM();
-  const openPipeline = opportunities.filter((item) => item.stage_id !== 'won').reduce((sum, item) => sum + item.value_cents, 0);
-  const wonPipeline = opportunities.filter((item) => item.stage_id === 'won').reduce((sum, item) => sum + item.value_cents, 0);
+  const { mode, user, contacts, pipelines, opportunities, tasks, workspace } = useCRM();
+  const isDemo = mode === 'demo';
+  const openPipeline = opportunities.filter((item) => !['won', 'lost'].includes(item.status || 'open')).reduce((sum, item) => sum + item.value_cents, 0);
+  const wonOpportunities = opportunities.filter((item) => item.status === 'won' || (isDemo && item.stage_id === 'won'));
+  const wonPipeline = wonOpportunities.reduce((sum, item) => sum + item.value_cents, 0);
+  const lostCount = opportunities.filter((item) => item.status === 'lost').length;
+  const winRate = wonOpportunities.length + lostCount > 0 ? Math.round((wonOpportunities.length / (wonOpportunities.length + lostCount)) * 100) : 0;
   const openTasks = tasks.filter((task) => task.status !== 'completed');
   const urgent = openTasks.filter((task) => task.priority === 'high');
   const firstName = user?.full_name?.split(' ')[0] || 'there';
+  const pipeline = pipelines[0];
+  const stageRows = (pipeline?.stages || []).map((stage, index) => {
+    const stageOpportunities = opportunities.filter((item) => item.stage_id === stage.id);
+    return {
+      id: stage.id,
+      name: stage.name,
+      count: stageOpportunities.length,
+      value: stageOpportunities.reduce((sum, item) => sum + item.value_cents, 0),
+      tone: ['blue', 'purple', 'amber', 'rose', 'green'][index % 5],
+    };
+  });
 
   return (
     <div className="dashboard-page">
@@ -63,13 +78,13 @@ export function DashboardPage() {
       />
 
       <section className="metrics-grid">
-        <MetricCard label="OPEN PIPELINE" value={currency.format(openPipeline / 100)} change="↑ 18.4% vs last month" tone="purple">
+        <MetricCard label="OPEN PIPELINE" value={currency.format(openPipeline / 100)} change={isDemo ? '↑ 18.4% vs last month' : `${opportunities.filter((item) => !['won', 'lost'].includes(item.status || 'open')).length} open deals`} tone="purple">
           <div className="micro-bars">{[32, 45, 38, 58, 53, 72, 67, 88].map((height, index) => <span key={index} style={{ height: `${height}%` }} />)}</div>
         </MetricCard>
-        <MetricCard label="WON THIS MONTH" value={currency.format(wonPipeline / 100)} change="2 deals ahead of pace" tone="mint">
+        <MetricCard label="WON THIS MONTH" value={currency.format(wonPipeline / 100)} change={isDemo ? '2 deals ahead of pace' : `${wonOpportunities.length} won deals`} tone="mint">
           <span className="metric-icon"><Target size={20} /></span>
         </MetricCard>
-        <MetricCard label="ACTIVE CONTACTS" value={contacts.length.toLocaleString()} change={`${Math.max(1, Math.round(contacts.length * 0.12))} added this week`} tone="sand">
+        <MetricCard label="ACTIVE CONTACTS" value={contacts.length.toLocaleString()} change={`${contacts.length ? Math.max(1, Math.round(contacts.length * 0.12)) : 0} added this week`} tone="sand">
           <span className="metric-icon"><UsersRound size={20} /></span>
         </MetricCard>
         <MetricCard label="TASKS DUE" value={openTasks.length.toString()} change={urgent.length ? `${urgent.length} high priority` : 'Everything on track'} tone="rose">
@@ -80,8 +95,8 @@ export function DashboardPage() {
       <section className="dashboard-grid dashboard-grid--primary">
         <article className="panel revenue-panel">
           <header className="panel__header"><div><span className="eyebrow">REVENUE MOMENTUM</span><h2>Performance</h2></div><button className="select-button">Last 90 days <ChevronDown size={15} /></button></header>
-          <div className="revenue-summary"><div><strong>$92,480</strong><span><ArrowUpRight size={14} /> 16.2%</span><small>closed revenue</small></div><div><strong>$148,200</strong><small>weighted forecast</small></div><div><strong>31.8%</strong><small>win rate</small></div></div>
-          <div className="revenue-chart">
+          <div className="revenue-summary"><div><strong>{isDemo ? '$92,480' : currency.format(wonPipeline / 100)}</strong>{isDemo && <span><ArrowUpRight size={14} /> 16.2%</span>}<small>closed revenue</small></div><div><strong>{isDemo ? '$148,200' : currency.format(openPipeline / 100)}</strong><small>open pipeline</small></div><div><strong>{isDemo ? '31.8%' : `${winRate}%`}</strong><small>win rate</small></div></div>
+          {isDemo ? <div className="revenue-chart">
             <div className="chart-y"><span>$40k</span><span>$30k</span><span>$20k</span><span>$10k</span><span>$0</span></div>
             <div className="chart-area">
               <div className="chart-gridlines"><i /><i /><i /><i /><i /></div>
@@ -92,40 +107,40 @@ export function DashboardPage() {
               </svg>
               <div className="chart-x"><span>May</span><span>Jun</span><span>Jul</span></div>
             </div>
-          </div>
+          </div> : <EmptyState title="Revenue history starts with real outcomes" description="Close opportunities as won or lost to build a verified performance history. No sample revenue is mixed into this workspace." />}
         </article>
 
         <article className="panel ai-focus-panel">
-          <header><span><Sparkles size={18} /></span><div><div className="eyebrow">AI FOCUS</div><h2>Three moves for today</h2></div><Pill tone="green">Observe</Pill></header>
-          <div className="ai-focus-list">
+          <header><span><Sparkles size={18} /></span><div><div className="eyebrow">AI FOCUS</div><h2>{isDemo ? 'Three moves for today' : 'Grounded sales guidance'}</h2></div><Pill tone={isDemo ? 'green' : 'purple'}>{isDemo ? 'Observe' : 'Setup'}</Pill></header>
+          {isDemo ? <div className="ai-focus-list">
             <button><span className="priority-number">1</span><div><strong>Follow up with Maya Chen</strong><p>Pricing page visited twice after your proposal.</p><small><Zap size={13} /> High buying intent</small></div><ArrowRight size={16} /></button>
             <button><span className="priority-number">2</span><div><strong>Rescue Brightpath deal</strong><p>No reply in 5 days; champion opened your last email.</p><small><Clock3 size={13} /> At-risk opportunity</small></div><ArrowRight size={16} /></button>
             <button><span className="priority-number">3</span><div><strong>Approve nurture sequence</strong><p>Simulation passed: 428 contacts, estimated cost $12.40.</p><small><CheckCircle2 size={13} /> Ready for approval</small></div><ArrowRight size={16} /></button>
-          </div>
-          <button className="panel-link">Open AI control room <ArrowRight size={14} /></button>
+          </div> : <EmptyState title={contacts.length ? 'Run Gemini on a real lead' : 'Add a contact to begin'} description="The AI control room uses only this workspace’s CRM evidence and verified sales playbook. It never inserts demo recommendations here." />}
+          <a className="panel-link" href="ai">Open AI control room <ArrowRight size={14} /></a>
         </article>
       </section>
 
       <section className="dashboard-grid dashboard-grid--secondary">
         <article className="panel pipeline-snapshot">
           <header className="panel__header"><div><span className="eyebrow">SALES PIPELINE</span><h2>Deals in motion</h2></div><a href="pipelines">View pipeline <ArrowRight size={14} /></a></header>
-          <div className="pipeline-snapshot__bar"><span style={{ width: '18%' }} /><span style={{ width: '25%' }} /><span style={{ width: '22%' }} /><span style={{ width: '15%' }} /><span style={{ width: '20%' }} /></div>
+          <div className="pipeline-snapshot__bar">{isDemo ? <><span style={{ width: '18%' }} /><span style={{ width: '25%' }} /><span style={{ width: '22%' }} /><span style={{ width: '15%' }} /><span style={{ width: '20%' }} /></> : stageRows.map((stage) => <span key={stage.id} style={{ width: `${opportunities.length ? Math.max(4, (stage.count / opportunities.length) * 100) : 0}%` }} />)}</div>
           <div className="pipeline-snapshot__rows">
-            {[['New lead', '2', '$18.8k', 'blue'], ['Qualified', '1', '$24.5k', 'purple'], ['Proposal', '1', '$8.4k', 'amber'], ['Decision', '1', '$36k', 'rose'], ['Won', '1', '$19.5k', 'green']].map(([name, count, value, tone]) => <div key={name}><span className={`stage-dot stage-dot--${tone}`} /><strong>{name}</strong><span>{count} deal{count === '1' ? '' : 's'}</span><b>{value}</b></div>)}
+            {isDemo ? [['New lead', '2', '$18.8k', 'blue'], ['Qualified', '1', '$24.5k', 'purple'], ['Proposal', '1', '$8.4k', 'amber'], ['Decision', '1', '$36k', 'rose'], ['Won', '1', '$19.5k', 'green']].map(([name, count, value, tone]) => <div key={name}><span className={`stage-dot stage-dot--${tone}`} /><strong>{name}</strong><span>{count} deal{count === '1' ? '' : 's'}</span><b>{value}</b></div>) : stageRows.length ? stageRows.map((stage) => <div key={stage.id}><span className={`stage-dot stage-dot--${stage.tone}`} /><strong>{stage.name}</strong><span>{stage.count} deal{stage.count === 1 ? '' : 's'}</span><b>{currency.format(stage.value / 100)}</b></div>) : <EmptyState title="No pipeline yet" description="Create a pipeline and its stages to see live deal movement here." />}
           </div>
         </article>
         <article className="panel task-snapshot">
           <header className="panel__header"><div><span className="eyebrow">MY WORK</span><h2>Up next</h2></div><a href="tasks">All tasks <ArrowRight size={14} /></a></header>
-          {openTasks.slice(0, 4).map((task) => <div className="task-snapshot__row" key={task.id}><Circle size={17} /><div><strong>{task.title}</strong><span>{task.related_name}</span></div><small className={task.priority === 'high' ? 'is-urgent' : ''}>{task.due_at ? new Date(task.due_at).toLocaleDateString('en-US', { weekday: 'short', hour: 'numeric' }) : 'Anytime'}</small></div>)}
+          {openTasks.length ? openTasks.slice(0, 4).map((task) => <div className="task-snapshot__row" key={task.id}><Circle size={17} /><div><strong>{task.title}</strong><span>{task.related_name}</span></div><small className={task.priority === 'high' ? 'is-urgent' : ''}>{task.due_at ? new Date(task.due_at).toLocaleDateString('en-US', { weekday: 'short', hour: 'numeric' }) : 'Anytime'}</small></div>) : <EmptyState title="No open tasks" description="New tasks will appear here as your team creates them." />}
         </article>
         <article className="panel activity-snapshot">
           <header className="panel__header"><div><span className="eyebrow">LIVE ACTIVITY</span><h2>Customer pulse</h2></div><Activity size={17} /></header>
-          <div className="timeline-list">
+          {isDemo ? <div className="timeline-list">
             <div><span className="timeline-icon timeline-icon--mint"><MessageSquareText size={14} /></span><p><strong>Maya Chen</strong> replied to your proposal<small>12 minutes ago</small></p></div>
             <div><span className="timeline-icon timeline-icon--purple"><CircleDollarSign size={14} /></span><p><strong>Roam Works</strong> paid invoice #1042<small>48 minutes ago</small></p></div>
             <div><span className="timeline-icon timeline-icon--sand"><UserRoundPlus size={14} /></span><p><strong>4 new leads</strong> entered from your homepage<small>2 hours ago</small></p></div>
             <div><span className="timeline-icon timeline-icon--blue"><CalendarClock size={14} /></span><p><strong>Priya Shah</strong> booked a discovery call<small>3 hours ago</small></p></div>
-          </div>
+          </div> : <EmptyState title="No customer activity yet" description="Verified form submissions, messages, bookings, and payments will populate this feed as their connectors come online." />}
         </article>
       </section>
     </div>

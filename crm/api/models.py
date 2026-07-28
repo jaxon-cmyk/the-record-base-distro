@@ -105,6 +105,9 @@ class User(Base, IdentityMixin, MutableMixin):
     email_verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_platform_owner: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    password_setup_required: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False
+    )
 
 
 class Organization(Base, IdentityMixin, MutableMixin):
@@ -117,6 +120,7 @@ class Organization(Base, IdentityMixin, MutableMixin):
     trial_ends_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String(32), default="trialing", nullable=False)
     active_contact_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_internal: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     workspaces: Mapped[list["Workspace"]] = relationship(back_populates="organization")
 
@@ -233,6 +237,127 @@ class Workspace(Base, IdentityMixin, MutableMixin):
     currency: Mapped[str] = mapped_column(String(3), default="USD", nullable=False)
 
     organization: Mapped[Organization] = relationship(back_populates="workspaces")
+
+
+class IntegrationConnection(Base, IdentityMixin, MutableMixin):
+    """Non-secret workspace connection metadata.
+
+    Provider credentials live in the CRM secret manager. ``secret_reference``
+    is an opaque pointer and is never returned by the public API.
+    """
+
+    __tablename__ = "integration_connections"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "provider", name="uq_integration_workspace_provider"),
+        UniqueConstraint("provider", "external_account_id", name="uq_integration_provider_account"),
+        Index("ix_integration_workspace_status", "workspace_id", "status", "provider"),
+    )
+
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    provider: Mapped[str] = mapped_column(String(40), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="disconnected", nullable=False)
+    external_account_id: Mapped[Optional[str]] = mapped_column(String(160))
+    secret_reference: Mapped[Optional[str]] = mapped_column(String(500))
+    scopes: Mapped[list[str]] = mapped_column(JSONType, default=list, nullable=False)
+    capabilities: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    last_health_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    last_event_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    last_error_code: Mapped[Optional[str]] = mapped_column(String(80))
+
+
+class ProviderWebhookEvent(Base, IdentityMixin):
+    """Signature-verified provider event receipt without sensitive payload storage."""
+
+    __tablename__ = "provider_webhook_events"
+    __table_args__ = (
+        UniqueConstraint("provider", "provider_event_id", name="uq_provider_webhook_event"),
+        Index("ix_provider_webhook_received", "provider", "received_at"),
+        Index("ix_provider_webhook_workspace", "workspace_id", "received_at"),
+    )
+
+    workspace_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="SET NULL")
+    )
+    provider: Mapped[str] = mapped_column(String(40), nullable=False)
+    provider_event_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    external_account_id: Mapped[Optional[str]] = mapped_column(String(160))
+    event_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    payload_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    error_code: Mapped[Optional[str]] = mapped_column(String(80))
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    processed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+
+class AIWorkspacePolicy(Base, IdentityMixin, MutableMixin):
+    __tablename__ = "ai_workspace_policies"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", name="uq_ai_policy_workspace"),
+    )
+
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    mode: Mapped[str] = mapped_column(String(24), default="observe", nullable=False)
+    kill_switch: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    business_name: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    business_summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    offering_summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    ideal_customer_profile: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    tone: Mapped[str] = mapped_column(String(200), default="clear, helpful, and concise", nullable=False)
+    qualification_questions: Mapped[list[str]] = mapped_column(
+        JSONType, default=list, nullable=False
+    )
+    prohibited_claims: Mapped[list[str]] = mapped_column(
+        JSONType, default=list, nullable=False
+    )
+    max_daily_runs: Mapped[int] = mapped_column(Integer, default=50, nullable=False)
+
+
+class AIAgentRun(Base, IdentityMixin):
+    __tablename__ = "ai_agent_runs"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "idempotency_key", name="uq_ai_run_workspace_key"),
+        Index("ix_ai_run_workspace_created", "workspace_id", "created_at", "id"),
+        ForeignKeyConstraint(
+            ["workspace_id", "contact_id"],
+            ["contacts.workspace_id", "contacts.id"],
+            name="fk_ai_run_contact_workspace",
+            ondelete="RESTRICT",
+        ),
+    )
+
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    policy_id: Mapped[str] = mapped_column(
+        ForeignKey("ai_workspace_policies.id", ondelete="RESTRICT"), nullable=False
+    )
+    contact_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    requested_by_user_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    provider: Mapped[str] = mapped_column(String(40), default="gemini", nullable=False)
+    model: Mapped[str] = mapped_column(String(100), nullable=False)
+    mode: Mapped[str] = mapped_column(String(24), nullable=False)
+    task: Mapped[str] = mapped_column(String(24), nullable=False)
+    channel: Mapped[str] = mapped_column(String(24), nullable=False)
+    goal: Mapped[str] = mapped_column(String(500), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    prompt_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    evidence: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    output: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONType)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    error_code: Mapped[Optional[str]] = mapped_column(String(80))
+    idempotency_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 
 
 class Membership(Base, IdentityMixin, MutableMixin):

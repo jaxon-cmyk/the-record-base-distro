@@ -1,5 +1,7 @@
 # CRM integration connection map
 
+For the AI sales agent, follow [gemini-sales-agent.md](gemini-sales-agent.md).
+
 This map distinguishes endpoints that exist from provider surfaces that are
 only planned. Do not register a callback URL until its row says **implemented**
 and the deployed route passes its signature and tenant-isolation tests.
@@ -13,11 +15,12 @@ and the deployed route passes its signature and tenant-isolation tests.
 | OpenSearch, ClickHouse | Required for full search/analytics launch | Local topology present; complete projections are future | CRM platform |
 | Stripe Billing | Required for paid plans | Subscription/Checkout/Portal/admin slice implemented; requires catalog and secrets | CRM platform |
 | Stripe Connect | Required for workspace commerce and agency payment routing | Accounts v2 design selected; onboarding and money movement are not yet active | CRM platform plus each workspace |
-| Resend | Required before real verification/recovery email | Outbound adapter and signature verifier implemented; worker wiring and public webhook route are not | CRM platform/sending domain |
-| Twilio | Optional paid SMS/voice channel | SMS adapter and signature verifier implemented; provider provisioning and public webhook route are not | Dedicated workspace subaccount |
+| Resend | Required before real verification/recovery email | Outbound adapter plus signed, deduplicated public event receipt implemented; account-email worker wiring is still gated | CRM platform/sending domain |
+| Twilio | Optional paid SMS/voice channel | SMS adapter plus signed, subaccount-mapped, deduplicated public callback receipt implemented; provisioning and inbound normalization remain gated | Dedicated workspace subaccount |
 | Google | Optional calendar/mail connection | Product contract only; OAuth, sync, token persistence, and UI are not implemented | User/workspace connection |
 | Microsoft | Optional calendar/mail connection | Product contract only; OAuth, sync, token persistence, and UI are not implemented | User/workspace connection |
 | Meta | Optional WhatsApp/Facebook/Instagram channels | Product contract only; app review, OAuth, webhooks, and messaging adapter are not implemented | CRM Meta app plus workspace assets |
+| Google Gemini | Optional AI sales agent | Server-side structured generation, workspace policy, consent checks, audit history, and UI implemented; requires a restricted CRM Gemini key | CRM platform |
 
 ## Public URLs
 
@@ -27,8 +30,8 @@ be added to provider allowlists until strict host-to-tenant routing is complete.
 | Provider | Public callback or webhook | Status |
 |---|---|---|
 | Stripe Billing | `https://therecordbase.com/api/crm/v1/billing/webhooks/stripe` | Implemented; configure separate test/staging/live signing secrets |
-| Twilio messaging | Tests reserve `https://therecordbase.com/api/crm/v1/webhooks/twilio` | No HTTP route yet; do not register in Twilio |
-| Resend | Not assigned | No HTTP route yet; do not register in Resend |
+| Twilio messaging | `https://therecordbase.com/api/crm/v1/webhooks/twilio` | Implemented; register only after the subaccount SID/token registry and deployed HTTPS signature test pass |
+| Resend | `https://therecordbase.com/api/crm/v1/webhooks/resend` | Implemented; register only after the endpoint secret is installed and a signed test event is stored |
 | Google OAuth/calendar/Gmail | Not assigned | OAuth callback and notification receiver are not implemented |
 | Microsoft OAuth/Graph | Not assigned | OAuth callback and change-notification receiver are not implemented |
 | Meta OAuth/messaging | Not assigned | OAuth callback, verification challenge, and event receiver are not implemented |
@@ -52,9 +55,12 @@ Google-managed Pub/Sub topic; a guessed HTTP callback is not a substitute.
   production deploy passes only that one CRM environment value to Vite as
   `VITE_CRM_ENTERPRISE_SALES_URL`; no Stripe credential or catalog ID is made
   available to the web build.
-- Future workspace/provider credentials and OAuth refresh tokens belong to the
-  exact workspace/user connection and must be envelope-encrypted in the CRM
-  database. They must not become shared environment variables.
+- Workspace/provider credentials and OAuth refresh tokens belong in the CRM
+  secret manager. `integration_connections.secret_reference` stores only an
+  opaque pointer; status responses never return that pointer or a credential.
+- `CRM_TWILIO_WEBHOOK_ACCOUNTS_JSON` is a temporary secret-manager-rendered
+  registry for signature verification. It maps each isolated subaccount SID to
+  its auth token and workspace ID. Never place it in the browser or commit it.
 - Browser bundles may contain provider-published public identifiers only when a
   client-side SDK requires them. API keys, app secrets, refresh tokens, Twilio
   auth/API-key secrets, Resend keys, Meta app secrets, and webhook secrets never
@@ -72,20 +78,23 @@ uses the separate Accounts v2 direct-charge model in
 
 ### Resend
 
-The existing adapter needs a CRM-only API key, verified from address/domain,
-and default subject. The signature helper expects the raw request body plus
-Svix headers and the Resend webhook secret. Do not enable real account emails
-until an HTTP route durably stores events, the outbox worker records dispatch
-outcomes, and suppression/delivery tests pass.
+The adapter needs a CRM-only restricted API key and verified from
+address/domain. Configure `CRM_RESEND_WEBHOOK_SECRET`, then register
+`/api/crm/v1/webhooks/resend`. The handler verifies the raw request with Svix,
+deduplicates by `svix-id`, and stores only event metadata plus a SHA-256 payload
+digest. Do not enable real account emails until the worker records dispatch
+outcomes and suppression/delivery tests pass.
 
 ### Twilio
 
-The existing SMS adapter expects a workspace-specific Account SID, API Key SID
-and secret, and exactly one Messaging Service SID or sending number. Managed
-production workspaces should use separate Twilio subaccounts and messaging
-services for approved purposes. Configure a status callback only after the
-public handler exists and verifies the exact externally visible URL used by
-Twilio's signature algorithm.
+The SMS adapter expects a workspace-specific Account SID, API Key SID and
+secret, and exactly one Messaging Service SID or sending number. Managed
+production workspaces use separate Twilio subaccounts and purpose-specific
+Messaging Services. Add every callback-auth Account SID, auth token, and exact
+workspace ID to the secret registry, set `CRM_TWILIO_PUBLIC_BASE_URL` to the
+externally visible origin, then register `/api/crm/v1/webhooks/twilio`. The
+handler rejects unknown accounts or invalid signatures and stores no message
+body.
 
 ### Google and Microsoft
 
@@ -129,11 +138,22 @@ curl -fsS http://127.0.0.1:8010/api/crm/v1/health
 curl -fsS https://therecordbase.com/api/crm/v1/health
 ```
 
-The readiness endpoint currently proves the API/database path, not every
-provider. For Stripe, also run `ops/crm/check-stripe-config.sh`, a test Checkout,
-a signed test webhook, and an authenticated platform-owner overview read. For
-Resend/Twilio, adapter unit tests are not production connection health. Google,
-Microsoft, and Meta have no health check until their adapters are implemented.
+The process readiness endpoint proves the API/database path. The authenticated
+workspace endpoint below reports platform configuration separately from actual
+workspace connection state; it never treats configured credentials as proof
+that onboarding or provider approval succeeded.
+
+```bash
+curl -fsS --cookie CRM_SESSION_COOKIES \
+  https://therecordbase.com/api/crm/v1/workspaces/WORKSPACE_UUID/integrations
+```
+
+For Stripe, also run `ops/crm/check-stripe-config.sh`, a test Checkout, a signed
+test webhook, and an authenticated platform-owner overview read. For Resend and
+Twilio, send a signed test event and confirm a deduplicated receipt. Google,
+Microsoft, Meta, and Stripe Connect remain setup-only/foundation states until
+their onboarding callbacks, token lifecycle, provider health polling, and
+end-to-end tests land.
 
 Provider health must eventually report environment, connection owner, last
 success, last verified event, capability/approval state, and a sanitized error;

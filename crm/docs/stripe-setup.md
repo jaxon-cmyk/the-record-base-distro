@@ -289,7 +289,7 @@ attempting owner routes.
 The dedicated platform-owner screen is:
 
 ```text
-/crm/app/:workspaceSlug/platform-billing
+/crm/admin
 ```
 
 It reads the owner-only overview, subscription, and transaction APIs. The
@@ -297,7 +297,41 @@ It reads the owner-only overview, subscription, and transaction APIs. The
 granted only through an audited out-of-band operator procedure during this
 alpha. There is no public or tenant-admin endpoint that can grant it.
 
-Owner access procedure for the alpha:
+Create the first dedicated owner account after migrations complete. This
+recommended procedure generates a high-entropy, single-use setup credential.
+Only its hash is stored in the database; the credential is printed once to the
+operator terminal, expires after 24 hours, and must never be placed in source
+control, deployment logs, chat, or environment files:
+
+```bash
+set -a
+source /etc/therecordbase/crm.env
+set +a
+export CRM_DATABASE_URL='postgresql+asyncpg://CRM_SCHEMA_OWNER@HOST/CRM_DATABASE'
+python -m crm.api.platform_owner create-setup \
+  --email 'jaxon@jaxonwestmusic.com' \
+  --full-name 'Jaxon West' \
+  --confirm CREATE_PLATFORM_OWNER_SETUP
+```
+
+This creates a verified platform-owner identity inside a hidden internal
+operations organization. The internal tenant is excluded from customer counts,
+revenue metrics, and the customer directory. At `/crm/login`, enter the owner
+email and the one-time credential. The same login screen then requires a new
+permanent password and consumes the credential before signing the owner in and
+routing directly to `/crm/admin`.
+
+If the credential expires before first use, an operator can invalidate it and
+issue one replacement. This command refuses accounts that already completed
+their initial password setup:
+
+```bash
+python -m crm.api.platform_owner reissue-setup \
+  --email 'jaxon@jaxonwestmusic.com' \
+  --confirm REISSUE_PLATFORM_OWNER_SETUP
+```
+
+To promote an additional existing CRM account:
 
 1. Create and verify the intended CRM login normally; never reuse a TRB user
    record.
@@ -325,13 +359,14 @@ Owner access procedure for the alpha:
      --confirm REVOKE_PLATFORM_OWNER
    ```
 
-The owner uses the same `/crm/login` form as every customer. After login, only
-that account sees **Admin panel** in the Platform owner section. The panel's
-Customers tab lists every organization, its verified owner login, plan,
-workspace/member/contact scale, and subscription status. The remaining tabs
-cover subscriptions, trials, past-due accounts, churn, invoices, recurring
-revenue, and Enterprise linking. Tenant admins cannot discover these routes:
-the API intentionally responds with `404` when the platform-owner check fails.
+The owner uses the same `/crm/login` form as every customer but receives the
+separate **Admin panel**. Its Customers and Users tabs manage organizations,
+unbilled/trial plan assignments, login suspension/reactivation, owner emails,
+roles, and account scale. Paid subscription changes remain Stripe-authoritative:
+change them in Stripe and let the signed webhook update CRM entitlements. Other
+tabs cover trials, past-due accounts, churn, invoices, recurring revenue, and
+Enterprise linking. Tenant admins cannot discover these routes: the API
+intentionally responds with `404` when the platform-owner check fails.
 
 Organization owners and billing admins can manage only their own subscription
 through their organization billing screen and Customer Portal. Platform-owner

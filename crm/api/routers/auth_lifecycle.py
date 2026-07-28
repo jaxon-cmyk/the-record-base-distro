@@ -20,6 +20,7 @@ from ..models import (
 )
 from ..schemas import (
     EmailRequest,
+    InitialPasswordSetupConfirm,
     MessageResponse,
     PasswordResetConfirm,
     TokenConfirm,
@@ -257,6 +258,7 @@ async def confirm_password_reset(
     await set_tenant_user(db, user.id)
     token.used_at = utc_now()
     user.password_hash = await hash_password_async(payload.password)
+    user.password_setup_required = False
     user.version += 1
     sessions = list(
         await db.scalars(
@@ -284,3 +286,67 @@ async def confirm_password_reset(
     await db.commit()
     clear_session_cookies(response)
     return MessageResponse(message="Password reset complete. Sign in again.")
+
+
+@router.post("/initial-password-setup/confirm", response_model=MessageResponse)
+async def confirm_initial_password_setup(
+    payload: InitialPasswordSetupConfirm,
+    request: Request,
+    response: Response,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> MessageResponse:
+    await login_rate_limiter.check_account_action(
+        _client_ip(request), hash_token(payload.token), "initial-password-setup"
+    )
+    token_hash = hash_token(payload.token)
+    await set_action_token_hash(db, token_hash)
+    token = await db.scalar(
+        select(AuthActionToken)
+        .where(
+            AuthActionToken.token_hash == token_hash,
+            AuthActionToken.purpose == "initial_password_setup",
+        )
+        .with_for_update()
+    )
+    if not token or token.used_at or _as_utc(token.expires_at) <= utc_now():
+        raise HTTPException(status_code=400, detail="Invalid or expired setup credential")
+    user = await db.scalar(
+        select(User).where(
+            User.id == token.user_id,
+            User.deleted_at.is_(None),
+            User.is_active.is_(True),
+        )
+    )
+    if not user or not user.password_setup_required:
+        raise HTTPException(status_code=400, detail="Initial password setup is unavailable")
+    await set_tenant_user(db, user.id)
+    now = utc_now()
+    token.used_at = now
+    user.password_hash = await hash_password_async(payload.password)
+    user.password_setup_required = False
+    user.version += 1
+    sessions = list(
+        await db.scalars(
+            select(RefreshSession)
+            .where(RefreshSession.user_id == user.id, RefreshSession.revoked_at.is_(None))
+            .with_for_update()
+        )
+    )
+    for session in sessions:
+        session.revoked_at = now
+    organization_id, workspace_id = await _organization_context(db, user.id)
+    if organization_id:
+        record_audit(
+            db,
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+            actor_user_id=user.id,
+            action="auth.initial_password_setup_completed",
+            target_type="user",
+            target_id=user.id,
+            after={"session_families_revoked": len({s.family_id for s in sessions})},
+            request_id=getattr(request.state, "request_id", None),
+        )
+    await db.commit()
+    clear_session_cookies(response)
+    return MessageResponse(message="Password created. Signing you in now.")

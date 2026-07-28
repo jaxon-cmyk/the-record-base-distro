@@ -23,6 +23,7 @@ class UserRead(VersionedRead):
     email_verified_at: datetime | None
     is_active: bool
     is_platform_owner: bool
+    password_setup_required: bool
 
 
 class OrganizationRead(VersionedRead):
@@ -41,6 +42,92 @@ class WorkspaceRead(VersionedRead):
     slug: str
     timezone: str
     currency: str
+
+
+class IntegrationStatusRead(BaseModel):
+    provider: str
+    name: str
+    implementation: Literal["live", "foundation", "setup_only"]
+    platform_configured: bool
+    connection_status: Literal[
+        "not_connected", "pending", "connected", "degraded", "disconnected"
+    ]
+    external_account_hint: str | None = None
+    scopes: list[str] = Field(default_factory=list)
+    capabilities: dict[str, Any] = Field(default_factory=dict)
+    last_health_at: datetime | None = None
+    last_event_at: datetime | None = None
+    last_error_code: str | None = None
+
+
+class AIPolicyUpdate(BaseModel):
+    version: int = Field(ge=1)
+    mode: Literal["observe", "draft", "autopilot"] = "observe"
+    kill_switch: bool = False
+    business_name: str = Field(default="", max_length=160)
+    business_summary: str = Field(default="", max_length=4_000)
+    offering_summary: str = Field(default="", max_length=6_000)
+    ideal_customer_profile: str = Field(default="", max_length=4_000)
+    tone: str = Field(default="clear, helpful, and concise", min_length=1, max_length=200)
+    qualification_questions: list[str] = Field(default_factory=list, max_length=20)
+    prohibited_claims: list[str] = Field(default_factory=list, max_length=20)
+    max_daily_runs: int = Field(default=50, ge=1, le=10_000)
+
+
+class AIPolicyRead(VersionedRead):
+    workspace_id: str
+    mode: str
+    kill_switch: bool
+    business_name: str
+    business_summary: str
+    offering_summary: str
+    ideal_customer_profile: str
+    tone: str
+    qualification_questions: list[str]
+    prohibited_claims: list[str]
+    max_daily_runs: int
+    provider: str = "gemini"
+    model: str
+    provider_configured: bool
+
+
+class AISalesAgentRequest(BaseModel):
+    contact_id: str
+    task: Literal["observe", "draft"] = "draft"
+    channel: Literal["email", "sms"] = "email"
+    goal: str = Field(default="Qualify the lead and recommend the next best step.", min_length=1, max_length=500)
+
+
+class AISalesAgentOutput(BaseModel):
+    summary: str = Field(max_length=2_000)
+    lead_score: int = Field(ge=0, le=100)
+    qualification_state: Literal["unqualified", "nurture", "qualified", "customer", "unknown"]
+    next_best_action: str = Field(max_length=1_000)
+    draft_message: str | None = Field(default=None, max_length=5_000)
+    qualification_questions: list[str] = Field(default_factory=list, max_length=5)
+    evidence: list[str] = Field(default_factory=list, max_length=8)
+    risk_flags: list[str] = Field(default_factory=list, max_length=8)
+    requires_human_approval: bool = True
+
+
+class AIAgentRunRead(BaseModel):
+    id: str
+    workspace_id: str
+    contact_id: str
+    provider: str
+    model: str
+    mode: str
+    task: str
+    channel: str
+    goal: str
+    status: str
+    output: AISalesAgentOutput | None
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    error_code: str | None
+    created_at: datetime
+    completed_at: datetime | None
 
 
 class MembershipRead(VersionedRead):
@@ -506,6 +593,34 @@ class PlatformCustomerPage(BaseModel):
     next_cursor: str | None
 
 
+class PlatformUserRead(BaseModel):
+    user_id: str
+    email: EmailStr
+    full_name: str
+    is_active: bool
+    is_platform_owner: bool
+    organization_names: list[str]
+    roles: list[str]
+    created_at: datetime
+
+
+class PlatformUserPage(BaseModel):
+    items: list[PlatformUserRead]
+    next_cursor: str | None
+
+
+class PlatformUserStatusUpdate(BaseModel):
+    is_active: bool
+    reason: str = Field(min_length=8, max_length=500)
+    confirmation: Literal["UPDATE_USER_ACCESS"]
+
+
+class PlatformOrganizationPlanUpdate(BaseModel):
+    plan_code: Literal["starter", "pro", "agency", "enterprise"]
+    reason: str = Field(min_length=8, max_length=500)
+    confirmation: Literal["UPDATE_UNBILLED_PLAN"]
+
+
 class EnterpriseSubscriptionProvision(BaseModel):
     organization_id: str = Field(min_length=36, max_length=36)
     stripe_subscription_id: str = Field(min_length=5, max_length=100, pattern=r"^sub_")
@@ -531,6 +646,19 @@ class TokenConfirm(BaseModel):
 
 class PasswordResetConfirm(TokenConfirm):
     password: str = Field(min_length=10, max_length=256)
+
+    @field_validator("password")
+    @classmethod
+    def password_complexity(cls, value: str) -> str:
+        if not any(character.isalpha() for character in value):
+            raise ValueError("password must include a letter")
+        if not any(character.isdigit() for character in value):
+            raise ValueError("password must include a number")
+        return value
+
+
+class InitialPasswordSetupConfirm(TokenConfirm):
+    password: str = Field(min_length=12, max_length=256)
 
     @field_validator("password")
     @classmethod
@@ -778,6 +906,7 @@ class WorkflowRead(VersionedRead):
     actions: list[dict[str, Any]]
     status: str
     published_version: int | None
+    run_count: int = 0
 
 
 class WorkflowSimulateRequest(BaseModel):

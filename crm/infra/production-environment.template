@@ -62,3 +62,32 @@ CRM_STRIPE_PORTAL_RETURN_URL=https://therecordbase.com/crm/app
 # Required real HTTPS consultation/contact destination. The public Enterprise
 # page deliberately shows no fake inquiry form when this is not configured.
 CRM_STRIPE_ENTERPRISE_SALES_URL=https://REPLACE_WITH_ENTERPRISE_CONTACT_DESTINATION
+
+# Provider platform configuration. Install only the providers being enabled;
+# workspace credentials and OAuth refresh tokens belong in the CRM secret
+# manager and are referenced by integration_connections.secret_reference.
+CRM_STRIPE_CONNECT_CLIENT_ID=ca_REPLACE_WITH_CONNECT_CLIENT_ID
+CRM_STRIPE_CONNECT_RETURN_URL=https://therecordbase.com/api/crm/v1/integrations/stripe-connect/return
+CRM_STRIPE_CONNECT_REFRESH_URL=https://therecordbase.com/api/crm/v1/integrations/stripe-connect/refresh
+CRM_RESEND_API_KEY=re_REPLACE_WITH_RESTRICTED_KEY
+CRM_RESEND_FROM_ADDRESS=CRM <crm@REPLACE_WITH_VERIFIED_DOMAIN>
+CRM_RESEND_WEBHOOK_SECRET=whsec_REPLACE_WITH_RESEND_SIGNING_SECRET
+CRM_TWILIO_PUBLIC_BASE_URL=https://therecordbase.com
+# One auth token per isolated Twilio customer subaccount. Prefer a secret
+# manager-rendered value and rotate the registry without exposing it to Vite.
+CRM_TWILIO_WEBHOOK_ACCOUNTS_JSON=REPLACE_WITH_SECRET_JSON_REGISTRY
+CRM_GOOGLE_CLIENT_ID=REPLACE_WITH_GOOGLE_CLIENT_ID
+CRM_GOOGLE_CLIENT_SECRET=REPLACE_WITH_GOOGLE_CLIENT_SECRET
+CRM_GOOGLE_REDIRECT_URL=https://therecordbase.com/api/crm/v1/integrations/google/callback
+CRM_MICROSOFT_CLIENT_ID=REPLACE_WITH_ENTRA_CLIENT_ID
+CRM_MICROSOFT_CLIENT_SECRET=REPLACE_WITH_ENTRA_CLIENT_SECRET
+CRM_MICROSOFT_TENANT=common
+CRM_MICROSOFT_REDIRECT_URL=https://therecordbase.com/api/crm/v1/integrations/microsoft/callback
+CRM_META_APP_ID=REPLACE_WITH_META_APP_ID
+CRM_META_APP_SECRET=REPLACE_WITH_META_APP_SECRET
+CRM_META_WEBHOOK_VERIFY_TOKEN=REPLACE_WITH_RANDOM_VERIFY_TOKEN
+
+# CRM-only Gemini credential. Never reuse or read The Record Base's Gemini key.
+CRM_GEMINI_API_KEY=REPLACE_WITH_CRM_ONLY_RESTRICTED_GEMINI_KEY
+CRM_GEMINI_MODEL=gemini-3.6-flash
+CRM_GEMINI_TIMEOUT_SECONDS=30

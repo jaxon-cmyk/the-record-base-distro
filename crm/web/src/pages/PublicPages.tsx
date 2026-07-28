@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
@@ -33,6 +33,7 @@ import {
 import { brand, planComparison, plans } from '../config/brand';
 import { useCRM } from '../state/CRMContext';
 import { BrandMark, Button, Pill } from '../components/UI';
+import { crmApi, CRMApiError } from '../lib/api';
 
 function PublicNav() {
   const [open, setOpen] = useState(false);
@@ -324,6 +325,9 @@ export function AuthPage({ variant }: { variant: AuthVariant }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [sent, setSent] = useState(false);
+  const [initialSetup, setInitialSetup] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [form, setForm] = useState({
     fullName: '',
     company: '',
@@ -331,6 +335,19 @@ export function AuthPage({ variant }: { variant: AuthVariant }) {
     password: '',
     accepted: false,
   });
+
+  useEffect(() => {
+    // React Router reuses this component when moving between login and signup.
+    // Never carry a password, error, or first-login credential into the next
+    // authentication flow.
+    setError('');
+    setSent(false);
+    setShowPassword(false);
+    setInitialSetup(false);
+    setNewPassword('');
+    setConfirmPassword('');
+    setForm((current) => ({ ...current, password: '', accepted: false }));
+  }, [variant]);
   const requestedPlan = plans.find((plan) => plan.code === searchParams.get('plan') && !plan.salesAssisted) || plans.find((plan) => plan.code === 'pro')!;
 
   const copy = {
@@ -342,6 +359,23 @@ export function AuthPage({ variant }: { variant: AuthVariant }) {
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setError('');
+    if (initialSetup) {
+      if (newPassword !== confirmPassword) {
+        setError('The new passwords do not match.');
+        return;
+      }
+      setLoading(true);
+      try {
+        await crmApi.auth.confirmInitialPasswordSetup(form.password, newPassword);
+        const session = await login(form.email, newPassword);
+        navigate(session.user.is_platform_owner ? '/admin' : '/app');
+      } catch (setupError) {
+        setError(setupError instanceof Error ? setupError.message : 'Password setup failed. Request a new one-time credential.');
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
     if (variant === 'reset') {
       setSent(false);
       setError('Self-service recovery is not active in this foundation build yet. Ask your workspace owner for help.');
@@ -354,8 +388,8 @@ export function AuthPage({ variant }: { variant: AuthVariant }) {
     setLoading(true);
     try {
       if (variant === 'login') {
-        await login(form.email, form.password);
-        navigate('/app');
+        const session = await login(form.email, form.password);
+        navigate(session.user.is_platform_owner ? '/admin' : '/app');
       } else {
         await signup({
           email: form.email,
@@ -368,6 +402,16 @@ export function AuthPage({ variant }: { variant: AuthVariant }) {
         navigate(`/verify-email?email=${encodeURIComponent(form.email)}`);
       }
     } catch (submitError) {
+      if (
+        variant === 'login'
+        && submitError instanceof CRMApiError
+        && submitError.status === 428
+        && submitError.code === 'initial_password_setup_required'
+      ) {
+        setInitialSetup(true);
+        setError('');
+        return;
+      }
       setError(submitError instanceof Error ? submitError.message : 'Something went wrong. Please try again.');
     } finally {
       setLoading(false);
@@ -397,9 +441,9 @@ export function AuthPage({ variant }: { variant: AuthVariant }) {
       <main className="auth-panel">
         <div className="auth-panel__mobile-brand"><Link to="/"><BrandMark /></Link></div>
         <div className="auth-card">
-          <span className="eyebrow">{copy.eyebrow}</span>
-          <h1>{copy.title}</h1>
-          <p>{copy.description}</p>
+          <span className="eyebrow">{initialSetup ? 'FIRST SIGN-IN' : copy.eyebrow}</span>
+          <h1>{initialSetup ? 'Create your owner password' : copy.title}</h1>
+          <p>{initialSetup ? `The one-time credential for ${form.email} was accepted. Choose the permanent password you will use from now on.` : copy.description}</p>
 
           {sent ? (
             <div className="auth-success">
@@ -410,32 +454,38 @@ export function AuthPage({ variant }: { variant: AuthVariant }) {
             </div>
           ) : (
             <form onSubmit={submit} className="auth-form">
-              {variant === 'signup' && (
+              {variant === 'signup' && !initialSetup && (
                 <div className="form-row">
                   <label>Full name<input required autoComplete="name" value={form.fullName} onChange={(event) => setForm({ ...form, fullName: event.target.value })} placeholder="Alex Morgan" /></label>
                   <label>Company name<input required autoComplete="organization" value={form.company} onChange={(event) => setForm({ ...form, company: event.target.value })} placeholder="Northstar Studio" /></label>
                 </div>
               )}
-              <label>Email address<input required type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@company.com" /></label>
-              {variant !== 'reset' && (
+              {!initialSetup && <label>Email address<input required type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@company.com" /></label>}
+              {!initialSetup && variant !== 'reset' && (
                 <label>
                   <span className="label-row"><span>Password</span>{variant === 'login' && <Link to="/reset-password">Forgot password?</Link>}</span>
                   <span className="password-field"><input required minLength={variant === 'signup' ? 10 : 1} pattern={variant === 'signup' ? '(?=.*[A-Za-z])(?=.*\\d).{10,}' : undefined} title={variant === 'signup' ? 'Use at least 10 characters with a letter and number.' : undefined} type={showPassword ? 'text' : 'password'} autoComplete={variant === 'login' ? 'current-password' : 'new-password'} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder={variant === 'signup' ? '10+ characters with a letter and number' : 'Your password'} /><button type="button" onClick={() => setShowPassword((value) => !value)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></span>
                 </label>
               )}
+              {initialSetup && <>
+                <div className="safety-note"><ShieldCheck size={18} /><span><strong>Single-use setup verified.</strong> This step permanently disables the temporary credential.</span></div>
+                <label>New password<span className="password-field"><input required minLength={12} pattern="(?=.*[A-Za-z])(?=.*\d).{12,}" title="Use at least 12 characters with a letter and number." type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="12+ characters with a letter and number" /><button type="button" onClick={() => setShowPassword((value) => !value)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></span></label>
+                <label>Confirm new password<input required minLength={12} type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Enter the new password again" /></label>
+              </>}
               {variant === 'signup' && <><div className="signup-plan-summary"><span><strong>{requestedPlan.name} plan</strong><small>${requestedPlan.monthly}/month after the 14-day trial</small></span><Link to="/#pricing">Change plan</Link><p><CreditCard size={14} /> After email verification, a billing admin completes secure Stripe Checkout. A payment method is required to start the trial.</p></div><label className="checkbox-row"><input type="checkbox" checked={form.accepted} onChange={(event) => setForm({ ...form, accepted: event.target.checked })} /><span>I agree to the Terms and Privacy Policy.</span></label></>}
               {error && <div className="form-error">{error}</div>}
-              <Button type="submit" disabled={loading}>{loading ? 'Please wait…' : variant === 'login' ? 'Log in' : variant === 'signup' ? 'Create account' : 'Check recovery status'} {!loading && <ArrowRight size={16} />}</Button>
+              <Button type="submit" disabled={loading}>{loading ? 'Please wait…' : initialSetup ? 'Set password and sign in' : variant === 'login' ? 'Log in' : variant === 'signup' ? 'Create account' : 'Check recovery status'} {!loading && <ArrowRight size={16} />}</Button>
+              {initialSetup && <button className="button button--ghost" type="button" onClick={() => { setInitialSetup(false); setNewPassword(''); setConfirmPassword(''); setForm({ ...form, password: '' }); }}>Use a different account</button>}
             </form>
           )}
 
-          {variant !== 'reset' && (
+          {variant !== 'reset' && !initialSetup && (
             <>
               <div className="auth-divider"><span>or</span></div>
               <button className="button button--secondary auth-demo" onClick={demo}><Play size={15} fill="currentColor" /> Explore a sample workspace</button>
             </>
           )}
-          <p className="auth-switch">{variant === 'login' ? <>New to CRM? <Link to="/signup">Start free</Link></> : variant === 'signup' ? <>Already have an account? <Link to="/login">Log in</Link></> : <>Remembered it? <Link to="/login">Log in</Link></>}</p>
+          {!initialSetup && <p className="auth-switch">{variant === 'login' ? <>New to CRM? <Link to="/signup">Start free</Link></> : variant === 'signup' ? <>Already have an account? <Link to="/login">Log in</Link></> : <>Remembered it? <Link to="/login">Log in</Link></>}</p>}
         </div>
       </main>
     </div>

@@ -12,9 +12,10 @@ from sqlalchemy.orm import selectinload
 
 from ..config import get_settings
 from ..auth_limiter import login_rate_limiter
-from ..database import get_db, set_tenant_user
+from ..database import get_db, set_action_token_hash, set_tenant_user
 from ..dependencies import CurrentUserDep
 from ..models import (
+    AuthActionToken,
     Membership,
     Organization,
     PlanVersion,
@@ -287,11 +288,35 @@ async def login(
     request: Request,
     response: Response,
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> SessionResponse:
+) -> SessionResponse | JSONResponse:
     user = await db.scalar(
         select(User).where(User.email == payload.email.lower(), User.deleted_at.is_(None))
     )
     await login_rate_limiter.check(_client_ip(request) or "unknown", payload.email)
+    if user and user.password_setup_required and user.is_active:
+        setup_token_hash = hash_token(payload.password)
+        await set_action_token_hash(db, setup_token_hash)
+        setup_token = await db.scalar(
+            select(AuthActionToken).where(
+                AuthActionToken.user_id == user.id,
+                AuthActionToken.purpose == "initial_password_setup",
+                AuthActionToken.token_hash == setup_token_hash,
+                AuthActionToken.used_at.is_(None),
+            )
+        )
+        if setup_token and _as_utc(setup_token.expires_at) > utc_now():
+            await login_rate_limiter.reset_email(payload.email)
+            return JSONResponse(
+                status_code=428,
+                content={
+                    "detail": "Choose a new password to finish setting up this account.",
+                    "code": "initial_password_setup_required",
+                },
+            )
+        # Keep invalid first-time credentials on the same expensive and generic
+        # path as any other bad login attempt.
+        await verify_password_async(payload.password, _DUMMY_PASSWORD_HASH)
+        raise HTTPException(status_code=401, detail="Invalid email or password")
     valid = await verify_password_async(
         payload.password, user.password_hash if user else _DUMMY_PASSWORD_HASH
     )

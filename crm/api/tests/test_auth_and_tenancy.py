@@ -10,7 +10,12 @@ from sqlalchemy import select
 
 from crm.api.config import Settings
 from crm.api.database import SessionFactory, set_tenant_user
-from crm.api.models import Membership, Organization, new_uuid, utc_now
+from crm.api.models import AuthActionToken, Membership, Organization, User, new_uuid, utc_now
+from crm.api.platform_owner import (
+    create_platform_owner_setup,
+    reissue_platform_owner_setup,
+)
+from crm.api.security import hash_token
 
 from .conftest import csrf_headers, signup
 
@@ -234,3 +239,92 @@ async def test_expired_trial_is_read_only(client: AsyncClient) -> None:
         json={"first_name": "Blocked"},
     )
     assert blocked.status_code == 402
+
+
+async def test_platform_owner_completes_single_use_first_login_setup(
+    client: AsyncClient,
+) -> None:
+    email = "first-owner@example.com"
+    code, setup_credential = await create_platform_owner_setup(email, "First Owner")
+    assert code == 0
+    assert setup_credential
+
+    async with SessionFactory() as db:
+        owner = await db.scalar(select(User).where(User.email == email))
+        assert owner
+        assert owner.is_platform_owner is True
+        assert owner.password_setup_required is True
+        token = await db.scalar(
+            select(AuthActionToken).where(AuthActionToken.user_id == owner.id)
+        )
+        assert token
+        assert token.token_hash == hash_token(setup_credential)
+        assert token.token_hash != setup_credential
+
+    invalid = await client.post(
+        "/api/crm/v1/auth/login",
+        json={"email": email, "password": "not-the-setup-credential"},
+    )
+    assert invalid.status_code == 401
+    assert invalid.json()["detail"] == "Invalid email or password"
+
+    setup = await client.post(
+        "/api/crm/v1/auth/login",
+        json={"email": email, "password": setup_credential},
+    )
+    assert setup.status_code == 428
+    assert setup.json()["code"] == "initial_password_setup_required"
+    assert not client.cookies.get("crm_access")
+
+    permanent_password = "permanent-owner-password-4821"
+    completed = await client.post(
+        "/api/crm/v1/auth/initial-password-setup/confirm",
+        json={"token": setup_credential, "password": permanent_password},
+    )
+    assert completed.status_code == 200, completed.text
+
+    replay = await client.post(
+        "/api/crm/v1/auth/initial-password-setup/confirm",
+        json={"token": setup_credential, "password": "another-password-4821"},
+    )
+    assert replay.status_code == 400
+
+    old_credential = await client.post(
+        "/api/crm/v1/auth/login",
+        json={"email": email, "password": setup_credential},
+    )
+    assert old_credential.status_code == 401
+
+    signed_in = await client.post(
+        "/api/crm/v1/auth/login",
+        json={"email": email, "password": permanent_password},
+    )
+    assert signed_in.status_code == 200, signed_in.text
+    assert signed_in.json()["user"]["is_platform_owner"] is True
+    assert signed_in.json()["user"]["password_setup_required"] is False
+
+
+async def test_reissuing_owner_setup_invalidates_previous_credential(
+    client: AsyncClient,
+) -> None:
+    email = "reissued-owner@example.com"
+    code, first_credential = await create_platform_owner_setup(email, "Reissued Owner")
+    assert code == 0
+    assert first_credential
+
+    code, replacement_credential = await reissue_platform_owner_setup(email)
+    assert code == 0
+    assert replacement_credential
+    assert replacement_credential != first_credential
+
+    old_login = await client.post(
+        "/api/crm/v1/auth/login",
+        json={"email": email, "password": first_credential},
+    )
+    assert old_login.status_code == 401
+
+    replacement_login = await client.post(
+        "/api/crm/v1/auth/login",
+        json={"email": email, "password": replacement_credential},
+    )
+    assert replacement_login.status_code == 428

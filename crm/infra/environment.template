@@ -69,3 +69,27 @@ CRM_STRIPE_CHECKOUT_SUCCESS_URL=
 CRM_STRIPE_CHECKOUT_CANCEL_URL=
 CRM_STRIPE_PORTAL_RETURN_URL=
 CRM_STRIPE_ENTERPRISE_SALES_URL=
+
+# Optional provider platform configuration. Leave blank until the matching
+# callback route and provider test account are ready.
+CRM_STRIPE_CONNECT_CLIENT_ID=
+CRM_STRIPE_CONNECT_RETURN_URL=http://localhost:8010/api/crm/v1/integrations/stripe-connect/return
+CRM_STRIPE_CONNECT_REFRESH_URL=http://localhost:8010/api/crm/v1/integrations/stripe-connect/refresh
+CRM_RESEND_API_KEY=
+CRM_RESEND_FROM_ADDRESS=
+CRM_RESEND_WEBHOOK_SECRET=
+CRM_TWILIO_PUBLIC_BASE_URL=http://localhost:8010
+CRM_TWILIO_WEBHOOK_ACCOUNTS_JSON=
+CRM_GOOGLE_CLIENT_ID=
+CRM_GOOGLE_CLIENT_SECRET=
+CRM_GOOGLE_REDIRECT_URL=http://localhost:8010/api/crm/v1/integrations/google/callback
+CRM_MICROSOFT_CLIENT_ID=
+CRM_MICROSOFT_CLIENT_SECRET=
+CRM_MICROSOFT_TENANT=common
+CRM_MICROSOFT_REDIRECT_URL=http://localhost:8010/api/crm/v1/integrations/microsoft/callback
+CRM_META_APP_ID=
+CRM_META_APP_SECRET=
+CRM_META_WEBHOOK_VERIFY_TOKEN=
+CRM_GEMINI_API_KEY=
+CRM_GEMINI_MODEL=gemini-3.6-flash
+CRM_GEMINI_TIMEOUT_SECONDS=30

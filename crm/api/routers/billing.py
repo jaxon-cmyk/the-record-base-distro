@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Mapping
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,6 +30,7 @@ from ..models import (
     Organization,
     OrganizationSubscription,
     PlanVersion,
+    RefreshSession,
     StripeWebhookEvent,
     UsageEntry,
     User,
@@ -49,10 +50,14 @@ from ..schemas import (
     PlatformBillingOverview,
     PlatformCustomerPage,
     PlatformCustomerRead,
+    PlatformOrganizationPlanUpdate,
     PlatformSubscriptionPage,
     PlatformSubscriptionRead,
     PlatformTransactionPage,
     PlatformTransactionRead,
+    PlatformUserPage,
+    PlatformUserRead,
+    PlatformUserStatusUpdate,
     PortalSessionRead,
     StripeWebhookResponse,
 )
@@ -1258,7 +1263,10 @@ async def platform_customers(
                 OrganizationSubscription.deleted_at.is_(None),
             ),
         )
-        .where(Organization.deleted_at.is_(None))
+        .where(
+            Organization.deleted_at.is_(None),
+            Organization.is_internal.is_(False),
+        )
     )
     if search:
         pattern = f"%{search.strip().lower()}%"
@@ -1317,13 +1325,249 @@ async def platform_customers(
     )
 
 
+@router.get("/admin/users", response_model=PlatformUserPage)
+async def platform_users(
+    _owner: PlatformOwnerDep,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    search: str | None = Query(default=None, min_length=1, max_length=160),
+    cursor: str | None = None,
+    limit: int = Query(default=50, ge=1, le=100),
+) -> PlatformUserPage:
+    query = select(User).where(User.deleted_at.is_(None))
+    if search:
+        pattern = f"%{search.strip().lower()}%"
+        query = query.where(
+            or_(func.lower(User.email).like(pattern), func.lower(User.full_name).like(pattern))
+        )
+    if cursor:
+        try:
+            created_at, entity_id = decode_cursor(cursor)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid cursor") from exc
+        query = query.where(
+            or_(
+                User.created_at < created_at,
+                and_(User.created_at == created_at, User.id < entity_id),
+            )
+        )
+    rows = list(
+        await db.scalars(
+            query.order_by(User.created_at.desc(), User.id.desc()).limit(limit + 1)
+        )
+    )
+    page = rows[:limit]
+    access_by_user: dict[str, list[tuple[str, str]]] = {user.id: [] for user in page}
+    if page:
+        access_rows = (
+            await db.execute(
+                select(Membership.user_id, Organization.name, Membership.role)
+                .join(Organization, Organization.id == Membership.organization_id)
+                .where(
+                    Membership.user_id.in_([user.id for user in page]),
+                    Membership.deleted_at.is_(None),
+                    Organization.deleted_at.is_(None),
+                )
+                .order_by(Organization.name.asc(), Membership.role.asc())
+            )
+        ).all()
+        for user_id, organization_name, role in access_rows:
+            access_by_user[user_id].append((organization_name, role))
+    return PlatformUserPage(
+        items=[
+            PlatformUserRead(
+                user_id=user.id,
+                email=user.email,
+                full_name=user.full_name,
+                is_active=user.is_active,
+                is_platform_owner=user.is_platform_owner,
+                organization_names=list(dict.fromkeys(item[0] for item in access_by_user[user.id])),
+                roles=list(dict.fromkeys(item[1] for item in access_by_user[user.id])),
+                created_at=user.created_at,
+            )
+            for user in page
+        ],
+        next_cursor=(
+            encode_cursor(page[-1].created_at, page[-1].id)
+            if len(rows) > limit and page
+            else None
+        ),
+    )
+
+
+@router.patch("/admin/users/{user_id}/status", response_model=PlatformUserRead)
+async def platform_user_status(
+    user_id: str,
+    payload: PlatformUserStatusUpdate,
+    request: Request,
+    owner: PlatformOwnerDep,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> PlatformUserRead:
+    if user_id == owner.user.id:
+        raise HTTPException(status_code=409, detail="Platform owners cannot suspend themselves")
+    user = await db.scalar(
+        select(User).where(User.id == user_id, User.deleted_at.is_(None)).with_for_update()
+    )
+    if not user:
+        raise HTTPException(status_code=404, detail="CRM user not found")
+    if user.is_platform_owner:
+        raise HTTPException(status_code=409, detail="Revoke platform ownership before changing access")
+    memberships = (
+        await db.execute(
+            select(Membership, Organization)
+            .join(Organization, Organization.id == Membership.organization_id)
+            .where(
+                Membership.user_id == user.id,
+                Membership.deleted_at.is_(None),
+                Organization.deleted_at.is_(None),
+            )
+        )
+    ).all()
+    if not memberships:
+        raise HTTPException(status_code=409, detail="CRM user has no auditable organization")
+    before = user.is_active
+    user.is_active = payload.is_active
+    user.version += 1
+    now = utc_now()
+    if not payload.is_active:
+        await db.execute(
+            update(RefreshSession)
+            .where(RefreshSession.user_id == user.id, RefreshSession.revoked_at.is_(None))
+            .values(revoked_at=now)
+        )
+    seen_organizations: set[str] = set()
+    for membership, organization in memberships:
+        if organization.id in seen_organizations:
+            continue
+        seen_organizations.add(organization.id)
+        record_audit(
+            db,
+            organization_id=organization.id,
+            workspace_id=None,
+            actor_user_id=owner.user.id,
+            action="platform.user_access_updated",
+            target_type="user",
+            target_id=user.id,
+            before={"is_active": before},
+            after={"is_active": payload.is_active, "reason": payload.reason},
+            request_id=getattr(request.state, "request_id", None),
+        )
+    await db.commit()
+    return PlatformUserRead(
+        user_id=user.id,
+        email=user.email,
+        full_name=user.full_name,
+        is_active=user.is_active,
+        is_platform_owner=user.is_platform_owner,
+        organization_names=list(dict.fromkeys(row[1].name for row in memberships)),
+        roles=list(dict.fromkeys(row[0].role for row in memberships)),
+        created_at=user.created_at,
+    )
+
+
+@router.patch(
+    "/admin/organizations/{organization_id}/plan",
+    response_model=PlatformCustomerRead,
+)
+async def platform_organization_plan(
+    organization_id: str,
+    payload: PlatformOrganizationPlanUpdate,
+    request: Request,
+    owner: PlatformOwnerDep,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> PlatformCustomerRead:
+    organization = await db.scalar(
+        select(Organization)
+        .where(
+            Organization.id == organization_id,
+            Organization.deleted_at.is_(None),
+            Organization.is_internal.is_(False),
+        )
+        .with_for_update()
+    )
+    if not organization:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    subscription = await db.scalar(
+        select(OrganizationSubscription).where(
+            OrganizationSubscription.organization_id == organization.id,
+            OrganizationSubscription.deleted_at.is_(None),
+        )
+    )
+    if subscription and subscription.status in _LIVE_SUBSCRIPTION_STATUSES:
+        raise HTTPException(
+            status_code=409,
+            detail="This plan is Stripe-managed. Change its subscription in Stripe; the signed webhook will update CRM entitlements.",
+        )
+    plan = await db.scalar(
+        select(PlanVersion)
+        .where(PlanVersion.code == payload.plan_code, PlanVersion.active.is_(True))
+        .order_by(PlanVersion.version.desc())
+    )
+    if not plan:
+        raise HTTPException(status_code=422, detail="Plan is not available")
+    before = {"plan_code": organization.plan_code, "plan_version": organization.plan_version}
+    organization.plan_code = plan.code
+    organization.plan_version = plan.version
+    organization.version += 1
+    record_audit(
+        db,
+        organization_id=organization.id,
+        workspace_id=None,
+        actor_user_id=owner.user.id,
+        action="platform.unbilled_plan_updated",
+        target_type="organization",
+        target_id=organization.id,
+        before=before,
+        after={"plan_code": plan.code, "plan_version": plan.version, "reason": payload.reason},
+        request_id=getattr(request.state, "request_id", None),
+    )
+    await db.commit()
+    owner_email = await db.scalar(
+        select(User.email)
+        .join(Membership, Membership.user_id == User.id)
+        .where(
+            Membership.organization_id == organization.id,
+            Membership.workspace_id.is_(None),
+            Membership.role == "organization_owner",
+            Membership.deleted_at.is_(None),
+        )
+        .order_by(Membership.created_at.asc())
+    )
+    members_count = await db.scalar(
+        select(func.count(func.distinct(Membership.user_id))).where(
+            Membership.organization_id == organization.id,
+            Membership.deleted_at.is_(None),
+        )
+    )
+    workspaces_count = await db.scalar(
+        select(func.count(Workspace.id)).where(
+            Workspace.organization_id == organization.id,
+            Workspace.deleted_at.is_(None),
+        )
+    )
+    return PlatformCustomerRead(
+        organization_id=organization.id,
+        organization_name=organization.name,
+        organization_slug=organization.slug,
+        organization_status=organization.status,
+        plan_code=organization.plan_code,
+        owner_email=owner_email,
+        members_count=int(members_count or 0),
+        workspaces_count=int(workspaces_count or 0),
+        active_contacts=organization.active_contact_count,
+        subscription_status=subscription.status if subscription else None,
+        stripe_customer_id=subscription.stripe_customer_id if subscription else None,
+        created_at=organization.created_at,
+    )
 @router.get("/admin/billing/overview", response_model=PlatformBillingOverview)
 async def platform_billing_overview(
     _owner: PlatformOwnerDep,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> PlatformBillingOverview:
     organizations_total = await db.scalar(
-        select(func.count(Organization.id)).where(Organization.deleted_at.is_(None))
+        select(func.count(Organization.id)).where(
+            Organization.deleted_at.is_(None),
+            Organization.is_internal.is_(False),
+        )
     )
     subscriptions = list(
         await db.scalars(
@@ -1335,6 +1579,7 @@ async def platform_billing_overview(
             .where(
                 OrganizationSubscription.deleted_at.is_(None),
                 Organization.deleted_at.is_(None),
+                Organization.is_internal.is_(False),
             )
         )
     )
@@ -1358,6 +1603,7 @@ async def platform_billing_overview(
             .where(
                 BillingInvoice.created_at >= month_start,
                 Organization.deleted_at.is_(None),
+                Organization.is_internal.is_(False),
             )
         )
     ).one()

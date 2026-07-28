@@ -207,7 +207,17 @@ grep -q '"message"' "$PUBLIC_BODY"
 grep -Fq "\"version\":\"$DEPLOY_VERSION\"" "$PUBLIC_BODY"
 
 if [[ "$CRM_ENABLED" == "1" ]]; then
-  for CRM_ROUTE in crm crm/login; do
+  # Every client-side entry point must resolve to the CRM bundle when opened
+  # directly or refreshed. This prevents the canonical host's main TRB SPA
+  # from silently swallowing CRM deep links.
+  for CRM_ROUTE in \
+    crm \
+    crm/login \
+    crm/signup \
+    crm/enterprise \
+    crm/reset-password \
+    crm/app/deep-link-check/dashboard \
+    crm/admin; do
     curl -fsS --connect-timeout 5 --max-time 20 -D "$PUBLIC_HEADERS" -o "$PUBLIC_BODY" "https://therecordbase.com/$CRM_ROUTE"
     grep -Eiq '^content-type:.*text/html' "$PUBLIC_HEADERS"
     grep -Fq '<div id="crm-root">' "$PUBLIC_BODY"

@@ -19,6 +19,7 @@ import {
 } from '../data/demoAlpha';
 import type {
   Appointment,
+  AuthPayload,
   Calendar,
   Contact,
   ConsentRecord,
@@ -71,7 +72,7 @@ type CRMContextValue = {
   consentsByContact: Record<string, ConsentRecord[]>;
   syncing: boolean;
   dataError: string;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<AuthPayload>;
   signup: (input: SignupInput) => Promise<void>;
   logout: () => Promise<void>;
   enterDemo: () => void;
@@ -345,6 +346,7 @@ export function CRMProvider({ children }: PropsWithChildren) {
       // The authenticated primary workspace remains usable; a reload retries
       // the complete agency access graph through the refresh-aware /me call.
     }
+    return session;
   }
 
   async function signup(input: SignupInput) {

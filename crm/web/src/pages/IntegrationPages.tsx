@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
@@ -16,11 +16,14 @@ import {
   Phone,
   PlugZap,
   Search,
+  Sparkles,
   ShieldCheck,
   TestTube2,
   Webhook,
 } from 'lucide-react';
 import { useCRM } from '../state/CRMContext';
+import { crmApi } from '../lib/api';
+import type { IntegrationStatus } from '../lib/types';
 import { PageHeader, Pill } from '../components/UI';
 
 const integrations = [
@@ -31,6 +34,7 @@ const integrations = [
   { id: 'google', name: 'Google Workspace', group: 'Email & calendar', text: 'Gmail sync, calendars, availability, and booking.', icon: CalendarDays, status: 'Preview', tone: 'neutral', functional: false },
   { id: 'microsoft', name: 'Microsoft 365', group: 'Email & calendar', text: 'Outlook mail, calendars, teams, and room resources.', icon: Cloud, status: 'Preview', tone: 'neutral', functional: false },
   { id: 'meta', name: 'Meta Business', group: 'Social messaging', text: 'WhatsApp, Instagram, and Facebook conversations.', icon: MessageSquareText, status: 'Approval needed', tone: 'amber', functional: false },
+  { id: 'gemini', name: 'Google Gemini', group: 'AI sales agent', text: 'Tenant-grounded lead analysis, qualification, next-best actions, and consent-aware outreach drafts.', icon: Sparkles, status: 'API-backed', tone: 'green', functional: true },
   { id: 'api', name: 'Open API', group: 'Developer platform', text: 'Granular API keys, OAuth apps, signed webhooks, and replay.', icon: Code2, status: 'Pro', tone: 'purple', functional: false },
   { id: 'storage', name: 'S3-compatible storage', group: 'Files & data', text: 'A secure object namespace for imports, exports, media, and customer files.', icon: Database, status: 'Infrastructure', tone: 'neutral', functional: false },
 ] as const;
@@ -80,6 +84,13 @@ const guides: Record<string, { title: string; intro: string; requirements: strin
     steps: ['Verify the business and app.', 'Request the required messaging permissions.', 'Connect approved business assets.', 'Register and verify webhooks.', 'Test assignments, opt-outs, and failure recovery.'],
     boundary: 'Meta channels remain disabled until platform and business approvals are complete.',
   },
+  gemini: {
+    title: 'Connect the Gemini sales agent',
+    intro: 'Gemini runs only through the CRM API, using a restricted server-side key and tenant-scoped CRM evidence.',
+    requirements: ['A separate CRM-only Google Cloud project', 'A restricted Gemini API key stored only in the CRM server secret store', 'Provider billing alerts and conservative quotas', 'A workspace sales playbook and recorded channel consent'],
+    steps: ['Create a Gemini key dedicated to this CRM and restrict it to the Gemini API.', 'Store it as CRM_GEMINI_API_KEY only in the CRM server environment.', 'Keep the stable CRM_GEMINI_MODEL default or deliberately select another approved stable model.', 'Deploy only the CRM API and confirm this card reports Ready to connect.', 'Train the workspace sales playbook, run Analyze only, then test a consent-aware draft with a non-customer test contact.'],
+    boundary: 'The CRM never reads The Record Base credentials or sends CRM evidence through The Record Base. Gemini still cannot send, book, change records, or bypass the workspace kill switch.',
+  },
   api: {
     title: 'Connect your own systems', intro: 'The public API and signed webhooks will connect CRM records and events to trusted internal tools.',
     requirements: ['Pro or higher plan', 'Least-privilege API scopes', 'HTTPS webhook receiver', 'Replay-safe event handling'],
@@ -95,18 +106,57 @@ const guides: Record<string, { title: string; intro: string; requirements: strin
 };
 
 export function IntegrationsPage() {
-  const { workspace } = useCRM();
+  const { workspace, mode } = useCRM();
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState('stripe-billing');
+  const [statuses, setStatuses] = useState<Record<string, IntegrationStatus>>({});
+  const [statusError, setStatusError] = useState('');
+  const [loadingStatuses, setLoadingStatuses] = useState(false);
+  useEffect(() => {
+    let active = true;
+    if (!workspace || mode !== 'authenticated') {
+      setStatuses({});
+      setStatusError('');
+      return () => { active = false; };
+    }
+    setLoadingStatuses(true);
+    setStatusError('');
+    void crmApi.integrations.list(workspace.id).then((items) => {
+      if (active) setStatuses(Object.fromEntries(items.map((item) => [item.provider, item])));
+    }).catch((error: unknown) => {
+      if (active) setStatusError(error instanceof Error ? error.message : 'Integration status is unavailable.');
+    }).finally(() => {
+      if (active) setLoadingStatuses(false);
+    });
+    return () => { active = false; };
+  }, [mode, workspace]);
   const visible = useMemo(() => integrations.filter((item) => `${item.name} ${item.group}`.toLowerCase().includes(query.toLowerCase())), [query]);
   const guide = guides[selected];
+  const connectedCount = Object.values(statuses).filter((item) => item.connection_status === 'connected').length;
+  const readyCount = Object.values(statuses).filter((item) => item.platform_configured).length;
+  const displayStatus = (id: string, fallback: string) => {
+    const status = statuses[id];
+    if (!status) return { label: loadingStatuses ? 'Checking…' : fallback, tone: 'neutral' as const };
+    if (status.connection_status === 'connected') return { label: 'Connected', tone: 'green' as const };
+    if (status.connection_status === 'degraded') return { label: 'Needs attention', tone: 'amber' as const };
+    if (status.connection_status === 'pending') return { label: 'Pending approval', tone: 'amber' as const };
+    if (!status.platform_configured) return { label: 'Platform setup needed', tone: 'amber' as const };
+    if (id === 'stripe-billing') return { label: 'API ready', tone: 'green' as const };
+    return { label: 'Ready to connect', tone: 'purple' as const };
+  };
+  const implementationLabel = (implementation: IntegrationStatus['implementation']) => ({
+    live: 'API-backed',
+    foundation: 'foundation',
+    setup_only: 'setup only',
+  }[implementation]);
   return <div className="integrations-page">
-    <PageHeader eyebrow="CONNECTED PLATFORM" title="Integration setup center" description="See what is connected, what is still a preview, and the exact order for bringing each provider online." actions={<Pill tone="purple"><PlugZap size={13} /> 1 API-backed</Pill>} />
+    <PageHeader eyebrow="CONNECTED PLATFORM" title="Integration setup center" description="Live server status, provider readiness, and the exact order for bringing each service online." actions={<Pill tone={connectedCount ? 'green' : 'purple'}><PlugZap size={13} /> {connectedCount} connected · {readyCount} configured</Pill>} />
+    {statusError && <div className="integration-boundary"><ShieldCheck size={16} /><span>Live provider status could not be loaded: {statusError}</span></div>}
     <section className="connection-architecture"><div><span><LockKeyhole size={18} /></span><div><strong>Browser</strong><small>No provider secrets</small></div></div><ChevronRight size={17} /><div><span><ShieldCheck size={18} /></span><div><strong>CRM API</strong><small>Authorization + audit</small></div></div><ChevronRight size={17} /><div><span><Webhook size={18} /></span><div><strong>Provider adapter</strong><small>Retries + signatures</small></div></div><ChevronRight size={17} /><div><span><CheckCircle2 size={18} /></span><div><strong>Workspace</strong><small>Normalized activity</small></div></div></section>
     <section className="integration-quickstart panel"><header><div><span className="eyebrow">CONNECTION ORDER</span><h2>Bring services online safely</h2></div><Pill tone="green">Server-first setup</Pill></header><ol>{[['1', 'Provision secrets', 'Platform owner stores restricted credentials in the CRM server secret store.'], ['2', 'Authorize', 'Use provider-hosted OAuth or onboarding whenever available.'], ['3', 'Verify events', 'Register signed webhooks, deduplication, retries, and health checks.'], ['4', 'Test then activate', 'Pass sandbox fixtures and one controlled end-to-end journey.']].map(([number, title, text]) => <li key={number}><span>{number}</span><div><strong>{title}</strong><p>{text}</p></div></li>)}</ol></section>
     <div className="integration-toolbar"><label className="search-field"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search providers and capabilities…" /></label><span><ShieldCheck size={14} /> Secrets are never entered in this UI</span></div>
-    <div className="integration-setup-layout"><div className="integration-grid integration-grid--selectable">{visible.map(({ icon: Icon, ...item }) => <button key={item.id} className={selected === item.id ? 'selected' : ''} onClick={() => setSelected(item.id)}><header><span className="integration-icon"><Icon size={22} /></span><Pill tone={item.tone}>{item.status}</Pill></header><span className="eyebrow">{item.group.toUpperCase()}</span><h3>{item.name}</h3><p>{item.text}</p><footer>{item.functional ? <span><CheckCircle2 size={14} /> Secure API flow available</span> : <span><TestTube2 size={14} /> Preview configuration</span>}<ChevronRight size={16} /></footer></button>)}</div>
-      <aside className="integration-guide panel"><header><span className="integration-guide__icon"><KeyRound size={20} /></span><div><span className="eyebrow">SETUP PLAYBOOK</span><h2>{guide.title}</h2></div></header><p>{guide.intro}</p><section><strong>Before you start</strong><ul>{guide.requirements.map((item) => <li key={item}><CheckCircle2 size={14} /> {item}</li>)}</ul></section><section><strong>Connection steps</strong><ol>{guide.steps.map((item, index) => <li key={item}><span>{index + 1}</span>{item}</li>)}</ol></section><div className="integration-boundary"><ShieldCheck size={16} /><span>{guide.boundary}</span></div>{selected === 'stripe-billing' && <Link className="button button--primary" to={`/app/${workspace?.slug || 'workspace'}/billing`}>Open billing settings <ArrowRight size={15} /></Link>}</aside>
+    <div className="integration-setup-layout"><div className="integration-grid integration-grid--selectable">{visible.map(({ icon: Icon, ...item }) => { const live = statuses[item.id]; const display = displayStatus(item.id, item.status); return <button key={item.id} className={selected === item.id ? 'selected' : ''} onClick={() => setSelected(item.id)}><header><span className="integration-icon"><Icon size={22} /></span><Pill tone={display.tone}>{display.label}</Pill></header><span className="eyebrow">{item.group.toUpperCase()}</span><h3>{item.name}</h3><p>{item.text}</p><footer>{live ? <span>{live.connection_status === 'connected' ? <CheckCircle2 size={14} /> : <TestTube2 size={14} />} {live.platform_configured ? 'Server configured' : 'Code status'} · {implementationLabel(live.implementation)}</span> : item.functional ? <span><CheckCircle2 size={14} /> Secure API flow available</span> : <span><TestTube2 size={14} /> Preview configuration</span>}<ChevronRight size={16} /></footer></button>; })}</div>
+      <aside className="integration-guide panel"><header><span className="integration-guide__icon"><KeyRound size={20} /></span><div><span className="eyebrow">SETUP PLAYBOOK</span><h2>{guide.title}</h2></div></header><p>{guide.intro}</p><section><strong>Before you start</strong><ul>{guide.requirements.map((item) => <li key={item}><CheckCircle2 size={14} /> {item}</li>)}</ul></section><section><strong>Connection steps</strong><ol>{guide.steps.map((item, index) => <li key={item}><span>{index + 1}</span>{item}</li>)}</ol></section><div className="integration-boundary"><ShieldCheck size={16} /><span>{guide.boundary}</span></div>{selected === 'stripe-billing' && <Link className="button button--primary" to={`/app/${workspace?.slug || 'workspace'}/billing`}>Open billing settings <ArrowRight size={15} /></Link>}{selected === 'gemini' && <Link className="button button--primary" to={`/app/${workspace?.slug || 'workspace'}/ai`}>Open Gemini sales agent <ArrowRight size={15} /></Link>}</aside>
     </div>
   </div>;
 }

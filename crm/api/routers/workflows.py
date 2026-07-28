@@ -19,6 +19,7 @@ from ..models import (
     Organization,
     PlanVersion,
     WorkflowDefinition,
+    WorkflowRun,
     WorkflowVersion,
 )
 from ..schemas import (
@@ -57,8 +58,8 @@ async def list_workflows(
         WorkspaceContext, Depends(require_workspace_permission("workflows.read"))
     ],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> list[WorkflowDefinition]:
-    return list(
+) -> list[WorkflowRead]:
+    workflows = list(
         await db.scalars(
             select(WorkflowDefinition)
             .where(
@@ -68,6 +69,26 @@ async def list_workflows(
             .order_by(WorkflowDefinition.created_at.desc())
         )
     )
+    if not workflows:
+        return []
+    run_counts = dict(
+        (
+            await db.execute(
+                select(WorkflowRun.workflow_id, func.count(WorkflowRun.id))
+                .where(
+                    WorkflowRun.workspace_id == context.workspace.id,
+                    WorkflowRun.workflow_id.in_([workflow.id for workflow in workflows]),
+                )
+                .group_by(WorkflowRun.workflow_id)
+            )
+        ).all()
+    )
+    return [
+        WorkflowRead.model_validate(workflow).model_copy(
+            update={"run_count": int(run_counts.get(workflow.id, 0))}
+        )
+        for workflow in workflows
+    ]
 
 
 @router.post("", response_model=WorkflowRead, status_code=status.HTTP_201_CREATED)

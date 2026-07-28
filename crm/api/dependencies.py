@@ -34,6 +34,8 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "calendars.write",
         "forms.read",
         "workflows.read",
+        "ai.read",
+        "ai.run",
     },
     "marketing": {
         "workspace.read",
@@ -49,6 +51,8 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "conversations.read",
         "conversations.write",
         "calendars.read",
+        "ai.read",
+        "ai.run",
     },
     "support": {
         "workspace.read",
@@ -78,6 +82,9 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "conversations.write",
         "calendars.read",
         "calendars.write",
+        "ai.read",
+        "ai.run",
+        "ai.write",
     },
     "analyst": {
         "workspace.read",
@@ -91,6 +98,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "workflows.read",
         "conversations.read",
         "calendars.read",
+        "ai.read",
     },
     "viewer": {
         "workspace.read",
@@ -102,6 +110,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "workflows.read",
         "conversations.read",
         "calendars.read",
+        "ai.read",
     },
     "portal_customer": set(),
 }
