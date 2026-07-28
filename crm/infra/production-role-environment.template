@@ -1,0 +1,17 @@
+# Install as /etc/therecordbase/crm-roles.env with owner root:root and mode
+# 0600. Only the deployment process may read this one-shot role-provisioning
+# file. Never load it from the API or worker systemd units, and never add CRM,
+# provider, session-signing, or TRB application credentials here.
+# Never add CRM_PLATFORM_OWNER_TEMP_PASSWORD here.
+
+PGHOST=CRM_DB_HOST
+PGPORT=5432
+PGDATABASE=CRM_DB_NAME
+PGUSER=CRM_SCHEMA_OWNER
+PGPASSWORD=CRM_SCHEMA_OWNER_PASSWORD
+PGSSLMODE=require
+
+# These values must match the passwords embedded in the protected API and
+# worker DSNs. They are read through psql \getenv and never passed in argv.
+CRM_API_POSTGRES_PASSWORD=CRM_RUNTIME_PASSWORD
+CRM_WORKER_POSTGRES_PASSWORD=CRM_WORKER_PASSWORD

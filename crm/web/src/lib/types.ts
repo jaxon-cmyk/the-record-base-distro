@@ -330,10 +330,14 @@ export type Calendar = {
   timezone: string;
   duration_minutes: number;
   availability: CalendarAvailability;
-  provider?: string;
-  provider_status?: 'sandbox' | 'connected' | 'not_connected' | string;
+  provider?: 'crm' | 'google' | string;
+  provider_calendar_id?: string | null;
+  provider_calendar_name?: string | null;
+  provider_status?: 'sandbox' | 'ready' | 'connected' | 'not_connected' | string;
   created_at?: string;
 };
+
+export type ProviderSyncStatus = 'not_applicable' | 'pending' | 'synced' | 'action_needed' | 'conflict';
 
 export type Appointment = {
   id: ID;
@@ -350,13 +354,16 @@ export type Appointment = {
   timezone?: string;
   status: 'booked' | 'confirmed' | 'cancelled' | string;
   source?: string;
+  provider?: 'crm' | 'google' | string;
+  provider_sync_status?: ProviderSyncStatus | string;
+  provider_event_url?: string | null;
   created_at?: string;
   version?: number;
 };
 
 export type BookingSlot = {
   start_at: string;
-  end_at: string;
+  end_at?: string;
 };
 
 export type PublicBookingCalendar = {
@@ -364,8 +371,20 @@ export type PublicBookingCalendar = {
   slug: string;
   timezone: string;
   duration_minutes: number;
+  provider?: 'crm' | 'google' | string;
   provider_status?: string;
   workspace_name?: string;
+};
+
+export type BookingResponse = {
+  appointment_id?: ID;
+  contact_id?: ID;
+  start_at: string;
+  end_at?: string;
+  status: string;
+  provider?: 'crm' | 'google' | string;
+  provider_sync_status?: ProviderSyncStatus | string;
+  provider_event_url?: string | null;
 };
 
 export type WorkflowAction = {

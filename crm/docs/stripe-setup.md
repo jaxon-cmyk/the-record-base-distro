@@ -46,7 +46,8 @@ In the Stripe Dashboard:
 5. Apply an IP access policy for the production API/worker egress addresses.
    Use different keys and policies for local, staging, and production.
 6. Store the production key in the CRM secret manager or root-readable
-   `/etc/therecordbase/crm.env`. Never place it in Vite variables, browser code,
+   `/etc/therecordbase/crm-api.env`. Never place it in the worker environment,
+   Vite variables, browser code,
    screenshots, tickets, logs, or the repository.
 
 The catalog provisioning helper needs temporary Products/Prices write access.
@@ -133,7 +134,7 @@ meter loop.
 ## 4. Set the environment
 
 Copy test IDs into `crm/infra/.env` for local development and live IDs into the
-production secret manager or `/etc/therecordbase/crm.env`. Test and live objects
+production secret manager or `/etc/therecordbase/crm-api.env`. Test and live objects
 are different and cannot be mixed.
 
 ```dotenv
@@ -338,7 +339,7 @@ For non-interactive use, a secrets manager may inject
 script can be run with `sudo --preserve-env=CRM_PLATFORM_OWNER_TEMP_PASSWORD`.
 The environment form is secondary to the hidden prompt: environment variables
 can be inspected by the process owner, so never persist this value in
-`crm.env`, `crm-migrate.env`, systemd, a deployment manifest, CI variables with
+`crm-api.env`, `crm-worker.env`, `crm-migrate.env`, `crm-roles.env`, systemd, a deployment manifest, CI variables with
 command echoing, shell history, source control, logs, or chat. Remove the
 one-shot secret immediately after the command exits.
 
@@ -361,7 +362,7 @@ To promote an additional existing CRM account:
 
    ```bash
    set -a
-   source /etc/therecordbase/crm.env
+   source /etc/therecordbase/crm-api.env
    set +a
    export CRM_DATABASE_URL='postgresql+asyncpg://CRM_SCHEMA_OWNER@HOST/CRM_DATABASE'
    python -m crm.api.platform_owner grant \

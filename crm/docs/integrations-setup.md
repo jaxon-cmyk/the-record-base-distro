@@ -20,7 +20,7 @@ approval rules, scopes, API versions, and subscription lifetimes can change.
 | Stripe Connect | Required for workspace commerce and agency payment routing | Accounts v2 design selected; onboarding and money movement are not yet active | CRM platform plus each workspace |
 | Resend | Required before real verification/recovery email | Outbound adapter plus signed, deduplicated public event receipt implemented; account-email worker wiring is still gated | CRM platform/sending domain |
 | Twilio | Optional paid SMS/voice channel | SMS adapter plus signed, subaccount-mapped, deduplicated public callback receipt implemented; provisioning and inbound normalization remain gated | Dedicated workspace subaccount |
-| Google | Optional calendar/mail connection | OAuth connect, encrypted offline-token persistence, CalendarList health test, revocation, and disconnect implemented; calendar/mail data operations are not | User/workspace connection |
+| Google | Optional calendar/mail connection | OAuth, encrypted offline tokens, writable-calendar selection, free/busy blocking, and idempotent outbound booking events/invites are implemented; inbound event sync and Gmail are not | User/workspace connection |
 | Microsoft | Optional calendar/mail connection | Product contract only; OAuth, sync, token persistence, and UI are not implemented | User/workspace connection |
 | Meta | Optional WhatsApp/Facebook/Instagram channels | Product contract only; app review, OAuth, webhooks, and messaging adapter are not implemented | CRM Meta app plus workspace assets |
 | Google Gemini | Optional AI sales agent | Server-side structured generation, workspace policy, consent checks, audit history, and UI implemented; requires a restricted CRM Gemini key | CRM platform |
@@ -36,7 +36,7 @@ be added to provider allowlists until strict host-to-tenant routing is complete.
 | Twilio messaging | `https://therecordbase.com/api/crm/v1/webhooks/twilio` | Implemented; register only after the subaccount SID/token registry and deployed HTTPS signature test pass |
 | Resend | `https://therecordbase.com/api/crm/v1/webhooks/resend` | Implemented; register only after the endpoint secret is installed and a signed test event is stored |
 | Google OAuth | `https://therecordbase.com/api/crm/v1/integrations/google/callback` | Implemented OAuth callback; this is not a Calendar or Gmail notification receiver |
-| Google Calendar/Gmail notifications | Not assigned | Calendar push/watch, event sync, free/busy merge, booking-event creation, and Gmail watch/receiver are not implemented |
+| Google Calendar/Gmail notifications | Not assigned | Outbound booking does not need a callback. Calendar push/watch, inbound event sync, and Gmail watch/receiver remain unimplemented |
 | Microsoft OAuth/Graph | Not assigned | OAuth callback and change-notification receiver are not implemented |
 | Meta OAuth/messaging | Not assigned | OAuth callback, verification challenge, and event receiver are not implemented |
 
@@ -49,10 +49,15 @@ Google-managed Pub/Sub topic; a guessed HTTP callback is not a substitute.
 
 - Local platform secrets live only in ignored `crm/infra/.env` with mode
   `0600`. `ops/crm/init-local-env.sh` creates the non-provider secrets.
-- Production platform secrets live in the CRM secret manager or
-  `/etc/therecordbase/crm.env` owned by `root:root` with mode `0600`.
+- Production API secrets live in `/etc/therecordbase/crm-api.env`; scheduling
+  worker secrets live in `/etc/therecordbase/crm-worker.env`. Both are owned by
+  `root:root` with mode `0600`, and neither process receives the other's
+  database URL. Stripe/Gemini and API signing keys never enter the worker file.
 - The Alembic schema-owner URL stays separately in
   `/etc/therecordbase/crm-migrate.env`; application services never receive it.
+- Raw PostgreSQL role-provisioning values stay in root-only
+  `/etc/therecordbase/crm-roles.env`. Deployment loads that file only for the
+  pre/post-migration role script and unsets it before service startup.
 - Stripe's platform key and webhook secret are global CRM platform secrets.
   Test, staging, and live use different values.
 - `CRM_INTEGRATION_ENCRYPTION_KEY` is a CRM-only Fernet key used to encrypt
@@ -147,11 +152,14 @@ return-call webhooks, and the provider's non-emergency test flow are configured.
 
 ### Google Calendar and Gmail
 
-The current foundation implements Google's web-server authorization-code flow,
-one-time `state` plus PKCE, offline token exchange, encrypted access/refresh-token
-storage, a CalendarList health check, token revocation, and disconnect. It does
-not yet read or write events. Create separate OAuth web applications for
-local/staging/production and register these exact redirect URIs as applicable:
+The scheduling connector implements Google's web-server authorization-code
+flow, one-time `state` plus PKCE, encrypted offline tokens, writable-calendar
+selection, provider free/busy checks, deterministic booking-event creation,
+guest invitations, health testing, revocation, and disconnect. Provider calls
+run in durable CRM Temporal activities under the separate `crm_worker` database
+role; the anonymous booking request never reads or decrypts OAuth credentials.
+Create separate CRM-only OAuth web applications for local/staging/production
+and register these exact redirect URIs as applicable:
 
 - local: `http://localhost:8010/api/crm/v1/integrations/google/callback`;
 - production: `https://therecordbase.com/api/crm/v1/integrations/google/callback`.
@@ -164,26 +172,92 @@ python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().d
 
 Store its output as `CRM_INTEGRATION_ENCRYPTION_KEY`, then set
 `CRM_GOOGLE_CLIENT_ID`, `CRM_GOOGLE_CLIENT_SECRET`, and the matching exact
-`CRM_GOOGLE_REDIRECT_URL`. Restart the API and confirm Google reports
-`platform_configured: true` through the workspace integration-status endpoint.
-An authenticated member with `calendars.write` can then use:
+`CRM_GOOGLE_REDIRECT_URL`. Put API/OAuth values in `crm-api.env`; put Temporal
+and `CRM_WORKER_DATABASE_URL` in `crm-worker.env` using the distinct non-owner
+PostgreSQL role named exactly `crm_worker`. The API must independently use the
+exact non-owner `crm_runtime` login; only the migration environment may contain
+the schema-owner DSN. Install the PostgreSQL connection and protected
+`CRM_API_POSTGRES_PASSWORD`/`CRM_WORKER_POSTGRES_PASSWORD` values in root-only
+`crm-roles.env`. Deployment runs `provision-runtime-roles.sh` before and after
+Alembic and unsets those values before verification or service startup. The
+migration grants only lookup reads, column-scoped calendar health updates, and
+the appointment/credential/connection/outbox updates required by activities;
+it fails instead of silently advancing if the role is missing. Never reuse TRB database or
+Google credentials. Restart the API and worker, then confirm Google reports
+`platform_configured: true` and the connection capabilities report
+`freebusy_read`, `event_write`, and `scheduling_worker` as true. The worker
+publishes a short-lived Redis heartbeat only after it connects to Temporal, and
+the API/deploy health check fails while that heartbeat is missing. Keep the
+current plaintext Temporal client on a private, access-controlled network; add
+Temporal TLS/client authentication before using any public or untrusted path.
+
+The OAuth consent screen must approve these scopes:
+
+- `openid` and `email` for connection identity;
+- `calendar.calendarlist.readonly` for the destination picker;
+- `calendar.events` for events on selected writable calendars;
+- `calendar.freebusy` for conflict checks.
+
+Older read-only grants must use Connect Google again to approve the new
+scheduling scopes. A reconnect may repair the same Google account, but changing
+to a different Google account requires **Disconnect Google** first. Google token
+revocation is grant-wide for the associated user/project, so attempting to
+revoke an old same-account token after reconnecting would also invalidate the
+fresh token; the callback instead rejects silent account replacement. An
+authenticated member with `calendars.write` can then use:
 
 | Action | API route | Requirement |
 |---|---|---|
 | Begin connection | `POST /api/crm/v1/workspaces/{workspace_id}/integrations/google/authorize` | Open the returned Google authorization URL in the same user's browser |
 | OAuth return | `GET /api/crm/v1/integrations/google/callback` | Google invokes this exact registered URI; the one-time state binds it to the initiating workspace/member |
-| Health test | `POST /api/crm/v1/workspaces/{workspace_id}/integrations/google/test` | Confirms refresh/token use and CalendarList access; it does not prove event sync |
+| Health test | `POST /api/crm/v1/workspaces/{workspace_id}/integrations/google/test` | Refreshes the token and lists destination calendars with their access roles |
+| Create mapped calendar | `POST /api/crm/v1/workspaces/{workspace_id}/calendars` | Requires `Idempotency-Key`; send `provider: "google"` and a Google calendar ID returned by the health test; the API revalidates owner/writer access and replays an identical retry without creating a suffixed duplicate |
+| Read public slots | `GET /api/crm/v1/public/booking/{slug}/slots?date=YYYY-MM-DD` | Rate-limited, limited to the next 90 days, briefly caches display availability, and fails closed if the worker cannot merge Google free/busy with CRM appointments |
+| Book | `POST /api/crm/v1/public/booking/{slug}/bookings` | Requires `Idempotency-Key`; returns `provider_sync_status` and never claims an invite was sent until Google confirms it |
+| Poll booking confirmation | `GET /api/crm/v1/public/booking/{slug}/bookings/{appointment_id}` | Requires the same original `Idempotency-Key`; returns only that booking's minimal status so a slow durable write can become synced, conflict, or action-needed without a false “booked” screen |
 | Disconnect | `DELETE /api/crm/v1/workspaces/{workspace_id}/integrations/google` | Send a unique `Idempotency-Key`; the server revokes Google credentials and removes the stored connection |
 
-The current scope is Calendar read-only connection health. Before adding event
-read/write behavior, request only the narrowest Calendar scopes that the
-implemented feature needs and add incremental authorization rather than
-front-loading mail or broad calendar access. Typical future scheduling needs
-`calendar.events` plus `calendar.freebusy`; do not request broad `calendar`
-access unless the implemented UI actually manages calendars and sharing. A
-public app using sensitive or restricted scopes needs the applicable Google
-brand/scope verification, verified domains, privacy disclosures, and possibly
-a security assessment before production.
+Each CRM appointment uses a deterministic Google event ID and a private
+`crmAppointmentId` property. If insertion times out, the retry retrieves that
+same ID and validates the private property before accepting it, preventing a
+duplicate invite. The booking also captures immutable attendee email and
+display-name snapshots on the appointment. Provider retries use only those
+snapshots, so editing or soft-deleting the mutable contact cannot change the
+recipient or orphan an event that Google already created. Scheduling and
+failure-finalizer activities lock the appointment and outbox state transition,
+so an exhausted retry cannot overwrite a concurrent successful sync. The
+worker has no direct read grant on the contacts table. The activity rechecks
+free/busy immediately before insertion;
+an external conflict changes the appointment to `conflict` instead of silently
+overbooking. Provider errors remain sanitized; retryable failures use bounded
+backoff and move to `dead_letter`/`action_needed` after the hard attempt cap, so
+a provider outage cannot retry or spend forever. A public app using these scopes needs the
+applicable Google brand/scope verification, verified domains, and privacy
+disclosures before production. OAuth projects left in Google's Testing state
+can issue refresh tokens that expire after seven days.
+
+Every physical Google HTTP request, including refreshes and provider retries,
+passes through a Redis-backed project bucket shared by the API and workers.
+Each workspace also has a smaller logical-operation bucket. Configure
+`CRM_GOOGLE_PROJECT_REQUEST_LIMIT_PER_MINUTE` and
+`CRM_GOOGLE_WORKSPACE_REQUEST_LIMIT_PER_MINUTE` at or below the current quotas
+shown for the dedicated CRM Google Cloud project; the defaults are deliberately
+conservative, not a claim about Google's account-specific allowance.
+`CRM_GOOGLE_QUOTA_RECOVERY_RESERVE_PERCENT` keeps capacity for token refresh,
+disconnect cleanup, and deterministic event reconciliation. A real Google 429
+opens a short shared circuit breaker for normal traffic while recovery calls
+remain bounded by the hard ceiling. If Redis is unavailable in production,
+provider work fails closed rather than bypassing the guard.
+
+Repository tests use provider fakes to cover adapter contracts, idempotent event
+writes, and UI states. PostgreSQL CI applies migration `0009` with the exact
+worker login and runs the runtime-role verifier. Automated Temporal retry,
+dead-letter, heartbeat, and live-provider acceptance coverage is still a release
+gate; no repository test proves a live Google tenant, production Temporal
+cluster, DNS/consent verification, or provider approval.
+Before enabling customers, complete one staging booking with a dedicated test
+Google account and verify free/busy blocking, exactly one event, exactly one
+guest invitation, heartbeat failure behavior, retry recovery, and disconnect.
 
 Calendar push channels require a public HTTPS receiver with a valid
 certificate. Persist the unique channel ID, opaque resource ID, non-sensitive
@@ -194,17 +268,18 @@ with the stored sync token. Handle an invalid sync token (`410 Gone`) with a
 new full sync. Replace channels before expiration; Calendar channels do not
 renew automatically and message numbers are not contiguous.
 
-Gmail push is not a direct Calendar-style callback. It requires a Google Cloud
+Inbound Calendar synchronization is still a separate launch gate. There is no
+implemented reschedule, cancellation, `events.watch`, sync-token, `410`
+recovery, or watch-renewal path yet, so externally moved/cancelled Google events
+do not update CRM. Gmail push is not a direct Calendar-style callback. It requires a Google Cloud
 Pub/Sub topic and subscription, with publisher access granted to
 `gmail-api-push@system.gserviceaccount.com`. Renew each mailbox `watch` at least
 every seven days (Google recommends daily), consume `historyId` with
 `history.list`, and run reconciliation because notifications can be delayed or
 dropped. For a push subscription, enable authenticated push and validate the
 Google-signed OIDC token's signature, issuer, audience, expected service-account
-email, and `email_verified` claim. Calendar push/watch, event synchronization,
-free/busy merging, booking-event creation, and Gmail watch/notification routes
-remain unimplemented; a successful OAuth health test must not be represented as
-those features being available.
+email, and `email_verified` claim. A successful outbound scheduling test must
+not be represented as inbound Calendar or Gmail synchronization.
 
 ### Microsoft 365
 
@@ -263,9 +338,10 @@ platform spend cap, and the organization kill switch in place.
 1. Start the isolated local stack and confirm the API/database boundary.
 2. Connect only Stripe test/Sandbox resources; run Checkout, Portal, webhook,
    idempotency, replay, and owner-access tests.
-3. Connect a test Google OAuth application through the implemented callback and
-   run the CalendarList health test. Do not enable calendar booking/sync or Gmail
-   claims until their separate data and notification routes land.
+3. Connect a test Google OAuth application through the implemented callback,
+   run the CalendarList health test, and canary the implemented outbound
+   free/busy plus booking-event path. Do not enable inbound Calendar sync,
+   external reschedule/cancel, or Gmail claims until those routes land.
 4. Wire Resend and Twilio to sandbox/test resources after their public webhook
    routers and durable workers land. Never test real outbound messages against
    an unapproved destination.
@@ -287,7 +363,8 @@ curl -fsS http://127.0.0.1:8010/api/crm/v1/health
 curl -fsS https://therecordbase.com/api/crm/v1/health
 ```
 
-The process readiness endpoint proves the API/database path. The authenticated
+The process readiness endpoint proves the API/database/Redis path and, whenever
+Google scheduling is configured, requires the short-lived worker heartbeat. The authenticated
 workspace endpoint below reports platform configuration separately from actual
 workspace connection state; it never treats configured credentials as proof
 that onboarding or provider approval succeeded.
@@ -300,9 +377,10 @@ curl -fsS --cookie CRM_SESSION_COOKIES \
 For Stripe, also run `ops/crm/check-stripe-config.sh`, a test Checkout, a signed
 test webhook, and an authenticated platform-owner overview read. For Resend and
 Twilio, send a signed test event and confirm a deduplicated receipt. Google has
-an OAuth/CalendarList health foundation only. Microsoft, Meta, and Stripe
-Connect remain setup-only/foundation states until their onboarding callbacks,
-token lifecycle, provider health polling, and end-to-end tests land.
+OAuth, CalendarList, outbound free/busy, and deterministic booking-event support;
+inbound Calendar synchronization and Gmail remain gated. Microsoft, Meta, and
+Stripe Connect remain setup-only/foundation states until their onboarding
+callbacks, token lifecycle, provider health polling, and end-to-end tests land.
 
 Provider health must eventually report environment, connection owner, last
 success, last verified event, capability/approval state, and a sanitized error;

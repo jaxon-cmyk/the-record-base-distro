@@ -8,6 +8,10 @@ readonly PYTHON_BIN="${CRM_PYTHON_BIN:-$REPO_ROOT/.venv-crm/bin/python}"
 : "${CRM_DATABASE_URL:?CRM_DATABASE_URL must be set in the dedicated CRM environment}"
 : "${CRM_JWT_SECRET:?CRM_JWT_SECRET must be set in the dedicated CRM environment}"
 : "${CRM_REFRESH_SECRET:?CRM_REFRESH_SECRET must be set in the dedicated CRM environment}"
+if [[ -n "${CRM_WORKER_DATABASE_URL:-}" ]]; then
+  echo "CRM_WORKER_DATABASE_URL must not be visible to the CRM API process." >&2
+  exit 1
+fi
 
 CRM_API_HOST="${CRM_API_HOST:-127.0.0.1}"
 CRM_API_PORT="${CRM_API_PORT:-8010}"

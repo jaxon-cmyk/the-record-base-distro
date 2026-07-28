@@ -1,0 +1,33 @@
+# Install as /etc/therecordbase/crm-worker.env with owner root:root and mode
+# 0600. The worker must never receive the API runtime DSN, Stripe/Gemini keys,
+# API signing keys, or TRB credentials. ops/crm/start-worker.sh installs a
+# non-routable CRM_DATABASE_URL sentinel because the shared Settings schema
+# requires that field; all worker database I/O uses CRM_WORKER_DATABASE_URL.
+
+CRM_ENVIRONMENT=production
+CRM_WORKER_DATABASE_URL=postgresql+asyncpg://crm_worker:CRM_WORKER_PASSWORD@CRM_DB_HOST:5432/CRM_DB_NAME
+CRM_REDIS_URL=rediss://:CRM_REDIS_PASSWORD@CRM_REDIS_HOST:6379/0
+CRM_TEMPORAL_ADDRESS=CRM_TEMPORAL_HOST:7233
+CRM_TEMPORAL_NAMESPACE=crm-production
+CRM_TEMPORAL_TASK_QUEUE=crm-production
+
+# These worker-only random values satisfy shared configuration validation but
+# grant no API session-signing authority. Generate three different secrets.
+CRM_JWT_SECRET=REPLACE_WITH_WORKER_ONLY_RANDOM_VALUE_AT_LEAST_32_BYTES
+CRM_REFRESH_SECRET=REPLACE_WITH_DIFFERENT_WORKER_ONLY_RANDOM_VALUE_AT_LEAST_32_BYTES
+CRM_ACTION_TOKEN_SECRET=REPLACE_WITH_THIRD_WORKER_ONLY_RANDOM_VALUE_AT_LEAST_32_BYTES
+CRM_COOKIE_SECURE=true
+CRM_BILLING_ENABLED=false
+
+# The scheduling activity alone receives the key material needed to refresh and
+# decrypt CRM Google connections. Use the same CRM-only Google OAuth app and
+# Fernet key as the API environment; never copy TRB values.
+CRM_INTEGRATION_ENCRYPTION_KEY=REPLACE_WITH_CRM_ONLY_FERNET_KEY
+CRM_GOOGLE_CLIENT_ID=REPLACE_WITH_GOOGLE_CLIENT_ID
+CRM_GOOGLE_CLIENT_SECRET=REPLACE_WITH_GOOGLE_CLIENT_SECRET
+CRM_GOOGLE_REDIRECT_URL=https://therecordbase.com/api/crm/v1/integrations/google/callback
+CRM_GOOGLE_PROJECT_REQUEST_LIMIT_PER_MINUTE=600
+CRM_GOOGLE_WORKSPACE_REQUEST_LIMIT_PER_MINUTE=120
+CRM_GOOGLE_QUOTA_RECOVERY_RESERVE_PERCENT=20
+
+# Do not store CRM_PLATFORM_OWNER_TEMP_PASSWORD in this file.

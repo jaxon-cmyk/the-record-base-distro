@@ -15,9 +15,13 @@ import pytest
 from twilio.request_validator import RequestValidator
 
 from crm.api.providers import (
+    GOOGLE_CALENDAR_EVENTS_SCOPE,
+    GOOGLE_CALENDAR_FREE_BUSY_SCOPE,
+    GOOGLE_CALENDAR_LIST_SCOPE,
     GOOGLE_SCOPES,
     GoogleCalendarOAuthClient,
     GoogleOAuthConfig,
+    GoogleOAuthError,
     IntegrationCredentialCipher,
     MessageDispatch,
     MessageDispatcher,
@@ -125,7 +129,9 @@ async def test_google_calendar_adapter_uses_exact_scopes_and_sanitizes_credentia
         )
         query = parse_qs(authorization.query)
         assert query["scope"] == [" ".join(GOOGLE_SCOPES)]
-        assert "calendar.events" not in query["scope"][0]
+        assert GOOGLE_CALENDAR_LIST_SCOPE in GOOGLE_SCOPES
+        assert GOOGLE_CALENDAR_EVENTS_SCOPE in GOOGLE_SCOPES
+        assert GOOGLE_CALENDAR_FREE_BUSY_SCOPE in GOOGLE_SCOPES
         token = await adapter.exchange_code(code="provider-code", code_verifier="verifier")
         identity = await adapter.identity(token.access_token)
         calendars = await adapter.list_calendars(token.access_token)
@@ -144,6 +150,241 @@ async def test_google_calendar_adapter_uses_exact_scopes_and_sanitizes_credentia
     assert cipher.decrypt_mapping(ciphertext) == {"access_token": "private-access"}
     with pytest.raises(ValueError, match="cannot be decrypted"):
         cipher.decrypt_mapping(ciphertext[:-1] + ("A" if ciphertext[-1] != "A" else "B"))
+
+
+@pytest.mark.asyncio
+async def test_google_calendar_free_busy_and_deterministic_event_write_contract():
+    captured: list[httpx.Request] = []
+    event_id = "crm0abc123def456"
+    event_payload = {
+        "id": event_id,
+        "status": "confirmed",
+        "htmlLink": "https://calendar.google.com/calendar/event?eid=safe",
+        "etag": '"event-version"',
+        "summary": "Consultation — Guest",
+        "start": {"dateTime": "2026-08-03T15:00:00Z", "timeZone": "UTC"},
+        "end": {"dateTime": "2026-08-03T15:30:00Z", "timeZone": "UTC"},
+        "attendees": [{"email": "guest@example.com"}],
+        "extendedProperties": {
+            "private": {
+                "crm_workspace_id": "workspace-1",
+                "crm_appointment_id": "appointment-1",
+            }
+        },
+    }
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        if request.url.path.endswith("/freeBusy"):
+            return httpx.Response(
+                200,
+                json={
+                    "calendars": {
+                        "primary@example.com": {
+                            "busy": [
+                                {
+                                    "start": "2026-08-03T16:00:00Z",
+                                    "end": "2026-08-03T17:00:00Z",
+                                }
+                            ]
+                        }
+                    }
+                },
+            )
+        if request.method == "POST" and request.url.path.endswith("/events"):
+            return httpx.Response(200, json=event_payload)
+        if request.method == "GET" and request.url.path.endswith(f"/events/{event_id}"):
+            return httpx.Response(200, json=event_payload)
+        raise AssertionError(f"Unexpected Google request: {request.method} {request.url}")
+
+    config = GoogleOAuthConfig(
+        client_id="google-client-id",
+        client_secret="private-client-secret",
+        redirect_uri="https://crm.example.com/api/crm/v1/integrations/google/callback",
+    )
+    start = datetime(2026, 8, 3, 15, 0, tzinfo=timezone.utc)
+    end = start + timedelta(minutes=30)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        adapter = GoogleCalendarOAuthClient(config, http_client=http_client)
+        availability = await adapter.free_busy(
+            "private-access-token",
+            calendar_ids=("primary@example.com",),
+            time_min=start,
+            time_max=start + timedelta(days=1),
+            timezone_name="UTC",
+        )
+        inserted = await adapter.insert_event(
+            "private-access-token",
+            calendar_id="primary@example.com",
+            event_id=event_id,
+            summary="Consultation — Guest",
+            start=start,
+            end=end,
+            timezone_name="UTC",
+            attendee_emails=("guest@example.com", "GUEST@example.com"),
+            description="Scheduled by the standalone CRM",
+            extended_properties={
+                "crm_workspace_id": "workspace-1",
+                "crm_appointment_id": "appointment-1",
+            },
+        )
+        fetched = await adapter.get_event(
+            "private-access-token",
+            calendar_id="primary@example.com",
+            event_id=event_id,
+        )
+
+    assert availability.intervals_for("primary@example.com")[0].start == datetime(
+        2026, 8, 3, 16, 0, tzinfo=timezone.utc
+    )
+    assert inserted.id == event_id
+    assert inserted.calendar_id == "primary@example.com"
+    assert inserted.attendee_emails == ("guest@example.com",)
+    assert fetched.private_extended_properties == {
+        "crm_workspace_id": "workspace-1",
+        "crm_appointment_id": "appointment-1",
+    }
+
+    free_busy_payload = json.loads(captured[0].content)
+    insert_payload = json.loads(captured[1].content)
+    assert free_busy_payload == {
+        "timeMin": "2026-08-03T15:00:00Z",
+        "timeMax": "2026-08-04T15:00:00Z",
+        "items": [{"id": "primary@example.com"}],
+        "timeZone": "UTC",
+    }
+    assert parse_qs(captured[1].url.query.decode())["sendUpdates"] == ["all"]
+    assert insert_payload["id"] == event_id
+    assert insert_payload["transparency"] == "opaque"
+    assert insert_payload["attendees"] == [
+        {"email": "guest@example.com", "responseStatus": "needsAction"}
+    ]
+    assert insert_payload["extendedProperties"]["private"]["crm_workspace_id"] == (
+        "workspace-1"
+    )
+    assert captured[2].method == "GET"
+
+
+@pytest.mark.asyncio
+async def test_google_calendar_errors_are_fail_closed_and_sanitized():
+    requests = 0
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal requests
+        requests += 1
+        if request.url.path.endswith("/freeBusy"):
+            return httpx.Response(
+                200,
+                json={
+                    "calendars": {
+                        "primary@example.com": {
+                            "errors": [
+                                {
+                                    "domain": "calendar",
+                                    "reason": "private-provider-detail",
+                                }
+                            ]
+                        }
+                    }
+                },
+            )
+        raise AssertionError("Input validation should prevent an HTTP request")
+
+    adapter_config = GoogleOAuthConfig(
+        client_id="google-client-id",
+        client_secret="private-client-secret",
+        redirect_uri="https://crm.example.com/api/crm/v1/integrations/google/callback",
+    )
+    start = datetime(2026, 8, 3, 15, 0, tzinfo=timezone.utc)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        adapter = GoogleCalendarOAuthClient(adapter_config, http_client=http_client)
+        with pytest.raises(GoogleOAuthError) as caught:
+            await adapter.free_busy(
+                "private-access-token",
+                calendar_ids=("primary@example.com",),
+                time_min=start,
+                time_max=start + timedelta(days=1),
+            )
+        with pytest.raises(ValueError, match="event ID"):
+            await adapter.insert_event(
+                "private-access-token",
+                calendar_id="primary@example.com",
+                event_id="not-a-google-event-id",
+                summary="Consultation",
+                start=start,
+                end=start + timedelta(minutes=30),
+                timezone_name="UTC",
+            )
+
+    assert caught.value.code == "calendar_mapping_invalid"
+    assert caught.value.retryable is False
+    assert "private-provider-detail" not in str(caught.value)
+    assert "private-access-token" not in str(caught.value)
+    assert requests == 1
+
+
+@pytest.mark.asyncio
+async def test_google_calendar_403_quota_errors_remain_retryable():
+    async def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            403,
+            json={
+                "error": {
+                    "errors": [
+                        {"domain": "usageLimits", "reason": "userRateLimitExceeded"}
+                    ]
+                }
+            },
+        )
+
+    config = GoogleOAuthConfig(
+        client_id="google-client-id",
+        client_secret="private-client-secret",
+        redirect_uri="https://crm.example.com/api/crm/v1/integrations/google/callback",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        adapter = GoogleCalendarOAuthClient(config, http_client=http_client)
+        with pytest.raises(GoogleOAuthError) as caught:
+            await adapter.list_calendars("private-access-token")
+
+    assert caught.value.code == "rate_limited"
+    assert caught.value.retryable is True
+
+
+@pytest.mark.asyncio
+async def test_google_calendar_insert_rejects_a_mismatched_provider_event_id():
+    async def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "id": "different0event0id",
+                "status": "confirmed",
+                "start": {"dateTime": "2026-08-03T15:00:00Z"},
+                "end": {"dateTime": "2026-08-03T15:30:00Z"},
+            },
+        )
+
+    config = GoogleOAuthConfig(
+        client_id="google-client-id",
+        client_secret="private-client-secret",
+        redirect_uri="https://crm.example.com/api/crm/v1/integrations/google/callback",
+    )
+    start = datetime(2026, 8, 3, 15, 0, tzinfo=timezone.utc)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        adapter = GoogleCalendarOAuthClient(config, http_client=http_client)
+        with pytest.raises(GoogleOAuthError) as caught:
+            await adapter.insert_event(
+                "private-access-token",
+                calendar_id="primary@example.com",
+                event_id="crm0abc123def456",
+                summary="Consultation",
+                start=start,
+                end=start + timedelta(minutes=30),
+                timezone_name="UTC",
+            )
+
+    assert caught.value.code == "invalid_event_response"
+    assert caught.value.retryable is False
 
 
 @pytest.mark.asyncio

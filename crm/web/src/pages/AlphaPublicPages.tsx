@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
   CalendarDays,
   Check,
+  CircleAlert,
   CircleCheck,
   Clock3,
   KeyRound,
@@ -16,7 +17,7 @@ import {
 import { BrandMark, Button, Pill } from '../components/UI';
 import { demoCalendars, demoLeadForms } from '../data/demoAlpha';
 import { CRMApiError, crmApi } from '../lib/api';
-import type { BookingSlot, LeadFormField, PublicBookingCalendar, PublicLeadForm } from '../lib/types';
+import type { BookingResponse, BookingSlot, LeadFormField, PublicBookingCalendar, PublicLeadForm } from '../lib/types';
 import { useCRM } from '../state/CRMContext';
 
 function PublicFlowShell({ children }: { children: React.ReactNode }) {
@@ -198,17 +199,101 @@ function DynamicLeadField({ field }: { field: LeadFormField }) {
   return <label>{field.label}{field.required && ' *'}<input name={field.key} required={field.required} type={field.type} /></label>;
 }
 
-function demoSlots(date: string, durationMinutes: number): BookingSlot[] {
+function zonedDateTimeIso(date: string, hour: number, timezone: string) {
+  const [year, month, day] = date.split('-').map(Number);
+  const target = Date.UTC(year, month - 1, day, hour);
+  let guess = target;
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const parts = Object.fromEntries(formatter.formatToParts(new Date(guess)).map((part) => [part.type, part.value]));
+    const rendered = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour), Number(parts.minute), Number(parts.second));
+    guess += target - rendered;
+  }
+  return new Date(guess).toISOString();
+}
+
+function demoSlots(date: string, durationMinutes: number, timezone: string): BookingSlot[] {
   return [9, 10, 13, 14, 15].map((hour) => {
-    const start = new Date(`${date}T${String(hour).padStart(2, '0')}:00:00`);
+    const start = new Date(zonedDateTimeIso(date, hour, timezone));
     return { start_at: start.toISOString(), end_at: new Date(start.getTime() + durationMinutes * 60_000).toISOString() };
   });
+}
+
+function dateInputValue(date: Date, timezone: string) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const value = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${value.year}-${value.month}-${value.day}`;
+}
+
+function tomorrowDateInput(timezone: string) {
+  const today = dateInputValue(new Date(), timezone);
+  const [year, month, day] = today.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
+}
+
+function bookingConfirmationCopy(booking: BookingResponse, isDemo: boolean) {
+  if (isDemo) return 'This is a demo appointment; no external invite was sent.';
+  if (booking.provider === 'google' && booking.provider_sync_status === 'synced') return 'Your Google Calendar invitation was created and sent to the email address you provided.';
+  if (booking.provider === 'google' && booking.provider_sync_status === 'pending') return 'Your request is saved while we verify the time and create the Google Calendar invitation. Keep this page open for confirmation.';
+  if (booking.provider === 'google' && booking.provider_sync_status === 'conflict') return 'Google Calendar now shows this time as busy, so the appointment and invitation were not confirmed. Please return to the booking page and choose another time.';
+  if (booking.provider === 'google' && booking.provider_sync_status === 'action_needed') return 'Your request is saved, but the Google Calendar invitation could not be created. Please contact the team if you need immediate confirmation.';
+  return 'Your appointment is saved in the CRM calendar. No external calendar invitation was sent.';
+}
+
+function bookingConfirmationTitle(booking: BookingResponse, isDemo: boolean) {
+  if (isDemo || booking.provider !== 'google' || booking.provider_sync_status === 'synced') return 'You’re booked.';
+  if (booking.provider_sync_status === 'pending') return 'Confirming your appointment…';
+  if (booking.provider_sync_status === 'conflict') return 'This time could not be confirmed.';
+  if (booking.provider_sync_status === 'action_needed') return 'Your request needs calendar attention.';
+  return 'Your booking status is being checked.';
+}
+
+type BookingRequestPayload = {
+  start_at: string;
+  first_name: string;
+  last_name: string;
+  email: string;
+  phone?: string;
+  timezone: string;
+};
+
+function bookingRequestFingerprint(payload: BookingRequestPayload) {
+  return JSON.stringify({
+    email: payload.email.toLowerCase(),
+    first_name: payload.first_name,
+    last_name: payload.last_name,
+    phone: payload.phone || '',
+    start_at: payload.start_at,
+    timezone: payload.timezone,
+  });
+}
+
+function isAmbiguousBookingFailure(error: unknown) {
+  return !(error instanceof CRMApiError)
+    || error.status === 408
+    || error.status === 425
+    || error.status === 429
+    || error.status >= 500;
 }
 
 export function PublicBookingPage() {
   const { workspaceSlug = '', calendarSlug = '' } = useParams();
   const isDemo = workspaceSlug === 'demo';
-  const defaultDate = useMemo(() => new Date(Date.now() + 86_400_000).toISOString().slice(0, 10), []);
+  const defaultDate = useMemo(() => tomorrowDateInput(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'), []);
   const [calendar, setCalendar] = useState<PublicBookingCalendar | null>(null);
   const [date, setDate] = useState(defaultDate);
   const [slots, setSlots] = useState<BookingSlot[]>([]);
@@ -216,32 +301,178 @@ export function PublicBookingPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [booked, setBooked] = useState<{ start_at: string; status: string } | null>(null);
+  const [booked, setBooked] = useState<BookingResponse | null>(null);
+  const [bookingIdempotencyKey, setBookingIdempotencyKey] = useState('');
+  const [providerUnavailable, setProviderUnavailable] = useState(false);
+  const bookingGeneration = useRef(0);
+  const bookingSubmission = useRef<{ key: string; fingerprint: string } | null>(null);
+  const bookingRequestInFlight = useRef<string | null>(null);
+
+  function resetBookingSubmission() {
+    bookingSubmission.current = null;
+  }
 
   useEffect(() => {
+    const generation = bookingGeneration.current + 1;
+    bookingGeneration.current = generation;
     let active = true;
+    setCalendar(null);
+    setBooked(null);
+    setBookingIdempotencyKey('');
+    bookingSubmission.current = null;
+    bookingRequestInFlight.current = null;
+    setSlots([]);
+    setSelected(null);
+    setError('');
+    setProviderUnavailable(false);
+    setSubmitting(false);
+    setLoading(true);
     const load = isDemo ? Promise.resolve(demoCalendars.find((item) => (item.public_id || item.slug) === calendarSlug)) : crmApi.calendars.publicGet(calendarSlug);
-    load.then((item) => { if (active) setCalendar(item || null); }).catch((loadError) => { if (active) setError(loadError instanceof Error ? loadError.message : 'This booking page is unavailable.'); }).finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+    load.then((item) => {
+      if (!active) return;
+      setCalendar(item || null);
+      if (item) setDate(tomorrowDateInput(item.timezone));
+    }).catch((loadError) => {
+      if (!active) return;
+      setCalendar(null);
+      setError(loadError instanceof Error ? loadError.message : 'This booking page is unavailable.');
+    }).finally(() => { if (active) setLoading(false); });
+    return () => {
+      active = false;
+      if (bookingGeneration.current === generation) bookingGeneration.current += 1;
+    };
   }, [calendarSlug, isDemo]);
 
   useEffect(() => {
     if (!calendar) return;
+    let active = true;
+    resetBookingSubmission();
     setSelected(null);
-    const load = isDemo ? Promise.resolve(demoSlots(date, calendar.duration_minutes)) : crmApi.calendars.slots(calendarSlug, date);
-    load.then(setSlots).catch((slotError) => setError(slotError instanceof Error ? slotError.message : 'Availability could not be loaded.'));
+    setSlots([]);
+    setError('');
+    setProviderUnavailable(false);
+    const load = isDemo ? Promise.resolve(demoSlots(date, calendar.duration_minutes, calendar.timezone)) : crmApi.calendars.slots(calendarSlug, date);
+    load.then((nextSlots) => { if (active) setSlots(nextSlots); }).catch((slotError) => {
+      if (!active) return;
+      if (slotError instanceof CRMApiError && slotError.status === 503) setProviderUnavailable(true);
+      setError(slotError instanceof Error ? slotError.message : 'Availability could not be loaded.');
+    });
+    return () => { active = false; };
   }, [calendar, calendarSlug, date, isDemo]);
 
+  useEffect(() => {
+    if (
+      isDemo
+      || booked?.provider !== 'google'
+      || booked.provider_sync_status !== 'pending'
+      || !booked.appointment_id
+      || !bookingIdempotencyKey
+    ) return;
+    const generation = bookingGeneration.current;
+    const appointmentId = booked.appointment_id;
+    let active = true;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let attempt = 0;
+    const stillCurrent = () => active && bookingGeneration.current === generation;
+    const scheduleNext = () => {
+      if (!stillCurrent()) return;
+      const delay = Math.min(1_500 * (2 ** attempt), 35_000);
+      attempt += 1;
+      retryTimer = setTimeout(() => { void poll(); }, delay);
+    };
+    const poll = async () => {
+      try {
+        const latest = await crmApi.calendars.bookingStatus(
+          calendarSlug, appointmentId, bookingIdempotencyKey,
+        );
+        if (!stillCurrent()) return;
+        setBooked(latest);
+        if (latest.provider_sync_status === 'pending') scheduleNext();
+      } catch {
+        // A transient network/rate-limit failure must not turn a pending
+        // provider write into a false confirmation. Keep checking with bounded
+        // backoff for as long as this booking page remains open.
+        scheduleNext();
+      }
+    };
+    void poll();
+    return () => {
+      active = false;
+      if (retryTimer) clearTimeout(retryTimer);
+    };
+  }, [booked?.appointment_id, booked?.provider, booked?.provider_sync_status, bookingIdempotencyKey, calendarSlug, isDemo]);
+
   async function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (!selected) return; setSubmitting(true); setError('');
+    event.preventDefault();
+    if (!selected || bookingRequestInFlight.current) return;
+    setSubmitting(true);
+    setError('');
+    const generation = bookingGeneration.current;
+    const isCurrentBookingPage = () => bookingGeneration.current === generation;
     const element = event.currentTarget;
-    const payload = { start_at: selected.start_at, first_name: fieldValue(element, 'first_name'), last_name: fieldValue(element, 'last_name'), email: fieldValue(element, 'email'), phone: fieldValue(element, 'phone') || undefined, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };
-    try { const result = isDemo ? { start_at: selected.start_at, status: 'booked' } : await crmApi.calendars.book(calendarSlug, payload); setBooked(result); }
-    catch (submitError) { setError(submitError instanceof CRMApiError && submitError.status === 409 ? 'That time was just booked. Choose another available time.' : submitError instanceof Error ? submitError.message : 'The appointment could not be booked.'); }
-    finally { setSubmitting(false); }
+    const payload: BookingRequestPayload = { start_at: selected.start_at, first_name: fieldValue(element, 'first_name'), last_name: fieldValue(element, 'last_name'), email: fieldValue(element, 'email'), phone: fieldValue(element, 'phone') || undefined, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+    const fingerprint = bookingRequestFingerprint(payload);
+    if (!bookingSubmission.current || bookingSubmission.current.fingerprint !== fingerprint) {
+      bookingSubmission.current = { key: crypto.randomUUID(), fingerprint };
+    }
+    const idempotencyKey = bookingSubmission.current.key;
+    bookingRequestInFlight.current = idempotencyKey;
+    try {
+      const result: BookingResponse = isDemo
+        ? { start_at: selected.start_at, status: 'booked', provider: 'crm', provider_sync_status: 'not_applicable' }
+        : await crmApi.calendars.book(calendarSlug, payload, idempotencyKey);
+      if (isCurrentBookingPage()) {
+        if (bookingSubmission.current?.key === idempotencyKey) resetBookingSubmission();
+        setBookingIdempotencyKey(isDemo ? '' : idempotencyKey);
+        setBooked(result);
+      }
+    } catch (submitError) {
+      if (!isCurrentBookingPage()) return;
+      if (
+        !isAmbiguousBookingFailure(submitError)
+        && bookingSubmission.current?.key === idempotencyKey
+      ) resetBookingSubmission();
+      if (submitError instanceof CRMApiError && submitError.status === 409) {
+        setSelected(null);
+        setError('That time was just booked. Refreshing the latest availability…');
+        try {
+          const refreshedSlots = await crmApi.calendars.slots(calendarSlug, date);
+          if (!isCurrentBookingPage()) return;
+          setSlots(refreshedSlots);
+          setProviderUnavailable(false);
+          setError('That time was just booked. Availability has been refreshed—choose another open time.');
+        } catch (refreshError) {
+          if (!isCurrentBookingPage()) return;
+          setSlots([]);
+          const unavailable = refreshError instanceof CRMApiError && refreshError.status === 503;
+          setProviderUnavailable(unavailable);
+          setError(unavailable
+            ? 'That time was just booked, and Google availability is temporarily unavailable. Please try again shortly.'
+            : 'That time was just booked, but the latest availability could not be loaded. Please refresh and try again.');
+        }
+      } else {
+        setError(submitError instanceof Error ? submitError.message : 'The appointment could not be booked.');
+      }
+    }
+    finally {
+      if (bookingRequestInFlight.current === idempotencyKey) {
+        bookingRequestInFlight.current = null;
+      }
+      if (isCurrentBookingPage()) setSubmitting(false);
+    }
   }
 
   if (loading) return <PublicFlowShell><div className="flow-loading"><LoaderCircle className="spin" /> Loading availability…</div></PublicFlowShell>;
   if (!calendar) return <PublicFlowShell><section className="public-flow-card"><h1>Booking page unavailable</h1><p>{error || 'This calendar was not found.'}</p></section></PublicFlowShell>;
-  return <PublicFlowShell><section className="public-flow-card booking-card"><Pill tone={isDemo || calendar.provider_status !== 'connected' ? 'amber' : 'green'}>{isDemo ? 'Demo booking' : calendar.provider_status === 'connected' ? 'Calendar connected' : 'CRM calendar · provider not connected'}</Pill><span className="flow-icon"><CalendarDays size={24} /></span><h1>{calendar.name}</h1><p><Clock3 size={14} /> {calendar.duration_minutes} minutes · {calendar.timezone}</p>{booked ? <div className="flow-success"><CircleCheck size={30} /><h2>You’re booked.</h2><p>{new Date(booked.start_at).toLocaleString([], { dateStyle: 'full', timeStyle: 'short' })}</p><small>{isDemo ? 'This is a demo appointment; no external invite was sent.' : 'The appointment is saved in CRM. External calendar invitations depend on provider connection status.'}</small></div> : <div className="booking-layout"><div className="booking-slots"><label>Choose a date<input type="date" min={new Date().toISOString().slice(0, 10)} value={date} onChange={(event) => setDate(event.target.value)} /></label><div>{slots.length ? slots.map((slot) => <button type="button" key={slot.start_at} className={selected?.start_at === slot.start_at ? 'selected' : ''} onClick={() => setSelected(slot)}>{new Date(slot.start_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}{selected?.start_at === slot.start_at && <Check size={14} />}</button>) : <p>No open times on this date.</p>}</div></div><form className="public-capture-form" onSubmit={submit}><div className="form-row"><label>First name<input required name="first_name" /></label><label>Last name<input required name="last_name" /></label></div><label>Email<input required name="email" type="email" /></label><label>Phone (optional)<input name="phone" type="tel" /></label>{error && <div className="form-error">{error}</div>}<Button type="submit" disabled={!selected || submitting}>{submitting ? 'Booking…' : selected ? 'Confirm appointment' : 'Choose a time'} <ArrowRight size={16} /></Button></form></div>}</section></PublicFlowShell>;
+  const googleLinked = calendar.provider === 'google' && (calendar.provider_status === 'ready' || calendar.provider_status === 'connected') && !providerUnavailable;
+  const providerLabel = isDemo ? 'Demo booking' : providerUnavailable ? 'Scheduling temporarily unavailable' : googleLinked ? 'Google Calendar connected' : calendar.provider === 'google' ? 'Google connection needs attention' : 'CRM-only booking';
+  const bookingSyncStatus = booked?.provider_sync_status;
+  const confirmationState = booked?.provider === 'google' && bookingSyncStatus === 'pending'
+    ? 'pending'
+    : booked?.provider === 'google' && bookingSyncStatus === 'conflict'
+      ? 'conflict'
+      : booked?.provider === 'google' && bookingSyncStatus === 'action_needed'
+        ? 'action-needed'
+        : 'confirmed';
+  return <PublicFlowShell><section className="public-flow-card booking-card"><Pill tone={isDemo || !googleLinked ? 'amber' : 'green'}>{providerLabel}</Pill><span className="flow-icon"><CalendarDays size={24} /></span><h1>{calendar.name}</h1><p><Clock3 size={14} /> {calendar.duration_minutes} minutes · {calendar.timezone}</p>{booked ? <div className={`flow-success booking-confirmation booking-confirmation--${confirmationState}`} role={confirmationState === 'pending' ? 'status' : confirmationState === 'confirmed' ? undefined : 'alert'} aria-live="polite">{confirmationState === 'pending' ? <LoaderCircle className="spin" size={30} /> : confirmationState === 'confirmed' ? <CircleCheck size={30} /> : <CircleAlert size={30} />}<h2>{bookingConfirmationTitle(booked, isDemo)}</h2><p>{new Date(booked.start_at).toLocaleString([], { dateStyle: 'full', timeStyle: 'short', timeZone: calendar.timezone })} ({calendar.timezone})</p><small>{bookingConfirmationCopy(booked, isDemo)}</small></div> : <div className="booking-layout"><div className="booking-slots"><label>Choose a date<input type="date" min={dateInputValue(new Date(), calendar.timezone)} value={date} disabled={submitting} onChange={(event) => { resetBookingSubmission(); setDate(event.target.value); }} /></label><small>Times shown in {calendar.timezone}.</small><div>{slots.length ? slots.map((slot) => <button type="button" key={slot.start_at} className={selected?.start_at === slot.start_at ? 'selected' : ''} disabled={submitting} onClick={() => { if (selected?.start_at !== slot.start_at) resetBookingSubmission(); setSelected(slot); }}>{new Date(slot.start_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: calendar.timezone, timeZoneName: 'short' })}{selected?.start_at === slot.start_at && <Check size={14} />}</button>) : <p>No open times on this date.</p>}</div></div><form className="public-capture-form" onSubmit={submit} onChange={resetBookingSubmission}><div className="form-row"><label>First name<input required disabled={submitting} name="first_name" /></label><label>Last name<input required disabled={submitting} name="last_name" /></label></div><label>Email<input required disabled={submitting} maxLength={320} name="email" type="email" /></label><label>Phone (optional)<input disabled={submitting} name="phone" type="tel" /></label>{googleLinked && <div className="integration-success"><CalendarDays size={15} /><span>We’ll send a Google Calendar invitation after the booking is confirmed.</span></div>}{error && <div className="form-error">{error}</div>}<Button type="submit" disabled={!selected || submitting || providerUnavailable}>{submitting ? 'Booking…' : selected ? 'Confirm appointment' : 'Choose a time'} <ArrowRight size={16} /></Button></form></div>}</section></PublicFlowShell>;
 }

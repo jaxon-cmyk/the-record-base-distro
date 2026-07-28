@@ -22,7 +22,11 @@ ops/crm/start-local.sh
 The command creates `crm/infra/.env` with generated local-only secrets when it
 does not exist, builds the isolated application containers, waits for the API
 and web health gates, and prints the CRM URL. Stop the stack with
-`ops/crm/stop-local.sh`. Database and object-storage volumes are preserved.
+`ops/crm/stop-local.sh`. Database and object-storage volumes are preserved. The
+schema-owner password is used only by the PostgreSQL initialization and
+migration containers; the API connects as the exact non-owner `crm_runtime`
+role and the scheduling worker connects separately as `crm_worker`. Temporal
+uses its own PostgreSQL container, database, login, password, and volume.
 
 1. Copy `crm/infra/environment.template` to `crm/infra/.env` and replace every `CHANGE_ME` value with local-only random values. The resulting `.env` file is ignored by Git.
 2. Start the complete local CRM stack:
@@ -39,7 +43,7 @@ and web health gates, and prints the CRM URL. Stop the stack with
 
    ```bash
    docker compose --env-file crm/infra/.env -f crm/infra/docker-compose.yml up -d \
-     postgres redis temporal temporal-ui opensearch clickhouse minio minio-init
+     postgres postgres-role-init redis temporal temporal-ui opensearch clickhouse minio minio-init
    ```
 
 3. For host-based development instead of the complete container stack, create
@@ -52,15 +56,22 @@ and web health gates, and prints the CRM URL. Stop the stack with
    source crm/infra/.env
    set +a
    .venv-crm/bin/alembic -c crm/migrations/alembic.ini upgrade head
+   docker compose --env-file crm/infra/.env -f crm/infra/docker-compose.yml \
+     run --rm --no-deps postgres-runtime-grants
    ```
 
    Use `crm/api/requirements-dev.txt` instead when running the SQLite-backed
    API test suite locally; production installs runtime dependencies only.
+   The post-migration command applies the exact `crm_runtime` grants before a
+   host-based API is started.
 
-4. Start the API and Temporal worker in separate terminals with the same local environment loaded:
+4. Start the API and Temporal worker in separate terminals with the local
+   environment loaded. Remove the worker DSN from the API process even in
+   development; the worker launcher replaces its inherited API URL with a
+   non-routable sentinel:
 
    ```bash
-   CRM_REPO_ROOT="$PWD" CRM_PYTHON_BIN="$PWD/.venv-crm/bin/python" ops/crm/start-api.sh
+   env -u CRM_WORKER_DATABASE_URL CRM_REPO_ROOT="$PWD" CRM_PYTHON_BIN="$PWD/.venv-crm/bin/python" ops/crm/start-api.sh
    CRM_REPO_ROOT="$PWD" CRM_PYTHON_BIN="$PWD/.venv-crm/bin/python" ops/crm/start-worker.sh
    ```
 
@@ -150,24 +161,26 @@ part of routine deployment.
 ## Production operations
 
 1. Provision dedicated production PostgreSQL, Redis, Temporal, OpenSearch, ClickHouse, S3-compatible storage, and a dedicated CRM Stripe account with private networking where applicable, encryption, monitoring, backups, and independently scoped CRM credentials.
-2. Copy `crm/infra/production-environment.template` to `/etc/therecordbase/crm.env`, replace every placeholder, and set ownership to `root:root` with mode `0600`. `CRM_DATABASE_URL` must use a non-owner runtime role without `SUPERUSER` or `BYPASSRLS`. Never copy values from `/etc/therecordbase/backend.env`.
-3. Copy `crm/infra/production-migration-environment.template` to `/etc/therecordbase/crm-migrate.env` with the same ownership and mode. This second file contains the schema-owner URL used only by Alembic; systemd never loads it.
-4. Grant the runtime role `CONNECT` on the CRM database, `USAGE` on its application schema, DML on mutable application tables, and usage on sequences. Grant only `SELECT, INSERT` on `audit_events`, `usage_entries`, `consent_records`, `lead_submissions`, and `workflow_versions`; migration-installed triggers also reject updates and deletes on these append-only ledgers. Set matching default privileges from the schema-owner role for future tables and sequences. Revoke `CREATE` on the application schema from the runtime role and from `PUBLIC`.
+2. Copy `crm/infra/production-environment.template` to `/etc/therecordbase/crm-api.env` and `crm/infra/production-worker-environment.template` to `/etc/therecordbase/crm-worker.env`. Replace every placeholder and set both to `root:root` mode `0600`. The API file must not contain `CRM_WORKER_DATABASE_URL`; the worker file must not contain the API DSN, API signing keys, Stripe/Gemini keys, or any TRB credential.
+3. Copy `crm/infra/production-migration-environment.template` to `/etc/therecordbase/crm-migrate.env` and `crm/infra/production-role-environment.template` to `/etc/therecordbase/crm-roles.env` with the same ownership and mode. The migration file contains the schema-owner URL. The role file contains only PostgreSQL connection fields and the raw `crm_runtime`/`crm_worker` passwords needed for one-shot provisioning. Neither systemd unit loads either file.
+4. Deployment automatically loads `crm-roles.env` only around `provision-runtime-roles.sh`, runs it before and after Alembic, and immediately unsets every raw role value. Passwords enter psql through `\getenv`, never argv. The post-migration pass applies API DML and sequence grants, removes update/delete rights from immutable ledgers, and retains only the worker permissions installed by migration `0009`. Neither runtime role receives cluster privileges, role memberships, schema ownership, or schema `CREATE`; verification runs before either service starts.
 5. Run `ops/deploy/redeploy-production.sh` through the existing production deployment procedure.
 6. From an interactive root terminal, run `ops/crm/bootstrap-platform-owner.sh` once and immediately complete the forced password change at `/crm/login`. Do not add the temporary password to either production environment file.
 
-Until `/etc/therecordbase/crm.env` exists, the shared redeploy script skips the
+Until all four protected process files exist, the shared redeploy script skips the
 CRM release and continues deploying TRB. This keeps the existing product
 deployable while the isolated CRM infrastructure is being provisioned; the
 canonical CRM routes remain unavailable rather than falling through to TRB.
 Once enabled, deployment refuses to activate the API if the runtime database
 role owns application tables, can bypass RLS, or any expected tenant table is
-missing RLS.
+missing RLS. The deploy creates separate `therecordbase-crm-api` and
+`therecordbase-crm-worker` Unix accounts; each systemd unit reads only its own
+root-owned environment and executes launchers packaged inside the CRM release.
 
 Set `CRM_WORKER_ENABLED=false` only for a staged API-only rollout when Temporal
 is not provisioned yet. Authentication and core CRUD remain available, but
 workflow execution stays disabled. Full production deployments should keep the
-default `true` value and must pass the worker health gate.
+default `true` value and must pass the Redis-backed worker heartbeat health gate.
 
 Set `CRM_BILLING_ENABLED=false` only when the production API must launch before
 the dedicated Stripe account and catalog are ready. Billing remains visibly

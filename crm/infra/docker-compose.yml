@@ -20,6 +20,45 @@ services:
     networks:
       - crm_private
 
+  postgres-role-init:
+    image: postgres:16-alpine
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGPORT: 5432
+      PGDATABASE: ${CRM_POSTGRES_DB:-crm}
+      PGUSER: ${CRM_POSTGRES_USER:-crm_local}
+      PGPASSWORD: ${CRM_POSTGRES_PASSWORD:?Set CRM_POSTGRES_PASSWORD in crm/infra/.env}
+      CRM_API_POSTGRES_PASSWORD: ${CRM_API_POSTGRES_PASSWORD:?Set CRM_API_POSTGRES_PASSWORD in crm/infra/.env}
+      CRM_WORKER_POSTGRES_PASSWORD: ${CRM_WORKER_POSTGRES_PASSWORD:?Set CRM_WORKER_POSTGRES_PASSWORD in crm/infra/.env}
+    volumes:
+      - ./postgres/provision-runtime-roles.sh:/usr/local/bin/provision-runtime-roles:ro
+    command:
+      - sh
+      - /usr/local/bin/provision-runtime-roles
+    networks:
+      - crm_private
+
+  temporal-postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: temporal
+      POSTGRES_USER: temporal_local
+      POSTGRES_PASSWORD: ${CRM_TEMPORAL_POSTGRES_PASSWORD:?Set CRM_TEMPORAL_POSTGRES_PASSWORD in crm/infra/.env}
+    volumes:
+      - crm_temporal_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks:
+      - crm_private
+
   redis:
     image: redis:7-alpine
     restart: unless-stopped
@@ -47,14 +86,16 @@ services:
     image: temporalio/auto-setup:1.25.2
     restart: unless-stopped
     depends_on:
-      postgres:
+      temporal-postgres:
         condition: service_healthy
     environment:
       DB: postgres12
       DB_PORT: 5432
-      POSTGRES_SEEDS: postgres
-      POSTGRES_USER: ${CRM_POSTGRES_USER:-crm_local}
-      POSTGRES_PWD: ${CRM_POSTGRES_PASSWORD:?Set CRM_POSTGRES_PASSWORD in crm/infra/.env}
+      POSTGRES_SEEDS: temporal-postgres
+      POSTGRES_USER: temporal_local
+      POSTGRES_PWD: ${CRM_TEMPORAL_POSTGRES_PASSWORD:?Set CRM_TEMPORAL_POSTGRES_PASSWORD in crm/infra/.env}
+      DBNAME: temporal
+      VISIBILITY_DBNAME: temporal_visibility
       DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/development-sql.yaml
     ports:
       - "127.0.0.1:${CRM_TEMPORAL_PORT:-7233}:7233"
@@ -173,12 +214,56 @@ services:
       dockerfile: crm/api/Dockerfile
     restart: "no"
     depends_on:
-      postgres:
-        condition: service_healthy
-    environment: &crm_application_environment
-      CRM_ENVIRONMENT: development
-      CRM_DATABASE_URL: postgresql+asyncpg://${CRM_POSTGRES_USER:-crm_local}:${CRM_POSTGRES_PASSWORD:?Set CRM_POSTGRES_PASSWORD in crm/infra/.env}@postgres:5432/${CRM_POSTGRES_DB:-crm}
+      postgres-role-init:
+        condition: service_completed_successfully
+    environment:
       CRM_MIGRATION_DATABASE_URL: postgresql+asyncpg://${CRM_POSTGRES_USER:-crm_local}:${CRM_POSTGRES_PASSWORD:?Set CRM_POSTGRES_PASSWORD in crm/infra/.env}@postgres:5432/${CRM_POSTGRES_DB:-crm}
+    command:
+      - python
+      - -m
+      - alembic
+      - -c
+      - crm/migrations/alembic.ini
+      - upgrade
+      - head
+    networks:
+      - crm_private
+
+  postgres-runtime-grants:
+    image: postgres:16-alpine
+    restart: "no"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      PGHOST: postgres
+      PGPORT: 5432
+      PGDATABASE: ${CRM_POSTGRES_DB:-crm}
+      PGUSER: ${CRM_POSTGRES_USER:-crm_local}
+      PGPASSWORD: ${CRM_POSTGRES_PASSWORD:?Set CRM_POSTGRES_PASSWORD in crm/infra/.env}
+      CRM_API_POSTGRES_PASSWORD: ${CRM_API_POSTGRES_PASSWORD:?Set CRM_API_POSTGRES_PASSWORD in crm/infra/.env}
+      CRM_WORKER_POSTGRES_PASSWORD: ${CRM_WORKER_POSTGRES_PASSWORD:?Set CRM_WORKER_POSTGRES_PASSWORD in crm/infra/.env}
+    volumes:
+      - ./postgres/provision-runtime-roles.sh:/usr/local/bin/provision-runtime-roles:ro
+    command:
+      - sh
+      - /usr/local/bin/provision-runtime-roles
+    networks:
+      - crm_private
+
+  api:
+    build:
+      context: ../..
+      dockerfile: crm/api/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres-runtime-grants:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    environment:
+      CRM_ENVIRONMENT: development
+      CRM_DATABASE_URL: postgresql+asyncpg://crm_runtime:${CRM_API_POSTGRES_PASSWORD:?Set CRM_API_POSTGRES_PASSWORD in crm/infra/.env}@postgres:5432/${CRM_POSTGRES_DB:-crm}
       CRM_REDIS_URL: redis://:${CRM_REDIS_PASSWORD:?Set CRM_REDIS_PASSWORD in crm/infra/.env}@redis:6379/0
       CRM_JWT_SECRET: ${CRM_JWT_SECRET:?Set CRM_JWT_SECRET in crm/infra/.env}
       CRM_REFRESH_SECRET: ${CRM_REFRESH_SECRET:?Set CRM_REFRESH_SECRET in crm/infra/.env}
@@ -187,6 +272,7 @@ services:
       CRM_PUBLIC_WRITE_WINDOW_SECONDS: ${CRM_PUBLIC_WRITE_WINDOW_SECONDS:-3600}
       CRM_PUBLIC_WRITE_IP_LIMIT: ${CRM_PUBLIC_WRITE_IP_LIMIT:-30}
       CRM_PUBLIC_WRITE_IDENTITY_LIMIT: ${CRM_PUBLIC_WRITE_IDENTITY_LIMIT:-6}
+      CRM_PUBLIC_READ_TARGET_LIMIT: ${CRM_PUBLIC_READ_TARGET_LIMIT:-600}
       CRM_COOKIE_SECURE: "false"
       CRM_COOKIE_SAMESITE: lax
       CRM_ALLOWED_ORIGINS: http://localhost:${CRM_WEB_PORT:-5174}
@@ -218,31 +304,12 @@ services:
       CRM_GOOGLE_CLIENT_ID: ${CRM_GOOGLE_CLIENT_ID:-}
       CRM_GOOGLE_CLIENT_SECRET: ${CRM_GOOGLE_CLIENT_SECRET:-}
       CRM_GOOGLE_REDIRECT_URL: ${CRM_GOOGLE_REDIRECT_URL:-}
+      CRM_GOOGLE_PROJECT_REQUEST_LIMIT_PER_MINUTE: ${CRM_GOOGLE_PROJECT_REQUEST_LIMIT_PER_MINUTE:-600}
+      CRM_GOOGLE_WORKSPACE_REQUEST_LIMIT_PER_MINUTE: ${CRM_GOOGLE_WORKSPACE_REQUEST_LIMIT_PER_MINUTE:-120}
+      CRM_GOOGLE_QUOTA_RECOVERY_RESERVE_PERCENT: ${CRM_GOOGLE_QUOTA_RECOVERY_RESERVE_PERCENT:-20}
       CRM_GEMINI_API_KEY: ${CRM_GEMINI_API_KEY:-}
       CRM_GEMINI_MODEL: ${CRM_GEMINI_MODEL:-gemini-3.6-flash}
       CRM_GEMINI_TIMEOUT_SECONDS: ${CRM_GEMINI_TIMEOUT_SECONDS:-30}
-    command:
-      - python
-      - -m
-      - alembic
-      - -c
-      - crm/migrations/alembic.ini
-      - upgrade
-      - head
-    networks:
-      - crm_private
-
-  api:
-    build:
-      context: ../..
-      dockerfile: crm/api/Dockerfile
-    restart: unless-stopped
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-      redis:
-        condition: service_healthy
-    environment: *crm_application_environment
     ports:
       - "127.0.0.1:${CRM_API_PORT:-8010}:8010"
     healthcheck:
@@ -264,13 +331,34 @@ services:
       dockerfile: crm/api/Dockerfile
     restart: unless-stopped
     depends_on:
-      migrate:
+      postgres-runtime-grants:
         condition: service_completed_successfully
       temporal:
         condition: service_healthy
       redis:
         condition: service_healthy
-    environment: *crm_application_environment
+    environment:
+      CRM_ENVIRONMENT: development
+      # Settings requires CRM_DATABASE_URL, but worker I/O always uses the
+      # distinct CRM_WORKER_DATABASE_URL. Keep the required fallback
+      # deliberately non-routable so the API role is never exposed here.
+      CRM_DATABASE_URL: postgresql+asyncpg://crm_api_unavailable:disabled@127.0.0.1:1/crm_api_unavailable
+      CRM_WORKER_DATABASE_URL: postgresql+asyncpg://crm_worker:${CRM_WORKER_POSTGRES_PASSWORD:?Set CRM_WORKER_POSTGRES_PASSWORD in crm/infra/.env}@postgres:5432/${CRM_POSTGRES_DB:-crm}
+      CRM_REDIS_URL: redis://:${CRM_REDIS_PASSWORD:?Set CRM_REDIS_PASSWORD in crm/infra/.env}@redis:6379/0
+      CRM_TEMPORAL_ADDRESS: temporal:7233
+      CRM_TEMPORAL_NAMESPACE: ${CRM_TEMPORAL_NAMESPACE:-default}
+      CRM_TEMPORAL_TASK_QUEUE: ${CRM_TEMPORAL_TASK_QUEUE:-crm-tasks}
+      CRM_JWT_SECRET: ${CRM_WORKER_JWT_SECRET:?Set CRM_WORKER_JWT_SECRET in crm/infra/.env}
+      CRM_REFRESH_SECRET: ${CRM_WORKER_REFRESH_SECRET:?Set CRM_WORKER_REFRESH_SECRET in crm/infra/.env}
+      CRM_ACTION_TOKEN_SECRET: ${CRM_WORKER_ACTION_TOKEN_SECRET:?Set CRM_WORKER_ACTION_TOKEN_SECRET in crm/infra/.env}
+      CRM_BILLING_ENABLED: "false"
+      CRM_INTEGRATION_ENCRYPTION_KEY: ${CRM_INTEGRATION_ENCRYPTION_KEY:-}
+      CRM_GOOGLE_CLIENT_ID: ${CRM_GOOGLE_CLIENT_ID:-}
+      CRM_GOOGLE_CLIENT_SECRET: ${CRM_GOOGLE_CLIENT_SECRET:-}
+      CRM_GOOGLE_REDIRECT_URL: ${CRM_GOOGLE_REDIRECT_URL:-}
+      CRM_GOOGLE_PROJECT_REQUEST_LIMIT_PER_MINUTE: ${CRM_GOOGLE_PROJECT_REQUEST_LIMIT_PER_MINUTE:-600}
+      CRM_GOOGLE_WORKSPACE_REQUEST_LIMIT_PER_MINUTE: ${CRM_GOOGLE_WORKSPACE_REQUEST_LIMIT_PER_MINUTE:-120}
+      CRM_GOOGLE_QUOTA_RECOVERY_RESERVE_PERCENT: ${CRM_GOOGLE_QUOTA_RECOVERY_RESERVE_PERCENT:-20}
     command:
       - python
       - -m
@@ -297,6 +385,7 @@ networks:
 
 volumes:
   crm_postgres_data:
+  crm_temporal_postgres_data:
   crm_redis_data:
   crm_opensearch_data:
   crm_clickhouse_data:

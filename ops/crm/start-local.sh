@@ -10,9 +10,7 @@ if ! command -v docker >/dev/null 2>&1; then
   exit 1
 fi
 
-if [[ ! -f "$ENV_FILE" ]]; then
-  "$REPO_ROOT/ops/crm/init-local-env.sh"
-fi
+"$REPO_ROOT/ops/crm/init-local-env.sh"
 
 docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --build
 

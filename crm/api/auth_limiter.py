@@ -188,7 +188,7 @@ login_rate_limiter = LoginRateLimiter()
 
 
 class PublicWriteRateLimiter:
-    """Bound anonymous state-creating requests without retaining raw PII."""
+    """Bound anonymous public requests without retaining raw PII."""
 
     def __init__(self) -> None:
         self.settings = get_settings()
@@ -260,6 +260,59 @@ class PublicWriteRateLimiter:
             raise HTTPException(
                 status_code=429,
                 detail="Too many public requests; try again later",
+                headers={"Retry-After": str(self.settings.public_write_window_seconds)},
+            )
+
+    async def check_read(
+        self,
+        *,
+        purpose: str,
+        ip_address: str,
+        target: str,
+        variant: str,
+    ) -> None:
+        """Protect provider-backed reads with a roomier, separately keyed quota."""
+
+        purpose_key = self._digest(purpose)
+        ip_limit = max(60, self.settings.public_write_ip_limit * 4)
+        # A popular booking day must not become unavailable after only a few
+        # dozen legitimate visitors. The calendar-wide ceiling remains the
+        # hard provider-amplification guard; this bucket limits one date without
+        # being lower than a normal per-IP browsing allowance.
+        variant_limit = max(120, self.settings.public_read_target_limit // 2)
+        # This calendar-wide ceiling prevents date-variant amplification while
+        # remaining high enough for normal cached slot browsing and bookings.
+        aggregate_target_limit = self.settings.public_read_target_limit
+        ip_key = (
+            f"crm:public-read:{purpose_key}:ip:"
+            f"{self._digest(ip_address or 'unknown')}"
+        )
+        if not await self._increment(ip_key, ip_limit):
+            raise HTTPException(
+                status_code=429,
+                detail="Too many availability requests; try again later",
+                headers={"Retry-After": str(self.settings.public_write_window_seconds)},
+            )
+        aggregate_target_key = (
+            f"crm:public-read:{purpose_key}:target-all:"
+            f"{self._digest(target.lower())}"
+        )
+        if not await self._increment(
+            aggregate_target_key, aggregate_target_limit
+        ):
+            raise HTTPException(
+                status_code=429,
+                detail="Too many availability requests; try again later",
+                headers={"Retry-After": str(self.settings.public_write_window_seconds)},
+            )
+        target_key = (
+            f"crm:public-read:{purpose_key}:target:"
+            f"{self._digest(f'{target.lower()}:{variant.lower()}')}"
+        )
+        if not await self._increment(target_key, variant_limit):
+            raise HTTPException(
+                status_code=429,
+                detail="Too many availability requests; try again later",
                 headers={"Retry-After": str(self.settings.public_write_window_seconds)},
             )
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlarmClock,
@@ -47,7 +47,8 @@ import {
 } from 'lucide-react';
 import { Avatar, Button, EmptyState, Modal, PageHeader, Pill, ReadinessPanel } from '../components/UI';
 import { useCRM } from '../state/CRMContext';
-import type { ConversationChannel, LeadFormField, WorkflowAction, WorkflowSimulation } from '../lib/types';
+import { CRMApiError, crmApi } from '../lib/api';
+import type { ConversationChannel, GoogleCalendarConnectionTest, LeadFormField, WorkflowAction, WorkflowSimulation } from '../lib/types';
 
 function ChannelIcon({ channel }: { channel: string }) {
   if (channel === 'sms') return <MessageSquareText size={13} />;
@@ -111,41 +112,216 @@ export function InboxPage() {
   </div>;
 }
 
+type GoogleCalendarDestination = GoogleCalendarConnectionTest['calendars'][number];
+
+function calendarStatus(calendar: { provider?: string; provider_status?: string }, googleWorkerReady: boolean | null) {
+  if (calendar.provider_status === 'sandbox') return { label: 'Demo calendar', tone: 'amber' as const };
+  if (calendar.provider !== 'google') return { label: 'CRM-only calendar', tone: 'neutral' as const };
+  if (googleWorkerReady === null) return { label: 'Checking Google sync', tone: 'neutral' as const };
+  if ((calendar.provider_status === 'ready' || calendar.provider_status === 'connected') && googleWorkerReady) return { label: 'Google sync active', tone: 'green' as const };
+  return { label: 'Google needs attention', tone: 'amber' as const };
+}
+
+function appointmentSyncStatus(provider?: string, status?: string) {
+  if (provider !== 'google' || status === 'not_applicable') return { label: 'CRM only', tone: 'neutral' as const };
+  if (status === 'synced') return { label: 'Google synced', tone: 'green' as const };
+  if (status === 'pending') return { label: 'Invite syncing', tone: 'purple' as const };
+  if (status === 'conflict') return { label: 'Google conflict', tone: 'rose' as const };
+  return { label: 'Sync action needed', tone: 'amber' as const };
+}
+
+function safeGoogleEventUrl(value?: string | null) {
+  if (!value) return '';
+  try {
+    const parsed = new URL(value);
+    const isCalendarHost = parsed.hostname === 'calendar.google.com';
+    const isGoogleCalendarPath = parsed.hostname === 'www.google.com' && parsed.pathname.startsWith('/calendar/');
+    return parsed.protocol === 'https:' && (isCalendarHost || isGoogleCalendarPath) ? parsed.href : '';
+  } catch {
+    return '';
+  }
+}
+
+function safeTimezone(value: string | undefined, fallback: string) {
+  for (const candidate of [value, fallback, 'UTC']) {
+    if (!candidate) continue;
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: candidate }).format();
+      return candidate;
+    } catch {
+      // Try the next safe fallback.
+    }
+  }
+  return 'UTC';
+}
+
 export function CalendarPage() {
-  const { calendars, appointments, createCalendar, workspace, mode } = useCRM();
+  const { calendars, appointments, contacts, createCalendar, refreshAlpha, workspace, mode } = useCRM();
   const [createOpen, setCreateOpen] = useState(false);
   const [error, setError] = useState('');
-  const [saved, setSaved] = useState(false);
-  const [form, setForm] = useState({ name: 'Discovery call', slug: 'discovery-call', timezone: workspace?.timezone || 'America/Denver', duration: '30' });
-  const upcoming = appointments.filter((item) => new Date(item.start_at).getTime() >= Date.now()).sort((a, b) => a.start_at.localeCompare(b.start_at));
+  const [saved, setSaved] = useState('');
+  const [googleCalendars, setGoogleCalendars] = useState<GoogleCalendarDestination[]>([]);
+  const [loadingGoogle, setLoadingGoogle] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [googleError, setGoogleError] = useState('');
+  const [googleWorkerReady, setGoogleWorkerReady] = useState<boolean | null>(mode === 'demo' ? true : null);
+  const [form, setForm] = useState({
+    name: 'Discovery call',
+    slug: 'discovery-call',
+    timezone: workspace?.timezone || 'America/Denver',
+    duration: '30',
+    destination: 'crm',
+  });
+  const calendarSubmissionKey = useRef(crypto.randomUUID());
+
+  function rotateCalendarSubmissionKey() {
+    calendarSubmissionKey.current = crypto.randomUUID();
+  }
+
+  function updateCalendarForm(next: typeof form) {
+    if (
+      form.name !== next.name
+      || form.slug !== next.slug
+      || form.timezone !== next.timezone
+      || form.duration !== next.duration
+      || form.destination !== next.destination
+    ) rotateCalendarSubmissionKey();
+    setForm(next);
+  }
+  const upcoming = appointments
+    .filter((item) => (
+      item.status !== 'cancelled' || item.provider_sync_status === 'conflict'
+    ) && new Date(item.start_at).getTime() >= Date.now())
+    .sort((a, b) => a.start_at.localeCompare(b.start_at));
+  const scheduledCount = upcoming.filter((item) => item.status !== 'cancelled').length;
+  const attentionCount = upcoming.filter((item) => (
+    item.provider_sync_status === 'conflict'
+    || item.provider_sync_status === 'action_needed'
+  )).length;
+
+  useEffect(() => {
+    if (workspace?.timezone) {
+      rotateCalendarSubmissionKey();
+      setForm((current) => ({ ...current, timezone: workspace.timezone || current.timezone }));
+    }
+  }, [workspace?.id, workspace?.timezone]);
+
+  useEffect(() => {
+    let active = true;
+    if (mode !== 'authenticated' || !workspace) {
+      setGoogleWorkerReady(mode === 'demo' ? true : null);
+      return () => { active = false; };
+    }
+    setGoogleWorkerReady(null);
+    const refreshIntegrationStatus = async () => {
+      try {
+        const statuses = await crmApi.integrations.list(workspace.id);
+        if (!active) return;
+        const google = statuses.find((item) => item.provider === 'google');
+        setGoogleWorkerReady(Boolean(
+          google?.platform_configured
+          && google.capabilities.event_write
+          && google.capabilities.scheduling_worker,
+        ));
+      } catch {
+        if (active) setGoogleWorkerReady(false);
+      }
+    };
+    void refreshIntegrationStatus();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshAlpha();
+        void refreshIntegrationStatus();
+      }
+    }, 10_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [mode, workspace?.id]);
+
+  async function openCreateCalendar() {
+    rotateCalendarSubmissionKey();
+    setCreateOpen(true);
+    setError('');
+    setGoogleError('');
+    setGoogleCalendars([]);
+    setForm((current) => ({ ...current, destination: 'crm' }));
+    if (!workspace || mode !== 'authenticated') return;
+    setLoadingGoogle(true);
+    try {
+      const result = await crmApi.integrations.testGoogle(workspace.id);
+      setGoogleCalendars(result.calendars.filter((calendar) => calendar.access_role === 'owner' || calendar.access_role === 'writer'));
+    } catch (loadError) {
+      setGoogleError(loadError instanceof Error ? loadError.message : 'Google calendars could not be loaded.');
+    } finally {
+      setLoadingGoogle(false);
+    }
+  }
+
+  function selectDestination(value: string) {
+    const googleCalendarId = value.startsWith('google:') ? value.slice('google:'.length) : '';
+    const selectedCalendar = googleCalendars.find((calendar) => calendar.id === googleCalendarId);
+    updateCalendarForm({
+      ...form,
+      destination: googleCalendarId ? value : 'crm',
+      timezone: selectedCalendar?.timezone || form.timezone,
+    });
+  }
 
   async function submit(event: React.FormEvent) {
-    event.preventDefault(); setError('');
+    event.preventDefault();
+    if (creating) return;
+    setCreating(true);
+    setError('');
+    const providerCalendarId = form.destination.startsWith('google:') ? form.destination.slice('google:'.length) : null;
     try {
       await createCalendar({
         name: form.name,
         slug: form.slug,
         timezone: form.timezone,
         duration_minutes: Number(form.duration),
+        provider: providerCalendarId ? 'google' : 'crm',
+        provider_calendar_id: providerCalendarId,
         availability: {
           monday: [{ start: '09:00', end: '17:00' }], tuesday: [{ start: '09:00', end: '17:00' }],
           wednesday: [{ start: '09:00', end: '17:00' }], thursday: [{ start: '09:00', end: '17:00' }], friday: [{ start: '09:00', end: '15:00' }],
         },
-      });
-      setCreateOpen(false); setSaved(true);
-    } catch (submitError) { setError(submitError instanceof Error ? submitError.message : 'Calendar could not be created.'); }
+      }, calendarSubmissionKey.current);
+      rotateCalendarSubmissionKey();
+      setCreateOpen(false);
+      setSaved(providerCalendarId ? 'Booking calendar created with Google availability and automatic guest invitations.' : 'CRM-only booking calendar created. It is available through its public link.');
+    } catch (submitError) {
+      const isAmbiguousFailure = !(submitError instanceof CRMApiError)
+        || submitError.status === 408
+        || submitError.status === 425
+        || submitError.status === 429
+        || submitError.status >= 500;
+      if (!isAmbiguousFailure) rotateCalendarSubmissionKey();
+      setError(submitError instanceof Error ? submitError.message : 'Calendar could not be created.');
+    } finally {
+      setCreating(false);
+    }
   }
 
-  return <div><PageHeader eyebrow="SCHEDULING" title="Calendars & bookings" description="Publish availability, prevent double booking, and keep each appointment on the customer timeline." actions={<><Pill tone="amber">{mode === 'demo' ? 'Demo scheduler' : 'CRM scheduler'}</Pill><Button onClick={() => setCreateOpen(true)}><Plus size={16} /> New calendar</Button></>} />
-    {saved && <section className="success-banner"><CheckCircle2 size={17} /> Booking calendar created. It is available through its public CRM link.</section>}
+  return <div><PageHeader eyebrow="SCHEDULING" title="Calendars & bookings" description="Publish availability, prevent double booking, and keep each appointment on the customer timeline." actions={<><Pill tone="amber">{mode === 'demo' ? 'Demo scheduler' : 'CRM scheduler'}</Pill><Button onClick={() => void openCreateCalendar()}><Plus size={16} /> New calendar</Button></>} />
+    {saved && <section className="success-banner"><CheckCircle2 size={17} /> {saved}</section>}
     <section className="calendar-resource-grid">{calendars.map((calendar) => {
       const publicSlug = calendar.public_id || calendar.slug;
       const publicPath = `/book/${mode === 'demo' ? 'demo' : workspace?.slug || 'workspace'}/${publicSlug}`;
-      return <article className="panel calendar-resource" key={calendar.id}><header><span><CalendarDays size={20} /></span><Pill tone={calendar.provider_status === 'connected' ? 'green' : 'amber'}>{calendar.provider_status === 'connected' ? 'Provider connected' : 'CRM-only calendar'}</Pill></header><h2>{calendar.name}</h2><p>{calendar.duration_minutes} minutes · {calendar.timezone}</p><div><span>Public booking link</span><code>{publicPath}</code></div><footer><Link className="button button--secondary button--sm" target="_blank" to={publicPath}>Open booking page <ArrowRight size={14} /></Link><button className="button button--ghost button--sm" onClick={() => void navigator.clipboard?.writeText(`${window.location.origin}/crm${publicPath}`)}><Copy size={14} /> Copy link</button></footer></article>;
-    })}{!calendars.length && <EmptyState title="Create your first booking calendar" description="Set a duration and weekly availability, then share the public link." action={<Button onClick={() => setCreateOpen(true)}>Create calendar</Button>} />}</section>
-    <section className="panel appointment-list"><header className="panel__header"><div><span className="eyebrow">UPCOMING</span><h2>Booked appointments</h2></div><Pill tone="purple">{upcoming.length} scheduled</Pill></header>{upcoming.map((appointment) => <div key={appointment.id}><span className="appointment-date"><strong>{new Date(appointment.start_at).toLocaleDateString([], { day: '2-digit' })}</strong><small>{new Date(appointment.start_at).toLocaleDateString([], { month: 'short' })}</small></span><div><strong>{appointment.contact_name || `${appointment.first_name || ''} ${appointment.last_name || ''}`.trim() || appointment.email || 'Booked guest'}</strong><small>{new Date(appointment.start_at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })} · {appointment.timezone || workspace?.timezone}</small></div><Pill tone="green">{appointment.status}</Pill><span>{appointment.source === 'public_booking' ? 'Public booking page' : appointment.source || 'CRM'}</span></div>)}{!upcoming.length && <EmptyState title="No appointments yet" description="Share a public booking link to receive your first appointment." />}</section>
-    <section className="sandbox-notice"><ShieldCheck size={17} /><span><strong>External calendar sync is not connected by default.</strong> CRM prevents duplicate bookings in its own calendar. Google or Microsoft invitations begin only after that workspace provider is approved and connected.</span></section>
-    {createOpen && <Modal title="Create a booking calendar" description="This first alpha version uses a weekday availability template you can refine later." onClose={() => setCreateOpen(false)}><form className="modal-form" onSubmit={submit}><label>Calendar name<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label><label>Public slug<input required pattern="[a-z0-9-]+" value={form.slug} onChange={(event) => setForm({ ...form, slug: event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-') })} /></label><div className="form-row"><label>Duration<select value={form.duration} onChange={(event) => setForm({ ...form, duration: event.target.value })}><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60">60 minutes</option></select></label><label>Timezone<input required value={form.timezone} onChange={(event) => setForm({ ...form, timezone: event.target.value })} /></label></div>{error && <div className="form-error">{error}</div>}<div className="modal-form__actions"><Button type="button" variant="ghost" onClick={() => setCreateOpen(false)}>Cancel</Button><Button type="submit">Create calendar</Button></div></form></Modal>}
+      const status = calendarStatus(calendar, googleWorkerReady);
+      return <article className="panel calendar-resource" key={calendar.id}><header><span><CalendarDays size={20} /></span><Pill tone={status.tone}>{status.label}</Pill></header><h2>{calendar.name}</h2><p>{calendar.duration_minutes} minutes · {calendar.timezone}</p>{calendar.provider === 'google' && <p>Writes to {calendar.provider_calendar_name || 'the selected Google calendar'}</p>}<div><span>Public booking link</span><code>{publicPath}</code></div><footer><Link className="button button--secondary button--sm" target="_blank" to={publicPath}>Open booking page <ArrowRight size={14} /></Link><button className="button button--ghost button--sm" onClick={() => void navigator.clipboard?.writeText(`${window.location.origin}/crm${publicPath}`)}><Copy size={14} /> Copy link</button></footer></article>;
+    })}{!calendars.length && <EmptyState title="Create your first booking calendar" description="Set a duration, choose CRM or Google as its destination, then share the public link." action={<Button onClick={() => void openCreateCalendar()}>Create calendar</Button>} />}</section>
+    <section className="panel appointment-list"><header className="panel__header"><div><span className="eyebrow">UPCOMING</span><h2>Booked appointments</h2></div><div><Pill tone="purple">{scheduledCount} scheduled</Pill>{attentionCount > 0 && <Pill tone="rose">{attentionCount} needs attention</Pill>}</div></header>{upcoming.map((appointment) => {
+      const timezone = safeTimezone(appointment.timezone, workspace?.timezone || 'UTC');
+      const sync = appointmentSyncStatus(appointment.provider, appointment.provider_sync_status);
+      const eventUrl = safeGoogleEventUrl(appointment.provider_event_url);
+      const contact = contacts.find((item) => item.id === appointment.contact_id);
+      const contactName = appointment.contact_name || `${appointment.first_name || contact?.first_name || ''} ${appointment.last_name || contact?.last_name || ''}`.trim() || appointment.email || contact?.email || 'Booked guest';
+      return <div key={appointment.id}><span className="appointment-date"><strong>{new Date(appointment.start_at).toLocaleDateString([], { day: '2-digit', timeZone: timezone })}</strong><small>{new Date(appointment.start_at).toLocaleDateString([], { month: 'short', timeZone: timezone })}</small></span><div><strong>{contactName}</strong><small>{new Date(appointment.start_at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZone: timezone, timeZoneName: 'short' })} · {timezone}</small></div><Pill tone={appointment.status === 'cancelled' ? 'rose' : 'green'}>{appointment.status}</Pill><span><Pill tone={sync.tone}>{sync.label}</Pill>{eventUrl && <> · <a href={eventUrl} target="_blank" rel="noreferrer">Open event</a></>}</span></div>;
+    })}{!upcoming.length && <EmptyState title="No appointments yet" description="Share a public booking link to receive your first appointment." />}</section>
+    <section className="sandbox-notice"><ShieldCheck size={17} /><span><strong>Google scheduling is live only for calendars linked below.</strong> Those calendars block Google busy times and create guest invitations automatically. CRM-only calendars stay internal; Microsoft scheduling remains preview-only.</span></section>
+    {createOpen && <Modal title="Create a booking calendar" description="Choose where confirmed appointments should be written, then set the public schedule’s duration and timezone." onClose={() => { if (!creating) { rotateCalendarSubmissionKey(); setCreateOpen(false); } }}><form className="modal-form" onSubmit={submit}><label>Calendar name<input required disabled={creating} value={form.name} onChange={(event) => updateCalendarForm({ ...form, name: event.target.value })} /></label><label>Public slug<input required disabled={creating} pattern="[a-z0-9-]+" value={form.slug} onChange={(event) => updateCalendarForm({ ...form, slug: event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-') })} /></label><label>Scheduling destination<select aria-label="Scheduling destination" disabled={creating} value={form.destination} onChange={(event) => selectDestination(event.target.value)}><option value="crm">CRM only — no external invitation</option>{googleCalendars.map((calendar) => <option key={calendar.id} value={`google:${calendar.id}`}>Google · {calendar.summary}{calendar.primary ? ' (Primary)' : ''}</option>)}</select><small>{loadingGoogle ? 'Checking your connected Google account…' : form.destination.startsWith('google:') ? 'Bookings check Google free/busy and send a Google Calendar invitation.' : 'Bookings stay in CRM and do not create an external event.'}</small></label>{googleError && <div className="integration-boundary"><ShieldCheck size={15} /><span>Google is unavailable: {googleError} <Link to={`/app/${workspace?.slug || 'workspace'}/integrations?provider=google`}>Open integration setup</Link></span></div>}{!loadingGoogle && !googleError && mode === 'authenticated' && !googleCalendars.length && <div className="integration-boundary"><ShieldCheck size={15} /><span>No writable Google calendars were found. You can create a CRM-only calendar or <Link to={`/app/${workspace?.slug || 'workspace'}/integrations?provider=google`}>review the Google connection</Link>.</span></div>}<div className="form-row"><label>Duration<select disabled={creating} value={form.duration} onChange={(event) => updateCalendarForm({ ...form, duration: event.target.value })}><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60">60 minutes</option></select></label><label>Calendar timezone<input aria-label="Calendar timezone" required disabled={creating} value={form.timezone} onChange={(event) => updateCalendarForm({ ...form, timezone: event.target.value })} /><small>Availability and confirmation times use this IANA timezone.</small></label></div>{error && <div className="form-error">{error}</div>}<div className="modal-form__actions"><Button type="button" variant="ghost" disabled={creating} onClick={() => { rotateCalendarSubmissionKey(); setCreateOpen(false); }}>Cancel</Button><Button type="submit" disabled={creating}>{creating ? 'Creating…' : 'Create calendar'}</Button></div></form></Modal>}
   </div>;
 }
 

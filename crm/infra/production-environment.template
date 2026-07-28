@@ -1,6 +1,6 @@
-# Install as /etc/therecordbase/crm.env with owner root:root and mode 0600.
-# This file documents required names only; it intentionally contains no usable
-# credentials. CRM values must not be copied from the TRB backend environment.
+# Install as /etc/therecordbase/crm-api.env with owner root:root and mode 0600.
+# This API-only file intentionally contains no worker or migration database URL.
+# CRM values must not be copied from the TRB backend environment.
 # Never add CRM_PLATFORM_OWNER_TEMP_PASSWORD here. The first-owner bootstrap
 # accepts it only through a hidden one-time prompt or a single-process secret
 # environment and forces replacement at first login.
@@ -24,7 +24,7 @@ CRM_PASSWORD_HASH_CONCURRENCY=4
 
 # This must be a non-owner runtime role with no SUPERUSER or BYPASSRLS. It needs
 # application DML permissions, schema USAGE, and sequence usage only.
-CRM_DATABASE_URL=postgresql+asyncpg://CRM_RUNTIME_USER:CRM_RUNTIME_PASSWORD@CRM_DB_HOST:5432/CRM_DB_NAME
+CRM_DATABASE_URL=postgresql+asyncpg://crm_runtime:CRM_RUNTIME_PASSWORD@CRM_DB_HOST:5432/CRM_DB_NAME
 CRM_REDIS_URL=rediss://:CRM_REDIS_PASSWORD@CRM_REDIS_HOST:6379/0
 CRM_TEMPORAL_ADDRESS=CRM_TEMPORAL_HOST:7233
 CRM_TEMPORAL_NAMESPACE=crm-production
@@ -46,6 +46,7 @@ CRM_INTEGRATION_ENCRYPTION_KEY=
 CRM_PUBLIC_WRITE_WINDOW_SECONDS=3600
 CRM_PUBLIC_WRITE_IP_LIMIT=30
 CRM_PUBLIC_WRITE_IDENTITY_LIMIT=6
+CRM_PUBLIC_READ_TARGET_LIMIT=600
 
 # Dedicated standalone CRM Stripe account only. Never reuse TRB catalog IDs,
 # keys, Customers, Subscriptions, or webhook secrets. Complete
@@ -87,12 +88,17 @@ CRM_TWILIO_PUBLIC_BASE_URL=https://therecordbase.com
 # One auth token per isolated Twilio customer subaccount. Prefer a secret
 # manager-rendered value and rotate the registry without exposing it to Vite.
 CRM_TWILIO_WEBHOOK_ACCOUNTS_JSON=REPLACE_WITH_SECRET_JSON_REGISTRY
-# Google OAuth connect/test/disconnect is implemented. Install these only after
-# configuring Google's consent screen and this exact production callback. The
-# integration encryption key above is required whenever these are populated.
+# Google OAuth plus outbound scheduling is implemented. Install these only
+# after configuring Google's consent screen, Calendar API, writable/free-busy
+# scopes, this exact callback, Temporal, and the dedicated crm_worker DB role.
 CRM_GOOGLE_CLIENT_ID=REPLACE_WITH_GOOGLE_CLIENT_ID
 CRM_GOOGLE_CLIENT_SECRET=REPLACE_WITH_GOOGLE_CLIENT_SECRET
 CRM_GOOGLE_REDIRECT_URL=https://therecordbase.com/api/crm/v1/integrations/google/callback
+# Keep these at or below the current limits in the dedicated CRM Google Cloud
+# project. The reserve is available only to token/reconciliation operations.
+CRM_GOOGLE_PROJECT_REQUEST_LIMIT_PER_MINUTE=600
+CRM_GOOGLE_WORKSPACE_REQUEST_LIMIT_PER_MINUTE=120
+CRM_GOOGLE_QUOTA_RECOVERY_RESERVE_PERCENT=20
 # Microsoft and Meta routes are not implemented. Leave these blank and do not
 # register guessed callback URLs or install production secrets yet.
 CRM_MICROSOFT_CLIENT_ID=

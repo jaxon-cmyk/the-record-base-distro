@@ -5,14 +5,15 @@ After=network-online.target
 
 [Service]
 Type=simple
-User=ubuntu
-Group=ubuntu
-WorkingDirectory=/home/ubuntu/the-record-base-distro
-EnvironmentFile=/etc/therecordbase/crm.env
+User=therecordbase-crm-worker
+Group=therecordbase-crm-worker
+WorkingDirectory=/opt/therecordbase-crm/current/app
+EnvironmentFile=/etc/therecordbase/crm-worker.env
 EnvironmentFile=-/etc/therecordbase/crm-deploy.env
+UnsetEnvironment=CRM_DATABASE_URL CRM_MIGRATION_DATABASE_URL CRM_STRIPE_RESTRICTED_KEY CRM_STRIPE_WEBHOOK_SECRET CRM_GEMINI_API_KEY
 Environment=PATH=/opt/therecordbase-crm/current/venv/bin:/usr/local/bin:/usr/bin:/bin
 ExecStartPre=/usr/bin/test -x /opt/therecordbase-crm/current/venv/bin/python
-ExecStart=/home/ubuntu/the-record-base-distro/ops/crm/start-worker.sh
+ExecStart=/opt/therecordbase-crm/current/bin/start-worker.sh
 Restart=on-failure
 RestartSec=5
 KillMode=control-group
@@ -24,7 +25,7 @@ NoNewPrivileges=true
 PrivateDevices=true
 PrivateTmp=true
 ProtectControlGroups=true
-ProtectHome=read-only
+ProtectHome=true
 ProtectKernelLogs=true
 ProtectKernelModules=true
 ProtectKernelTunables=true

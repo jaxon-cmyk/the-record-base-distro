@@ -14,7 +14,7 @@ Statuses: `foundation`, `planned`, `in_progress`, `verified`, `blocked`.
 | Custom objects | Definitions, validation, associations, search, reporting and automation | planned | One entity interface across every product suite |
 | Sales | Multiple pipelines, opportunities, ownership, scoring, forecasting and tasks | foundation | Explainable scoring and forecast confidence |
 | Conversations | Email, SMS/MMS, voice, voicemail, WhatsApp, webchat and supported social messaging | in_progress | SLA queues, collision control, cited AI summaries and workload routing |
-| Scheduling | Personal, team, round-robin, service and resource calendars with payments | in_progress | Capacity planning and explainable routing |
+| Scheduling | Personal, team, round-robin, service and resource calendars with payments | in_progress | One linked Google calendar now supports free/busy protection and outbound invite write-through. Multiple conflict calendars, inbound/two-way sync, reconnect catch-up, reschedule/cancel, round-robin, resources, and payments remain gated |
 | Automation | Visual triggers, actions, branches, waits, goals, webhooks and marketplace steps | in_progress | Deterministic simulation, cost preview, canary, replay and rollback |
 | AI | Conversation, voice, knowledge, content, workflow and analytics assistants | planned | Per-action guardrails, approvals, evidence, budgets and kill switches |
 | Campaigns | Segments, templates, bulk email/SMS, drip, attribution and suppression | planned | Cross-channel consent enforcement and spend prediction |

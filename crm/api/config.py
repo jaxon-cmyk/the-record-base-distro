@@ -25,8 +25,23 @@ class Settings(BaseSettings):
     )
 
     environment: str = Field(default="development", alias="CRM_ENVIRONMENT")
+    app_version: str = Field(
+        default="development",
+        min_length=1,
+        max_length=128,
+        alias="CRM_APP_VERSION",
+    )
     database_url: str = Field(alias="CRM_DATABASE_URL")
+    worker_database_url: str | None = Field(
+        default=None, alias="CRM_WORKER_DATABASE_URL"
+    )
     redis_url: str | None = Field(default=None, alias="CRM_REDIS_URL")
+    temporal_address: str | None = Field(default=None, alias="CRM_TEMPORAL_ADDRESS")
+    temporal_namespace: str = Field(default="default", alias="CRM_TEMPORAL_NAMESPACE")
+    temporal_task_queue: str = Field(
+        default="crm-primary", alias="CRM_TEMPORAL_TASK_QUEUE"
+    )
+    worker_enabled: bool = Field(default=True, alias="CRM_WORKER_ENABLED")
     jwt_secret: str = Field(min_length=32, alias="CRM_JWT_SECRET")
     refresh_secret: str = Field(min_length=32, alias="CRM_REFRESH_SECRET")
     action_token_secret: str | None = Field(
@@ -74,6 +89,30 @@ class Settings(BaseSettings):
     )
     public_write_identity_limit: int = Field(
         default=6, ge=1, le=1_000, alias="CRM_PUBLIC_WRITE_IDENTITY_LIMIT"
+    )
+    public_read_target_limit: int = Field(
+        default=600,
+        ge=120,
+        le=100_000,
+        alias="CRM_PUBLIC_READ_TARGET_LIMIT",
+    )
+    google_project_request_limit_per_minute: int = Field(
+        default=600,
+        ge=60,
+        le=100_000,
+        alias="CRM_GOOGLE_PROJECT_REQUEST_LIMIT_PER_MINUTE",
+    )
+    google_workspace_request_limit_per_minute: int = Field(
+        default=120,
+        ge=10,
+        le=10_000,
+        alias="CRM_GOOGLE_WORKSPACE_REQUEST_LIMIT_PER_MINUTE",
+    )
+    google_quota_recovery_reserve_percent: int = Field(
+        default=20,
+        ge=5,
+        le=50,
+        alias="CRM_GOOGLE_QUOTA_RECOVERY_RESERVE_PERCENT",
     )
 
     # CRM subscription billing uses a completely independent Stripe account/key.
@@ -183,6 +222,11 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_isolation(self) -> "Settings":
+        self.app_version = self.app_version.strip()
+        if not self.app_version or any(
+            ord(character) < 32 for character in self.app_version
+        ):
+            raise ValueError("CRM_APP_VERSION must be a printable release identifier")
         allowed_samesite = {"lax", "strict", "none"}
         self.cookie_samesite = self.cookie_samesite.lower()
         if self.cookie_samesite not in allowed_samesite:
@@ -197,6 +241,13 @@ class Settings(BaseSettings):
             )
         if self.jwt_secret == self.refresh_secret:
             raise ValueError("CRM signing secrets must be different")
+        if (
+            self.google_workspace_request_limit_per_minute
+            > self.google_project_request_limit_per_minute
+        ):
+            raise ValueError(
+                "CRM Google workspace request limit cannot exceed the project limit"
+            )
         if (
             self.integration_encryption_key
             and self.integration_encryption_key.get_secret_value().strip()
@@ -387,6 +438,18 @@ class Settings(BaseSettings):
             and self.google_redirect_url.strip()
             and self.integration_encryption_key
             and self.integration_encryption_key.get_secret_value().strip()
+        )
+
+    @property
+    def google_scheduling_configured(self) -> bool:
+        environment = self.environment.lower()
+        heartbeat_ready = bool(self.redis_url or environment in {"development", "test"})
+        return bool(
+            self.worker_enabled
+            and self.google_oauth_configured
+            and self.temporal_address
+            and self.temporal_address.strip()
+            and heartbeat_ready
         )
 
     @property

@@ -17,6 +17,7 @@ from twilio.request_validator import RequestValidator
 from crm.api.config import Settings, get_settings
 from crm.api.database import SessionFactory
 from crm.api.models import (
+    Calendar,
     IntegrationConnection,
     IntegrationCredential,
     IntegrationOAuthState,
@@ -140,6 +141,34 @@ def test_production_google_oauth_allows_blank_disable_and_rejects_partial_setup(
         Settings(**{**base, "CRM_GOOGLE_CLIENT_ID": "configured-client-id"})
 
 
+def test_api_scheduling_readiness_does_not_require_the_worker_database_secret():
+    settings = Settings(
+        CRM_ENVIRONMENT="production",
+        CRM_DATABASE_URL="postgresql+asyncpg://crm_api@localhost/crm",
+        CRM_REDIS_URL="rediss://localhost/0",
+        CRM_TEMPORAL_ADDRESS="temporal.internal:7233",
+        CRM_TEMPORAL_NAMESPACE="crm-production",
+        CRM_TEMPORAL_TASK_QUEUE="crm-production",
+        CRM_WORKER_ENABLED=True,
+        CRM_JWT_SECRET="vY8qZ2mN7pR4tW9xC6bK3sF1hD5jL0aQ",
+        CRM_REFRESH_SECRET="B4nM8zX2cV6lK0jH5gF9dS3aP7oI1uYq",
+        CRM_ACTION_TOKEN_SECRET="Z9vQ4mR7tY2pL8dN5cK1sH6jF3aW0xBu",
+        CRM_COOKIE_SECURE=True,
+        CRM_BILLING_ENABLED=False,
+        CRM_GOOGLE_CLIENT_ID="crm-calendar-client.apps.googleusercontent.com",
+        CRM_GOOGLE_CLIENT_SECRET="GCalSecret9vQ4mR7tY2pL8dN5cK1sH6j",
+        CRM_GOOGLE_REDIRECT_URL=(
+            "https://therecordbase.com/api/crm/v1/integrations/google/callback"
+        ),
+        CRM_INTEGRATION_ENCRYPTION_KEY=base64.urlsafe_b64encode(
+            bytes(range(32))
+        ).decode(),
+    )
+
+    assert settings.worker_database_url is None
+    assert settings.google_scheduling_configured is True
+
+
 async def test_integration_status_rejects_an_unowned_workspace(client):
     await signup(client)
     response = await client.get(
@@ -165,6 +194,7 @@ async def test_google_calendar_oauth_health_and_safe_disconnect(client, monkeypa
     monkeypatch.setattr(
         settings, "integration_encryption_key", SecretStr(encryption_key)
     )
+    monkeypatch.setattr(settings, "temporal_address", "temporal.test:7233")
 
     class FakeGoogle:
         def __init__(self) -> None:
@@ -180,6 +210,7 @@ async def test_google_calendar_oauth_health_and_safe_disconnect(client, monkeypa
             self.refresh_calls = 0
             self.revoke_calls = 0
             self.missing_scope = False
+            self.identity_subject = "google-subject-123456789"
             self.revoke_error: GoogleOAuthError | None = None
 
         def authorization_url(self, *, state: str, code_challenge: str) -> str:
@@ -200,7 +231,7 @@ async def test_google_calendar_oauth_health_and_safe_disconnect(client, monkeypa
         async def identity(self, access_token: str) -> GoogleIdentity:
             assert access_token == "private-google-access-token"
             return GoogleIdentity(
-                subject="google-subject-123456789",
+                subject=self.identity_subject,
                 email="owner.calendar@example.com",
             )
 
@@ -306,6 +337,50 @@ async def test_google_calendar_oauth_health_and_safe_disconnect(client, monkeypa
     )
     assert replay.status_code == 400
 
+    # A same-account reconnect replaces the encrypted local token without
+    # revoking it: Google revocation is grant-wide and would invalidate the
+    # freshly issued token as well.
+    reconnect_authorize = await client.post(
+        f"/api/crm/v1/workspaces/{workspace_id}/integrations/google/authorize",
+        headers=csrf_headers(client),
+    )
+    reconnect_state = parse_qs(
+        urlsplit(reconnect_authorize.json()["authorization_url"]).query
+    )["state"][0]
+    reconnect_callback = await client.get(
+        "/api/crm/v1/integrations/google/callback",
+        params={"state": reconnect_state, "code": "provider-code"},
+        follow_redirects=False,
+    )
+    assert reconnect_callback.status_code == 303
+    assert reconnect_callback.headers["location"].endswith(
+        "/integrations?provider=google&status=connected"
+    )
+    assert fake_google.revoke_calls == 1
+
+    # Choosing a different Google subject cannot silently overwrite the only
+    # token capable of revoking the old account. The new rejected grant is
+    # cleaned up and the user must explicitly disconnect the old account first.
+    fake_google.identity_subject = "different-google-subject"
+    switch_authorize = await client.post(
+        f"/api/crm/v1/workspaces/{workspace_id}/integrations/google/authorize",
+        headers=csrf_headers(client),
+    )
+    switch_state = parse_qs(
+        urlsplit(switch_authorize.json()["authorization_url"]).query
+    )["state"][0]
+    switch_callback = await client.get(
+        "/api/crm/v1/integrations/google/callback",
+        params={"state": switch_state, "code": "provider-code"},
+        follow_redirects=False,
+    )
+    assert switch_callback.status_code == 303
+    assert switch_callback.headers["location"].endswith(
+        "status=error&code=google_account_switch_requires_disconnect"
+    )
+    assert fake_google.revoke_calls == 2
+    fake_google.identity_subject = "google-subject-123456789"
+
     async with SessionFactory() as db:
         connection = await db.scalar(
             select(IntegrationConnection).where(
@@ -315,8 +390,14 @@ async def test_google_calendar_oauth_health_and_safe_disconnect(client, monkeypa
         )
         credential = await db.scalar(select(IntegrationCredential))
         assert connection is not None and connection.status == "connected"
+        assert connection.external_account_id == "google-subject-123456789"
         assert connection.capabilities == {
             "calendar_list_read": True,
+            "freebusy_read": True,
+            "event_write": True,
+            "scheduling_worker": True,
+            "event_sync": False,
+            "watch_active": False,
             "offline_refresh": True,
             "calendar_count": 1,
         }
@@ -325,6 +406,22 @@ async def test_google_calendar_oauth_health_and_safe_disconnect(client, monkeypa
         decrypted = cipher.decrypt_mapping(credential.ciphertext)
         assert decrypted["workspace_id"] == workspace_id
         assert decrypted["refresh_token"] == "private-google-refresh-token"
+        db.add(
+            Calendar(
+                workspace_id=workspace_id,
+                name="Mapped Google calendar",
+                slug="mapped-google-calendar",
+                timezone="America/Denver",
+                duration_minutes=30,
+                availability={},
+                provider="google",
+                integration_connection_id=connection.id,
+                provider_calendar_id="primary@example.com",
+                provider_calendar_name="Primary calendar",
+                provider_status="ready",
+            )
+        )
+        await db.commit()
 
     statuses = await client.get(
         f"/api/crm/v1/workspaces/{workspace_id}/integrations"
@@ -364,6 +461,11 @@ async def test_google_calendar_oauth_health_and_safe_disconnect(client, monkeypa
         )
         assert retained is not None
         assert connection is not None and connection.status == "degraded"
+        mapped_calendar = await db.scalar(
+            select(Calendar).where(Calendar.workspace_id == workspace_id)
+        )
+        assert mapped_calendar is not None
+        assert mapped_calendar.provider_status == "degraded"
 
     fake_google.revoke_error = None
     disconnected = await client.request(
@@ -379,6 +481,11 @@ async def test_google_calendar_oauth_health_and_safe_disconnect(client, monkeypa
     }
     async with SessionFactory() as db:
         assert await db.scalar(select(IntegrationCredential)) is None
+        mapped_calendar = await db.scalar(
+            select(Calendar).where(Calendar.workspace_id == workspace_id)
+        )
+        assert mapped_calendar is not None
+        assert mapped_calendar.provider_status == "not_connected"
 
 
 async def test_resend_webhook_verifies_signature_and_deduplicates_without_payload(client, monkeypatch):

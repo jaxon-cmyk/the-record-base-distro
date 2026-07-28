@@ -8,6 +8,7 @@ on:
       - "ops/deploy/*crm*"
       - "ops/deploy/redeploy-production.sh"
       - "ops/nginx/**"
+      - "ops/systemd/therecordbase-crm-*.service"
       - ".github/workflows/crm-ci.yml"
   push:
     branches: [main]
@@ -17,6 +18,7 @@ on:
       - "ops/deploy/*crm*"
       - "ops/deploy/redeploy-production.sh"
       - "ops/nginx/**"
+      - "ops/systemd/therecordbase-crm-*.service"
       - ".github/workflows/crm-ci.yml"
 
 permissions:
@@ -70,12 +72,13 @@ jobs:
             ops/crm/stop-local.sh \
             ops/crm/start-api.sh \
             ops/crm/start-worker.sh \
+            crm/infra/postgres/provision-runtime-roles.sh \
             ops/deploy/deploy-crm-release.sh \
             ops/deploy/rollback-crm-release.sh \
             ops/deploy/redeploy-production.sh
       - name: Verify CRM public web build environment isolation
         run: |
-          grep -Fq 'load_public_web_build_env "$CRM_ENV_FILE"' ops/deploy/deploy-crm-release.sh
+          grep -Fq 'load_public_web_build_env "$CRM_API_ENV_FILE"' ops/deploy/deploy-crm-release.sh
           grep -Fq 'export "VITE_CRM_ENTERPRISE_SALES_URL=$value"' ops/deploy/deploy-crm-release.sh
           if grep -Eq 'VITE_CRM_.*(KEY|SECRET|PRICE|PRODUCT)' ops/deploy/deploy-crm-release.sh; then
             echo "A private CRM Stripe value is exposed to the Vite build." >&2
@@ -128,6 +131,7 @@ jobs:
     env:
       CRM_MIGRATION_DATABASE_URL: postgresql+asyncpg://crm_schema_owner:crm-owner-ci-password@127.0.0.1:5432/crm
       CRM_DATABASE_URL: postgresql+asyncpg://crm_runtime:crm-runtime-ci-password@127.0.0.1:5432/crm
+      CRM_WORKER_DATABASE_URL: postgresql+asyncpg://crm_worker:crm-worker-ci-password@127.0.0.1:5432/crm
       CRM_ENVIRONMENT: production
       CRM_REDIS_URL: redis://unused.example.invalid:6379/0
       CRM_JWT_SECRET: CI-Only-Access-Secret-7D1F9A3C5E8B2K4M6P0R
@@ -161,30 +165,28 @@ jobs:
           cache-dependency-path: crm/api/requirements-dev.txt
       - name: Install migration dependencies
         run: python -m pip install -r crm/api/requirements-dev.txt
-      - name: Create non-owner runtime role
+      - name: Create exact non-owner runtime roles
         env:
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGDATABASE: crm
+          PGUSER: crm_schema_owner
           PGPASSWORD: crm-owner-ci-password
-        run: >-
-          psql -h 127.0.0.1 -U crm_schema_owner -d crm -v ON_ERROR_STOP=1
-          -c "CREATE ROLE crm_runtime LOGIN PASSWORD 'crm-runtime-ci-password' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT;"
+          CRM_API_POSTGRES_PASSWORD: crm-runtime-ci-password
+          CRM_WORKER_POSTGRES_PASSWORD: crm-worker-ci-password
+        run: sh crm/infra/postgres/provision-runtime-roles.sh
       - name: Apply CRM migrations as schema owner
         run: python -m alembic -c crm/migrations/alembic.ini upgrade head
-      - name: Grant least-privilege runtime access
+      - name: Apply post-migration least-privilege runtime grants
         env:
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGDATABASE: crm
+          PGUSER: crm_schema_owner
           PGPASSWORD: crm-owner-ci-password
-        run: |
-          psql -h 127.0.0.1 -U crm_schema_owner -d crm -v ON_ERROR_STOP=1 <<'SQL'
-          GRANT CONNECT ON DATABASE crm TO crm_runtime;
-          GRANT USAGE ON SCHEMA public TO crm_runtime;
-          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO crm_runtime;
-          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO crm_runtime;
-          REVOKE UPDATE, DELETE ON audit_events, usage_entries, consent_records, lead_submissions, workflow_versions FROM crm_runtime;
-          REVOKE DELETE ON stripe_webhook_events FROM crm_runtime;
-          ALTER DEFAULT PRIVILEGES FOR ROLE crm_schema_owner IN SCHEMA public
-            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO crm_runtime;
-          ALTER DEFAULT PRIVILEGES FOR ROLE crm_schema_owner IN SCHEMA public
-            GRANT USAGE, SELECT ON SEQUENCES TO crm_runtime;
-          SQL
+          CRM_API_POSTGRES_PASSWORD: crm-runtime-ci-password
+          CRM_WORKER_POSTGRES_PASSWORD: crm-worker-ci-password
+        run: sh crm/infra/postgres/provision-runtime-roles.sh
       - name: Reject unsafe runtime role and ineffective RLS
         run: python crm/migrations/verify_runtime_role.py
       - name: Confirm migration/model parity on PostgreSQL

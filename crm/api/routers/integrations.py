@@ -16,10 +16,21 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..alpha_services import require_idempotency_key
+from ..calendar_orchestration import scheduling_worker_available
 from ..config import get_settings
 from ..database import get_db, set_provider_event_identity
 from ..dependencies import CurrentUserDep, WorkspaceContext, require_workspace_permission
+from ..google_calendar_service import (
+    GoogleConnectionError,
+    check_google_workspace_quota,
+    google_components as _service_google_components,
+    google_connection as _google_connection,
+    google_credential as _google_credential,
+    google_secret_payload as _secret_payload,
+    google_tokens_from_secret as _tokens_from_secret,
+)
 from ..models import (
+    Calendar,
     IntegrationConnection,
     IntegrationCredential,
     IntegrationOAuthState,
@@ -30,7 +41,6 @@ from ..models import (
 from ..providers import (
     REQUIRED_CALENDAR_SCOPES,
     GoogleCalendarOAuthClient,
-    GoogleOAuthConfig,
     GoogleOAuthError,
     GoogleTokenSet,
     IntegrationCredentialCipher,
@@ -64,6 +74,36 @@ PROVIDERS: dict[str, tuple[str, str]] = {
     "api": ("Open API", "foundation"),
     "storage": ("S3-compatible storage", "setup_only"),
 }
+
+
+async def _set_google_calendar_statuses(
+    db: AsyncSession,
+    *,
+    workspace_id: str,
+    connection_id: str,
+    default_status: str,
+    writable_calendar_ids: set[str] | None = None,
+) -> None:
+    calendars = list(
+        await db.scalars(
+            select(Calendar).where(
+                Calendar.workspace_id == workspace_id,
+                Calendar.integration_connection_id == connection_id,
+                Calendar.provider == "google",
+                Calendar.deleted_at.is_(None),
+            )
+        )
+    )
+    for calendar in calendars:
+        next_status = (
+            "ready"
+            if writable_calendar_ids is not None
+            and calendar.provider_calendar_id in writable_calendar_ids
+            else default_status
+        )
+        if calendar.provider_status != next_status:
+            calendar.provider_status = next_status
+            calendar.version += 1
 
 
 def _account_hint(value: str | None) -> str | None:
@@ -111,6 +151,7 @@ async def list_integrations(
         )
     }
     readiness = get_settings().provider_platform_readiness
+    google_worker_ready = await scheduling_worker_available()
     result: list[IntegrationStatusRead] = []
     for provider, (name, implementation) in PROVIDERS.items():
         connection = connections.get(provider)
@@ -136,8 +177,12 @@ async def list_integrations(
             if (
                 last_health_at is None
                 or _as_utc(last_health_at) < utc_now() - timedelta(hours=24)
+                or not google_worker_ready
             ):
                 status = "degraded"
+        capabilities = dict(connection.capabilities) if connection else {}
+        if provider == "google":
+            capabilities["scheduling_worker"] = google_worker_ready
         result.append(
             IntegrationStatusRead(
                 provider=provider,
@@ -149,7 +194,7 @@ async def list_integrations(
                     connection.external_account_id if connection else None
                 ),
                 scopes=connection.scopes if connection else [],
-                capabilities=connection.capabilities if connection else {},
+                capabilities=capabilities,
                 last_health_at=connection.last_health_at if connection else None,
                 last_event_at=connection.last_event_at if connection else None,
                 last_error_code=connection.last_error_code if connection else None,
@@ -167,24 +212,12 @@ def _as_utc(value: datetime) -> datetime:
 
 
 def _google_components() -> tuple[GoogleCalendarOAuthClient, IntegrationCredentialCipher]:
-    settings = get_settings()
-    if not settings.google_oauth_configured:
-        raise HTTPException(status_code=503, detail="Google Calendar is not configured")
-    assert settings.google_client_secret is not None
-    assert settings.google_redirect_url is not None
-    assert settings.integration_encryption_key is not None
-    return (
-        GoogleCalendarOAuthClient(
-            GoogleOAuthConfig(
-                client_id=settings.google_client_id or "",
-                client_secret=settings.google_client_secret.get_secret_value(),
-                redirect_uri=settings.google_redirect_url,
-            )
-        ),
-        IntegrationCredentialCipher(
-            settings.integration_encryption_key.get_secret_value()
-        ),
-    )
+    try:
+        return _service_google_components()
+    except GoogleConnectionError as exc:
+        raise HTTPException(
+            status_code=503, detail="Google Calendar is not configured"
+        ) from exc
 
 
 def _google_state_token(
@@ -238,59 +271,6 @@ def _oauth_redirect(workspace_slug: str, *, status: str, code: str | None = None
     return RedirectResponse(path, status_code=303)
 
 
-def _secret_payload(
-    *,
-    workspace_id: str,
-    tokens: GoogleTokenSet,
-    account_email: str | None,
-) -> dict[str, Any]:
-    return {
-        "version": 1,
-        "provider": "google",
-        "workspace_id": workspace_id,
-        "access_token": tokens.access_token,
-        "refresh_token": tokens.refresh_token,
-        "expires_at": tokens.expires_at.isoformat(),
-        "scopes": list(tokens.scopes),
-        "token_type": tokens.token_type,
-        "account_email": account_email,
-    }
-
-
-def _tokens_from_secret(payload: dict[str, Any], *, workspace_id: str) -> GoogleTokenSet:
-    if (
-        payload.get("version") != 1
-        or payload.get("provider") != "google"
-        or payload.get("workspace_id") != workspace_id
-    ):
-        raise ValueError("Integration credential binding is invalid")
-    access_token = payload.get("access_token")
-    refresh_token = payload.get("refresh_token")
-    expires_at_value = payload.get("expires_at")
-    scopes_value = payload.get("scopes")
-    if (
-        not isinstance(access_token, str)
-        or not access_token
-        or not isinstance(refresh_token, str)
-        or not refresh_token
-        or not isinstance(expires_at_value, str)
-        or not isinstance(scopes_value, list)
-    ):
-        raise ValueError("Integration credential is incomplete")
-    try:
-        expires_at = datetime.fromisoformat(expires_at_value)
-    except ValueError:
-        raise ValueError("Integration credential expiry is invalid") from None
-    scopes = tuple(item for item in scopes_value if isinstance(item, str) and item)
-    return GoogleTokenSet(
-        access_token=access_token,
-        refresh_token=refresh_token,
-        expires_at=_as_utc(expires_at),
-        scopes=scopes,
-        token_type=str(payload.get("token_type") or "Bearer"),
-    )
-
-
 def _email_hint(value: object) -> str | None:
     if not isinstance(value, str) or "@" not in value:
         return None
@@ -298,31 +278,6 @@ def _email_hint(value: object) -> str | None:
     if not local or not domain:
         return None
     return f"{local[:2]}•••@{domain}"
-
-
-async def _google_connection(
-    db: AsyncSession, workspace_id: str, *, lock: bool = False
-) -> IntegrationConnection | None:
-    query = select(IntegrationConnection).where(
-        IntegrationConnection.workspace_id == workspace_id,
-        IntegrationConnection.provider == "google",
-        IntegrationConnection.deleted_at.is_(None),
-    )
-    if lock:
-        query = query.with_for_update()
-    return await db.scalar(query)
-
-
-async def _google_credential(
-    db: AsyncSession, connection: IntegrationConnection
-) -> IntegrationCredential | None:
-    return await db.scalar(
-        select(IntegrationCredential).where(
-            IntegrationCredential.workspace_id == connection.workspace_id,
-            IntegrationCredential.integration_connection_id == connection.id,
-            IntegrationCredential.provider == "google",
-        )
-    )
 
 
 @router.post(
@@ -429,6 +384,7 @@ async def google_calendar_callback(
     client, cipher = _google_components()
     tokens: GoogleTokenSet | None = None
     try:
+        await check_google_workspace_quota(workspace_id, priority="recovery")
         code_verifier = cipher.decrypt_text(oauth_state.code_verifier_ciphertext)
         tokens = await client.exchange_code(code=code, code_verifier=code_verifier)
         if not tokens.refresh_token:
@@ -437,8 +393,8 @@ async def google_calendar_callback(
             raise GoogleOAuthError("required_scope_missing", retryable=False)
         identity = await client.identity(tokens.access_token)
         calendars = await client.list_calendars(tokens.access_token)
-    except (GoogleOAuthError, ValueError) as exc:
-        error_code = exc.code if isinstance(exc, GoogleOAuthError) else "credential_error"
+    except (GoogleOAuthError, GoogleConnectionError, ValueError) as exc:
+        error_code = exc.code if isinstance(exc, (GoogleOAuthError, GoogleConnectionError)) else "credential_error"
         if tokens is not None:
             try:
                 await client.revoke(tokens.refresh_token or tokens.access_token)
@@ -459,6 +415,50 @@ async def google_calendar_callback(
         credential = None
     else:
         credential = await _google_credential(db, connection)
+        # Google revocation is grant-wide for the associated user/project: it
+        # invalidates every access and refresh token for that authorization,
+        # not only the token passed to the revoke endpoint.  Silently replacing
+        # one workspace's connection with a different Google subject would
+        # therefore leave the former account authorized unless we revoked it,
+        # while revoking it after a same-account reconnect would also destroy
+        # the fresh grant.  Require an explicit disconnect (which revokes the
+        # old grant) before switching subjects, and revoke only the newly issued
+        # rejected grant here.
+        if (
+            connection.external_account_id
+            and connection.external_account_id != identity.subject
+        ):
+            try:
+                await client.revoke(tokens.refresh_token or tokens.access_token)
+            except GoogleOAuthError:
+                return _oauth_redirect(
+                    context.workspace.slug,
+                    status="error",
+                    code="oauth_cleanup_failed",
+                )
+            return _oauth_redirect(
+                context.workspace.slug,
+                status="error",
+                code="google_account_switch_requires_disconnect",
+            )
+        if credential is not None and not connection.external_account_id:
+            # A legacy/corrupt row with no stable Google subject cannot be
+            # proven to represent the same grant.  Preserve it until the user
+            # explicitly disconnects instead of overwriting the only cleanup
+            # handle we have.
+            try:
+                await client.revoke(tokens.refresh_token or tokens.access_token)
+            except GoogleOAuthError:
+                return _oauth_redirect(
+                    context.workspace.slug,
+                    status="error",
+                    code="oauth_cleanup_failed",
+                )
+            return _oauth_redirect(
+                context.workspace.slug,
+                status="error",
+                code="google_account_identity_missing",
+            )
     try:
         ciphertext = cipher.encrypt_mapping(
             _secret_payload(
@@ -494,14 +494,31 @@ async def google_calendar_callback(
     connection.external_account_id = identity.subject
     connection.secret_reference = f"dbenc://integration_credentials/{credential.id}"
     connection.scopes = list(tokens.scopes)
+    scheduling_ready = await scheduling_worker_available()
     connection.capabilities = {
         "calendar_list_read": True,
+        "freebusy_read": True,
+        "event_write": True,
+        "scheduling_worker": scheduling_ready,
+        "event_sync": False,
+        "watch_active": False,
         "offline_refresh": True,
         "calendar_count": len(calendars),
     }
     connection.last_health_at = now
     connection.last_error_code = None
     connection.version += 1
+    await _set_google_calendar_statuses(
+        db,
+        workspace_id=workspace_id,
+        connection_id=connection.id,
+        default_status="degraded",
+        writable_calendar_ids=(
+            {item.id for item in calendars if item.access_role in {"owner", "writer"}}
+            if scheduling_ready
+            else None
+        ),
+    )
     record_audit(
         db,
         organization_id=context.organization.id,
@@ -554,9 +571,16 @@ async def test_google_calendar_connection(
     if not credential:
         connection.status = "degraded"
         connection.last_error_code = "credential_missing"
+        await _set_google_calendar_statuses(
+            db,
+            workspace_id=context.workspace.id,
+            connection_id=connection.id,
+            default_status="degraded",
+        )
         await db.commit()
         raise HTTPException(status_code=503, detail="Google Calendar credential is unavailable")
     try:
+        await check_google_workspace_quota(context.workspace.id)
         secret_payload = cipher.decrypt_mapping(credential.ciphertext)
         tokens = _tokens_from_secret(secret_payload, workspace_id=context.workspace.id)
         if not REQUIRED_CALENDAR_SCOPES.issubset(tokens.scopes):
@@ -584,11 +608,17 @@ async def test_google_calendar_connection(
                     else None,
                 )
             )
-    except (GoogleOAuthError, ValueError) as exc:
-        error_code = exc.code if isinstance(exc, GoogleOAuthError) else "credential_error"
+    except (GoogleOAuthError, GoogleConnectionError, ValueError) as exc:
+        error_code = exc.code if isinstance(exc, (GoogleOAuthError, GoogleConnectionError)) else "credential_error"
         connection.status = "degraded"
         connection.last_error_code = error_code
         connection.version += 1
+        await _set_google_calendar_statuses(
+            db,
+            workspace_id=context.workspace.id,
+            connection_id=connection.id,
+            default_status="degraded",
+        )
         await db.commit()
         status_code = 429 if error_code == "rate_limited" else 502
         raise HTTPException(status_code=status_code, detail="Google Calendar test failed") from exc
@@ -597,13 +627,30 @@ async def test_google_calendar_connection(
     connection.status = "connected"
     connection.last_health_at = checked_at
     connection.last_error_code = None
+    scheduling_ready = await scheduling_worker_available()
     connection.capabilities = {
         **connection.capabilities,
         "calendar_list_read": True,
+        "freebusy_read": True,
+        "event_write": True,
+        "scheduling_worker": scheduling_ready,
+        "event_sync": False,
+        "watch_active": False,
         "offline_refresh": True,
         "calendar_count": len(calendars),
     }
     connection.version += 1
+    await _set_google_calendar_statuses(
+        db,
+        workspace_id=context.workspace.id,
+        connection_id=connection.id,
+        default_status="degraded",
+        writable_calendar_ids=(
+            {item.id for item in calendars if item.access_role in {"owner", "writer"}}
+            if scheduling_ready
+            else None
+        ),
+    )
     record_audit(
         db,
         organization_id=context.organization.id,
@@ -654,15 +701,24 @@ async def disconnect_google_calendar(
     revoked = False
     if credential:
         try:
+            await check_google_workspace_quota(
+                context.workspace.id, priority="recovery"
+            )
             payload = cipher.decrypt_mapping(credential.ciphertext)
             tokens = _tokens_from_secret(payload, workspace_id=context.workspace.id)
             revoke_token = tokens.refresh_token or tokens.access_token
             revoked = await client.revoke(revoke_token)
-        except (GoogleOAuthError, ValueError) as exc:
-            error_code = exc.code if isinstance(exc, GoogleOAuthError) else "credential_error"
+        except (GoogleOAuthError, GoogleConnectionError, ValueError) as exc:
+            error_code = exc.code if isinstance(exc, (GoogleOAuthError, GoogleConnectionError)) else "credential_error"
             connection.status = "degraded"
             connection.last_error_code = error_code
             connection.version += 1
+            await _set_google_calendar_statuses(
+                db,
+                workspace_id=context.workspace.id,
+                connection_id=connection.id,
+                default_status="degraded",
+            )
             await db.commit()
             status_code = 429 if error_code == "rate_limited" else 502
             raise HTTPException(
@@ -677,6 +733,12 @@ async def disconnect_google_calendar(
     connection.capabilities = {}
     connection.last_error_code = None
     connection.version += 1
+    await _set_google_calendar_statuses(
+        db,
+        workspace_id=context.workspace.id,
+        connection_id=connection.id,
+        default_status="not_connected",
+    )
     record_audit(
         db,
         organization_id=context.organization.id,

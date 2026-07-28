@@ -18,6 +18,7 @@ TENANT_TABLES = (
     "audit_events",
     "usage_budgets",
     "usage_entries",
+    "idempotency_records",
     "auth_action_tokens",
     "organization_invitations",
     "consent_records",
@@ -42,6 +43,59 @@ TENANT_TABLES = (
     "ai_agent_runs",
 )
 
+WORKER_TABLE_PRIVILEGES = frozenset(
+    {
+        ("workspaces", "SELECT"),
+        ("calendars", "SELECT"),
+        ("appointments", "SELECT"),
+        ("integration_connections", "SELECT"),
+        ("integration_credentials", "SELECT"),
+        ("outbox_events", "SELECT"),
+    }
+)
+WORKER_COLUMN_PRIVILEGES = frozenset(
+    (table_name, column_name, "UPDATE")
+    for table_name, column_names in {
+        "calendars": {"provider_status", "version", "updated_at"},
+        "appointments": {
+            "status",
+            "provider_event_id",
+            "provider_event_etag",
+            "provider_event_url",
+            "provider_sync_status",
+            "provider_last_error_code",
+            "provider_synced_at",
+            "version",
+            "updated_at",
+        },
+        "integration_connections": {
+            "status",
+            "last_health_at",
+            "last_event_at",
+            "last_error_code",
+            "version",
+            "updated_at",
+        },
+        "integration_credentials": {"ciphertext", "updated_at"},
+        "outbox_events": {
+            "status",
+            "attempts",
+            "available_at",
+            "processed_at",
+        },
+    }.items()
+    for column_name in column_names
+)
+TABLE_PRIVILEGE_NAMES = (
+    "SELECT",
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "TRUNCATE",
+    "REFERENCES",
+    "TRIGGER",
+)
+
 
 def _asyncpg_dsn(sqlalchemy_url: str) -> str:
     prefix = "postgresql+asyncpg://"
@@ -56,7 +110,8 @@ async def verify() -> None:
     try:
         role = await connection.fetchrow(
             """
-            SELECT rolname, rolsuper, rolbypassrls
+            SELECT rolname, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole,
+                   rolreplication
             FROM pg_roles
             WHERE rolname = current_user
             """
@@ -66,6 +121,36 @@ async def verify() -> None:
         if role["rolsuper"] or role["rolbypassrls"]:
             raise RuntimeError(
                 "CRM runtime database role must not be superuser or have BYPASSRLS"
+            )
+        if role["rolname"] == "crm_worker" or await connection.fetchval(
+            """
+            SELECT COALESCE(
+              (SELECT pg_has_role(current_user, rolname, 'MEMBER')
+               FROM pg_roles WHERE rolname = 'crm_worker'),
+              false
+            )
+            """
+        ):
+            raise RuntimeError(
+                "CRM API role must not be or be able to assume crm_worker"
+            )
+        api_schema_privileges = await connection.fetchrow(
+            """
+            SELECT
+              has_schema_privilege(current_user, 'public', 'CREATE') AS can_create,
+              n.nspowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+                AS owns_schema
+            FROM pg_namespace n
+            WHERE n.nspname = 'public'
+            """
+        )
+        if (
+            not api_schema_privileges
+            or api_schema_privileges["can_create"]
+            or api_schema_privileges["owns_schema"]
+        ):
+            raise RuntimeError(
+                "CRM API role must not own or create objects in the application schema"
             )
 
         owned_tables = await connection.fetchval(
@@ -129,6 +214,17 @@ async def verify() -> None:
             raise RuntimeError(
                 "CRM runtime role cannot see every expected tenant table after migration"
             )
+        idempotency_policy = await connection.fetchval(
+            """
+            SELECT count(*)
+            FROM pg_policies
+            WHERE schemaname = 'public'
+              AND tablename = 'idempotency_records'
+              AND policyname = 'crm_idempotency_isolation'
+            """
+        )
+        if idempotency_policy != 1:
+            raise RuntimeError("CRM idempotency-record isolation policy is missing")
 
         stripe_event_privileges = await connection.fetchrow(
             """
@@ -168,6 +264,190 @@ async def verify() -> None:
             raise RuntimeError("CRM append-only ledger triggers are not active")
 
         await _exercise_external_alpha_policies(connection)
+    finally:
+        await connection.close()
+    await _verify_worker_role(database_url)
+
+
+async def _verify_worker_role(api_database_url: str) -> None:
+    worker_database_url = os.environ.get("CRM_WORKER_DATABASE_URL", "")
+    if not worker_database_url:
+        raise RuntimeError("CRM_WORKER_DATABASE_URL is required")
+    if worker_database_url == api_database_url:
+        raise RuntimeError("CRM API and worker must use different database roles")
+    connection = await asyncpg.connect(_asyncpg_dsn(worker_database_url))
+    try:
+        role = await connection.fetchrow(
+            """
+            SELECT rolname, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole,
+                   rolreplication
+            FROM pg_roles
+            WHERE rolname = current_user
+            """
+        )
+        if not role or role["rolname"] != "crm_worker":
+            raise RuntimeError("CRM worker database role must be named crm_worker")
+        if any(
+            role[name]
+            for name in (
+                "rolsuper",
+                "rolbypassrls",
+                "rolcreatedb",
+                "rolcreaterole",
+                "rolreplication",
+            )
+        ):
+            raise RuntimeError(
+                "CRM worker role has unsafe cluster-level privileges"
+            )
+        role_memberships = await connection.fetchval(
+            """
+            SELECT count(*)
+            FROM pg_auth_members membership
+            JOIN pg_roles member_role ON member_role.oid = membership.member
+            WHERE member_role.rolname = current_user
+            """
+        )
+        if role_memberships:
+            raise RuntimeError("CRM worker role must not inherit or assume any role")
+        owned_tables = await connection.fetchval(
+            """
+            SELECT count(*)
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public'
+              AND c.relkind IN ('r', 'p')
+              AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+            """
+        )
+        if owned_tables:
+            raise RuntimeError("CRM worker role must not own application tables")
+        worker_owner_memberships = await connection.fetchval(
+            """
+            SELECT count(DISTINCT c.relowner)
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public'
+              AND c.relkind IN ('r', 'p')
+              AND c.relowner <> (SELECT oid FROM pg_roles WHERE rolname = current_user)
+              AND pg_has_role(current_user, c.relowner, 'MEMBER')
+            """
+        )
+        if worker_owner_memberships:
+            raise RuntimeError(
+                "CRM worker role can assume an application table-owner role"
+            )
+        worker_schema_privileges = await connection.fetchrow(
+            """
+            SELECT
+              has_schema_privilege(current_user, 'public', 'CREATE') AS can_create,
+              n.nspowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+                AS owns_schema
+            FROM pg_namespace n
+            WHERE n.nspname = 'public'
+            """
+        )
+        if (
+            not worker_schema_privileges
+            or worker_schema_privileges["can_create"]
+            or worker_schema_privileges["owns_schema"]
+        ):
+            raise RuntimeError(
+                "CRM worker role must not own or create objects in the application schema"
+            )
+        policies = await connection.fetchval(
+            """
+            SELECT count(*)
+            FROM pg_policies
+            WHERE schemaname = 'public'
+              AND policyname = 'crm_worker_access'
+              AND tablename = ANY($1::text[])
+            """,
+            [
+                "workspaces",
+                "calendars",
+                "appointments",
+                "integration_connections",
+                "integration_credentials",
+                "outbox_events",
+            ],
+        )
+        if policies != 6:
+            raise RuntimeError("CRM worker RLS policies are incomplete")
+        effective_table_privileges = await connection.fetch(
+            """
+            SELECT c.relname AS table_name, checked.privilege
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            CROSS JOIN unnest($1::text[]) AS checked(privilege)
+            WHERE n.nspname = 'public'
+              AND c.relkind IN ('r', 'p')
+              AND has_table_privilege(current_user, c.oid, checked.privilege)
+            ORDER BY c.relname, checked.privilege
+            """,
+            list(TABLE_PRIVILEGE_NAMES),
+        )
+        actual_table_privileges = frozenset(
+            (row["table_name"], row["privilege"])
+            for row in effective_table_privileges
+        )
+        if actual_table_privileges != WORKER_TABLE_PRIVILEGES:
+            missing = sorted(WORKER_TABLE_PRIVILEGES - actual_table_privileges)
+            excess = sorted(actual_table_privileges - WORKER_TABLE_PRIVILEGES)
+            raise RuntimeError(
+                "CRM worker table grants differ from the exact allowlist "
+                f"(missing={missing}, excess={excess})"
+            )
+
+        effective_column_privileges = await connection.fetch(
+            """
+            SELECT c.relname AS table_name, a.attname AS column_name,
+                   checked.privilege
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_attribute a ON a.attrelid = c.oid
+            CROSS JOIN unnest(ARRAY['INSERT', 'UPDATE', 'REFERENCES'])
+              AS checked(privilege)
+            WHERE n.nspname = 'public'
+              AND c.relkind IN ('r', 'p')
+              AND a.attnum > 0
+              AND NOT a.attisdropped
+              AND has_column_privilege(
+                    current_user, c.oid, a.attnum, checked.privilege
+                  )
+            ORDER BY c.relname, a.attname, checked.privilege
+            """
+        )
+        actual_column_privileges = frozenset(
+            (row["table_name"], row["column_name"], row["privilege"])
+            for row in effective_column_privileges
+        )
+        if actual_column_privileges != WORKER_COLUMN_PRIVILEGES:
+            missing_columns = sorted(
+                WORKER_COLUMN_PRIVILEGES - actual_column_privileges
+            )
+            excess_columns = sorted(
+                actual_column_privileges - WORKER_COLUMN_PRIVILEGES
+            )
+            raise RuntimeError(
+                "CRM worker column grants differ from the exact allowlist "
+                f"(missing={missing_columns}, excess={excess_columns})"
+            )
+
+        sequence_privileges = await connection.fetch(
+            """
+            SELECT c.relname AS sequence_name, checked.privilege
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            CROSS JOIN unnest(ARRAY['SELECT', 'UPDATE', 'USAGE'])
+              AS checked(privilege)
+            WHERE n.nspname = 'public'
+              AND c.relkind = 'S'
+              AND has_sequence_privilege(current_user, c.oid, checked.privilege)
+            """
+        )
+        if sequence_privileges:
+            raise RuntimeError("CRM worker must not have application sequence privileges")
     finally:
         await connection.close()
 
@@ -449,12 +729,14 @@ async def _exercise_external_alpha_policies(connection: asyncpg.Connection) -> N
         await connection.execute(
             """
             INSERT INTO appointments
-              (id,workspace_id,calendar_id,contact_id,start_at,end_at,timezone,status,
+              (id,workspace_id,calendar_id,contact_id,attendee_email_snapshot,
+               attendee_display_name_snapshot,start_at,end_at,timezone,status,
                idempotency_key,created_at,updated_at,version,deleted_at)
-            VALUES ($1,$2,$3,$4,$5,$6,'UTC','confirmed',$7,$8,$8,1,NULL)
+            VALUES ($1,$2,$3,$4,$5,'RLS Booker',$6,$7,'UTC','confirmed',$8,$9,$9,1,NULL)
             """,
             ids["appointment"], ids["workspace"], ids["calendar"],
-            ids["booking_contact"], now + timedelta(hours=1), now + timedelta(hours=2),
+            ids["booking_contact"], f"booker-{suffix}@example.invalid",
+            now + timedelta(hours=1), now + timedelta(hours=2),
             f"booking-{suffix}", now,
         )
         await connection.execute(

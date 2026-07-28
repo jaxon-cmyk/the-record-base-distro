@@ -1,6 +1,6 @@
 # Install as /etc/therecordbase/crm-migrate.env with owner root:root and mode
 # 0600. This credential is read only by the deploy process and must never be
-# added to crm.env or exposed to the CRM API/worker systemd units.
+# added to crm-api.env/crm-worker.env or exposed to either systemd unit.
 # Do not store CRM_PLATFORM_OWNER_TEMP_PASSWORD here. The platform-owner
 # bootstrap reads that value only from its hidden prompt or one-shot process
 # environment and stores no plaintext copy.

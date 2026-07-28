@@ -863,6 +863,8 @@ class CalendarCreate(BaseModel):
     timezone: str = Field(default="America/New_York", min_length=1, max_length=64)
     duration_minutes: int = Field(default=30, ge=5, le=480)
     availability: dict[str, list[dict[str, str]]] = Field(default_factory=dict)
+    provider: Literal["crm", "google"] = "crm"
+    provider_calendar_id: str | None = Field(default=None, min_length=1, max_length=1024)
 
 
 class CalendarRead(VersionedRead):
@@ -873,6 +875,10 @@ class CalendarRead(VersionedRead):
     duration_minutes: int
     availability: dict[str, Any]
     is_active: bool
+    provider: str
+    provider_calendar_id: str | None
+    provider_calendar_name: str | None
+    provider_status: str
 
 
 class PublicCalendar(BaseModel):
@@ -880,6 +886,8 @@ class PublicCalendar(BaseModel):
     slug: str
     timezone: str
     duration_minutes: int
+    provider: str
+    provider_status: str
 
 
 class AvailabilitySlots(BaseModel):
@@ -892,7 +900,7 @@ class BookingCreate(BaseModel):
     start_at: datetime
     first_name: str = Field(default="", max_length=100)
     last_name: str = Field(default="", max_length=100)
-    email: EmailStr
+    email: EmailStr = Field(max_length=320)
     phone: str | None = Field(default=None, max_length=40)
     timezone: str | None = Field(default=None, max_length=64)
 
@@ -905,6 +913,12 @@ class AppointmentRead(VersionedRead):
     end_at: datetime
     timezone: str
     status: str
+    provider: str
+    provider_event_id: str | None
+    provider_event_url: str | None
+    provider_sync_status: str
+    provider_last_error_code: str | None
+    provider_synced_at: datetime | None
 
 
 class AppointmentPage(BaseModel):
@@ -918,6 +932,9 @@ class BookingResponse(BaseModel):
     start_at: datetime
     end_at: datetime
     status: str
+    provider: str
+    provider_sync_status: str
+    provider_event_url: str | None = None
 
 
 WorkflowTrigger = Literal["lead.created"]

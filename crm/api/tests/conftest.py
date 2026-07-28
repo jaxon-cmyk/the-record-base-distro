@@ -4,6 +4,7 @@ import os
 
 os.environ["CRM_ENVIRONMENT"] = "test"
 os.environ["CRM_DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
+os.environ.pop("CRM_REDIS_URL", None)
 os.environ["CRM_JWT_SECRET"] = "test-access-secret-that-is-longer-than-32-characters"
 os.environ["CRM_REFRESH_SECRET"] = "test-refresh-secret-that-is-longer-than-32-characters"
 os.environ["CRM_ACTION_TOKEN_SECRET"] = "test-action-token-secret-that-is-longer-than-32-characters"
@@ -15,6 +16,7 @@ os.environ["CRM_LOGIN_IP_ATTEMPT_LIMIT"] = "100"
 os.environ["CRM_SIGNUP_ATTEMPT_LIMIT"] = "100"
 os.environ["CRM_PUBLIC_WRITE_IP_LIMIT"] = "6"
 os.environ["CRM_PUBLIC_WRITE_IDENTITY_LIMIT"] = "3"
+os.environ["CRM_PUBLIC_READ_TARGET_LIMIT"] = "600"
 
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
@@ -22,6 +24,7 @@ from httpx import ASGITransport, AsyncClient
 from crm.api.app import app
 from crm.api.auth_limiter import public_write_rate_limiter
 from crm.api.database import SessionFactory, engine
+from crm.api.google_quota import google_provider_quota_guard
 from crm.api.models import Base, PlanVersion
 
 
@@ -95,6 +98,7 @@ def plan_fixtures() -> list[PlanVersion]:
 @pytest_asyncio.fixture(autouse=True)
 async def fresh_database():
     await public_write_rate_limiter.clear_local_state()
+    await google_provider_quota_guard.clear_local_state()
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.drop_all)
         await connection.run_sync(Base.metadata.create_all)
@@ -103,6 +107,7 @@ async def fresh_database():
         await session.commit()
     yield
     await public_write_rate_limiter.clear_local_state()
+    await google_provider_quota_guard.clear_local_state()
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.drop_all)
 

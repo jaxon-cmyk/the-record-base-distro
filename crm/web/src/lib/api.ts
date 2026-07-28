@@ -10,6 +10,7 @@ import type {
   BillingUsageSummary,
   BookingSlot,
   Calendar,
+  BookingResponse,
   Contact,
   ConsentRecord,
   ConsentChannel,
@@ -145,9 +146,9 @@ async function request<T>(path: string, init: RequestInit = {}, retried = false)
   return body as T;
 }
 
-function json(method: string, body?: unknown, idempotent = false): RequestInit {
+function json(method: string, body?: unknown, idempotent: boolean | string = false): RequestInit {
   const headers: Record<string, string> = {};
-  if (idempotent) headers['Idempotency-Key'] = crypto.randomUUID();
+  if (idempotent) headers['Idempotency-Key'] = typeof idempotent === 'string' ? idempotent : crypto.randomUUID();
   return {
     method,
     headers,
@@ -307,8 +308,10 @@ export const crmApi = {
     list: (workspaceId: string) => request<Calendar[]>(`/workspaces/${workspaceId}/calendars`),
     create: (
       workspaceId: string,
-      payload: Pick<Calendar, 'name' | 'slug' | 'timezone' | 'duration_minutes' | 'availability'>,
-    ) => request<Calendar>(`/workspaces/${workspaceId}/calendars`, json('POST', payload, true)),
+      payload: Pick<Calendar, 'name' | 'slug' | 'timezone' | 'duration_minutes' | 'availability'> &
+        Pick<Calendar, 'provider' | 'provider_calendar_id'>,
+      idempotencyKey?: string,
+    ) => request<Calendar>(`/workspaces/${workspaceId}/calendars`, json('POST', payload, idempotencyKey || true)),
     appointments: (workspaceId: string) =>
       list<Appointment>(`/workspaces/${workspaceId}/appointments`).then((result) => result.items),
     publicGet: (slug: string) =>
@@ -317,7 +320,7 @@ export const crmApi = {
       const result = await request<{ date: string; timezone: string; slots: string[] }>(
         `/public/booking/${encodeURIComponent(slug)}/slots?date=${encodeURIComponent(date)}`,
       );
-      return result.slots.map((startAt) => ({ start_at: startAt, end_at: startAt } satisfies BookingSlot));
+      return result.slots.map((startAt) => ({ start_at: startAt } satisfies BookingSlot));
     },
     book: (
       slug: string,
@@ -329,13 +332,16 @@ export const crmApi = {
         phone?: string;
         timezone?: string;
       },
-    ) => request<{
-      appointment_id: string;
-      contact_id: string;
-      start_at: string;
-      end_at: string;
-      status: string;
-    }>(`/public/booking/${encodeURIComponent(slug)}/bookings`, json('POST', payload, true)),
+      idempotencyKey: string = crypto.randomUUID(),
+    ) => request<BookingResponse>(
+      `/public/booking/${encodeURIComponent(slug)}/bookings`,
+      json('POST', payload, idempotencyKey),
+    ),
+    bookingStatus: (slug: string, appointmentId: string, idempotencyKey: string) =>
+      request<BookingResponse>(
+        `/public/booking/${encodeURIComponent(slug)}/bookings/${encodeURIComponent(appointmentId)}`,
+        { headers: { 'Idempotency-Key': idempotencyKey } },
+      ),
   },
   workflows: {
     list: (workspaceId: string) => request<Workflow[]>(`/workspaces/${workspaceId}/workflows`),

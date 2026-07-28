@@ -946,6 +946,12 @@ class Calendar(Base, IdentityMixin, MutableMixin):
         UniqueConstraint("workspace_id", "slug", name="uq_calendar_workspace_slug"),
         UniqueConstraint("workspace_id", "id", name="uq_calendar_workspace_id"),
         Index("ix_calendar_workspace", "workspace_id", "created_at"),
+        ForeignKeyConstraint(
+            ["workspace_id", "integration_connection_id"],
+            ["integration_connections.workspace_id", "integration_connections.id"],
+            name="fk_calendar_integration_workspace",
+            ondelete="RESTRICT",
+        ),
     )
 
     workspace_id: Mapped[str] = mapped_column(
@@ -957,14 +963,33 @@ class Calendar(Base, IdentityMixin, MutableMixin):
     duration_minutes: Mapped[int] = mapped_column(Integer, default=30, nullable=False)
     availability: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    provider: Mapped[str] = mapped_column(String(24), default="crm", nullable=False)
+    integration_connection_id: Mapped[Optional[str]] = mapped_column(String(36))
+    provider_calendar_id: Mapped[Optional[str]] = mapped_column(String(1024))
+    provider_calendar_name: Mapped[Optional[str]] = mapped_column(String(500))
+    provider_status: Mapped[str] = mapped_column(
+        String(32), default="not_connected", nullable=False
+    )
 
 
 class Appointment(Base, IdentityMixin, MutableMixin):
     __tablename__ = "appointments"
     __table_args__ = (
         UniqueConstraint("calendar_id", "idempotency_key", name="uq_appointment_calendar_key"),
+        UniqueConstraint(
+            "workspace_id",
+            "provider",
+            "provider_event_id",
+            name="uq_appointment_provider_event",
+        ),
         Index("ix_appointment_calendar_start", "calendar_id", "start_at", "status"),
         Index("ix_appointment_workspace_created", "workspace_id", "created_at", "id"),
+        Index(
+            "ix_appointment_provider_sync",
+            "workspace_id",
+            "provider_sync_status",
+            "created_at",
+        ),
         ForeignKeyConstraint(
             ["workspace_id", "calendar_id"],
             ["calendars.workspace_id", "calendars.id"],
@@ -982,11 +1007,27 @@ class Appointment(Base, IdentityMixin, MutableMixin):
     workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
     calendar_id: Mapped[str] = mapped_column(String(36), nullable=False)
     contact_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    attendee_email_snapshot: Mapped[str] = mapped_column(String(320), nullable=False)
+    attendee_display_name_snapshot: Mapped[str] = mapped_column(
+        String(240), nullable=False
+    )
+    booking_request_hash: Mapped[Optional[str]] = mapped_column(String(64))
     start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     end_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     timezone: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="confirmed", nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    provider: Mapped[str] = mapped_column(String(24), default="crm", nullable=False)
+    provider_event_id: Mapped[Optional[str]] = mapped_column(String(1024))
+    provider_event_etag: Mapped[Optional[str]] = mapped_column(String(512))
+    provider_event_url: Mapped[Optional[str]] = mapped_column(String(2048))
+    provider_sync_status: Mapped[str] = mapped_column(
+        String(32), default="not_applicable", nullable=False
+    )
+    provider_last_error_code: Mapped[Optional[str]] = mapped_column(String(80))
+    provider_synced_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True)
+    )
 
 
 class WorkflowDefinition(Base, IdentityMixin, MutableMixin):

@@ -39,8 +39,8 @@ public-launch program is finished.
   keyed by client and destination identity without storing raw PII;
 - persisted sandbox conversations and messages that never contact an external
   destination;
-- CRM calendars, public availability, conflict-safe booking, and appointment
-  lists without external Google or Microsoft delivery;
+- CRM-only calendars plus Google-mapped calendars, public availability,
+  conflict-safe booking, outbound Google invitations, and appointment lists;
 - basic versioned workflows with validation, zero-cost simulation, immutable
   published versions, manual runs, and safe task/tag/sandbox-message actions;
 - transactional outbox records, provider-neutral message contracts, a
@@ -56,15 +56,18 @@ public-launch program is finished.
   dashboard with safe Stripe-hosted redirects;
 - a CRM-only Gemini sales copilot with Observe and Draft modes, tenant-scoped
   evidence, consent checks, daily caps, a workspace kill switch, structured
-  output validation, and auditable run history.
-- Google OAuth connect/test/disconnect with one-time state plus PKCE, encrypted
-  offline credentials, revocation, and a CalendarList health check; this is an
-  account-connection foundation and does not synchronize or mutate events.
+  output validation, and auditable run history;
+- Google OAuth connect/test/disconnect plus writable-calendar mapping,
+  provider free/busy blocking, durable deterministic event creation, attendee
+  invitations from immutable appointment guest snapshots, row-serialized
+  retry/dead-letter recovery, provider/worker health, and appointment sync
+  status. Inbound Google event changes,
+  reschedule/cancel, and watch renewal remain gated.
 
 ## Preview-only modules, not live product claims
 
 Real email/SMS/voice/WhatsApp delivery, inbound messaging provider webhooks,
-Google Calendar push/sync/free-busy/event writes, connected Microsoft
+Google Calendar inbound push/sync and reschedule/cancel, connected Microsoft
 calendars, Gmail/Graph mailbox sync, Stripe Connect workspace commerce, AI
 autopilot side effects and broader AI operators, broader builders, projects,
 tickets, reports, agency resale,
@@ -79,7 +82,10 @@ CRM account, catalog, restricted key, Portal, and webhook are configured.
 
 Before inviting external customers, provision the dedicated production
 services and non-owner database/worker roles; run the PostgreSQL RLS smoke in
-CI/staging; connect the outbox to the Temporal worker; configure CRM-only email
+CI/staging; validate the dedicated Google scheduling worker role and Temporal
+outbox recovery with a real staging Google tenant; verify the deployed split
+API/worker Unix users and process-specific secret files before the broader security gate;
+configure CRM-only email
 delivery; complete the Stripe test-to-live checklist and revenue-recovery
 policy; persist provider dispatch outcomes and webhook events; and complete an
 independent security review. Real outbound channels additionally require

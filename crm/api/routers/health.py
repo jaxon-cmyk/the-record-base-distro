@@ -10,6 +10,7 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from ..config import get_settings
+from ..calendar_orchestration import scheduling_worker_available
 from ..database import get_db
 from ..models import PlanVersion
 from ..schemas import PlanRead
@@ -30,6 +31,17 @@ async def health(db: Annotated[AsyncSession, Depends(get_db)]) -> dict[str, str]
         redis = Redis.from_url(settings.redis_url, decode_responses=True)
         try:
             await asyncio.wait_for(redis.ping(), timeout=1.5)
+            if settings.google_scheduling_configured:
+                if not await asyncio.wait_for(
+                    scheduling_worker_available(), timeout=1.5
+                ):
+                    raise HTTPException(
+                        status_code=503,
+                        detail="CRM scheduling worker unavailable",
+                    )
+                result["scheduling_worker"] = "ok"
+        except HTTPException:
+            raise
         except (RedisError, TimeoutError) as exc:
             raise HTTPException(status_code=503, detail="CRM Redis unavailable") from exc
         finally:

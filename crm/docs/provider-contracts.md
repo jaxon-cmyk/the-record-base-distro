@@ -44,6 +44,9 @@ business/app approval.
 
 ## Calendars
 
+The following is the public-launch target contract. The current implementation
+status is tracked separately in `phase-1-status.md` and the parity matrix.
+
 Google and Microsoft adapters expose account/calendar discovery, incremental
 sync, busy windows, event create/update/delete, conference links, attendees,
 recurrence, watch renewal, and disconnect. CRM appointment state is
@@ -71,6 +74,9 @@ or database APIs directly.
 
 ## Common operational requirements
 
+These are public-launch requirements. A provider must not be presented as live
+until the implemented slice meets the applicable items below.
+
 - Credentials use envelope encryption and are decrypted only inside the
   activity that needs them.
 - Adapters publish health and last-success data without exposing secrets.
@@ -82,4 +88,3 @@ or database APIs directly.
   markup, quantity, unit, and originating entity.
 - Webhook handlers verify signatures before parsing business data and return
   quickly after durable persistence.
-

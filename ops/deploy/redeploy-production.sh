@@ -26,10 +26,13 @@ if [[ ! -f /etc/therecordbase/backend.env ]]; then
   exit 1
 fi
 CRM_ENABLED=0
-if sudo test -r /etc/therecordbase/crm.env; then
+if sudo test -r /etc/therecordbase/crm-api.env \
+  && sudo test -r /etc/therecordbase/crm-worker.env \
+  && sudo test -r /etc/therecordbase/crm-migrate.env \
+  && sudo test -r /etc/therecordbase/crm-roles.env; then
   CRM_ENABLED=1
 else
-  echo "CRM deployment skipped: /etc/therecordbase/crm.env is not provisioned yet." >&2
+  echo "CRM deployment skipped: crm-api.env, crm-worker.env, crm-migrate.env, and crm-roles.env must all be provisioned." >&2
   echo "The isolated /crm routes will remain unavailable without affecting the existing TRB deployment." >&2
 fi
 

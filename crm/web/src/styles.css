@@ -650,6 +650,9 @@ kbd { padding: 3px 5px; border: 1px solid #e0ded8; border-radius: 4px; backgroun
 .flow-success { padding: 24px; display: grid; justify-items: center; gap: 9px; border: 1px solid #cfe8da; border-radius: 11px; background: #f1faf5; text-align: center; color: var(--green); }
 .flow-success h2, .flow-success p { margin: 0; }.flow-success h2 { color: var(--ink); font-size: 18px; }.flow-success p, .flow-success small { color: var(--muted); font-size: 10px; line-height: 1.6; }
 .flow-success .button { margin-top: 7px; }
+.booking-confirmation { transition: border-color var(--motion-base) var(--ease-standard), background-color var(--motion-base) var(--ease-standard), color var(--motion-base) var(--ease-standard); }
+.booking-confirmation--pending { border-color: #e7ca83; background: #fff8e8; color: #a56a00; }
+.booking-confirmation--conflict, .booking-confirmation--action-needed { border-color: #efc0b4; background: #fff1ed; color: #b04735; }
 .development-token { width: 100%; margin: 10px 0; padding: 13px; border: 1px solid #e5c880; border-radius: 8px; background: #fff7e3; color: var(--ink); text-align: left; }
 .development-token strong { font-size: 10px; }.development-token p { margin: 4px 0 8px; color: #76633b; font-size: 8px; }.development-token a { display: inline-flex; align-items: center; gap: 5px; color: #7656dd; font-size: 9px; font-weight: 800; }
 .delivery-warning { width: 100%; padding: 12px; display: flex; flex-direction: column; gap: 4px; border: 1px solid #e7ca83; border-radius: 8px; background: #fff7e3; color: #5f4b1f; text-align: left; }.delivery-warning strong { font-size: 9px; }.delivery-warning span { color: #76633b; font-size: 8px; line-height: 1.55; }

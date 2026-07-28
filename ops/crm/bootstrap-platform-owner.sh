@@ -6,7 +6,7 @@ set -euo pipefail
 umask 077
 export PATH="/usr/sbin:/usr/bin:/sbin:/bin"
 
-readonly CRM_ENV_FILE="/etc/therecordbase/crm.env"
+readonly CRM_API_ENV_FILE="/etc/therecordbase/crm-api.env"
 readonly CRM_MIGRATION_ENV_FILE="/etc/therecordbase/crm-migrate.env"
 readonly CRM_CURRENT_LINK="/opt/therecordbase-crm/current"
 readonly OWNER_EMAIL="jaxon@jaxonwestmusic.com"
@@ -27,7 +27,7 @@ if [[ "${EUID}" -ne 0 ]]; then
   exit 1
 fi
 
-for required_file in "$CRM_ENV_FILE" "$CRM_MIGRATION_ENV_FILE"; do
+for required_file in "$CRM_API_ENV_FILE" "$CRM_MIGRATION_ENV_FILE"; do
   if [[ ! -f "$required_file" || ! -r "$required_file" ]]; then
     echo "Missing protected CRM environment file: $required_file" >&2
     exit 1
@@ -61,7 +61,7 @@ load_env_file() {
   done < "$env_file"
 }
 
-load_env_file "$CRM_ENV_FILE"
+load_env_file "$CRM_API_ENV_FILE"
 load_env_file "$CRM_MIGRATION_ENV_FILE"
 
 : "${CRM_MIGRATION_DATABASE_URL:?Missing CRM_MIGRATION_DATABASE_URL}"

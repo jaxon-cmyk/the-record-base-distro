@@ -1,19 +1,38 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, timezone
+import hashlib
+import json
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth_limiter import public_write_rate_limiter
 from ..alpha_services import add_outbox, as_utc, find_or_create_contact, require_idempotency_key
+from ..calendar_orchestration import (
+    CalendarOrchestrationError,
+    google_busy_windows,
+    scheduling_worker_available,
+    schedule_google_appointment,
+)
+from ..config import get_settings
 from ..database import get_db, set_public_calendar
 from ..dependencies import WorkspaceContext, require_workspace_permission
-from ..models import Appointment, Calendar, Contact, Workspace, utc_now
+from ..google_calendar_service import GoogleConnectionError, execute_google_operation
+from ..models import (
+    Appointment,
+    Calendar,
+    Contact,
+    IdempotencyRecord,
+    Workspace,
+    new_uuid,
+    utc_now,
+)
+from ..providers import GoogleOAuthError
 from ..schemas import (
     AppointmentPage,
     AppointmentRead,
@@ -33,6 +52,11 @@ DEFAULT_AVAILABILITY = {
     day: ([{"start": "09:00", "end": "17:00"}] if day in WEEKDAYS[:5] else [])
     for day in WEEKDAYS
 }
+PUBLIC_BOOKING_HORIZON_DAYS = 90
+PUBLIC_GOOGLE_FREEBUSY_PURPOSE = "public-google-freebusy"
+PUBLIC_BOOKING_STATUS_PURPOSE = "public-booking-status"
+CALENDAR_IDEMPOTENCY_TTL = timedelta(days=1)
+ATTENDEE_DISPLAY_NAME_MAX_LENGTH = 240
 
 
 def _timezone(name: str) -> ZoneInfo:
@@ -63,6 +87,83 @@ def _validate_availability(value: dict[str, list[dict[str, str]]]) -> dict[str, 
     return result
 
 
+def _validate_public_booking_date(calendar: Calendar, target: date) -> None:
+    today = utc_now().astimezone(_timezone(calendar.timezone)).date()
+    if target < today or target > today + timedelta(days=PUBLIC_BOOKING_HORIZON_DAYS):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Booking dates must be within the next {PUBLIC_BOOKING_HORIZON_DAYS} days",
+        )
+
+
+def _calendar_request_hash(payload: CalendarCreate) -> str:
+    encoded = json.dumps(
+        payload.model_dump(mode="json"),
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _booking_request_hash(payload: BookingCreate, *, calendar_timezone: str) -> str:
+    encoded = json.dumps(
+        {
+            "email": str(payload.email).strip().casefold(),
+            "first_name": payload.first_name.strip(),
+            "last_name": payload.last_name.strip(),
+            "phone": (payload.phone or "").strip(),
+            "start_at": as_utc(payload.start_at).isoformat(),
+            "timezone": payload.timezone or calendar_timezone,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _attendee_display_name(first_name: str, last_name: str, email: str) -> str:
+    display_name = " ".join(
+        value.strip() for value in (first_name, last_name) if value.strip()
+    ) or email
+    # Booking names are independently bounded, but the standards-compliant
+    # email fallback can still be longer than the snapshot column. Keep the
+    # immutable provider payload within the same explicit database contract.
+    return display_name[:ATTENDEE_DISPLAY_NAME_MAX_LENGTH]
+
+
+async def _calendar_idempotency_replay(
+    db: AsyncSession,
+    *,
+    user_id: str,
+    workspace_id: str,
+    path: str,
+    key: str,
+    request_hash: str,
+) -> CalendarRead | None:
+    existing = await db.scalar(
+        select(IdempotencyRecord).where(
+            IdempotencyRecord.user_id == user_id,
+            IdempotencyRecord.workspace_id == workspace_id,
+            IdempotencyRecord.method == "POST",
+            IdempotencyRecord.path == path,
+            IdempotencyRecord.idempotency_key == key,
+        )
+    )
+    if not existing:
+        return None
+    if existing.request_hash != request_hash:
+        raise HTTPException(
+            status_code=409, detail="Idempotency-Key payload conflict"
+        )
+    if existing.response_status != status.HTTP_201_CREATED or not isinstance(
+        existing.response_body, dict
+    ):
+        raise HTTPException(
+            status_code=409, detail="Idempotent response is unavailable"
+        )
+    return CalendarRead.model_validate(existing.response_body)
+
+
 async def _calendar_by_slug(db: AsyncSession, slug: str, *, lock: bool = False) -> Calendar:
     query = select(Calendar).where(
         Calendar.slug == slug,
@@ -79,18 +180,43 @@ async def _calendar_by_slug(db: AsyncSession, slug: str, *, lock: bool = False) 
 
 async def _slots_for_date(db: AsyncSession, calendar: Calendar, target: date) -> list[datetime]:
     tz = _timezone(calendar.timezone)
+    _validate_public_booking_date(calendar, target)
     windows = calendar.availability.get(WEEKDAYS[target.weekday()], [])
+    day_start = datetime.combine(target, time.min, tzinfo=tz).astimezone(timezone.utc)
+    day_end = datetime.combine(
+        target + timedelta(days=1), time.min, tzinfo=tz
+    ).astimezone(timezone.utc)
     busy = list(
         await db.scalars(
             select(Appointment).where(
                 Appointment.calendar_id == calendar.id,
                 Appointment.status == "confirmed",
-                Appointment.start_at < datetime.combine(target + timedelta(days=1), time.min, tzinfo=tz).astimezone(timezone.utc),
-                Appointment.end_at > datetime.combine(target, time.min, tzinfo=tz).astimezone(timezone.utc),
+                Appointment.start_at < day_end,
+                Appointment.end_at > day_start,
                 Appointment.deleted_at.is_(None),
             )
         )
     )
+    external_busy: list[tuple[datetime, datetime]] = []
+    if calendar.provider == "google":
+        if calendar.provider_status != "ready":
+            raise HTTPException(
+                status_code=503,
+                detail="Google Calendar scheduling needs attention",
+            )
+        try:
+            external_busy = await google_busy_windows(
+                workspace_id=calendar.workspace_id,
+                calendar_id=calendar.id,
+                time_min=day_start,
+                time_max=day_end,
+                timezone_name=calendar.timezone,
+            )
+        except CalendarOrchestrationError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Google Calendar availability could not be verified",
+            ) from exc
     result: list[datetime] = []
     now = utc_now()
     duration = timedelta(minutes=calendar.duration_minutes)
@@ -103,6 +229,10 @@ async def _slots_for_date(db: AsyncSession, calendar: Calendar, target: date) ->
             if start_utc > now and not any(
                 as_utc(item.start_at) < end_utc and as_utc(item.end_at) > start_utc
                 for item in busy
+            ) and not any(
+                as_utc(external_start) < end_utc
+                and as_utc(external_end) > start_utc
+                for external_start, external_end in external_busy
             ):
                 result.append(start_utc)
             cursor += duration
@@ -137,9 +267,82 @@ async def create_calendar(
         WorkspaceContext, Depends(require_workspace_permission("calendars.write"))
     ],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> Calendar:
+) -> Calendar | CalendarRead:
+    key = require_idempotency_key(request)
+    path = request.url.path
+    request_hash = _calendar_request_hash(payload)
+    replay = await _calendar_idempotency_replay(
+        db,
+        user_id=context.user.id,
+        workspace_id=context.workspace.id,
+        path=path,
+        key=key,
+        request_hash=request_hash,
+    )
+    if replay:
+        return replay
     _timezone(payload.timezone)
     availability = _validate_availability(payload.availability or DEFAULT_AVAILABILITY)
+    integration_connection_id: str | None = None
+    provider_calendar_name: str | None = None
+    provider_status = "not_connected"
+    if payload.provider == "crm":
+        if payload.provider_calendar_id:
+            raise HTTPException(
+                status_code=422,
+                detail="A provider calendar can only be selected for Google scheduling",
+            )
+    else:
+        if (
+            not get_settings().google_scheduling_configured
+            or not await scheduling_worker_available()
+        ):
+            raise HTTPException(
+                status_code=503,
+                detail="Google Calendar scheduling worker is not configured",
+            )
+        if not payload.provider_calendar_id:
+            raise HTTPException(
+                status_code=422,
+                detail="Choose a writable Google Calendar",
+            )
+
+        async def discover_google_calendars(client, access_token: str):
+            return await client.list_calendars(access_token)
+
+        try:
+            calendars, google_session = await execute_google_operation(
+                db,
+                context.workspace.id,
+                discover_google_calendars,
+                lock=True,
+            )
+        except (GoogleConnectionError, GoogleOAuthError) as exc:
+            error_code = exc.code
+            # No calendar row exists yet. Commit provider health/token changes
+            # from the workspace-bound operation instead of hiding a degraded
+            # connection behind a rollback.
+            await db.commit()
+            status_code = 409 if error_code in {
+                "not_connected",
+                "required_scope_missing",
+            } else 503
+            raise HTTPException(
+                status_code=status_code,
+                detail="Google Calendar must be reconnected for scheduling",
+            ) from exc
+        selected = next(
+            (item for item in calendars if item.id == payload.provider_calendar_id),
+            None,
+        )
+        if not selected or selected.access_role not in {"owner", "writer"}:
+            raise HTTPException(
+                status_code=422,
+                detail="The selected Google Calendar is not writable",
+            )
+        integration_connection_id = google_session.connection.id
+        provider_calendar_name = selected.summary
+        provider_status = "ready"
     base = slugify(payload.slug or payload.name)
     slug = base
     suffix = 1
@@ -153,6 +356,11 @@ async def create_calendar(
         timezone=payload.timezone,
         duration_minutes=payload.duration_minutes,
         availability=availability,
+        provider=payload.provider,
+        integration_connection_id=integration_connection_id,
+        provider_calendar_id=payload.provider_calendar_id,
+        provider_calendar_name=provider_calendar_name,
+        provider_status=provider_status,
     )
     db.add(calendar)
     await db.flush()
@@ -164,10 +372,43 @@ async def create_calendar(
         action="calendar.created",
         target_type="calendar",
         target_id=calendar.id,
-        after={"name": calendar.name, "slug": calendar.slug},
+        after={
+            "name": calendar.name,
+            "slug": calendar.slug,
+            "provider": calendar.provider,
+            "provider_calendar_name": calendar.provider_calendar_name,
+        },
         request_id=getattr(request.state, "request_id", None),
     )
-    await db.commit()
+    response = CalendarRead.model_validate(calendar)
+    db.add(
+        IdempotencyRecord(
+            user_id=context.user.id,
+            workspace_id=context.workspace.id,
+            method="POST",
+            path=path,
+            idempotency_key=key,
+            request_hash=request_hash,
+            response_status=status.HTTP_201_CREATED,
+            response_body=response.model_dump(mode="json"),
+            expires_at=utc_now() + CALENDAR_IDEMPOTENCY_TTL,
+        )
+    )
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        replay = await _calendar_idempotency_replay(
+            db,
+            user_id=context.user.id,
+            workspace_id=context.workspace.id,
+            path=path,
+            key=key,
+            request_hash=request_hash,
+        )
+        if replay:
+            return replay
+        raise
     await db.refresh(calendar)
     return calendar
 
@@ -183,17 +424,28 @@ async def public_calendar(
         slug=calendar.slug,
         timezone=calendar.timezone,
         duration_minutes=calendar.duration_minutes,
+        provider=calendar.provider,
+        provider_status=calendar.provider_status,
     )
 
 
 @router.get("/public/booking/{slug}/slots", response_model=AvailabilitySlots)
 async def public_slots(
     slug: str,
+    request: Request,
     date_value: date = Query(alias="date"),
     db: Annotated[AsyncSession, Depends(get_db)] = None,
 ) -> AvailabilitySlots:
     await set_public_calendar(db, slug)
     calendar = await _calendar_by_slug(db, slug)
+    _validate_public_booking_date(calendar, date_value)
+    if calendar.provider == "google":
+        await public_write_rate_limiter.check_read(
+            purpose=PUBLIC_GOOGLE_FREEBUSY_PURPOSE,
+            ip_address=request.client.host[:64] if request.client else "unknown",
+            target=f"google:{calendar.id}",
+            variant=date_value.isoformat(),
+        )
     slots = await _slots_for_date(db, calendar, date_value)
     return AvailabilitySlots(
         date=date_value.isoformat(), timezone=calendar.timezone, slots=slots
@@ -207,7 +459,51 @@ def _booking_response(appointment: Appointment) -> BookingResponse:
         start_at=appointment.start_at,
         end_at=appointment.end_at,
         status=appointment.status,
+        provider=appointment.provider,
+        provider_sync_status=appointment.provider_sync_status,
+        provider_event_url=appointment.provider_event_url,
     )
+
+
+@router.get(
+    "/public/booking/{slug}/bookings/{appointment_id}",
+    response_model=BookingResponse,
+)
+async def public_booking_status(
+    slug: str,
+    appointment_id: Annotated[str, Path(min_length=36, max_length=36)],
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> BookingResponse:
+    """Return only the booking created by this browser's original request.
+
+    Appointment IDs are unguessable UUIDs, while the original idempotency key
+    acts as a second bearer secret and never appears in the URL. The calendar
+    slug also keeps PostgreSQL public RLS scoped to exactly one workspace.
+    """
+
+    key = require_idempotency_key(request)
+    await set_public_calendar(db, slug)
+    calendar = await _calendar_by_slug(db, slug)
+    await public_write_rate_limiter.check_read(
+        purpose=PUBLIC_BOOKING_STATUS_PURPOSE,
+        ip_address=request.client.host[:64] if request.client else "unknown",
+        target=f"booking:{calendar.id}:{appointment_id}",
+        variant=key,
+    )
+    appointment = await db.scalar(
+        select(Appointment).where(
+            Appointment.id == appointment_id,
+            Appointment.calendar_id == calendar.id,
+            Appointment.idempotency_key == key,
+            Appointment.deleted_at.is_(None),
+        )
+    )
+    if not appointment:
+        # Deliberately use the same response for a wrong appointment, slug, or
+        # idempotency key so this public endpoint cannot be used as an oracle.
+        raise HTTPException(status_code=404, detail="Booking status not found")
+    return _booking_response(appointment)
 
 
 @router.post(
@@ -224,6 +520,7 @@ async def create_booking(
     key = require_idempotency_key(request)
     await set_public_calendar(db, slug)
     calendar = await _calendar_by_slug(db, slug, lock=True)
+    request_hash = _booking_request_hash(payload, calendar_timezone=calendar.timezone)
     existing = await db.scalar(
         select(Appointment).where(
             Appointment.calendar_id == calendar.id,
@@ -231,24 +528,37 @@ async def create_booking(
         )
     )
     if existing:
-        existing_contact = await db.scalar(
-            select(Contact).where(
-                Contact.id == existing.contact_id,
-                Contact.workspace_id == calendar.workspace_id,
-                Contact.deleted_at.is_(None),
+        if existing.booking_request_hash is not None:
+            payload_conflict = existing.booking_request_hash != request_hash
+        else:
+            # Legacy appointments predate immutable request hashes. Retain the
+            # old best-effort comparison only for those historical rows; new
+            # booking retries never depend on a mutable Contact.
+            existing_contact = await db.scalar(
+                select(Contact).where(
+                    Contact.id == existing.contact_id,
+                    Contact.workspace_id == calendar.workspace_id,
+                    Contact.deleted_at.is_(None),
+                )
             )
-        )
-        requested_timezone = payload.timezone or calendar.timezone
-        if (
-            not existing_contact
-            or as_utc(existing.start_at) != as_utc(payload.start_at)
-            or existing.timezone != requested_timezone
-            or existing_contact.first_name != payload.first_name.strip()
-            or existing_contact.last_name != payload.last_name.strip()
-            or (existing_contact.email or "").lower() != str(payload.email).lower()
-            or (existing_contact.phone or "") != (payload.phone or "")
-        ):
+            requested_timezone = payload.timezone or calendar.timezone
+            payload_conflict = (
+                not existing_contact
+                or as_utc(existing.start_at) != as_utc(payload.start_at)
+                or existing.timezone != requested_timezone
+                or existing_contact.first_name != payload.first_name.strip()
+                or existing_contact.last_name != payload.last_name.strip()
+                or (existing_contact.email or "").casefold()
+                != str(payload.email).casefold()
+                or (existing_contact.phone or "") != (payload.phone or "").strip()
+            )
+        if payload_conflict:
             raise HTTPException(status_code=409, detail="Idempotency-Key payload conflict")
+        if existing.provider_sync_status == "conflict":
+            raise HTTPException(
+                status_code=409,
+                detail="That time is no longer available on Google Calendar",
+            )
         return _booking_response(existing)
     await public_write_rate_limiter.check(
         purpose="public-booking",
@@ -258,6 +568,14 @@ async def create_booking(
     )
     start_at = as_utc(payload.start_at)
     local_date = start_at.astimezone(_timezone(calendar.timezone)).date()
+    _validate_public_booking_date(calendar, local_date)
+    if calendar.provider == "google":
+        await public_write_rate_limiter.check_read(
+            purpose=PUBLIC_GOOGLE_FREEBUSY_PURPOSE,
+            ip_address=request.client.host[:64] if request.client else "unknown",
+            target=f"google:{calendar.id}",
+            variant=local_date.isoformat(),
+        )
     valid_slots = await _slots_for_date(db, calendar, local_date)
     if start_at not in valid_slots:
         raise HTTPException(status_code=409, detail="Selected booking slot is unavailable")
@@ -276,13 +594,23 @@ async def create_booking(
         phone=payload.phone,
     )
     appointment = Appointment(
+        id=new_uuid(),
         workspace_id=workspace.id,
         calendar_id=calendar.id,
         contact_id=contact.id,
+        attendee_email_snapshot=str(payload.email).strip(),
+        attendee_display_name_snapshot=_attendee_display_name(
+            payload.first_name, payload.last_name, str(payload.email).strip()
+        ),
+        booking_request_hash=request_hash,
         start_at=start_at,
         end_at=start_at + timedelta(minutes=calendar.duration_minutes),
         timezone=payload.timezone or calendar.timezone,
         idempotency_key=key,
+        provider=calendar.provider,
+        provider_sync_status=(
+            "pending" if calendar.provider == "google" else "not_applicable"
+        ),
     )
     db.add(appointment)
     await db.flush()
@@ -293,7 +621,11 @@ async def create_booking(
         event_type="appointment.booked",
         aggregate_type="appointment",
         aggregate_id=appointment.id,
-        payload={"contact_id": contact.id, "calendar_id": calendar.id},
+        payload={
+            "contact_id": contact.id,
+            "calendar_id": calendar.id,
+            "provider": calendar.provider,
+        },
     )
     record_audit(
         db,
@@ -318,8 +650,31 @@ async def create_booking(
             )
         )
         if replay:
+            if (
+                replay.booking_request_hash is not None
+                and replay.booking_request_hash != request_hash
+            ):
+                raise HTTPException(
+                    status_code=409, detail="Idempotency-Key payload conflict"
+                )
             return _booking_response(replay)
         raise
+    if calendar.provider == "google":
+        try:
+            provider_result = await schedule_google_appointment(
+                workspace_id=workspace.id,
+                appointment_id=appointment.id,
+            )
+            await db.refresh(appointment)
+            if provider_result.status == "conflict":
+                raise HTTPException(
+                    status_code=409,
+                    detail="That time is no longer available on Google Calendar",
+                )
+        except CalendarOrchestrationError:
+            # The committed outbox row is the durable recovery path. Return an
+            # honest pending state instead of losing or duplicating the booking.
+            appointment.provider_sync_status = "pending"
     return _booking_response(appointment)
 
 

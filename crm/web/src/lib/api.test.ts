@@ -78,9 +78,74 @@ describe('CRM alpha API adapters', () => {
 
     const slots = await crmApi.calendars.slots('discovery', '2026-07-28');
     expect(slots).toEqual([
-      { start_at: '2026-07-28T15:00:00Z', end_at: '2026-07-28T15:00:00Z' },
-      { start_at: '2026-07-28T15:30:00Z', end_at: '2026-07-28T15:30:00Z' },
+      { start_at: '2026-07-28T15:00:00Z' },
+      { start_at: '2026-07-28T15:30:00Z' },
     ]);
+  });
+
+  it('reuses the booking idempotency key as the private status polling header', async () => {
+    const fetchMock = vi.mocked(fetch);
+    const response = {
+      appointment_id: '019f0000-0000-7000-8000-000000000001',
+      contact_id: 'contact-1',
+      start_at: '2030-01-15T17:00:00Z',
+      end_at: '2030-01-15T17:30:00Z',
+      status: 'confirmed',
+      provider: 'google',
+      provider_sync_status: 'pending',
+      provider_event_url: null,
+    };
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(response, 201))
+      .mockResolvedValueOnce(jsonResponse({ ...response, provider_sync_status: 'synced' }));
+    const bookingKey = 'browser-owned-booking-key';
+
+    await crmApi.calendars.book('discovery', {
+      start_at: response.start_at,
+      first_name: 'Maya',
+      last_name: 'Chen',
+      email: 'maya@example.com',
+    }, bookingKey);
+    await crmApi.calendars.bookingStatus(
+      'discovery', response.appointment_id, bookingKey,
+    );
+
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get('Idempotency-Key')).toBe(bookingKey);
+    expect(new Headers(fetchMock.mock.calls[1][1]?.headers).get('Idempotency-Key')).toBe(bookingKey);
+    expect(String(fetchMock.mock.calls[1][0])).toContain(
+      `/public/booking/discovery/bookings/${response.appointment_id}`,
+    );
+    expect(fetchMock.mock.calls[1][1]?.method).toBeUndefined();
+  });
+
+  it('uses a caller-owned idempotency key for calendar creation retries', async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockResolvedValue(jsonResponse({
+      id: 'calendar-1',
+      name: 'Discovery call',
+      slug: 'discovery-call',
+      timezone: 'America/Denver',
+      duration_minutes: 30,
+      availability: {},
+      provider: 'crm',
+      provider_calendar_id: null,
+    }, 201));
+    const payload = {
+      name: 'Discovery call',
+      slug: 'discovery-call',
+      timezone: 'America/Denver',
+      duration_minutes: 30,
+      availability: {},
+      provider: 'crm',
+      provider_calendar_id: null,
+    } as const;
+    const submissionKey = 'calendar-create-logical-submission';
+
+    await crmApi.calendars.create('workspace-1', payload, submissionKey);
+    await crmApi.calendars.create('workspace-1', payload, submissionKey);
+
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get('Idempotency-Key')).toBe(submissionKey);
+    expect(new Headers(fetchMock.mock.calls[1][1]?.headers).get('Idempotency-Key')).toBe(submissionKey);
   });
 
   it('creates a hosted Stripe Checkout session through the organization API', async () => {

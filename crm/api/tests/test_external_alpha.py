@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from crm.api.app import app
 from crm.api.database import SessionFactory
 from crm.api.models import (
+    Appointment,
     AuthActionToken,
     Contact,
     LeadSubmission,
@@ -401,7 +402,10 @@ async def test_public_booking_slots_are_collision_safe_and_idempotent(client):
     day_name = target.strftime("%A").lower()
     calendar = await client.post(
         f"/api/crm/v1/workspaces/{workspace_id}/calendars",
-        headers=csrf_headers(client),
+        headers={
+            **csrf_headers(client),
+            "Idempotency-Key": "demo-calendar-create",
+        },
         json={
             "name": "Demo calendar",
             "timezone": "UTC",
@@ -432,6 +436,24 @@ async def test_public_booking_slots_are_collision_safe_and_idempotent(client):
         booking_url, headers={"Idempotency-Key": "booking-1"}, json=payload
     )
     assert replay.json()["appointment_id"] == first.json()["appointment_id"]
+    status_url = f"{booking_url}/{first.json()['appointment_id']}"
+    booking_status = await client.get(
+        status_url, headers={"Idempotency-Key": "booking-1"}
+    )
+    assert booking_status.status_code == 200, booking_status.text
+    assert booking_status.json()["appointment_id"] == first.json()["appointment_id"]
+    assert booking_status.json()["contact_id"] == first.json()["contact_id"]
+    assert booking_status.json()["status"] == first.json()["status"]
+    assert booking_status.json()["provider_sync_status"] == first.json()[
+        "provider_sync_status"
+    ]
+    missing_status_key = await client.get(status_url)
+    assert missing_status_key.status_code == 400
+    wrong_status_key = await client.get(
+        status_url, headers={"Idempotency-Key": "not-the-booking-key"}
+    )
+    assert wrong_status_key.status_code == 404
+    assert wrong_status_key.json()["detail"] == "Booking status not found"
     conflict_replay = await client.post(
         booking_url,
         headers={"Idempotency-Key": "booking-1"},
@@ -446,6 +468,72 @@ async def test_public_booking_slots_are_collision_safe_and_idempotent(client):
         f"/api/crm/v1/workspaces/{workspace_id}/appointments"
     )
     assert len(appointments.json()["items"]) == 1
+
+
+async def test_booking_replay_uses_immutable_request_hash_for_existing_contact(client):
+    session = await signup(client, email="booking-replay-owner@example.com")
+    workspace_id = session["workspace"]["id"]
+    existing_contact = await client.post(
+        f"/api/crm/v1/workspaces/{workspace_id}/contacts",
+        headers=csrf_headers(client),
+        json={
+            "first_name": "Existing",
+            "last_name": "Contact",
+            "email": "returning@example.com",
+            "phone": "+15550000001",
+        },
+    )
+    assert existing_contact.status_code == 201, existing_contact.text
+    target = date.today() + timedelta(days=1)
+    day_name = target.strftime("%A").lower()
+    calendar = await client.post(
+        f"/api/crm/v1/workspaces/{workspace_id}/calendars",
+        headers={
+            **csrf_headers(client),
+            "Idempotency-Key": "existing-contact-calendar",
+        },
+        json={
+            "name": "Returning contact calendar",
+            "timezone": "UTC",
+            "duration_minutes": 30,
+            "availability": {day_name: [{"start": "09:00", "end": "10:00"}]},
+        },
+    )
+    assert calendar.status_code == 201, calendar.text
+    slots = await client.get(
+        f"/api/crm/v1/public/booking/{calendar.json()['slug']}/slots",
+        params={"date": target.isoformat()},
+    )
+    assert slots.status_code == 200, slots.text
+    booking_url = f"/api/crm/v1/public/booking/{calendar.json()['slug']}/bookings"
+    payload = {
+        "start_at": slots.json()["slots"][0],
+        "first_name": "Booking",
+        "last_name": "Guest",
+        "email": "returning@example.com",
+        "phone": "+15550000002",
+        "timezone": "UTC",
+    }
+    headers = {"Idempotency-Key": "existing-contact-booking"}
+
+    first = await client.post(booking_url, headers=headers, json=payload)
+    replay = await client.post(booking_url, headers=headers, json=payload)
+    changed = await client.post(
+        booking_url,
+        headers=headers,
+        json={**payload, "first_name": "Changed"},
+    )
+
+    assert first.status_code == replay.status_code == 201
+    assert replay.json()["appointment_id"] == first.json()["appointment_id"]
+    assert changed.status_code == 409
+    assert changed.json()["detail"] == "Idempotency-Key payload conflict"
+    async with SessionFactory() as db:
+        appointment = await db.get(Appointment, first.json()["appointment_id"])
+        assert appointment is not None
+        assert appointment.contact_id == existing_contact.json()["id"]
+        assert appointment.booking_request_hash is not None
+        assert len(appointment.booking_request_hash) == 64
 
 
 async def test_public_form_writes_are_rate_limited_before_quota_abuse(client):
@@ -494,7 +582,10 @@ async def test_public_booking_writes_are_rate_limited_before_slot_abuse(client):
     target = date.today() + timedelta(days=1)
     calendar = await client.post(
         f"/api/crm/v1/workspaces/{workspace_id}/calendars",
-        headers=csrf_headers(client),
+        headers={
+            **csrf_headers(client),
+            "Idempotency-Key": "rate-calendar-create",
+        },
         json={
             "name": "Rate protected calendar",
             "timezone": "UTC",

@@ -32,8 +32,14 @@ const googleStatus: IntegrationStatus = {
   platform_configured: true,
   connection_status: 'connected',
   external_account_hint: 'owne••••.com',
-  scopes: ['calendar.readonly'],
-  capabilities: { calendar_discovery: true },
+  scopes: ['calendar.events', 'calendar.freebusy'],
+  capabilities: {
+    calendar_discovery: true,
+    freebusy_read: true,
+    event_write: true,
+    event_sync: false,
+    watch_active: false,
+  },
   last_health_at: '2026-07-28T18:00:00Z',
 };
 
@@ -70,8 +76,10 @@ describe('integration setup center', () => {
     expect(screen.queryByRole('button', { name: /connect twilio/i })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
-    expect(await screen.findByText(/2 readable calendars found/)).toBeTruthy();
+    expect(await screen.findByText(/1 writable calendar found/)).toBeTruthy();
     expect(mocks.testGoogle).toHaveBeenCalledWith('workspace-1');
+    expect(screen.getByText('Google availability blocks busy times: Active')).toBeTruthy();
+    expect(screen.getByText('Provider edits sync back into CRM: Planned')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
     expect(screen.getByText('Disconnect this workspace from Google?')).toBeTruthy();

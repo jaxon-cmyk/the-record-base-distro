@@ -91,7 +91,11 @@ type CRMContextValue = {
   loadMessages: (conversationId: string) => Promise<void>;
   createConversation: (contactId: string, channel: Conversation['channel']) => Promise<Conversation>;
   sendMessage: (conversationId: string, body: string) => Promise<ConversationMessage>;
-  createCalendar: (input: Pick<Calendar, 'name' | 'slug' | 'timezone' | 'duration_minutes' | 'availability'>) => Promise<Calendar>;
+  createCalendar: (
+    input: Pick<Calendar, 'name' | 'slug' | 'timezone' | 'duration_minutes' | 'availability'> &
+      Pick<Calendar, 'provider' | 'provider_calendar_id'>,
+    idempotencyKey?: string,
+  ) => Promise<Calendar>;
   createWorkflow: (input: { name: string; trigger: string; actions: WorkflowAction[] }) => Promise<Workflow>;
   simulateWorkflow: (workflowId: string) => Promise<WorkflowSimulation>;
   publishWorkflow: (workflowId: string) => Promise<Workflow>;
@@ -698,18 +702,22 @@ export function CRMProvider({ children }: PropsWithChildren) {
     return sent;
   }
 
-  async function createCalendar(input: Pick<Calendar, 'name' | 'slug' | 'timezone' | 'duration_minutes' | 'availability'>) {
+  async function createCalendar(
+    input: Pick<Calendar, 'name' | 'slug' | 'timezone' | 'duration_minutes' | 'availability'> &
+      Pick<Calendar, 'provider' | 'provider_calendar_id'>,
+    idempotencyKey?: string,
+  ) {
     if (!workspace) throw new Error('Choose a workspace first.');
     const created = mode === 'demo'
       ? {
           id: crypto.randomUUID(),
           ...input,
           public_id: input.slug,
-          provider: 'CRM scheduler',
+          provider: input.provider || 'crm',
           provider_status: 'sandbox',
           created_at: new Date().toISOString(),
         } satisfies Calendar
-      : await crmApi.calendars.create(workspace.id, input);
+      : await crmApi.calendars.create(workspace.id, input, idempotencyKey);
     setCalendars((items) => [created, ...items]);
     return created;
   }
