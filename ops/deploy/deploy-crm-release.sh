@@ -188,6 +188,15 @@ cd "$NEW_RELEASE/app"
 "$NEW_RELEASE/venv/bin/python" -m crm.migrations.verify_runtime_role
 cd "$REPO_ROOT"
 
+CRM_WORKER_ENABLED="${CRM_WORKER_ENABLED:-true}"
+case "$CRM_WORKER_ENABLED" in
+  true|false) ;;
+  *)
+    echo "CRM_WORKER_ENABLED must be true or false." >&2
+    exit 1
+    ;;
+esac
+
 DEPLOY_ENV_TMP="$(mktemp /tmp/therecordbase-crm-deploy-env.XXXXXX)"
 {
   printf 'CRM_APP_VERSION=%s\n' "$DEPLOY_VERSION"
@@ -203,8 +212,14 @@ sudo ln -sfn "$NEW_RELEASE" "$CURRENT_LINK"
 touch "$STATE_DIR/current-switched"
 
 sudo systemctl daemon-reload
-sudo systemctl enable therecordbase-crm-api therecordbase-crm-worker
-sudo systemctl restart therecordbase-crm-api therecordbase-crm-worker
+sudo systemctl enable therecordbase-crm-api
+sudo systemctl restart therecordbase-crm-api
+if [[ "$CRM_WORKER_ENABLED" == "true" ]]; then
+  sudo systemctl enable therecordbase-crm-worker
+  sudo systemctl restart therecordbase-crm-worker
+else
+  sudo systemctl disable --now therecordbase-crm-worker >/dev/null 2>&1 || true
+fi
 
 CRM_API_READY=0
 for _ in {1..45}; do
@@ -223,14 +238,16 @@ if [[ "$CRM_API_READY" != "1" ]]; then
   exit 1
 fi
 
-for _ in {1..5}; do
-  if ! sudo systemctl is-active --quiet therecordbase-crm-worker; then
-    sudo systemctl status therecordbase-crm-worker --no-pager >&2 || true
-    sudo journalctl -u therecordbase-crm-worker -n 100 --no-pager >&2 || true
-    exit 1
-  fi
-  sleep 1
-done
+if [[ "$CRM_WORKER_ENABLED" == "true" ]]; then
+  for _ in {1..5}; do
+    if ! sudo systemctl is-active --quiet therecordbase-crm-worker; then
+      sudo systemctl status therecordbase-crm-worker --no-pager >&2 || true
+      sudo journalctl -u therecordbase-crm-worker -n 100 --no-pager >&2 || true
+      exit 1
+    fi
+    sleep 1
+  done
+fi
 
 DEPLOY_COMPLETE=1
 trap - EXIT
