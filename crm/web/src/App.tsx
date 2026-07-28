@@ -18,14 +18,19 @@ import {
 
 const AISalesAgentPage = lazy(() => import('./pages/AISalesAgentPage').then((module) => ({ default: module.AISalesAgentPage })));
 
-function LoadingScreen() {
-  return <div className="loading-screen"><span className="brand-symbol"><span /><span /><span /></span><p>Preparing your workspace…</p></div>;
+function LoadingScreen({ inline = false }: { inline?: boolean }) {
+  return (
+    <div className={inline ? 'page-loading' : 'loading-screen'} role="status" aria-live="polite">
+      <span className="brand-symbol" aria-hidden="true"><span /><span /><span /></span>
+      <p>Preparing your workspace…</p>
+    </div>
+  );
 }
 
 function ProtectedShell() {
   const { mode, user } = useCRM();
   const location = useLocation();
-  if (mode === 'loading') return <LoadingScreen />;
+  if (mode === 'loading') return <LoadingScreen inline />;
   if (mode === 'anonymous') return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   if (mode === 'authenticated' && user?.password_setup_required) {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
@@ -54,7 +59,7 @@ export function WorkspaceBoundary() {
     const fallback = workspace || workspaces[0];
     return <Navigate to={fallback ? `/app/${fallback.slug}/dashboard` : '/onboarding'} replace />;
   }
-  if (workspace?.id !== requestedWorkspace.id) return <LoadingScreen />;
+  if (workspace?.id !== requestedWorkspace.id) return <LoadingScreen inline />;
   return <Outlet />;
 }
 
@@ -95,7 +100,7 @@ export default function App() {
         <Route path="projects" element={<ProjectsPage />} />
         <Route path="tickets" element={<TicketsPage />} />
         <Route path="reports" element={<ReportsPage />} />
-        <Route path="ai" element={<Suspense fallback={<LoadingScreen />}><AISalesAgentPage /></Suspense>} />
+        <Route path="ai" element={<Suspense fallback={<LoadingScreen inline />}><AISalesAgentPage /></Suspense>} />
         <Route path="agency" element={<AgencyPage />} />
         <Route path="integrations" element={<IntegrationsPage />} />
         <Route path="billing" element={<BillingPage />} />

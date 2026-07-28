@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   AppWindow,
@@ -18,6 +18,7 @@ import {
   Inbox,
   Landmark,
   LayoutDashboard,
+  LoaderCircle,
   Menu,
   Network,
   Plus,
@@ -73,6 +74,7 @@ const navigation = [
 ];
 
 const searchable = navigation.flatMap((group) => group.items);
+const ROUTE_TRANSITION_MS = 340;
 
 export function AppShell() {
   const { mode, user, organization, workspace, workspaces, conversations, setWorkspace, logout, syncing, dataError } = useCRM();
@@ -80,9 +82,29 @@ export function AppShell() {
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [routeTransitioning, setRouteTransitioning] = useState(false);
   const [query, setQuery] = useState('');
+  const previousPath = useRef<string | null>(null);
   const location = useLocation();
   const navigate = useNavigate();
+
+  useLayoutEffect(() => {
+    if (previousPath.current === null) {
+      previousPath.current = location.pathname;
+      return;
+    }
+    if (previousPath.current === location.pathname) return;
+    previousPath.current = location.pathname;
+
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      setRouteTransitioning(false);
+      return;
+    }
+
+    setRouteTransitioning(true);
+    const timer = window.setTimeout(() => setRouteTransitioning(false), ROUTE_TRANSITION_MS);
+    return () => window.clearTimeout(timer);
+  }, [location.pathname]);
 
   useEffect(() => {
     setMobileOpen(false);
@@ -224,7 +246,11 @@ export function AppShell() {
             <kbd>⌘ K</kbd>
           </button>
           <div className="topbar__actions">
-            {syncing && <span className="sync-indicator"><span /> Syncing</span>}
+            {routeTransitioning ? (
+              <span className="route-loading-indicator" role="status" aria-label="Loading view" aria-live="polite">
+                <LoaderCircle className="spin" size={13} /> Loading view
+              </span>
+            ) : syncing ? <span className="sync-indicator"><span /> Syncing</span> : null}
             <Button size="sm" onClick={() => navigate(`${basePath}/contacts?new=1`)}>
               <Plus size={16} /> Add contact
             </Button>
@@ -252,6 +278,8 @@ export function AppShell() {
           </div>
         </header>
 
+        {routeTransitioning && <div className="route-progress" aria-hidden="true"><span /></div>}
+
         {mode === 'demo' && (
           <div className="demo-banner">
             <span><Sparkles size={15} /> You’re exploring a private demo workspace. Changes stay on this device.</span>
@@ -266,8 +294,10 @@ export function AppShell() {
         )}
         {dataError && <div className="error-banner">Some workspace data could not sync: {dataError}</div>}
 
-        <main className="page-container">
-          <Outlet />
+        <main className={`page-container ${routeTransitioning ? 'page-container--transitioning' : ''}`} aria-busy={routeTransitioning}>
+          <div className="page-transition-content" key={location.pathname}>
+            <Outlet />
+          </div>
         </main>
       </div>
 

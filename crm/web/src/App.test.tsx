@@ -40,6 +40,29 @@ describe('workspace route boundary', () => {
     await waitFor(() => expect(screen.getByLabelText('Current route').textContent).toBe('/app/demo/dashboard'));
     expect(await screen.findByText(/Good (morning|afternoon|evening)/)).toBeTruthy();
   });
+
+  it('shows a short accessible loading cue while changing CRM views', async () => {
+    renderApp('/app/demo/dashboard');
+
+    expect(await screen.findByText(/Good (morning|afternoon|evening)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('link', { name: 'Contacts' }));
+
+    expect(screen.getByLabelText('Current route').textContent).toBe('/app/demo/contacts');
+    expect(screen.getByRole('status', { name: 'Loading view' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Contacts' })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('status', { name: 'Loading view' })).toBeNull(), { timeout: 1_000 });
+  });
+
+  it('does not add a deliberate route delay when reduced motion is requested', async () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true }));
+    renderApp('/app/demo/dashboard');
+
+    expect(await screen.findByText(/Good (morning|afternoon|evening)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('link', { name: 'Contacts' }));
+
+    await waitFor(() => expect(screen.getByLabelText('Current route').textContent).toBe('/app/demo/contacts'));
+    expect(screen.queryByRole('status', { name: 'Loading view' })).toBeNull();
+  });
 });
 
 function jsonResponse(body: unknown, status = 200) {
