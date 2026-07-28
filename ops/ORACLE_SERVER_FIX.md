@@ -65,7 +65,8 @@ UPLOADS_DIR=/home/ubuntu/the-record-base-distro/uploads
 WEB_CONCURRENCY=4
 MONGO_MAX_POOL_SIZE=40
 MONGO_MIN_POOL_SIZE=2
-ADMIN_EMAIL=jaxon@therecordbase.com
+ALLOW_ADMIN_BOOTSTRAP=true
+ADMIN_EMAIL=jaxon@jaxonwestmusic.com
 ADMIN_PASSWORD=<set a strong password>
 B2B_SUPER_ADMIN_EMAIL=owner@therecordbase.com
 B2B_SUPER_ADMIN_PASSWORD=<set a strong B2B owner password>
@@ -103,6 +104,14 @@ TOOLOST_REMOTE_CALL_RESERVE=500
 TOOLOST_REQUESTS_PER_MINUTE=25
 # Use a long random value; changing it invalidates the stored OAuth token.
 TOOLOST_TOKEN_ENCRYPTION_SECRET=<long random secret>
+```
+
+Set or rotate the primary owner password with the hidden-input helper. It writes
+the three admin bootstrap settings to `/etc/therecordbase/backend.env`, restricts
+the file to root, and restarts the active backend:
+
+```bash
+sudo ./ops/admin/set-owner-password.sh
 ```
 
 Do not put live credentials in this first configuration. Keep
