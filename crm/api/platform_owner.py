@@ -82,6 +82,8 @@ async def create_platform_owner(email: str, full_name: str, password: str) -> in
                 role="organization_owner",
             )
         )
+        await session.flush()
+        await set_tenant_user(session, user.id)
         workspace, _ = await create_workspace_foundation(
             session,
             organization_id=organization.id,
@@ -165,6 +167,8 @@ async def create_platform_owner_setup(
                 role="organization_owner",
             )
         )
+        await session.flush()
+        await set_tenant_user(session, user.id)
         workspace, _ = await create_workspace_foundation(
             session,
             organization_id=organization.id,
@@ -172,7 +176,6 @@ async def create_platform_owner_setup(
             name="Platform Operations",
             slug=f"platform-operations-{user.id[:8]}",
         )
-        await set_tenant_user(session, user.id)
         token_id = new_uuid()
         raw = create_action_token(token_id, "initial_password_setup", user.id)
         session.add(

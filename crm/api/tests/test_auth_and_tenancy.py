@@ -8,6 +8,7 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import select
 
+import crm.api.platform_owner as platform_owner_module
 from crm.api.config import Settings
 from crm.api.database import SessionFactory, set_tenant_user
 from crm.api.models import AuthActionToken, Membership, Organization, User, new_uuid, utc_now
@@ -242,8 +243,26 @@ async def test_expired_trial_is_read_only(client: AsyncClient) -> None:
 
 
 async def test_platform_owner_completes_single_use_first_login_setup(
-    client: AsyncClient,
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    create_workspace = platform_owner_module.create_workspace_foundation
+
+    async def assert_owner_context(session, **kwargs):
+        owner_user_id = kwargs["owner_user_id"]
+        organization_id = kwargs["organization_id"]
+        assert session.info["crm_user_id"] == owner_user_id
+        owner_membership = await session.scalar(
+            select(Membership).where(
+                Membership.user_id == owner_user_id,
+                Membership.organization_id == organization_id,
+                Membership.workspace_id.is_(None),
+            )
+        )
+        assert owner_membership is not None
+        return await create_workspace(session, **kwargs)
+
+    monkeypatch.setattr(platform_owner_module, "create_workspace_foundation", assert_owner_context)
+
     email = "first-owner@example.com"
     code, setup_credential = await create_platform_owner_setup(email, "First Owner")
     assert code == 0
