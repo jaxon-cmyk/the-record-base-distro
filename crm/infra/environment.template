@@ -56,13 +56,27 @@ CRM_ACTION_TOKEN_SECRET=CHANGE_ME_GENERATE_A_THIRD_32_RANDOM_BYTE_SECRET
 CRM_WORKER_JWT_SECRET=CHANGE_ME_GENERATE_WORKER_ONLY_RANDOM_VALUE_AT_LEAST_32_BYTES
 CRM_WORKER_REFRESH_SECRET=CHANGE_ME_GENERATE_A_DIFFERENT_WORKER_ONLY_32_BYTE_VALUE
 CRM_WORKER_ACTION_TOKEN_SECRET=CHANGE_ME_GENERATE_A_THIRD_WORKER_ONLY_32_BYTE_VALUE
-# Generate once per environment with Fernet.generate_key(). Existing encrypted
-# provider tokens require a migration or reconnect before this key is rotated.
+# Google OAuth token encryption only. The API and calendar worker share this
+# key so the worker can refresh Google grants. Never reuse it for workspace BYO
+# provider credentials.
 CRM_INTEGRATION_ENCRYPTION_KEY=
+# API-only master encryption key for Twilio, Resend, and Gemini credentials
+# entered by a workspace administrator. Generate a different Fernet key. During rotation,
+# move the prior ID/key into the JSON map until all rows have been re-encrypted.
+CRM_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY=
+CRM_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY_ID=v1
+CRM_WORKSPACE_CREDENTIAL_PREVIOUS_KEYS_JSON={}
 CRM_PUBLIC_WRITE_WINDOW_SECONDS=3600
 CRM_PUBLIC_WRITE_IP_LIMIT=30
 CRM_PUBLIC_WRITE_IDENTITY_LIMIT=6
 CRM_PUBLIC_READ_TARGET_LIMIT=600
+# Provider-backed workspace credential verification caps. Normal traffic uses
+# 80% of each ceiling; the remaining 20% is reserved for bounded recovery.
+CRM_PROVIDER_CREDENTIAL_GLOBAL_LIMIT_PER_MINUTE=120
+CRM_PROVIDER_CREDENTIAL_WORKSPACE_LIMIT_PER_HOUR=12
+CRM_PROVIDER_CREDENTIAL_USER_LIMIT_PER_HOUR=6
+CRM_PROVIDER_CREDENTIAL_RECIPIENT_LIMIT_PER_DAY=3
+CRM_PROVIDER_CREDENTIAL_RECOVERY_RESERVE_PERCENT=20
 CRM_ACCESS_TOKEN_TTL_SECONDS=900
 CRM_REFRESH_TOKEN_TTL_SECONDS=2592000
 
@@ -119,3 +133,8 @@ CRM_META_WEBHOOK_VERIFY_TOKEN=
 CRM_GEMINI_API_KEY=
 CRM_GEMINI_MODEL=gemini-3.6-flash
 CRM_GEMINI_TIMEOUT_SECONDS=30
+CRM_GEMINI_MAX_OUTPUT_TOKENS=4096
+# Conservative local estimates; review against the enabled model before launch.
+CRM_GEMINI_INPUT_COST_CENTS_PER_MILLION=500
+CRM_GEMINI_OUTPUT_COST_CENTS_PER_MILLION=3000
+CRM_GEMINI_PLATFORM_FEE_PERCENT=20

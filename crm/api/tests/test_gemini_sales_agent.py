@@ -1,15 +1,36 @@
 from __future__ import annotations
 
+import asyncio
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import httpx
 from pydantic import SecretStr
 import pytest
+from sqlalchemy import func, select
 
 from crm.api.ai import GeminiSalesAgent, GeminiUsage
+from crm.api.database import SessionFactory
+from crm.api.models import UsageBudget, UsageEntry, utc_now
 from crm.api.routers import ai as ai_router
 
 from .conftest import csrf_headers, signup
+
+
+async def _set_ai_budget(
+    workspace_id: str, *, budget_cents: int, hard_limit: bool = True
+) -> None:
+    async with SessionFactory() as db:
+        budget = await db.scalar(
+            select(UsageBudget).where(
+                UsageBudget.workspace_id == workspace_id,
+                UsageBudget.deleted_at.is_(None),
+            )
+        )
+        assert budget
+        budget.budget_cents = budget_cents
+        budget.hard_limit = hard_limit
+        await db.commit()
 
 
 def test_crm_gemini_never_falls_back_to_the_record_base_key(monkeypatch):
@@ -73,6 +94,7 @@ def test_gemini_adapter_rejects_invalid_output_token_limits(limit):
 async def test_sales_agent_policy_consent_draft_and_idempotency(client, monkeypatch):
     session = await signup(client, email="gemini-owner@example.com")
     workspace_id = session["workspace"]["id"]
+    await _set_ai_budget(workspace_id, budget_cents=1_000)
     policy = await client.get(f"/api/crm/v1/workspaces/{workspace_id}/ai/policy")
     assert policy.status_code == 200, policy.text
     assert policy.json()["mode"] == "observe"
@@ -179,6 +201,33 @@ async def test_sales_agent_policy_consent_draft_and_idempotency(client, monkeypa
     assert generated.json()["output"]["lead_score"] == 62
     assert generated.json()["total_tokens"] == 140
 
+    async with SessionFactory() as db:
+        usage_entries = list(
+            await db.scalars(
+                select(UsageEntry)
+                .where(
+                    UsageEntry.workspace_id == workspace_id,
+                    UsageEntry.provider == "gemini",
+                )
+                .order_by(UsageEntry.provider_event_id)
+            )
+        )
+        spent_cents = await db.scalar(
+            select(func.sum(UsageEntry.customer_cost_cents)).where(
+                UsageEntry.workspace_id == workspace_id,
+                UsageEntry.provider == "gemini",
+            )
+        )
+    assert len(usage_entries) == 2
+    assert {
+        entry.details["entry_type"] for entry in usage_entries
+    } == {"conservative_reservation", "reservation_reconciliation"}
+    assert all(
+        entry.details["credential_source"] == "crm_platform"
+        for entry in usage_entries
+    )
+    assert int(spent_cents or 0) == 3
+
     replay = await client.post(
         f"/api/crm/v1/workspaces/{workspace_id}/ai/sales-agent",
         headers=headers,
@@ -223,6 +272,7 @@ async def test_sales_agent_policy_consent_draft_and_idempotency(client, monkeypa
 async def test_observe_mode_removes_any_provider_draft(client, monkeypatch):
     session = await signup(client, email="gemini-observe@example.com")
     workspace_id = session["workspace"]["id"]
+    await _set_ai_budget(workspace_id, budget_cents=1_000)
     contact = await client.post(
         f"/api/crm/v1/workspaces/{workspace_id}/contacts",
         headers=csrf_headers(client),
@@ -263,3 +313,225 @@ async def test_observe_mode_removes_any_provider_draft(client, monkeypatch):
     )
     assert response.status_code == 200, response.text
     assert response.json()["output"]["draft_message"] is None
+
+
+async def test_sales_agent_fails_closed_without_usable_hard_budget(
+    client, monkeypatch
+):
+    session = await signup(client, email="gemini-budget@example.com")
+    workspace_id = session["workspace"]["id"]
+    contact = await client.post(
+        f"/api/crm/v1/workspaces/{workspace_id}/contacts",
+        headers=csrf_headers(client),
+        json={"first_name": "Budget", "email": "budget@example.com"},
+    )
+    settings = SimpleNamespace(
+        gemini_api_key=SecretStr("restricted-gemini-test-key"),
+        gemini_model="gemini-3.6-flash",
+        gemini_timeout_seconds=30.0,
+    )
+    monkeypatch.setattr(ai_router, "get_settings", lambda: settings)
+    calls = 0
+
+    class FakeGemini:
+        def __init__(self, **_: object) -> None:
+            pass
+
+        async def generate(self, **_: object):
+            nonlocal calls
+            calls += 1
+            raise AssertionError("provider must not be called")
+
+    monkeypatch.setattr(ai_router, "GeminiSalesAgent", FakeGemini)
+    exhausted = await client.post(
+        f"/api/crm/v1/workspaces/{workspace_id}/ai/sales-agent",
+        headers={**csrf_headers(client), "Idempotency-Key": "gemini-budget-zero"},
+        json={
+            "contact_id": contact.json()["id"],
+            "task": "observe",
+            "channel": "email",
+        },
+    )
+    assert exhausted.status_code == 429
+
+    await _set_ai_budget(
+        workspace_id,
+        budget_cents=10_000,
+        hard_limit=False,
+    )
+    no_hard_limit = await client.post(
+        f"/api/crm/v1/workspaces/{workspace_id}/ai/sales-agent",
+        headers={**csrf_headers(client), "Idempotency-Key": "gemini-budget-soft"},
+        json={
+            "contact_id": contact.json()["id"],
+            "task": "observe",
+            "channel": "email",
+        },
+    )
+    assert no_hard_limit.status_code == 409
+    assert "hard usage budget" in no_hard_limit.json()["detail"]
+    assert calls == 0
+    async with SessionFactory() as db:
+        usage_count = await db.scalar(
+            select(func.count(UsageEntry.id)).where(
+                UsageEntry.workspace_id == workspace_id,
+            )
+        )
+    assert usage_count == 0
+
+
+def test_byo_gemini_never_receives_platform_markup():
+    metering = ai_router._GeminiMetering(
+        max_output_tokens=4_096,
+        input_cost_cents_per_million=500,
+        output_cost_cents_per_million=3_000,
+        platform_fee_percent=20,
+    )
+    platform = ai_router._gemini_cost(
+        input_tokens=100,
+        output_tokens=40,
+        credential_source="crm_platform",
+        metering=metering,
+    )
+    byo = ai_router._gemini_cost(
+        input_tokens=100,
+        output_tokens=40,
+        credential_source="workspace_byo",
+        metering=metering,
+    )
+    assert platform.provider_cost_cents == byo.provider_cost_cents == 2
+    assert platform.platform_fee_cents == 1
+    assert byo.platform_fee_cents == 0
+
+
+async def test_reconciliation_stays_in_reservation_billing_period(
+    client, monkeypatch
+):
+    session = await signup(client, email="gemini-month-boundary@example.com")
+    workspace_id = session["workspace"]["id"]
+    reserved_at = datetime(2030, 1, 31, 23, 59, tzinfo=timezone.utc)
+    reconciled_at = datetime(2030, 2, 1, 0, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr(ai_router, "utc_now", lambda: reconciled_at)
+    metering = ai_router._GeminiMetering(
+        max_output_tokens=4_096,
+        input_cost_cents_per_million=500,
+        output_cost_cents_per_million=3_000,
+        platform_fee_percent=20,
+    )
+    reserved_cost = ai_router._gemini_cost(
+        input_tokens=1_000,
+        output_tokens=4_096,
+        credential_source="crm_platform",
+        metering=metering,
+    )
+    reservation = ai_router._GeminiReservation(
+        workspace_id=workspace_id,
+        run_id="month-boundary",
+        credential_source="crm_platform",
+        cost=reserved_cost,
+        period_start=datetime(2030, 1, 1, tzinfo=timezone.utc),
+        reserved_at=reserved_at,
+        reservation_event_id="gemini:reservation:month-boundary",
+    )
+
+    async with SessionFactory() as db:
+        await ai_router._reconcile_gemini_usage(
+            db,
+            reservation=reservation,
+            model="gemini-3.6-flash",
+            usage=GeminiUsage(input_tokens=10, output_tokens=10, total_tokens=20),
+            metering=metering,
+        )
+        await db.commit()
+        adjustment = await db.scalar(
+            select(UsageEntry).where(
+                UsageEntry.provider_event_id
+                == "gemini:reconciliation:month-boundary"
+            )
+        )
+
+    assert adjustment is not None
+    assert adjustment.occurred_at.replace(tzinfo=timezone.utc) == reserved_at
+    assert adjustment.details["reconciled_at"] == reconciled_at.isoformat()
+
+
+async def test_inflight_reservation_blocks_concurrent_overspend(client, monkeypatch):
+    session = await signup(client, email="gemini-concurrency@example.com")
+    workspace_id = session["workspace"]["id"]
+    await _set_ai_budget(workspace_id, budget_cents=2)
+    contact = await client.post(
+        f"/api/crm/v1/workspaces/{workspace_id}/contacts",
+        headers=csrf_headers(client),
+        json={"first_name": "Concurrent", "email": "concurrent@example.com"},
+    )
+    settings = SimpleNamespace(
+        gemini_api_key=SecretStr("restricted-gemini-test-key"),
+        gemini_model="gemini-3.6-flash",
+        gemini_timeout_seconds=30.0,
+        gemini_max_output_tokens=1,
+        gemini_input_cost_cents_per_million=1,
+        gemini_output_cost_cents_per_million=1,
+        gemini_platform_fee_percent=0,
+    )
+    monkeypatch.setattr(ai_router, "get_settings", lambda: settings)
+    provider_started = asyncio.Event()
+    release_provider = asyncio.Event()
+    calls = 0
+
+    class FakeGemini:
+        def __init__(self, **_: object) -> None:
+            pass
+
+        async def generate(self, **_: object):
+            nonlocal calls
+            calls += 1
+            provider_started.set()
+            await release_provider.wait()
+            return (
+                {
+                    "summary": "Concurrent budget test.",
+                    "lead_score": 10,
+                    "qualification_state": "unknown",
+                    "next_best_action": "Wait.",
+                    "draft_message": None,
+                    "qualification_questions": [],
+                    "evidence": [],
+                    "risk_flags": [],
+                    "requires_human_approval": True,
+                },
+                GeminiUsage(input_tokens=1, output_tokens=1, total_tokens=2),
+            )
+
+    monkeypatch.setattr(ai_router, "GeminiSalesAgent", FakeGemini)
+    first = asyncio.create_task(
+        client.post(
+            f"/api/crm/v1/workspaces/{workspace_id}/ai/sales-agent",
+            headers={
+                **csrf_headers(client),
+                "Idempotency-Key": "gemini-concurrent-first",
+            },
+            json={
+                "contact_id": contact.json()["id"],
+                "task": "observe",
+                "channel": "email",
+            },
+        )
+    )
+    await asyncio.wait_for(provider_started.wait(), timeout=2)
+    second = await client.post(
+        f"/api/crm/v1/workspaces/{workspace_id}/ai/sales-agent",
+        headers={
+            **csrf_headers(client),
+            "Idempotency-Key": "gemini-concurrent-second",
+        },
+        json={
+            "contact_id": contact.json()["id"],
+            "task": "observe",
+            "channel": "email",
+        },
+    )
+    assert second.status_code == 429
+    release_provider.set()
+    first_response = await asyncio.wait_for(first, timeout=2)
+    assert first_response.status_code == 200, first_response.text
+    assert calls == 1

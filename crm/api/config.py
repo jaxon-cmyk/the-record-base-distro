@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 from functools import lru_cache
 import json
+import re
 from urllib.parse import urlparse
 
 from pydantic import Field, SecretStr, model_validator
@@ -49,6 +50,15 @@ class Settings(BaseSettings):
     )
     integration_encryption_key: SecretStr | None = Field(
         default=None, alias="CRM_INTEGRATION_ENCRYPTION_KEY"
+    )
+    workspace_credential_encryption_key: SecretStr | None = Field(
+        default=None, alias="CRM_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY"
+    )
+    workspace_credential_encryption_key_id: str = Field(
+        default="v1", alias="CRM_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY_ID"
+    )
+    workspace_credential_previous_keys_json: SecretStr | None = Field(
+        default=None, alias="CRM_WORKSPACE_CREDENTIAL_PREVIOUS_KEYS_JSON"
     )
 
     cookie_secure: bool = Field(default=True, alias="CRM_COOKIE_SECURE")
@@ -113,6 +123,36 @@ class Settings(BaseSettings):
         ge=5,
         le=50,
         alias="CRM_GOOGLE_QUOTA_RECOVERY_RESERVE_PERCENT",
+    )
+    provider_credential_global_limit_per_minute: int = Field(
+        default=120,
+        ge=10,
+        le=10_000,
+        alias="CRM_PROVIDER_CREDENTIAL_GLOBAL_LIMIT_PER_MINUTE",
+    )
+    provider_credential_workspace_limit_per_hour: int = Field(
+        default=12,
+        ge=2,
+        le=1_000,
+        alias="CRM_PROVIDER_CREDENTIAL_WORKSPACE_LIMIT_PER_HOUR",
+    )
+    provider_credential_user_limit_per_hour: int = Field(
+        default=6,
+        ge=2,
+        le=500,
+        alias="CRM_PROVIDER_CREDENTIAL_USER_LIMIT_PER_HOUR",
+    )
+    provider_credential_recipient_limit_per_day: int = Field(
+        default=3,
+        ge=1,
+        le=100,
+        alias="CRM_PROVIDER_CREDENTIAL_RECIPIENT_LIMIT_PER_DAY",
+    )
+    provider_credential_recovery_reserve_percent: int = Field(
+        default=20,
+        ge=5,
+        le=50,
+        alias="CRM_PROVIDER_CREDENTIAL_RECOVERY_RESERVE_PERCENT",
     )
 
     # CRM subscription billing uses a completely independent Stripe account/key.
@@ -219,6 +259,32 @@ class Settings(BaseSettings):
     gemini_timeout_seconds: float = Field(
         default=30.0, gt=0, le=120, alias="CRM_GEMINI_TIMEOUT_SECONDS"
     )
+    gemini_max_output_tokens: int = Field(
+        default=4_096,
+        ge=1,
+        le=32_768,
+        alias="CRM_GEMINI_MAX_OUTPUT_TOKENS",
+    )
+    # These are configurable estimates, not claims about Google's invoice.
+    # Operators must keep them at or above the enabled model's current rates.
+    gemini_input_cost_cents_per_million: int = Field(
+        default=500,
+        ge=1,
+        le=1_000_000,
+        alias="CRM_GEMINI_INPUT_COST_CENTS_PER_MILLION",
+    )
+    gemini_output_cost_cents_per_million: int = Field(
+        default=3_000,
+        ge=1,
+        le=1_000_000,
+        alias="CRM_GEMINI_OUTPUT_COST_CENTS_PER_MILLION",
+    )
+    gemini_platform_fee_percent: int = Field(
+        default=20,
+        ge=0,
+        le=100,
+        alias="CRM_GEMINI_PLATFORM_FEE_PERCENT",
+    )
 
     @model_validator(mode="after")
     def validate_isolation(self) -> "Settings":
@@ -248,6 +314,17 @@ class Settings(BaseSettings):
             raise ValueError(
                 "CRM Google workspace request limit cannot exceed the project limit"
             )
+        self.workspace_credential_encryption_key_id = (
+            self.workspace_credential_encryption_key_id.strip()
+        )
+        if not re.fullmatch(
+            r"[A-Za-z0-9._-]{1,40}", self.workspace_credential_encryption_key_id
+        ):
+            raise ValueError(
+                "CRM_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY_ID must be a safe 1-40 character identifier"
+            )
+
+        workspace_credential_keys = self.workspace_credential_encryption_keys
         if (
             self.integration_encryption_key
             and self.integration_encryption_key.get_secret_value().strip()
@@ -273,6 +350,51 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "CRM integration encryption key must be independent of signing secrets"
                 )
+        if (
+            self.workspace_credential_encryption_key
+            and self.workspace_credential_encryption_key.get_secret_value().strip()
+        ):
+            workspace_key = (
+                self.workspace_credential_encryption_key.get_secret_value().strip()
+            )
+            try:
+                decoded_workspace_key = base64.b64decode(
+                    workspace_key.encode("ascii"), altchars=b"-_", validate=True
+                )
+            except (UnicodeEncodeError, ValueError) as exc:
+                raise ValueError(
+                    "CRM_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY must be URL-safe base64"
+                ) from exc
+            if len(decoded_workspace_key) != 32:
+                raise ValueError(
+                    "CRM_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY must encode exactly 32 bytes"
+                )
+        elif workspace_credential_keys:
+            raise ValueError(
+                "CRM_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY is required when previous workspace keys are configured"
+            )
+        protected_key_material = {
+            self.jwt_secret,
+            self.refresh_secret,
+            self.action_token_secret or "",
+            (
+                self.integration_encryption_key.get_secret_value().strip()
+                if self.integration_encryption_key
+                else ""
+            ),
+        }
+        for key_id, key_value in workspace_credential_keys.items():
+            if key_value in protected_key_material:
+                raise ValueError(
+                    f"CRM workspace credential encryption key {key_id} must be "
+                    "independent of all signing and Google OAuth keys"
+                )
+        if len(set(workspace_credential_keys.values())) != len(
+            workspace_credential_keys
+        ):
+            raise ValueError(
+                "CRM workspace credential rotation keys must use distinct key material"
+            )
         if self.stripe_api_version != "2026-06-24.dahlia":
             raise ValueError("CRM_STRIPE_API_VERSION must be 2026-06-24.dahlia")
         configured_products = [
@@ -304,6 +426,14 @@ class Settings(BaseSettings):
                 if any(marker in lowered for marker in forbidden) or len(set(secret)) < 12:
                     raise ValueError(
                         "Production CRM signing secrets must be high-entropy generated values"
+                    )
+            for key_id, key_value in workspace_credential_keys.items():
+                decoded_key = base64.b64decode(
+                    key_value.encode("ascii"), altchars=b"-_", validate=True
+                )
+                if len(set(decoded_key)) < 12:
+                    raise ValueError(
+                        f"CRM workspace credential encryption key {key_id} must be high entropy"
                     )
             if self.gemini_api_key:
                 gemini_key = self.gemini_api_key.get_secret_value().strip()
@@ -426,6 +556,68 @@ class Settings(BaseSettings):
         return bool(
             self.gemini_api_key and self.gemini_api_key.get_secret_value().strip()
         )
+
+    @property
+    def workspace_credential_encryption_keys(self) -> dict[str, str]:
+        """Return the active BYO credential key plus decrypt-only rotation keys.
+
+        The JSON registry is intentionally parsed during settings validation so
+        a malformed or duplicate key identifier cannot silently make existing
+        workspace credentials unreadable after a deployment.
+        """
+
+        previous: dict[str, str] = {}
+        if self.workspace_credential_previous_keys_json:
+            raw_value = (
+                self.workspace_credential_previous_keys_json.get_secret_value().strip()
+            )
+            if raw_value:
+                try:
+                    raw = json.loads(raw_value)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(
+                        "CRM_WORKSPACE_CREDENTIAL_PREVIOUS_KEYS_JSON must be valid JSON"
+                    ) from exc
+                if not isinstance(raw, dict):
+                    raise ValueError(
+                        "CRM_WORKSPACE_CREDENTIAL_PREVIOUS_KEYS_JSON must be an object"
+                    )
+                for key_id, key_value in raw.items():
+                    if (
+                        not isinstance(key_id, str)
+                        or not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", key_id)
+                        or not isinstance(key_value, str)
+                        or not key_value.strip()
+                    ):
+                        raise ValueError(
+                            "CRM workspace credential previous key entries are invalid"
+                        )
+                    if key_id == self.workspace_credential_encryption_key_id:
+                        raise ValueError(
+                            "The active workspace credential key ID cannot also "
+                            "be a previous key"
+                        )
+                    candidate = key_value.strip()
+                    try:
+                        decoded = base64.b64decode(
+                            candidate.encode("ascii"), altchars=b"-_", validate=True
+                        )
+                    except (UnicodeEncodeError, ValueError) as exc:
+                        raise ValueError(
+                            "CRM workspace credential previous keys must be "
+                            "URL-safe base64"
+                        ) from exc
+                    if len(decoded) != 32:
+                        raise ValueError(
+                            "CRM workspace credential previous keys must encode "
+                            "exactly 32 bytes"
+                        )
+                    previous[key_id] = candidate
+        if self.workspace_credential_encryption_key:
+            active = self.workspace_credential_encryption_key.get_secret_value().strip()
+            if active:
+                previous[self.workspace_credential_encryption_key_id] = active
+        return previous
 
     @property
     def google_oauth_configured(self) -> bool:

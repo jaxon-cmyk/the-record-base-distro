@@ -21,7 +21,8 @@ CRM_BILLING_ENABLED=false
 
 # The scheduling activity alone receives the key material needed to refresh and
 # decrypt CRM Google connections. Use the same CRM-only Google OAuth app and
-# Fernet key as the API environment; never copy TRB values.
+# Fernet key as the API environment; never copy TRB values. Do not add
+# CRM_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY or its previous-key registry here.
 CRM_INTEGRATION_ENCRYPTION_KEY=REPLACE_WITH_CRM_ONLY_FERNET_KEY
 CRM_GOOGLE_CLIENT_ID=REPLACE_WITH_GOOGLE_CLIENT_ID
 CRM_GOOGLE_CLIENT_SECRET=REPLACE_WITH_GOOGLE_CLIENT_SECRET

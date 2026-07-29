@@ -178,7 +178,9 @@ async def test_integration_status_rejects_an_unowned_workspace(client):
 
 
 async def test_google_calendar_oauth_health_and_safe_disconnect(client, monkeypatch):
-    session = await signup(client, email="google-owner@example.com")
+    session = await signup(
+        client, email="google-owner@example.com", plan_code="pro"
+    )
     workspace_id = session["workspace"]["id"]
     settings = get_settings()
     encryption_key = "Y3JtLXRlc3QtaW50ZWdyYXRpb24ta2V5LTMyYnl0ZSE="
@@ -212,6 +214,7 @@ async def test_google_calendar_oauth_health_and_safe_disconnect(client, monkeypa
             self.missing_scope = False
             self.identity_subject = "google-subject-123456789"
             self.revoke_error: GoogleOAuthError | None = None
+            self.mutate_workspace_during_list: str | None = None
 
         def authorization_url(self, *, state: str, code_challenge: str) -> str:
             return self.delegate.authorization_url(
@@ -242,6 +245,26 @@ async def test_google_calendar_oauth_health_and_safe_disconnect(client, monkeypa
                 "private-google-access-token",
                 "refreshed-google-access-token",
             }
+            if self.mutate_workspace_during_list is not None:
+                target_workspace_id = self.mutate_workspace_during_list
+                self.mutate_workspace_during_list = None
+                async with SessionFactory() as concurrent_db:
+                    concurrent_connection = await concurrent_db.scalar(
+                        select(IntegrationConnection).where(
+                            IntegrationConnection.workspace_id
+                            == target_workspace_id,
+                            IntegrationConnection.provider == "google",
+                        )
+                    )
+                    assert concurrent_connection is not None
+                    concurrent_connection.status = "disconnected"
+                    concurrent_connection.scopes = []
+                    concurrent_connection.capabilities = {
+                        "_revocation_pending": True
+                    }
+                    concurrent_connection.last_error_code = "concurrent_change"
+                    concurrent_connection.version += 1
+                    await concurrent_db.commit()
             return [
                 GoogleCalendarEntry(
                     id="primary@example.com",
@@ -337,6 +360,41 @@ async def test_google_calendar_oauth_health_and_safe_disconnect(client, monkeypa
     )
     assert replay.status_code == 400
 
+    # The same Google OAuth subject cannot be attached to another workspace.
+    # The error is deliberately generic and the rejected grant is revoked.
+    second_workspace = await client.post(
+        f'/api/crm/v1/organizations/{session["organization"]["id"]}/workspaces',
+        headers=csrf_headers(client),
+        json={"name": "Second Calendar Workspace"},
+    )
+    assert second_workspace.status_code == 201, second_workspace.text
+    second_workspace_id = second_workspace.json()["id"]
+    duplicate_authorize = await client.post(
+        f"/api/crm/v1/workspaces/{second_workspace_id}/integrations/google/authorize",
+        headers=csrf_headers(client),
+    )
+    duplicate_state = parse_qs(
+        urlsplit(duplicate_authorize.json()["authorization_url"]).query
+    )["state"][0]
+    duplicate_callback = await client.get(
+        "/api/crm/v1/integrations/google/callback",
+        params={"state": duplicate_state, "code": "provider-code"},
+        follow_redirects=False,
+    )
+    assert duplicate_callback.status_code == 303
+    assert duplicate_callback.headers["location"].endswith(
+        "status=error&code=google_account_conflict"
+    )
+    assert fake_google.revoke_calls == 2
+    async with SessionFactory() as db:
+        duplicate_connection = await db.scalar(
+            select(IntegrationConnection).where(
+                IntegrationConnection.workspace_id == second_workspace_id,
+                IntegrationConnection.provider == "google",
+            )
+        )
+        assert duplicate_connection is None
+
     # A same-account reconnect replaces the encrypted local token without
     # revoking it: Google revocation is grant-wide and would invalidate the
     # freshly issued token as well.
@@ -356,7 +414,7 @@ async def test_google_calendar_oauth_health_and_safe_disconnect(client, monkeypa
     assert reconnect_callback.headers["location"].endswith(
         "/integrations?provider=google&status=connected"
     )
-    assert fake_google.revoke_calls == 1
+    assert fake_google.revoke_calls == 2
 
     # Choosing a different Google subject cannot silently overwrite the only
     # token capable of revoking the old account. The new rejected grant is
@@ -378,7 +436,7 @@ async def test_google_calendar_oauth_health_and_safe_disconnect(client, monkeypa
     assert switch_callback.headers["location"].endswith(
         "status=error&code=google_account_switch_requires_disconnect"
     )
-    assert fake_google.revoke_calls == 2
+    assert fake_google.revoke_calls == 3
     fake_google.identity_subject = "google-subject-123456789"
 
     async with SessionFactory() as db:
@@ -442,6 +500,28 @@ async def test_google_calendar_oauth_health_and_safe_disconnect(client, monkeypa
     assert tested.json()["calendars"][0]["id"] == "primary@example.com"
     assert fake_google.refresh_calls == 1
 
+    # A slow provider result cannot overwrite a concurrent disconnect,
+    # reconnect, or other connection update made after the initial snapshot.
+    fake_google.mutate_workspace_during_list = workspace_id
+    stale_test = await client.post(
+        f"/api/crm/v1/workspaces/{workspace_id}/integrations/google/test",
+        headers=csrf_headers(client),
+    )
+    assert stale_test.status_code == 409, stale_test.text
+    assert stale_test.json() == {
+        "detail": "Google Calendar changed while the connection was being tested"
+    }
+    async with SessionFactory() as db:
+        concurrently_changed = await db.scalar(
+            select(IntegrationConnection).where(
+                IntegrationConnection.workspace_id == workspace_id,
+                IntegrationConnection.provider == "google",
+            )
+        )
+        assert concurrently_changed is not None
+        assert concurrently_changed.status == "disconnected"
+        assert concurrently_changed.last_error_code == "concurrent_change"
+
     fake_google.revoke_error = GoogleOAuthError(
         "provider_unavailable", retryable=True, status_code=503
     )
@@ -450,7 +530,14 @@ async def test_google_calendar_oauth_health_and_safe_disconnect(client, monkeypa
         f"/api/crm/v1/workspaces/{workspace_id}/integrations/google",
         headers={**csrf_headers(client), "Idempotency-Key": "google-disconnect-1"},
     )
-    assert transient.status_code == 502
+    assert transient.status_code == 200
+    assert transient.json() == {
+        "provider": "google",
+        "connection_status": "disconnected",
+        "revoked": False,
+        "local_access_disabled": True,
+        "cleanup_pending": True,
+    }
     async with SessionFactory() as db:
         retained = await db.scalar(select(IntegrationCredential))
         connection = await db.scalar(
@@ -460,12 +547,19 @@ async def test_google_calendar_oauth_health_and_safe_disconnect(client, monkeypa
             )
         )
         assert retained is not None
-        assert connection is not None and connection.status == "degraded"
+        assert connection is not None and connection.status == "disconnected"
+        assert connection.last_error_code == "revocation_pending:provider_unavailable"
         mapped_calendar = await db.scalar(
             select(Calendar).where(Calendar.workspace_id == workspace_id)
         )
         assert mapped_calendar is not None
-        assert mapped_calendar.provider_status == "degraded"
+        assert mapped_calendar.provider_status == "not_connected"
+
+    blocked_test = await client.post(
+        f"/api/crm/v1/workspaces/{workspace_id}/integrations/google/test",
+        headers=csrf_headers(client),
+    )
+    assert blocked_test.status_code == 409
 
     fake_google.revoke_error = None
     disconnected = await client.request(
@@ -478,6 +572,8 @@ async def test_google_calendar_oauth_health_and_safe_disconnect(client, monkeypa
         "provider": "google",
         "connection_status": "disconnected",
         "revoked": True,
+        "local_access_disabled": True,
+        "cleanup_pending": False,
     }
     async with SessionFactory() as db:
         assert await db.scalar(select(IntegrationCredential)) is None

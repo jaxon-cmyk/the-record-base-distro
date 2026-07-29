@@ -65,6 +65,34 @@ describe('workspace route boundary', () => {
   });
 });
 
+describe('public trust routes', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+    vi.stubGlobal('scrollTo', vi.fn());
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ['/privacy', 'Your customer data stays under your control.'],
+    ['/terms', 'Clear rules for a responsible CRM.'],
+  ])('renders %s as a working CRM-only page', async (path, heading) => {
+    renderApp(path);
+    expect(await screen.findByRole('heading', { name: heading })).toBeTruthy();
+    expect(screen.getByLabelText('Current route').textContent).toBe(path);
+  });
+
+  it('shows the live CRM readiness result on the status page', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ status: 'ok' }));
+    renderApp('/status');
+    expect(await screen.findByText('CRM API is operational')).toBeTruthy();
+    expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain('/health');
+  });
+});
+
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,

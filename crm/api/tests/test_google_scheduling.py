@@ -290,6 +290,7 @@ async def test_google_calendar_mapping_merges_busy_and_reports_synced_booking(
 ):
     session = await signup(client, email="scheduler-owner@example.com")
     workspace_id = session["workspace"]["id"]
+    workspace_slug = session["workspace"]["slug"]
     fake = FakeSchedulingGoogle()
     await _install_google_connection(
         workspace_id, fake=fake, monkeypatch=monkeypatch
@@ -316,8 +317,14 @@ async def test_google_calendar_mapping_merges_busy_and_reports_synced_booking(
     assert created.json()["provider_calendar_name"] == "Primary Google Calendar"
 
     outside_horizon = await client.get(
-        f"/api/crm/v1/public/booking/{created.json()['slug']}/slots",
-        params={"date": (date.today() + timedelta(days=91)).isoformat()},
+        f"/api/crm/v1/public/booking/{workspace_slug}/{created.json()['slug']}/slots",
+        # The calendar uses UTC. Keep this boundary assertion independent of
+        # the machine's local date around midnight UTC.
+        params={
+            "date": (
+                datetime.now(timezone.utc).date() + timedelta(days=91)
+            ).isoformat()
+        },
     )
     assert outside_horizon.status_code == 422
 
@@ -340,7 +347,7 @@ async def test_google_calendar_mapping_merges_busy_and_reports_synced_booking(
         capture_provider_guard,
     )
     slots = await client.get(
-        f"/api/crm/v1/public/booking/{created.json()['slug']}/slots",
+        f"/api/crm/v1/public/booking/{workspace_slug}/{created.json()['slug']}/slots",
         params={"date": target.isoformat()},
     )
     assert slots.status_code == 200, slots.text
@@ -380,7 +387,7 @@ async def test_google_calendar_mapping_merges_busy_and_reports_synced_booking(
         "timezone": "UTC",
     }
     booked = await client.post(
-        f"/api/crm/v1/public/booking/{created.json()['slug']}/bookings",
+        f"/api/crm/v1/public/booking/{workspace_slug}/{created.json()['slug']}/bookings",
         headers={"Idempotency-Key": "google-booking-1"},
         json=payload,
     )
@@ -390,6 +397,12 @@ async def test_google_calendar_mapping_merges_busy_and_reports_synced_booking(
     assert booked.json()["provider_event_url"].startswith(
         "https://calendar.google.com/"
     )
+    listed = await client.get(
+        f"/api/crm/v1/workspaces/{workspace_id}/appointments"
+    )
+    assert listed.status_code == 200, listed.text
+    listed_start = listed.json()["items"][0]["start_at"]
+    assert listed_start.endswith("Z") or listed_start.endswith("+00:00")
     assert len(provider_guard_calls) == 2
     assert {call["purpose"] for call in provider_guard_calls} == {
         scheduling_router.PUBLIC_GOOGLE_FREEBUSY_PURPOSE

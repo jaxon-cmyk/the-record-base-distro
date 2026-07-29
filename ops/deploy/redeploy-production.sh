@@ -17,8 +17,7 @@ cd frontend
 npm ci --no-audit --no-fund
 BUILD_TMP=/tmp/therecordbase-frontend-build
 rm -rf "$BUILD_TMP"
-BUILD_PATH="$BUILD_TMP" npm run build
-rsync -a --delete "$BUILD_TMP"/ ./build/
+BUILD_PATH="$BUILD_TMP" npm run build:trb
 cd ..
 
 if [[ ! -f /etc/therecordbase/backend.env ]]; then
@@ -64,6 +63,8 @@ PM2_LEGACY_STOPPED=0
 BACKEND_READY=0
 CRM_DEPLOYED=0
 CRM_ROLLBACK_DIR=""
+TRB_FRONTEND_SWITCHED=0
+TRB_FRONTEND_BACKUP_DIR=$(mktemp -d /tmp/therecordbase-frontend-rollback.XXXXXX)
 
 if sudo test -e "$NGINX_TARGET" || sudo test -L "$NGINX_TARGET"; then
   sudo cp -a "$NGINX_TARGET" "$NGINX_BACKUP_DIR/target"
@@ -112,6 +113,11 @@ restore_nginx() {
   if [[ -n "$CRM_ROLLBACK_DIR" ]]; then
     sudo rm -rf "$CRM_ROLLBACK_DIR" >/dev/null 2>&1 || true
   fi
+  if [[ "$TRB_FRONTEND_SWITCHED" == "1" ]]; then
+    echo "Deployment failed; restoring the previous TRB and Jaxon West Creative frontend." >&2
+    rsync -a --delete "$TRB_FRONTEND_BACKUP_DIR"/ frontend/build/ || true
+    TRB_FRONTEND_SWITCHED=0
+  fi
   if [[ "$BACKEND_READY" != "1" && "$PM2_STOPPED" == "1" ]] && command -v pm2 >/dev/null 2>&1; then
     sudo systemctl stop therecordbase-backend >/dev/null 2>&1 || true
     if [[ "$PM2_TRB_STOPPED" == "1" ]]; then
@@ -122,6 +128,7 @@ restore_nginx() {
     fi
   fi
   sudo rm -rf "$NGINX_BACKUP_DIR" >/dev/null 2>&1 || true
+  rm -rf "$TRB_FRONTEND_BACKUP_DIR" "$BUILD_TMP" >/dev/null 2>&1 || true
 }
 trap restore_nginx EXIT
 
@@ -200,6 +207,14 @@ if [[ "$PM2_STOPPED" == "1" ]]; then
   pm2 delete record-base-api >/dev/null 2>&1 || true
   pm2 save --force
 fi
+
+# Activate the already-built TRB/Jaxon West Creative bundle only after the
+# backend and the optional isolated CRM release are healthy. Keep a complete
+# copy so any later nginx or public-route failure restores the previous bundle.
+mkdir -p frontend/build
+rsync -a --delete frontend/build/ "$TRB_FRONTEND_BACKUP_DIR"/
+rsync -a --delete "$BUILD_TMP"/ frontend/build/
+TRB_FRONTEND_SWITCHED=1
 
 sudo systemctl reload nginx
 PUBLIC_HEADERS=$(mktemp /tmp/therecordbase-headers.XXXXXX)
@@ -293,17 +308,26 @@ curl -fsSL --connect-timeout 5 --max-time 20 -D "$PUBLIC_HEADERS" -o "$PUBLIC_BO
 grep -Eiq '^content-type:.*text/html' "$PUBLIC_HEADERS"
 grep -Fq 'The Record Base' "$PUBLIC_BODY"
 
-curl -fsS --connect-timeout 5 --max-time 20 -D "$PUBLIC_HEADERS" -o "$PUBLIC_BODY" https://therecordbase.com/freelance/
-grep -Eiq '^content-type:.*text/html' "$PUBLIC_HEADERS"
-grep -Fq '<div id="root">' "$PUBLIC_BODY"
-if grep -Fq 'Maintenance mode' "$PUBLIC_BODY"; then
-  echo "Freelance SPA health check returned the maintenance page." >&2
-  exit 1
-fi
+for FREELANCE_ROUTE in \
+  freelance \
+  freelance/services \
+  freelance/pricing \
+  freelance/work \
+  freelance/jaxon \
+  freelance/contact; do
+  curl -fsS --connect-timeout 5 --max-time 20 -D "$PUBLIC_HEADERS" -o "$PUBLIC_BODY" "https://therecordbase.com/$FREELANCE_ROUTE"
+  grep -Eiq '^content-type:.*text/html' "$PUBLIC_HEADERS"
+  grep -Fq '<div id="root">' "$PUBLIC_BODY"
+  if grep -Fq 'Maintenance mode' "$PUBLIC_BODY"; then
+    echo "Jaxon West Creative health check returned the maintenance page for /$FREELANCE_ROUTE." >&2
+    exit 1
+  fi
+done
 
 DEPLOY_SUCCESS=1
 trap - EXIT
 sudo rm -rf "$NGINX_BACKUP_DIR" || true
+rm -rf "$TRB_FRONTEND_BACKUP_DIR" "$BUILD_TMP" || true
 if [[ -n "$CRM_ROLLBACK_DIR" ]]; then
   sudo rm -rf "$CRM_ROLLBACK_DIR" || true
 fi

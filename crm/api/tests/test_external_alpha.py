@@ -236,6 +236,7 @@ async def test_pending_invitations_reserve_staff_capacity(client):
 async def test_hosted_form_deduplicates_records_consent_and_runs_workflow(client):
     session = await signup(client, email="forms-owner@example.com", plan_code="pro")
     workspace_id = session["workspace"]["id"]
+    workspace_slug = session["workspace"]["slug"]
     pipeline = (
         await client.get(f"/api/crm/v1/workspaces/{workspace_id}/pipelines")
     ).json()[0]
@@ -290,21 +291,27 @@ async def test_hosted_form_deduplicates_records_consent_and_runs_workflow(client
         "email": "Taylor.Lead@example.com",
         "consents": {"email": True, "sms": False},
     }
+    wrong_workspace = await client.post(
+        f"/api/crm/v1/public/forms/not-this-workspace/{form.json()['slug']}/submissions",
+        headers={"Idempotency-Key": "wrong-workspace-form"},
+        json=body,
+    )
+    assert wrong_workspace.status_code == 404
     first = await client.post(
-        f"/api/crm/v1/public/forms/{form.json()['slug']}/submissions",
+        f"/api/crm/v1/public/forms/{workspace_slug}/{form.json()['slug']}/submissions",
         headers=submission_headers,
         json=body,
     )
     assert first.status_code == 201, first.text
     replay = await client.post(
-        f"/api/crm/v1/public/forms/{form.json()['slug']}/submissions",
+        f"/api/crm/v1/public/forms/{workspace_slug}/{form.json()['slug']}/submissions",
         headers=submission_headers,
         json=body,
     )
     assert replay.status_code == 201
     assert replay.json() == first.json()
     conflict = await client.post(
-        f"/api/crm/v1/public/forms/{form.json()['slug']}/submissions",
+        f"/api/crm/v1/public/forms/{workspace_slug}/{form.json()['slug']}/submissions",
         headers=submission_headers,
         json={**body, "first_name": "Different"},
     )
@@ -398,6 +405,7 @@ async def test_sandbox_message_respects_opt_out_and_is_idempotent(client):
 async def test_public_booking_slots_are_collision_safe_and_idempotent(client):
     session = await signup(client, email="calendar-owner@example.com")
     workspace_id = session["workspace"]["id"]
+    workspace_slug = session["workspace"]["slug"]
     target = date.today() + timedelta(days=1)
     day_name = target.strftime("%A").lower()
     calendar = await client.post(
@@ -415,12 +423,17 @@ async def test_public_booking_slots_are_collision_safe_and_idempotent(client):
     )
     assert calendar.status_code == 201, calendar.text
     slots = await client.get(
-        f"/api/crm/v1/public/booking/{calendar.json()['slug']}/slots",
+        f"/api/crm/v1/public/booking/{workspace_slug}/{calendar.json()['slug']}/slots",
         params={"date": target.isoformat()},
     )
     assert slots.status_code == 200, slots.text
     assert slots.json()["slots"]
-    booking_url = f"/api/crm/v1/public/booking/{calendar.json()['slug']}/bookings"
+    wrong_workspace = await client.get(
+        f"/api/crm/v1/public/booking/not-this-workspace/{calendar.json()['slug']}/slots",
+        params={"date": target.isoformat()},
+    )
+    assert wrong_workspace.status_code == 404
+    booking_url = f"/api/crm/v1/public/booking/{workspace_slug}/{calendar.json()['slug']}/bookings"
     payload = {
         "start_at": slots.json()["slots"][0],
         "first_name": "Booker",
@@ -473,6 +486,7 @@ async def test_public_booking_slots_are_collision_safe_and_idempotent(client):
 async def test_booking_replay_uses_immutable_request_hash_for_existing_contact(client):
     session = await signup(client, email="booking-replay-owner@example.com")
     workspace_id = session["workspace"]["id"]
+    workspace_slug = session["workspace"]["slug"]
     existing_contact = await client.post(
         f"/api/crm/v1/workspaces/{workspace_id}/contacts",
         headers=csrf_headers(client),
@@ -501,11 +515,11 @@ async def test_booking_replay_uses_immutable_request_hash_for_existing_contact(c
     )
     assert calendar.status_code == 201, calendar.text
     slots = await client.get(
-        f"/api/crm/v1/public/booking/{calendar.json()['slug']}/slots",
+        f"/api/crm/v1/public/booking/{workspace_slug}/{calendar.json()['slug']}/slots",
         params={"date": target.isoformat()},
     )
     assert slots.status_code == 200, slots.text
-    booking_url = f"/api/crm/v1/public/booking/{calendar.json()['slug']}/bookings"
+    booking_url = f"/api/crm/v1/public/booking/{workspace_slug}/{calendar.json()['slug']}/bookings"
     payload = {
         "start_at": slots.json()["slots"][0],
         "first_name": "Booking",
@@ -539,6 +553,7 @@ async def test_booking_replay_uses_immutable_request_hash_for_existing_contact(c
 async def test_public_form_writes_are_rate_limited_before_quota_abuse(client):
     session = await signup(client, email="rate-form-owner@example.com")
     workspace_id = session["workspace"]["id"]
+    workspace_slug = session["workspace"]["slug"]
     form = await client.post(
         f"/api/crm/v1/workspaces/{workspace_id}/lead-forms",
         headers=csrf_headers(client),
@@ -551,7 +566,7 @@ async def test_public_form_writes_are_rate_limited_before_quota_abuse(client):
             headers={**csrf_headers(client), "Idempotency-Key": "publish-rate-form"},
         )
     ).status_code == 200
-    url = f"/api/crm/v1/public/forms/{form.json()['slug']}/submissions"
+    url = f"/api/crm/v1/public/forms/{workspace_slug}/{form.json()['slug']}/submissions"
     payload = {
         "first_name": "Rate",
         "last_name": "Protected",
@@ -579,6 +594,7 @@ async def test_public_form_writes_are_rate_limited_before_quota_abuse(client):
 async def test_public_booking_writes_are_rate_limited_before_slot_abuse(client):
     session = await signup(client, email="rate-booking-owner@example.com")
     workspace_id = session["workspace"]["id"]
+    workspace_slug = session["workspace"]["slug"]
     target = date.today() + timedelta(days=1)
     calendar = await client.post(
         f"/api/crm/v1/workspaces/{workspace_id}/calendars",
@@ -597,12 +613,12 @@ async def test_public_booking_writes_are_rate_limited_before_slot_abuse(client):
     )
     assert calendar.status_code == 201, calendar.text
     slot_response = await client.get(
-        f"/api/crm/v1/public/booking/{calendar.json()['slug']}/slots",
+        f"/api/crm/v1/public/booking/{workspace_slug}/{calendar.json()['slug']}/slots",
         params={"date": target.isoformat()},
     )
     slots = slot_response.json()["slots"]
     assert len(slots) >= 4
-    url = f"/api/crm/v1/public/booking/{calendar.json()['slug']}/bookings"
+    url = f"/api/crm/v1/public/booking/{workspace_slug}/{calendar.json()['slug']}/bookings"
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://testserver"
     ) as anonymous:

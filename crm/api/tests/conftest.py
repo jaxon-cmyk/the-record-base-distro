@@ -9,6 +9,11 @@ os.environ["CRM_JWT_SECRET"] = "test-access-secret-that-is-longer-than-32-charac
 os.environ["CRM_REFRESH_SECRET"] = "test-refresh-secret-that-is-longer-than-32-characters"
 os.environ["CRM_ACTION_TOKEN_SECRET"] = "test-action-token-secret-that-is-longer-than-32-characters"
 os.environ["CRM_INTEGRATION_ENCRYPTION_KEY"] = "Y3JtLXRlc3QtaW50ZWdyYXRpb24ta2V5LTMyYnl0ZSE="
+os.environ["CRM_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY"] = (
+    "Y3JtLXRlc3Qtd29ya3NwYWNlLWtleS0zMmJ5dGVzISE="
+)
+os.environ["CRM_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY_ID"] = "v1"
+os.environ.pop("CRM_WORKSPACE_CREDENTIAL_PREVIOUS_KEYS_JSON", None)
 os.environ["CRM_COOKIE_SECURE"] = "false"
 os.environ["CRM_COOKIE_SAMESITE"] = "lax"
 os.environ["CRM_LOGIN_ATTEMPT_LIMIT"] = "2"
@@ -25,6 +30,7 @@ from crm.api.app import app
 from crm.api.auth_limiter import public_write_rate_limiter
 from crm.api.database import SessionFactory, engine
 from crm.api.google_quota import google_provider_quota_guard
+from crm.api.integration_quota import credential_provider_quota_guard
 from crm.api.models import Base, PlanVersion
 
 
@@ -99,6 +105,7 @@ def plan_fixtures() -> list[PlanVersion]:
 async def fresh_database():
     await public_write_rate_limiter.clear_local_state()
     await google_provider_quota_guard.clear_local_state()
+    await credential_provider_quota_guard.clear_local_state()
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.drop_all)
         await connection.run_sync(Base.metadata.create_all)
@@ -108,6 +115,7 @@ async def fresh_database():
     yield
     await public_write_rate_limiter.clear_local_state()
     await google_provider_quota_guard.clear_local_state()
+    await credential_provider_quota_guard.clear_local_state()
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.drop_all)
 

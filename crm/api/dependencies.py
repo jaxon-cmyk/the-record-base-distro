@@ -22,6 +22,7 @@ INITIAL_PASSWORD_SETUP_CODE = "initial_password_setup_required"
 INITIAL_PASSWORD_SETUP_DETAIL = (
     "Choose a new password to finish setting up this account."
 )
+INTEGRATION_CREDENTIALS_WRITE_PERMISSION = "integrations.credentials.write"
 
 
 class InitialPasswordSetupRequired(Exception):
@@ -236,7 +237,9 @@ async def require_platform_owner(current: CurrentUserDep) -> CurrentUser:
 PlatformOwnerDep = Annotated[CurrentUser, Depends(require_platform_owner)]
 
 
-def require_workspace_permission(permission: str):
+def require_workspace_permission(
+    permission: str, *, enforce_write_entitlement: bool = True
+):
     async def dependency(
         workspace_id: str,
         current: CurrentUserDep,
@@ -293,7 +296,8 @@ def require_workspace_permission(permission: str):
         )
         if not organization:
             raise HTTPException(status_code=404, detail="Workspace not found")
-        require_write_entitlement(organization, permission)
+        if enforce_write_entitlement:
+            require_write_entitlement(organization, permission)
         return WorkspaceContext(
             user=current.user,
             workspace=workspace,

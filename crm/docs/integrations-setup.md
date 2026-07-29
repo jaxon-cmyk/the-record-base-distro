@@ -18,12 +18,12 @@ approval rules, scopes, API versions, and subscription lifetimes can change.
 | OpenSearch, ClickHouse | Required for full search/analytics launch | Local topology present; complete projections are future | CRM platform |
 | Stripe Billing | Required for paid plans | Subscription/Checkout/Portal/admin slice implemented; requires catalog and secrets | CRM platform |
 | Stripe Connect | Required for workspace commerce and agency payment routing | Accounts v2 design selected; onboarding and money movement are not yet active | CRM platform plus each workspace |
-| Resend | Required before real verification/recovery email | Outbound adapter plus signed, deduplicated public event receipt implemented; account-email worker wiring is still gated | CRM platform/sending domain |
-| Twilio | Optional paid SMS/voice channel | SMS adapter plus signed, subaccount-mapped, deduplicated public callback receipt implemented; provisioning and inbound normalization remain gated | Dedicated workspace subaccount |
+| Resend | Required before real verification/recovery email | Workspace credential entry, one-message verification, outbound adapter, and signed/deduplicated public event receipt implemented; campaigns, customer-send worker wiring, and inbound routing remain gated | CRM platform or workspace sending domain |
+| Twilio | Optional paid SMS/voice channel | Workspace credential entry, read-only Messaging Service verification, SMS adapter, and signed/subaccount-mapped/deduplicated public callback receipt implemented; customer-send worker wiring, provisioning, inbound normalization, and voice remain gated | Dedicated workspace subaccount |
 | Google | Optional calendar/mail connection | OAuth, encrypted offline tokens, writable-calendar selection, free/busy blocking, and idempotent outbound booking events/invites are implemented; inbound event sync and Gmail are not | User/workspace connection |
 | Microsoft | Optional calendar/mail connection | Product contract only; OAuth, sync, token persistence, and UI are not implemented | User/workspace connection |
 | Meta | Optional WhatsApp/Facebook/Instagram channels | Product contract only; app review, OAuth, webhooks, and messaging adapter are not implemented | CRM Meta app plus workspace assets |
-| Google Gemini | Optional AI sales agent | Server-side structured generation, workspace policy, consent checks, audit history, and UI implemented; requires a restricted CRM Gemini key | CRM platform |
+| Google Gemini | Optional AI sales agent | Encrypted workspace credential entry, read-only model verification, server-side structured generation, workspace policy, consent checks, audit history, and UI implemented; a CRM-only platform key is used only when no workspace BYO connection is selected | CRM platform or workspace |
 
 ## Public URLs
 
@@ -60,23 +60,31 @@ Google-managed Pub/Sub topic; a guessed HTTP callback is not a substitute.
   pre/post-migration role script and unsets it before service startup.
 - Stripe's platform key and webhook secret are global CRM platform secrets.
   Test, staging, and live use different values.
-- `CRM_INTEGRATION_ENCRYPTION_KEY` is a CRM-only Fernet key used to encrypt
-  provider access and refresh tokens at rest. Generate a different key for each
-  environment, store its recovery copy separately from database backups, and
-  never reuse a TRB key. A database restore also requires the matching key. Do
-  not rotate it without a token re-encryption migration or a controlled
-  reconnect; otherwise existing provider connections become unreadable.
+- `CRM_INTEGRATION_ENCRYPTION_KEY` is the CRM-only Fernet key for Google OAuth
+  access and refresh tokens. Generate a different key for each environment,
+  store its recovery copy separately from database backups, and never reuse a
+  TRB key. A database restore also requires the matching key. Do not rotate it
+  without a Google-token re-encryption migration or controlled reconnect;
+  otherwise existing Google connections become unreadable.
+- `CRM_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY` is a second, independent CRM-only
+  Fernet master key for workspace-entered Twilio, Resend, and Gemini bundles.
+  It must never equal the Google OAuth key or any signing key. Give it an active
+  identifier in `CRM_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY_ID`; retain old,
+  decrypt-only keys temporarily in
+  `CRM_WORKSPACE_CREDENTIAL_PREVIOUS_KEYS_JSON` during rotation. Install these
+  values only in the CRM API secret environment, never the scheduling worker,
+  browser build, or any TRB process.
 - `CRM_STRIPE_ENTERPRISE_SALES_URL` is a non-secret HTTPS destination. The
   production deploy passes only that one CRM environment value to Vite as
   `VITE_CRM_ENTERPRISE_SALES_URL`; no Stripe credential or catalog ID is made
   available to the web build.
-- Workspace/provider credentials must use a provider-specific encrypted store
-  or a CRM secret-manager reference. The Google foundation stores Fernet
-  ciphertext in the tenant-keyed `integration_credentials` table;
-  `integration_connections` retains non-secret status and account hints plus an
-  opaque `dbenc://` credential reference. `secret_reference` may also point to
-  an external CRM secret-manager entry. Status responses never return either a
-  reference or credential material.
+- Workspace/provider credentials use authenticated, tenant-bound ciphertext in
+  the `integration_credentials` table. The authenticated encrypted payload binds the
+  provider, workspace, and connection so ciphertext cannot be moved to another
+  tenant or provider. `integration_connections` retains only non-secret status,
+  configured-field names, masked account hints, and an opaque `dbenc://`
+  reference. API responses and audit events never return credential values,
+  ciphertext, or the reference.
 - `CRM_TWILIO_WEBHOOK_ACCOUNTS_JSON` is a temporary secret-manager-rendered
   registry for signature verification. It maps each isolated subaccount SID to
   its auth token and workspace ID. Never place it in the browser or commit it.
@@ -85,26 +93,150 @@ Google-managed Pub/Sub topic; a guessed HTTP callback is not a substitute.
   auth/API-key secrets, Resend keys, Meta app secrets, and webhook secrets never
   enter Vite variables or browser responses.
 
+## Workspace-entered credentials
+
+Twilio, Resend, and Gemini are the only providers that accept workspace-entered
+credentials in this release. A member must have the dedicated
+`integrations.credentials.write` permission; the built-in organization owner,
+organization admin, and workspace admin roles have it. Do not collect raw
+Google OAuth tokens, Stripe keys, Microsoft secrets, Meta secrets, or storage
+credentials in this form.
+
+1. Sign in to the CRM, select the correct workspace, and open **Integrations**.
+2. Select **Twilio**, **Resend**, or **Google Gemini** and expand **Workspace
+   credential vault**.
+3. Complete every required field. A replacement is a complete new bundle; the
+   CRM never pre-fills or reuses an existing value.
+4. Select **Verify & encrypt**. The CRM verifies the submitted bundle with the
+   provider before replacing the previous encrypted bundle. A failed check does
+   not replace a working stored credential.
+5. Use **Test connection** later to verify the stored bundle without entering it
+   again. Resend instead requires a fresh test-recipient address and clearly
+   labels the action **Send one test email**.
+6. Use **Remove encrypted credentials** to delete the stored bundle and disable
+   the workspace connection.
+
+The form uses authenticated CRM API calls over HTTPS. Secret inputs use password
+controls, are cleared when submitted or when the provider/workspace view is
+left, and are never redisplayed. The response exposes only configuration state,
+a masked account hint, configured field names, sanitized provider error codes,
+and last-check time. Save, test, and delete requests are idempotency-protected.
+The master key is not stored in PostgreSQL, so a database-only compromise does
+not reveal provider keys; keep the matching master-key recovery copy because a
+database restore cannot decrypt credentials without it.
+
+### Workspace credential master key
+
+Generate a fresh key for each environment on a trusted administrative machine:
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+For an initial deployment, put the output only in the root-owned CRM API secret
+file or secret manager:
+
+```dotenv
+CRM_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY=PASTE_GENERATED_FERNET_KEY
+CRM_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY_ID=v1
+CRM_WORKSPACE_CREDENTIAL_PREVIOUS_KEYS_JSON={}
+```
+
+Use a neutral key identifier, not a secret. To rotate without losing stored
+connections:
+
+1. Back up the old master key in the approved recovery store.
+2. Generate a new Fernet key, change the active ID (for example, `v1` to `v2`),
+   and set the new value as `CRM_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY`.
+3. Add the old ID and key to the decrypt-only JSON registry, for example
+   `CRM_WORKSPACE_CREDENTIAL_PREVIOUS_KEYS_JSON='{"v1":"OLD_FERNET_KEY"}'`.
+4. Deploy the CRM API. Existing bundles remain readable through the old key;
+   successfully testing an existing connection re-encrypts it with the active
+   key, and replacing a bundle writes it with the active key immediately.
+5. In a protected operations shell, load `crm-api.env` and `crm-migrate.env`
+   without enabling shell tracing. Run the read-only inventory, then the
+   explicitly confirmed batch rotation with the schema-owner database URL:
+
+   ```bash
+   python -m crm.api.credential_rotation
+   python -m crm.api.credential_rotation --apply --confirm ROTATE_WORKSPACE_CREDENTIALS
+   python -m crm.api.credential_rotation
+   ```
+
+   Before scanning, the command verifies that the connection is PostgreSQL and
+   that its current role owns `integration_credentials` without forced RLS, or
+   has an explicitly approved RLS-bypass capability. It refuses API/worker
+   roles so tenant RLS cannot hide rows and create a false safe-to-retire
+   result.
+
+6. Remove the old key from the JSON registry only when the final command says
+   `"safe_to_retire_previous_keys": true`, `"remaining_old_rows": 0`, and
+   has no failures. The command reports only counts, provider names, key IDs,
+   and sanitized failure codes; it never prints ciphertext or credential values.
+
+Never remove an old key merely because the deployment succeeded. Rows that
+still carry its version would become unreadable. Never put either workspace
+master key into `crm-worker.env`: Google scheduling uses the separate
+`CRM_INTEGRATION_ENCRYPTION_KEY` and does not need access to workspace Twilio,
+Resend, or Gemini bundles.
+
+Credential save/test calls also pass through a Redis-backed provider guard with
+provider-global, workspace, user, and hashed Resend-recipient buckets. Configure
+`CRM_PROVIDER_CREDENTIAL_GLOBAL_LIMIT_PER_MINUTE`,
+`CRM_PROVIDER_CREDENTIAL_WORKSPACE_LIMIT_PER_HOUR`,
+`CRM_PROVIDER_CREDENTIAL_USER_LIMIT_PER_HOUR`, and
+`CRM_PROVIDER_CREDENTIAL_RECIPIENT_LIMIT_PER_DAY` conservatively. Normal calls
+use only the percentage left after
+`CRM_PROVIDER_CREDENTIAL_RECOVERY_RESERVE_PERCENT`; a provider rate-limit
+response opens a short shared cooldown. Production fails closed if Redis is
+unavailable. No raw email address, workspace ID, or user ID is stored in a
+quota key.
+
 ## Provider-specific setup order
 
 ### Stripe
 
 Follow [`stripe-setup.md`](stripe-setup.md). Create the isolated catalog,
 restricted key, Customer Portal configuration, and webhook in test mode first.
+The restricted key, webhook signing secret, and Product/Price IDs are
+platform-owned deployment secrets; workspace users do not paste Stripe secrets
+into the Integrations page. Customers start subscription Checkout and open the
+Customer Portal from CRM billing, and Stripe hosts the payment-method and
+billing-detail collection screens.
+
 CRM subscription requests use the platform account; future workspace commerce
 uses the separate Accounts v2 direct-charge model in
 [`stripe-connect-recommendation.md`](stripe-connect-recommendation.md). Accounts
 v2 development uses a Stripe Sandbox. It creates platform-controlled Accounts
 and uses Stripe-hosted Account Links or embedded onboarding; it does not use a
 Connect OAuth `client_id`. Keep `CRM_STRIPE_CONNECT_CLIENT_ID` empty unless a
-separate, reviewed legacy OAuth flow is intentionally introduced.
+separate, reviewed legacy OAuth flow is intentionally introduced. Stripe
+Connect onboarding and workspace money movement are not active in this alpha;
+do not present the design or setup card as a working connected-account flow.
 
 ### Resend
 
-Use a CRM-only **Sending access** API key restricted to the verified sending
-domain for `CRM_RESEND_API_KEY`. Verify SPF and DKIM, add DMARC, and prefer a
-dedicated subdomain so CRM mail has an isolated sending reputation. Quote a
-display-name address in shell-compatible environment files, for example
+For a workspace-owned connection, create a **Sending access** API key restricted
+to that workspace's verified domain. In **Integrations -> Resend**, enter:
+
+- **Sending API key**: the domain-restricted `re_...` key;
+- **Verified From address**: an address on the verified domain, optionally with
+  a display name such as `Sales <sales@example.com>`;
+- **Test recipient**: an address controlled by the person performing the test.
+
+**Verify & encrypt** performs one real, clearly labeled test send before storing
+the credential bundle. The test address is used only for that request and is
+not included in the encrypted bundle or retained by the CRM. Retesting an
+existing connection also requires a new test recipient and sends exactly one
+message. This proves controlled sending with the supplied key and From address;
+it does not enable customer campaigns, account mail, inbound routing, or a
+general workspace send worker.
+
+For CRM platform account email, use a separate CRM-only **Sending access** API
+key restricted to the verified platform sending domain in
+`CRM_RESEND_API_KEY`. Verify SPF and DKIM, add DMARC, and prefer a dedicated
+subdomain so CRM mail has an isolated sending reputation. Quote a display-name
+address in shell-compatible environment files, for example
 `CRM_RESEND_FROM_ADDRESS='CRM <crm@example.com>'`.
 
 Configure `CRM_RESEND_WEBHOOK_SECRET`, then register
@@ -113,6 +245,11 @@ Configure `CRM_RESEND_WEBHOOK_SECRET`, then register
 `svix-id`, and stores only event metadata plus a SHA-256 payload digest. Resend
 delivery is at least once and not ordered, so downstream state must use event
 timestamps and idempotent transitions.
+
+The current public callback uses the platform
+`CRM_RESEND_WEBHOOK_SECRET`. The workspace form intentionally does not collect a
+webhook secret until tenant-aware event routing exists. Registering the platform
+callback does not automatically activate workspace event routing.
 
 Inbound email is a separate future capability. It requires a receiving domain
 or subdomain with Resend's MX record. An `email.received` webhook contains
@@ -123,11 +260,19 @@ worker, malware scanning, retention, and tenant-routing tests exist.
 
 ### Twilio
 
-The SMS adapter expects a workspace-specific Account SID, API Key SID and
-secret, and exactly one Messaging Service SID or sending number. Managed
-production workspaces use separate Twilio subaccounts and purpose-specific
-Messaging Services. Use API keys for outbound REST calls. Keep each
-subaccount's Auth Token only for Twilio request-signature verification.
+In **Integrations -> Twilio**, enter a workspace-specific **Account SID**, **API
+Key SID**, **API Key secret**, and one purpose-specific **Messaging Service
+SID**. The credential check authenticates with the API key,
+reads that exact Messaging Service, and rejects the bundle unless Twilio returns
+the submitted service SID under the submitted account SID. It does not send an
+SMS, change the Messaging Service, provision a number, or configure callbacks.
+
+Managed production workspaces should use separate Twilio subaccounts and
+purpose-specific Messaging Services. Keep each subaccount's Auth Token only for
+Twilio request-signature verification in the platform operator's secret
+registry; the workspace form does not collect it. A successful read-only credential check
+does not activate customer messaging: the outbound worker, sender approval,
+consent enforcement, and end-to-end delivery acceptance gates remain pending.
 
 For US application-to-person traffic, complete the ISV's Primary Customer
 Profile and each customer's Secondary Customer Profile, Brand, and Campaign.
@@ -142,6 +287,11 @@ visible HTTPS origin used by Twilio, then register
 parameters with `X-Twilio-Signature`; proxy host/scheme rewriting must not
 change the URL used for validation. The handler rejects unknown accounts or
 invalid signatures and stores no message body.
+
+The workspace credential form does not currently rewrite
+`CRM_TWILIO_WEBHOOK_ACCOUNTS_JSON`. Until the registry is replaced by a
+reviewed tenant-aware secret lookup, an operator must add and deploy the exact
+callback mapping separately before Twilio webhooks can be accepted.
 
 Programmable Voice is not implemented by the current SMS adapter. Before it is
 enabled, add and test separate inbound TwiML, call-status, and recording-status
@@ -158,13 +308,16 @@ selection, provider free/busy checks, deterministic booking-event creation,
 guest invitations, health testing, revocation, and disconnect. Provider calls
 run in durable CRM Temporal activities under the separate `crm_worker` database
 role; the anonymous booking request never reads or decrypts OAuth credentials.
+The OAuth client ID and secret are platform deployment configuration. Workspace
+admins select **Connect Google** and complete Google's hosted consent flow; they
+never paste a Google client secret, access token, or refresh token into the CRM.
 Create separate CRM-only OAuth web applications for local/staging/production
 and register these exact redirect URIs as applicable:
 
 - local: `http://localhost:8010/api/crm/v1/integrations/google/callback`;
 - production: `https://therecordbase.com/api/crm/v1/integrations/google/callback`.
 
-Generate the CRM-only encryption key once per environment:
+Generate the Google OAuth encryption key once per environment:
 
 ```bash
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
@@ -172,11 +325,15 @@ python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().d
 
 Store its output as `CRM_INTEGRATION_ENCRYPTION_KEY`, then set
 `CRM_GOOGLE_CLIENT_ID`, `CRM_GOOGLE_CLIENT_SECRET`, and the matching exact
-`CRM_GOOGLE_REDIRECT_URL`. Put API/OAuth values in `crm-api.env`; put Temporal
-and `CRM_WORKER_DATABASE_URL` in `crm-worker.env` using the distinct non-owner
-PostgreSQL role named exactly `crm_worker`. The API must independently use the
-exact non-owner `crm_runtime` login; only the migration environment may contain
-the schema-owner DSN. Install the PostgreSQL connection and protected
+`CRM_GOOGLE_REDIRECT_URL`. This key is separate from
+`CRM_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY`; never use one Fernet key for both
+purposes. Put the Google OAuth values in `crm-api.env` and the OAuth encryption
+key in the API and scheduling-worker secret files only where the implemented
+Google activities require it. The workspace-credential master key stays out of
+the worker file. Put Temporal and `CRM_WORKER_DATABASE_URL` in `crm-worker.env`
+using the distinct non-owner PostgreSQL role named exactly `crm_worker`. The API
+must independently use the exact non-owner `crm_runtime` login; only the
+migration environment may contain the schema-owner DSN. Install the PostgreSQL connection and protected
 `CRM_API_POSTGRES_PASSWORD`/`CRM_WORKER_POSTGRES_PASSWORD` values in root-only
 `crm-roles.env`. Deployment runs `provision-runtime-roles.sh` before and after
 Alembic and unsets those values before verification or service startup. The
@@ -204,18 +361,24 @@ to a different Google account requires **Disconnect Google** first. Google token
 revocation is grant-wide for the associated user/project, so attempting to
 revoke an old same-account token after reconnecting would also invalidate the
 fresh token; the callback instead rejects silent account replacement. An
-authenticated member with `calendars.write` can then use:
+authenticated member with `integrations.credentials.write` can manage the
+Google grant. Calendar creation separately requires `calendars.write`:
 
 | Action | API route | Requirement |
 |---|---|---|
-| Begin connection | `POST /api/crm/v1/workspaces/{workspace_id}/integrations/google/authorize` | Open the returned Google authorization URL in the same user's browser |
+| Begin connection | `POST /api/crm/v1/workspaces/{workspace_id}/integrations/google/authorize` | Requires `integrations.credentials.write`; open the returned Google authorization URL in the same user's browser |
 | OAuth return | `GET /api/crm/v1/integrations/google/callback` | Google invokes this exact registered URI; the one-time state binds it to the initiating workspace/member |
-| Health test | `POST /api/crm/v1/workspaces/{workspace_id}/integrations/google/test` | Refreshes the token and lists destination calendars with their access roles |
+| Health test | `POST /api/crm/v1/workspaces/{workspace_id}/integrations/google/test` | Requires `integrations.credentials.write`; refreshes the token and lists destination calendars with their access roles |
 | Create mapped calendar | `POST /api/crm/v1/workspaces/{workspace_id}/calendars` | Requires `Idempotency-Key`; send `provider: "google"` and a Google calendar ID returned by the health test; the API revalidates owner/writer access and replays an identical retry without creating a suffixed duplicate |
-| Read public slots | `GET /api/crm/v1/public/booking/{slug}/slots?date=YYYY-MM-DD` | Rate-limited, limited to the next 90 days, briefly caches display availability, and fails closed if the worker cannot merge Google free/busy with CRM appointments |
-| Book | `POST /api/crm/v1/public/booking/{slug}/bookings` | Requires `Idempotency-Key`; returns `provider_sync_status` and never claims an invite was sent until Google confirms it |
-| Poll booking confirmation | `GET /api/crm/v1/public/booking/{slug}/bookings/{appointment_id}` | Requires the same original `Idempotency-Key`; returns only that booking's minimal status so a slow durable write can become synced, conflict, or action-needed without a false “booked” screen |
-| Disconnect | `DELETE /api/crm/v1/workspaces/{workspace_id}/integrations/google` | Send a unique `Idempotency-Key`; the server revokes Google credentials and removes the stored connection |
+| Read public slots | `GET /api/crm/v1/public/booking/{workspace_slug}/{calendar_slug}/slots?date=YYYY-MM-DD` | Both route identifiers must resolve to the same tenant; the call is rate-limited, limited to the next 90 days, and fails closed if Google free/busy cannot be merged with CRM appointments |
+| Book | `POST /api/crm/v1/public/booking/{workspace_slug}/{calendar_slug}/bookings` | Requires `Idempotency-Key`; returns `provider_sync_status` and never claims an invite was sent until Google confirms it |
+| Poll booking confirmation | `GET /api/crm/v1/public/booking/{workspace_slug}/{calendar_slug}/bookings/{appointment_id}` | Requires the same original `Idempotency-Key`; returns only that tenant-bound booking's minimal status so a slow durable write can become synced, conflict, or action-needed without a false “booked” screen |
+| Disconnect | `DELETE /api/crm/v1/workspaces/{workspace_id}/integrations/google` | Requires `integrations.credentials.write` and a unique `Idempotency-Key`; local scheduling access is disabled immediately, then the server revokes Google credentials and removes the stored connection |
+
+If Google's remote revocation is temporarily unavailable, the CRM keeps local
+access disabled and reports cleanup pending instead of silently reconnecting.
+Use **Retry Google revocation** until cleanup succeeds; the retained token is
+for revocation recovery only and cannot be used for scheduling.
 
 Each CRM appointment uses a deterministic Google event ID and a private
 `crmAppointmentId` property. If insertion times out, the retry retrieves that
@@ -327,11 +490,27 @@ alpha.
 
 Follow [`gemini-sales-agent.md`](gemini-sales-agent.md). Use a dedicated Google
 AI Studio authorization key or an explicitly Gemini-restricted standard key,
-keep it server-side, and restrict its source IPs where supported. The pinned
-`gemini-3.6-flash` model is stable as of this review. Do not add the deprecated
-`temperature`, `top_p`, or `top_k` parameters to this model. Keep structured
-output schema validation, semantic human review, per-workspace run limits, a
-platform spend cap, and the organization kill switch in place.
+keep it server-side, and restrict its source IPs where supported. A workspace
+admin can enter a workspace-only key and approved model in **Integrations ->
+Google Gemini**. The read-only check retrieves that exact model and accepts it
+only when it advertises `generateContent`; it does not generate content or
+consume a lead during verification. Once connected, that workspace credential
+is pinned for sales-agent runs. An unhealthy BYO connection fails closed until
+it is replaced or removed; it never silently shifts cost to the platform key.
+Only when no BYO connection is selected may the CRM use its own
+`CRM_GEMINI_API_KEY`. There is no TRB key, broker, environment variable,
+database, or backend fallback.
+
+The pinned `gemini-3.6-flash` model is stable as of this review. Do not add the
+deprecated `temperature`, `top_p`, or `top_k` parameters to this model. Keep
+structured output schema validation, semantic human review, the implemented
+per-workspace daily run limit, and the workspace kill switch in place. A
+current hard workspace budget is now required and enforced through a
+pre-provider reservation plus an immutable reconciliation ledger entry. Its
+configurable rates are conservative estimates, not provider invoice data, and
+it is not a Google-side spend cap; provider quotas, billing alerts, an operator
+budget-management surface, and statement reconciliation remain launch
+requirements.
 
 ## Local to production sequence
 
@@ -342,9 +521,11 @@ platform spend cap, and the organization kill switch in place.
    run the CalendarList health test, and canary the implemented outbound
    free/busy plus booking-event path. Do not enable inbound Calendar sync,
    external reschedule/cancel, or Gmail claims until those routes land.
-4. Wire Resend and Twilio to sandbox/test resources after their public webhook
-   routers and durable workers land. Never test real outbound messages against
-   an unapproved destination.
+4. Use the workspace vault to verify Twilio read-only against an isolated test
+   subaccount and to send Resend's one disclosed verification email to an
+   approved test address. Register signed callbacks separately. Do not enable
+   customer sends until their durable workers, consent gates, sender approvals,
+   budgets, and end-to-end acceptance tests land.
 5. Deploy to a non-production CRM host/account with separate secrets. Confirm
    provider redirects return only to the exact registered host and no callback
    can cross workspaces.
@@ -375,12 +556,17 @@ curl -fsS --cookie CRM_SESSION_COOKIES \
 ```
 
 For Stripe, also run `ops/crm/check-stripe-config.sh`, a test Checkout, a signed
-test webhook, and an authenticated platform-owner overview read. For Resend and
-Twilio, send a signed test event and confirm a deduplicated receipt. Google has
-OAuth, CalendarList, outbound free/busy, and deterministic booking-event support;
-inbound Calendar synchronization and Gmail remain gated. Microsoft, Meta, and
-Stripe Connect remain setup-only/foundation states until their onboarding
-callbacks, token lifecycle, provider health polling, and end-to-end tests land.
+test webhook, and an authenticated platform-owner overview read. For Resend,
+complete the one-message workspace verification, then send a separately signed
+test webhook and confirm a deduplicated receipt. For Twilio, complete the
+read-only Messaging Service check, then send a separately signed test event and
+confirm a deduplicated receipt. Those checks do not prove that customer message
+delivery is active. Google has OAuth, CalendarList, outbound free/busy, and
+deterministic booking-event support; inbound Calendar synchronization and Gmail
+remain gated. Gemini has encrypted workspace keys, a read-only model check, and
+the guardrailed sales-agent run path. Microsoft, Meta, and Stripe Connect remain
+setup-only/foundation states until their onboarding callbacks, token lifecycle,
+provider health polling, and end-to-end tests land.
 
 Provider health must eventually report environment, connection owner, last
 success, last verified event, capability/approval state, and a sanitized error;

@@ -26733,7 +26733,7 @@ async def _content_id_release_for_case(case_doc: dict) -> Optional[dict]:
     """Resolve a catalog release or the immutable snapshot on a standalone upload."""
     release_id = str(case_doc.get("release_id") or "").strip()
     if release_id:
-        release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+        release, _owner = await _resolve_release_details_for_content_id(release_id)
         if release:
             return release
     snapshot = case_doc.get("content_id_release_snapshot")
@@ -26789,6 +26789,38 @@ async def validate_content_id_album_tracks(release: dict) -> List[dict]:
     cross_track_findings = ((release.get("moderation_details") or {}).get("cross_track_findings") or [])
     if cross_track_findings:
         raise HTTPException(status_code=409, detail=f"This album cannot enter Content ID: {cross_track_findings[0]}")
+
+    # Validate album-wide metadata before checking files or external-library
+    # state. That keeps deterministic duplicate errors from being hidden by an
+    # unrelated missing-audio error on an earlier track.
+    preflight_track_numbers: dict[int, int] = {}
+    preflight_isrcs: dict[str, int] = {}
+    preflight_titles: dict[str, int] = {}
+    for index, track in enumerate(tracks):
+        try:
+            track_number = max(1, int(track.get("track_number") or index + 1))
+        except (TypeError, ValueError):
+            track_number = index + 1
+        title = str(track.get("title") or release.get("title") or f"Track {track_number}").strip()
+        normalized_title = _normalize_content_id_track_title(title)
+        raw_isrc = re.sub(
+            r"[^A-Za-z0-9]",
+            "",
+            str(track.get("isrc") or release.get("isrc") or "").strip(),
+        ).upper()
+        isrc = sanitize_export_code(raw_isrc) or None
+        duplicate_isrc_key = isrc or (raw_isrc if raw_isrc.startswith("TRB") else None)
+        if track_number in preflight_track_numbers:
+            raise HTTPException(status_code=409, detail=f"Tracks {preflight_track_numbers[track_number]} and {track_number} use the same track number.")
+        preflight_track_numbers[track_number] = track_number
+        if duplicate_isrc_key and duplicate_isrc_key in preflight_isrcs:
+            raise HTTPException(status_code=409, detail=f"Tracks {preflight_isrcs[duplicate_isrc_key]} and {track_number} use the same ISRC ({duplicate_isrc_key}).")
+        if duplicate_isrc_key:
+            preflight_isrcs[duplicate_isrc_key] = track_number
+        if normalized_title and normalized_title in preflight_titles:
+            raise HTTPException(status_code=409, detail=f"Tracks {preflight_titles[normalized_title]} and {track_number} use the same song title.")
+        if normalized_title:
+            preflight_titles[normalized_title] = track_number
 
     prepared_tracks: List[dict] = []
     seen_track_numbers: dict[int, int] = {}

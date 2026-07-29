@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import re
 import time
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -40,6 +42,43 @@ from .security import clear_session_cookies
 
 settings = get_settings()
 
+_SAFE_VALIDATION_TOKEN = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
+_SAFE_VALIDATION_ROOTS = frozenset(
+    {"body", "query", "path", "header", "cookie", "response"}
+)
+
+
+def _safe_validation_location(value: object, *, index: int) -> str | int:
+    """Return a bounded location without reflecting user-controlled map keys.
+
+    Pydantic locations can contain arbitrary submitted keys for nested mappings
+    and forbidden extra fields. Only the top-level request source is safe to
+    preserve; every schema/key token below it is intentionally generic.
+    """
+
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value if 0 <= value <= 1_000_000 else 0
+    if index == 0 and isinstance(value, str) and value in _SAFE_VALIDATION_ROOTS:
+        return value
+    return "field"
+
+
+def _safe_validation_message(error_type: str) -> str:
+    """Map Pydantic error types to fixed messages with no submitted content."""
+
+    if error_type == "missing":
+        return "Field required"
+    if error_type == "json_invalid":
+        return "Invalid JSON"
+    if error_type == "extra_forbidden":
+        return "Unexpected field"
+    if error_type.endswith("_too_long"):
+        return "Value is too long"
+    if error_type.endswith("_too_short"):
+        return "Value is too short"
+    return "Invalid value"
+
+
 app = FastAPI(
     title="CRM API",
     summary="Independent multi-tenant CRM platform API",
@@ -59,10 +98,50 @@ if settings.allowed_origins:
         CORSMiddleware,
         allow_origins=settings.allowed_origins,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-CSRF-Token", "Idempotency-Key", "X-Request-ID"],
         expose_headers=["X-Request-ID"],
     )
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_error(
+    _: Request, exc: RequestValidationError
+) -> JSONResponse:
+    """Return validation metadata without Pydantic's raw input or context.
+
+    Pydantic validation details can retain a rejected value under ``input`` and
+    constraint data under ``ctx``. Integration credentials and passwords are
+    write-only, so neither may cross the API response boundary even when the
+    request is malformed.
+    """
+
+    errors: list[dict[str, object]] = []
+    for error in exc.errors():
+        raw_type = error.get("type")
+        error_type = (
+            raw_type
+            if isinstance(raw_type, str)
+            and _SAFE_VALIDATION_TOKEN.fullmatch(raw_type)
+            else "validation_error"
+        )
+        raw_location = error.get("loc")
+        location = (
+            [
+                _safe_validation_location(item, index=index)
+                for index, item in enumerate(raw_location[:12])
+            ]
+            if isinstance(raw_location, (list, tuple))
+            else ["body"]
+        )
+        errors.append(
+            {
+                "loc": location,
+                "type": error_type,
+                "msg": _safe_validation_message(error_type),
+            }
+        )
+    return JSONResponse(status_code=422, content={"detail": errors})
 
 
 @app.exception_handler(InitialPasswordSetupRequired)

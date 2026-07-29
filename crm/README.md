@@ -115,6 +115,59 @@ Follow these guides in order:
 3. [`docs/stripe-connect-recommendation.md`](docs/stripe-connect-recommendation.md)
    — the later Accounts v2 direct-charge design for workspace commerce.
 
+## Secure workspace provider credentials
+
+Authenticated organization owners, organization admins, workspace admins, and
+custom roles with `integrations.credentials.write` can open **Integrations** and
+enter workspace-owned Twilio, Resend, or Gemini credentials. Before enabling
+that form, generate a dedicated Fernet master key for the CRM API:
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Store the result in the ignored local environment or root-owned production API
+secret file, never in the browser, scheduling worker, Git, or a TRB environment:
+
+```dotenv
+CRM_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY=PASTE_GENERATED_FERNET_KEY
+CRM_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY_ID=v1
+CRM_WORKSPACE_CREDENTIAL_PREVIOUS_KEYS_JSON={}
+```
+
+This key must be different from `CRM_INTEGRATION_ENCRYPTION_KEY`, which protects
+Google OAuth tokens, and from every signing secret. Provider values are verified
+before replacement, encrypted as a workspace/provider/connection-bound
+authenticated payload, and never redisplayed. Status APIs return only masked hints,
+configured field names, and sanitized health metadata. Keep a protected recovery
+copy of the master key; a database backup cannot decrypt provider credentials by
+itself. The rotation procedure, exact provider fields, and recovery rules are in
+[`docs/integrations-setup.md`](docs/integrations-setup.md#workspace-entered-credentials).
+
+Current capability boundaries are intentional:
+
+- **Google Calendar** uses hosted OAuth and supports outbound free/busy checks,
+  booking-event creation, and guest invitations when the worker is healthy;
+  inbound sync and Gmail remain gated.
+- **Google Gemini** supports a verified encrypted workspace key. Once BYO is
+  selected, an unhealthy key fails closed until it is replaced or removed; the
+  CRM-only `CRM_GEMINI_API_KEY` is used only when no BYO connection is selected.
+  It never uses TRB credentials or the TRB backend. Every billable run requires
+  a funded current-month hard workspace budget; the CRM reserves a conservative
+  configured estimate before calling Google and reconciles trustworthy token
+  usage afterward. This local control is not a provider-side spending cap.
+- **Resend** verifies a workspace key and From address by sending exactly one
+  disclosed test email. Campaigns, customer sends, and inbound routing are not
+  activated by that test.
+- **Twilio** performs a read-only Account/Messaging Service identity check. A
+  passing check does not activate customer SMS, inbound messaging, provisioning,
+  or voice.
+- **Stripe Billing** uses platform-configured hosted Checkout and Customer
+  Portal flows; workspace users never paste Stripe keys. Stripe Connect remains
+  a design/foundation module and does not yet onboard accounts or move money.
+- **Microsoft 365 and Meta** remain setup-only and do not accept credentials in
+  this release.
+
 Catalog provisioning is dry-run by default and refuses a live key without two
 explicit flags:
 
@@ -161,7 +214,7 @@ part of routine deployment.
 ## Production operations
 
 1. Provision dedicated production PostgreSQL, Redis, Temporal, OpenSearch, ClickHouse, S3-compatible storage, and a dedicated CRM Stripe account with private networking where applicable, encryption, monitoring, backups, and independently scoped CRM credentials.
-2. Copy `crm/infra/production-environment.template` to `/etc/therecordbase/crm-api.env` and `crm/infra/production-worker-environment.template` to `/etc/therecordbase/crm-worker.env`. Replace every placeholder and set both to `root:root` mode `0600`. The API file must not contain `CRM_WORKER_DATABASE_URL`; the worker file must not contain the API DSN, API signing keys, Stripe/Gemini keys, or any TRB credential.
+2. Copy `crm/infra/production-environment.template` to `/etc/therecordbase/crm-api.env` and `crm/infra/production-worker-environment.template` to `/etc/therecordbase/crm-worker.env`. Replace every placeholder and set both to `root:root` mode `0600`. Generate the API-only `CRM_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY` independently from the Google OAuth `CRM_INTEGRATION_ENCRYPTION_KEY`. The API file must not contain `CRM_WORKER_DATABASE_URL`; the worker file must not contain the API DSN, API signing keys, Stripe/Gemini keys, the workspace-credential master key or its previous-key registry, or any TRB credential.
 3. Copy `crm/infra/production-migration-environment.template` to `/etc/therecordbase/crm-migrate.env` and `crm/infra/production-role-environment.template` to `/etc/therecordbase/crm-roles.env` with the same ownership and mode. The migration file contains the schema-owner URL. The role file contains only PostgreSQL connection fields and the raw `crm_runtime`/`crm_worker` passwords needed for one-shot provisioning. Neither systemd unit loads either file.
 4. Deployment automatically loads `crm-roles.env` only around `provision-runtime-roles.sh`, runs it before and after Alembic, and immediately unsets every raw role value. Passwords enter psql through `\getenv`, never argv. The post-migration pass applies API DML and sequence grants, removes update/delete rights from immutable ledgers, and retains only the worker permissions installed by migration `0009`. Neither runtime role receives cluster privileges, role memberships, schema ownership, or schema `CREATE`; verification runs before either service starts.
 5. Run `ops/deploy/redeploy-production.sh` through the existing production deployment procedure.

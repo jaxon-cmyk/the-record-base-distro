@@ -35,7 +35,7 @@ describe('CRM alpha API adapters', () => {
       opportunity_id: null,
     }, 201));
 
-    await crmApi.leadForms.submit('consultation', {
+    await crmApi.leadForms.submit('northstar', 'consultation', {
       first_name: 'Maya',
       last_name: 'Chen',
       email: 'maya@example.com',
@@ -46,6 +46,9 @@ describe('CRM alpha API adapters', () => {
     expect(JSON.parse(String(init?.body))).toMatchObject({
       consents: { email: true, sms: false },
     });
+    expect(String(fetchMock.mock.calls[0][0])).toContain(
+      '/public/forms/northstar/consultation/submissions',
+    );
     expect(new Headers(init?.headers).get('Idempotency-Key')).toBeTruthy();
   });
 
@@ -76,7 +79,10 @@ describe('CRM alpha API adapters', () => {
       slots: ['2026-07-28T15:00:00Z', '2026-07-28T15:30:00Z'],
     }));
 
-    const slots = await crmApi.calendars.slots('discovery', '2026-07-28');
+    const slots = await crmApi.calendars.slots('northstar', 'discovery', '2026-07-28');
+    expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain(
+      '/public/booking/northstar/discovery/slots',
+    );
     expect(slots).toEqual([
       { start_at: '2026-07-28T15:00:00Z' },
       { start_at: '2026-07-28T15:30:00Z' },
@@ -100,20 +106,20 @@ describe('CRM alpha API adapters', () => {
       .mockResolvedValueOnce(jsonResponse({ ...response, provider_sync_status: 'synced' }));
     const bookingKey = 'browser-owned-booking-key';
 
-    await crmApi.calendars.book('discovery', {
+    await crmApi.calendars.book('northstar', 'discovery', {
       start_at: response.start_at,
       first_name: 'Maya',
       last_name: 'Chen',
       email: 'maya@example.com',
     }, bookingKey);
     await crmApi.calendars.bookingStatus(
-      'discovery', response.appointment_id, bookingKey,
+      'northstar', 'discovery', response.appointment_id, bookingKey,
     );
 
     expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get('Idempotency-Key')).toBe(bookingKey);
     expect(new Headers(fetchMock.mock.calls[1][1]?.headers).get('Idempotency-Key')).toBe(bookingKey);
     expect(String(fetchMock.mock.calls[1][0])).toContain(
-      `/public/booking/discovery/bookings/${response.appointment_id}`,
+      `/public/booking/northstar/discovery/bookings/${response.appointment_id}`,
     );
     expect(fetchMock.mock.calls[1][1]?.method).toBeUndefined();
   });
@@ -235,7 +241,7 @@ describe('CRM alpha API adapters', () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ authorization_url: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=test', expires_at: '2026-07-28T19:00:00Z' }))
       .mockResolvedValueOnce(jsonResponse({ provider: 'google', connected: true, account_hint: 'owne••••.com', calendars: [], checked_at: '2026-07-28T18:00:00Z' }))
-      .mockResolvedValueOnce(jsonResponse({ provider: 'google', connection_status: 'disconnected', revoked: true }));
+      .mockResolvedValueOnce(jsonResponse({ provider: 'google', connection_status: 'disconnected', revoked: true, local_access_disabled: true, cleanup_pending: false }));
 
     await crmApi.integrations.authorizeGoogle('workspace-1');
     await crmApi.integrations.testGoogle('workspace-1');
@@ -249,6 +255,41 @@ describe('CRM alpha API adapters', () => {
     expect(fetchMock.mock.calls[2][1]?.method).toBe('DELETE');
     expect(new Headers(fetchMock.mock.calls[2][1]?.headers).get('Idempotency-Key')).toBeTruthy();
     expect(JSON.stringify(fetchMock.mock.calls)).not.toMatch(/client.secret|refresh.token|access.token/i);
+  });
+
+  it('uses the workspace credential-vault contract for supported BYO providers', async () => {
+    const fetchMock = vi.mocked(fetch);
+    const configuration = {
+      provider: 'resend', name: 'Resend', configured: true, connection_status: 'connected',
+      account_hint: 'crm@example.com', configured_fields: ['api_key', 'from_address'],
+      verification_mode: 'controlled_send', requires_test_recipient: true, fields: [],
+      last_health_at: '2026-07-28T20:00:00Z', last_error_code: null,
+    };
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(configuration))
+      .mockResolvedValueOnce(jsonResponse(configuration))
+      .mockResolvedValueOnce(jsonResponse(configuration))
+      .mockResolvedValueOnce(jsonResponse({ ...configuration, configured: false, connection_status: 'disconnected' }));
+
+    await crmApi.integrations.credentials('workspace-1', 'resend');
+    await crmApi.integrations.saveCredentials('workspace-1', 'resend', {
+      provider: 'resend', api_key: 're_private', from_address: 'CRM <crm@example.com>', test_recipient: 'test-recipient@example.com',
+    });
+    await crmApi.integrations.testCredentials('workspace-1', 'resend', 'test-recipient@example.com');
+    await crmApi.integrations.deleteCredentials('workspace-1', 'resend');
+
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/workspaces/workspace-1/integrations/resend/credentials');
+    expect(fetchMock.mock.calls[0][1]?.method).toBeUndefined();
+    expect(fetchMock.mock.calls[1][1]?.method).toBe('PUT');
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
+      provider: 'resend', api_key: 're_private', from_address: 'CRM <crm@example.com>', test_recipient: 'test-recipient@example.com',
+    });
+    expect(new Headers(fetchMock.mock.calls[1][1]?.headers).get('Idempotency-Key')).toBeTruthy();
+    expect(String(fetchMock.mock.calls[2][0])).toContain('/credentials/test');
+    expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body))).toEqual({ test_recipient: 'test-recipient@example.com' });
+    expect(new Headers(fetchMock.mock.calls[2][1]?.headers).get('Idempotency-Key')).toBeTruthy();
+    expect(fetchMock.mock.calls[3][1]?.method).toBe('DELETE');
+    expect(new Headers(fetchMock.mock.calls[3][1]?.headers).get('Idempotency-Key')).toBeTruthy();
   });
 
   it('runs the Gemini sales agent through an idempotent CRM endpoint without a browser key', async () => {

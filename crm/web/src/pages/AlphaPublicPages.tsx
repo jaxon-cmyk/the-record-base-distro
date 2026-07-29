@@ -163,12 +163,12 @@ export function PublicLeadFormPage() {
     let active = true;
     const load = isDemo
       ? Promise.resolve(demoLeadForms.find((item) => (item.public_id || item.slug) === formSlug) as PublicLeadForm | undefined)
-      : crmApi.leadForms.publicGet(formSlug);
+      : crmApi.leadForms.publicGet(workspaceSlug, formSlug);
     load.then((item) => { if (active) { setForm(item || null); setError(item ? '' : 'This lead form was not found.'); } })
       .catch((loadError) => { if (active) setError(loadError instanceof Error ? loadError.message : 'This lead form is unavailable.'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [formSlug, isDemo]);
+  }, [formSlug, isDemo, workspaceSlug]);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); setSubmitting(true); setError('');
@@ -181,7 +181,7 @@ export function PublicLeadFormPage() {
       consents: { email: emailOptIn, sms: smsOptIn },
     };
     try {
-      const submission = isDemo ? { contact_created: true } : await crmApi.leadForms.submit(formSlug, payload);
+      const submission = isDemo ? { contact_created: true } : await crmApi.leadForms.submit(workspaceSlug, formSlug, payload);
       setResult(submission);
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : 'Your request could not be submitted.');
@@ -327,7 +327,7 @@ export function PublicBookingPage() {
     setProviderUnavailable(false);
     setSubmitting(false);
     setLoading(true);
-    const load = isDemo ? Promise.resolve(demoCalendars.find((item) => (item.public_id || item.slug) === calendarSlug)) : crmApi.calendars.publicGet(calendarSlug);
+    const load = isDemo ? Promise.resolve(demoCalendars.find((item) => (item.public_id || item.slug) === calendarSlug)) : crmApi.calendars.publicGet(workspaceSlug, calendarSlug);
     load.then((item) => {
       if (!active) return;
       setCalendar(item || null);
@@ -341,7 +341,7 @@ export function PublicBookingPage() {
       active = false;
       if (bookingGeneration.current === generation) bookingGeneration.current += 1;
     };
-  }, [calendarSlug, isDemo]);
+  }, [calendarSlug, isDemo, workspaceSlug]);
 
   useEffect(() => {
     if (!calendar) return;
@@ -351,14 +351,14 @@ export function PublicBookingPage() {
     setSlots([]);
     setError('');
     setProviderUnavailable(false);
-    const load = isDemo ? Promise.resolve(demoSlots(date, calendar.duration_minutes, calendar.timezone)) : crmApi.calendars.slots(calendarSlug, date);
+    const load = isDemo ? Promise.resolve(demoSlots(date, calendar.duration_minutes, calendar.timezone)) : crmApi.calendars.slots(workspaceSlug, calendarSlug, date);
     load.then((nextSlots) => { if (active) setSlots(nextSlots); }).catch((slotError) => {
       if (!active) return;
       if (slotError instanceof CRMApiError && slotError.status === 503) setProviderUnavailable(true);
       setError(slotError instanceof Error ? slotError.message : 'Availability could not be loaded.');
     });
     return () => { active = false; };
-  }, [calendar, calendarSlug, date, isDemo]);
+  }, [calendar, calendarSlug, date, isDemo, workspaceSlug]);
 
   useEffect(() => {
     if (
@@ -383,7 +383,7 @@ export function PublicBookingPage() {
     const poll = async () => {
       try {
         const latest = await crmApi.calendars.bookingStatus(
-          calendarSlug, appointmentId, bookingIdempotencyKey,
+          workspaceSlug, calendarSlug, appointmentId, bookingIdempotencyKey,
         );
         if (!stillCurrent()) return;
         setBooked(latest);
@@ -400,7 +400,7 @@ export function PublicBookingPage() {
       active = false;
       if (retryTimer) clearTimeout(retryTimer);
     };
-  }, [booked?.appointment_id, booked?.provider, booked?.provider_sync_status, bookingIdempotencyKey, calendarSlug, isDemo]);
+  }, [booked?.appointment_id, booked?.provider, booked?.provider_sync_status, bookingIdempotencyKey, calendarSlug, isDemo, workspaceSlug]);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -420,7 +420,7 @@ export function PublicBookingPage() {
     try {
       const result: BookingResponse = isDemo
         ? { start_at: selected.start_at, status: 'booked', provider: 'crm', provider_sync_status: 'not_applicable' }
-        : await crmApi.calendars.book(calendarSlug, payload, idempotencyKey);
+        : await crmApi.calendars.book(workspaceSlug, calendarSlug, payload, idempotencyKey);
       if (isCurrentBookingPage()) {
         if (bookingSubmission.current?.key === idempotencyKey) resetBookingSubmission();
         setBookingIdempotencyKey(isDemo ? '' : idempotencyKey);
@@ -436,7 +436,7 @@ export function PublicBookingPage() {
         setSelected(null);
         setError('That time was just booked. Refreshing the latest availability…');
         try {
-          const refreshedSlots = await crmApi.calendars.slots(calendarSlug, date);
+          const refreshedSlots = await crmApi.calendars.slots(workspaceSlug, calendarSlug, date);
           if (!isCurrentBookingPage()) return;
           setSlots(refreshedSlots);
           setProviderUnavailable(false);

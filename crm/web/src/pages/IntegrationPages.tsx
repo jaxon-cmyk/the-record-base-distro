@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
@@ -11,6 +11,7 @@ import {
   Database,
   KeyRound,
   LockKeyhole,
+  LoaderCircle,
   Mail,
   MessageSquareText,
   Phone,
@@ -25,18 +26,24 @@ import {
 } from 'lucide-react';
 import { useCRM } from '../state/CRMContext';
 import { crmApi } from '../lib/api';
-import type { IntegrationStatus } from '../lib/types';
+import type {
+  BYOIntegrationProvider,
+  IntegrationCredentialConfiguration,
+  IntegrationCredentialInput,
+  IntegrationStatus,
+  Membership,
+} from '../lib/types';
 import { PageHeader, Pill } from '../components/UI';
 
 const integrations = [
   { id: 'stripe-billing', name: 'Stripe Billing', group: 'Platform billing', text: 'CRM plans, hosted Checkout, Customer Portal, invoices, and subscription lifecycle.', icon: CreditCard, status: 'API-backed', tone: 'green', functional: true },
   { id: 'stripe-connect', name: 'Stripe Connect', group: 'Customer payments', text: 'Workspace merchant onboarding, invoices, payouts, refunds, and agency resale.', icon: CreditCard, status: 'Next phase', tone: 'purple', functional: false },
-  { id: 'twilio', name: 'Twilio', group: 'Messaging & voice', text: 'SMS, MMS, voice, voicemail, and workspace-isolated phone numbers.', icon: Phone, status: 'Preview', tone: 'neutral', functional: false },
-  { id: 'resend', name: 'Resend', group: 'Email', text: 'Managed sending domains, campaigns, transactional mail, and inbound routing.', icon: Mail, status: 'Preview', tone: 'neutral', functional: false },
+  { id: 'twilio', name: 'Twilio', group: 'Messaging & voice', text: 'Secure BYO subaccount credentials and workspace-isolated adapter verification.', icon: Phone, status: 'Preview', tone: 'neutral', functional: false },
+  { id: 'resend', name: 'Resend', group: 'Email', text: 'Secure BYO sending credentials, controlled verification, and signed delivery events.', icon: Mail, status: 'Preview', tone: 'neutral', functional: false },
   { id: 'google', name: 'Google Calendar', group: 'Calendar connection', text: 'Live OAuth, free/busy protection, and automatic booking events with guest invitations. Gmail sync remains planned.', icon: CalendarDays, status: 'Primary connector', tone: 'purple', functional: true },
   { id: 'microsoft', name: 'Microsoft 365', group: 'Email & calendar', text: 'Outlook mail, calendars, teams, and room resources.', icon: Cloud, status: 'Preview', tone: 'neutral', functional: false },
   { id: 'meta', name: 'Meta Business', group: 'Social messaging', text: 'WhatsApp, Instagram, and Facebook conversations.', icon: MessageSquareText, status: 'Approval needed', tone: 'amber', functional: false },
-  { id: 'gemini', name: 'Google Gemini', group: 'AI sales agent', text: 'Tenant-grounded lead analysis, qualification, next-best actions, and consent-aware outreach drafts.', icon: Sparkles, status: 'API-backed', tone: 'green', functional: true },
+  { id: 'gemini', name: 'Google Gemini', group: 'AI sales agent', text: 'Managed or securely encrypted BYO AI credentials with tenant-grounded sales analysis.', icon: Sparkles, status: 'API-backed', tone: 'green', functional: true },
   { id: 'api', name: 'Open API', group: 'Developer platform', text: 'Granular API keys, OAuth apps, signed webhooks, and replay.', icon: Code2, status: 'Pro', tone: 'purple', functional: false },
   { id: 'storage', name: 'S3-compatible storage', group: 'Files & data', text: 'A secure object namespace for imports, exports, media, and customer files.', icon: Database, status: 'Infrastructure', tone: 'neutral', functional: false },
 ] as const;
@@ -57,16 +64,16 @@ const guides: Record<string, { title: string; intro: string; requirements: strin
     boundary: 'This connector is a documented preview; it does not create connected accounts in the external alpha.',
   },
   twilio: {
-    title: 'Connect messaging and voice', intro: 'Each workspace receives an isolated Twilio subaccount and purpose-specific Messaging Service.',
-    requirements: ['Twilio ISV account', 'Business verification', 'A2P campaign approval', 'Workspace consent policy'],
-    steps: ['Complete platform and brand verification.', 'Create a subaccount for the workspace.', 'Register messaging use cases and numbers.', 'Add signed status and inbound webhooks.', 'Send sandbox fixtures, then a controlled live test.'],
-    boundary: 'Outbound messaging remains preview-only until provider verification and consent enforcement pass.',
+    title: 'Connect Twilio securely', intro: 'A workspace can supply an isolated Twilio subaccount and API key without making those credentials visible again after submission.',
+    requirements: ['Workspace-specific Twilio subaccount', 'API Key SID and secret', 'Approved Messaging Service', 'A2P registration and consent policy'],
+    steps: ['Create a dedicated API key inside the workspace subaccount.', 'Enter the Account SID, API key, and Messaging Service below.', 'The CRM encrypts the credential bundle and runs a read-only provider check.', 'Keep outbound messaging gated until the workspace-aware worker, signed callbacks, A2P, and consent controls are active.'],
+    boundary: 'Saving credentials does not enable customer messaging by itself. Outbound delivery remains gated until the provider worker, sender approval, and consent controls are active.',
   },
   resend: {
-    title: 'Connect managed email', intro: 'Resend will handle sending domains, delivery events, transactional mail, and inbound routing.',
-    requirements: ['A dedicated sending domain', 'DNS access', 'Resend restricted key', 'DMARC and suppression policy'],
-    steps: ['Add the sending domain in Resend.', 'Publish SPF, DKIM, and DMARC records.', 'Store the provider key in the server secret store.', 'Register signed delivery and inbound webhooks.', 'Warm the domain gradually and monitor bounces.'],
-    boundary: 'No email provider call is made by the current alpha workspace.',
+    title: 'Connect Resend securely', intro: 'A workspace can encrypt its own restricted Sending key and verified From address.',
+    requirements: ['A dedicated verified sending domain', 'Restricted Sending API key', 'Approved test recipient', 'DMARC and suppression policy'],
+    steps: ['Verify the sending domain and publish SPF, DKIM, and DMARC.', 'Enter the restricted key and From address below.', 'Provide a non-customer test recipient for the controlled verification.', 'Verify & encrypt sends exactly one test email; the recipient is never stored.', 'Configure signed delivery callbacks separately before enabling real campaigns.'],
+    boundary: 'The controlled check sends only the one test email you request. Saving credentials does not activate campaigns, inbound routing, or customer sends.',
   },
   google: {
     title: 'Connect Google Calendar', intro: 'The live Google OAuth flow authorizes scheduling without asking a workspace user for a password or secret. Linked booking calendars check Google availability and create guest invitations automatically.',
@@ -88,10 +95,10 @@ const guides: Record<string, { title: string; intro: string; requirements: strin
   },
   gemini: {
     title: 'Connect the Gemini sales agent',
-    intro: 'Gemini runs only through the CRM API, using a restricted server-side key and tenant-scoped CRM evidence.',
-    requirements: ['A separate CRM-only Google Cloud project', 'A restricted Gemini API key stored only in the CRM server secret store', 'Provider billing alerts and conservative quotas', 'A workspace sales playbook and recorded channel consent'],
-    steps: ['Create a Gemini key dedicated to this CRM and restrict it to the Gemini API.', 'Store it as CRM_GEMINI_API_KEY only in the CRM server environment.', 'Keep the stable CRM_GEMINI_MODEL default or deliberately select another approved stable model.', 'Deploy only the CRM API and confirm this card reports Ready to connect.', 'Train the workspace sales playbook, run Analyze only, then test a consent-aware draft with a non-customer test contact.'],
-    boundary: 'The CRM never reads The Record Base credentials or sends CRM evidence through The Record Base. Gemini still cannot send, book, change records, or bypass the workspace kill switch.',
+    intro: 'Use the CRM-managed Gemini service or encrypt a workspace-owned restricted key without exposing it to other workspaces or The Record Base.',
+    requirements: ['A separate CRM-only Google Cloud project for BYO mode', 'A Gemini-restricted API key', 'Provider billing alerts and conservative quotas', 'A workspace sales playbook and recorded channel consent'],
+    steps: ['Create a key dedicated to this CRM workspace and restrict it to Gemini.', 'Enter the key and approved model below.', 'The CRM encrypts the key and performs a read-only model check.', 'Train the workspace sales playbook and begin in Analyze only mode.', 'Test a consent-aware draft with a non-customer test contact before wider use.'],
+    boundary: 'The CRM never falls back to The Record Base credentials. Gemini cannot send, book, change records, or bypass the workspace kill switch.',
   },
   api: {
     title: 'Connect your own systems', intro: 'The public API and signed webhooks will connect CRM records and events to trusted internal tools.',
@@ -145,8 +152,236 @@ function readableDate(value?: string | null) {
   return Number.isNaN(parsed.getTime()) ? 'Unavailable' : parsed.toLocaleString();
 }
 
+const byoProviders = new Set<BYOIntegrationProvider>(['twilio', 'resend', 'gemini']);
+const integrationCredentialManagerRoles = new Set([
+  'organization_owner',
+  'organization_admin',
+  'workspace_admin',
+]);
+
+export function canManageIntegrationCredentials(membership: Membership | null | undefined) {
+  return Boolean(
+    membership && (
+      integrationCredentialManagerRoles.has(membership.role)
+      || membership.permissions?.includes('integrations.credentials.write')
+    ),
+  );
+}
+
+function isBYOProvider(provider: string): provider is BYOIntegrationProvider {
+  return byoProviders.has(provider as BYOIntegrationProvider);
+}
+
+function IntegrationCredentialReadOnlyNotice() {
+  return <div className="integration-boundary integration-boundary--action" role="note">
+    <ShieldCheck size={16} />
+    <span><strong>Read-only integration access.</strong> You can review status and capabilities. Ask an organization or workspace admin to connect, test, replace, or remove provider credentials.</span>
+  </div>;
+}
+
+function credentialPayload(
+  provider: BYOIntegrationProvider,
+  values: Record<string, string>,
+): IntegrationCredentialInput {
+  if (provider === 'twilio') {
+    return {
+      provider,
+      account_sid: values.account_sid?.trim() || '',
+      api_key_sid: values.api_key_sid?.trim() || '',
+      api_key_secret: values.api_key_secret?.trim() || '',
+      messaging_service_sid: values.messaging_service_sid?.trim() || '',
+    };
+  }
+  if (provider === 'resend') {
+    return {
+      provider,
+      api_key: values.api_key?.trim() || '',
+      from_address: values.from_address?.trim() || '',
+      test_recipient: values.test_recipient?.trim() || '',
+    };
+  }
+  return {
+    provider,
+    api_key: values.api_key?.trim() || '',
+    model: values.model?.trim() || '',
+  };
+}
+
+type BYOCredentialsPanelProps = {
+  workspaceId: string;
+  provider: BYOIntegrationProvider;
+  mode: 'loading' | 'anonymous' | 'authenticated' | 'demo';
+  onStatusRefresh: () => void;
+};
+
+function BYOCredentialsPanel({ workspaceId, provider, mode, onStatusRefresh }: BYOCredentialsPanelProps) {
+  const [configuration, setConfiguration] = useState<IntegrationCredentialConfiguration | null>(null);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(mode === 'authenticated');
+  const [busy, setBusy] = useState<'save' | 'test' | 'delete' | ''>('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setValues({});
+    setConfiguration(null);
+    setError('');
+    setNotice('');
+    setConfirmDelete(false);
+    if (mode !== 'authenticated') {
+      setLoading(false);
+      return () => { active = false; };
+    }
+    setLoading(true);
+    void crmApi.integrations.credentials(workspaceId, provider).then((result) => {
+      if (active) setConfiguration(result);
+    }).catch((loadError: unknown) => {
+      if (active) setError(loadError instanceof Error ? loadError.message : `${provider} credential settings are unavailable.`);
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => {
+      active = false;
+      // This component is keyed by workspace/provider, so unmounting discards
+      // every controlled input instead of carrying secrets to another tile.
+    };
+  }, [mode, provider, workspaceId]);
+
+  const storedFields = configuration?.fields.filter((field) => field.name !== 'test_recipient') || [];
+  const testRecipientField = configuration?.fields.find((field) => field.name === 'test_recipient');
+  const testRecipient = values.test_recipient?.trim() || '';
+
+  function updateValue(name: string, value: string) {
+    setValues((current) => ({ ...current, [name]: value }));
+  }
+
+  function clearValues() {
+    setValues({});
+  }
+
+  async function saveAndVerify(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!configuration || busy) return;
+    const submitted = { ...values };
+    clearValues();
+    setBusy('save');
+    setError('');
+    setNotice('');
+    setConfirmDelete(false);
+    try {
+      const verified = await crmApi.integrations.saveCredentials(
+        workspaceId,
+        provider,
+        credentialPayload(provider, submitted),
+      );
+      setConfiguration(verified);
+      setNotice(
+        configuration.verification_mode === 'controlled_send'
+          ? 'Credentials were encrypted and exactly one verification email was requested. The test recipient was not stored.'
+          : 'Credentials were encrypted and the read-only provider check passed.',
+      );
+      onStatusRefresh();
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : `${configuration.name} could not be verified.`);
+    } finally {
+      Object.keys(submitted).forEach((key) => { submitted[key] = ''; });
+      setBusy('');
+    }
+  }
+
+  async function testExisting() {
+    if (!configuration || busy) return;
+    const recipient = testRecipient || undefined;
+    clearValues();
+    setBusy('test');
+    setError('');
+    setNotice('');
+    try {
+      const tested = await crmApi.integrations.testCredentials(workspaceId, provider, recipient);
+      setConfiguration(tested);
+      setNotice(
+        configuration.verification_mode === 'controlled_send'
+          ? 'Exactly one verification email was requested. The test recipient was not stored.'
+          : 'The read-only provider check passed.',
+      );
+      onStatusRefresh();
+    } catch (testError) {
+      setError(testError instanceof Error ? testError.message : `${configuration.name} connection test failed.`);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function deleteCredentials() {
+    if (!configuration || busy) return;
+    clearValues();
+    setBusy('delete');
+    setError('');
+    setNotice('');
+    try {
+      const removed = await crmApi.integrations.deleteCredentials(workspaceId, provider);
+      setConfiguration(removed);
+      setConfirmDelete(false);
+      setNotice(`${configuration.name} credentials were removed from this workspace.`);
+      onStatusRefresh();
+    } catch (deleteError) {
+      setError(deleteError instanceof Error ? deleteError.message : `${configuration.name} credentials could not be removed.`);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  if (mode === 'demo') {
+    return <section className="credential-panel credential-panel--demo"><header><LockKeyhole size={17} /><div><strong>Secure credential vault</strong><p>Credential entry is disabled in the demonstration workspace.</p></div></header></section>;
+  }
+  if (mode !== 'authenticated') return null;
+  if (loading) return <section className="credential-panel credential-panel--loading"><LoaderCircle className="spin" size={17} /> Loading secure credential settings…</section>;
+  if (!configuration) return <section className="credential-panel"><div className="credential-message credential-message--error" role="alert"><ShieldCheck size={15} /> {error || 'Credential settings are unavailable.'}</div></section>;
+
+  return <section className="credential-panel" aria-label={`${configuration.name} secure credentials`}>
+    <header className="credential-panel__header"><span><LockKeyhole size={17} /></span><div><strong>Workspace credential vault</strong><p>Submitted values travel over the authenticated CRM API, are encrypted at rest, and are never displayed again.</p></div><Pill tone={configuration.configured ? configuration.connection_status === 'connected' ? 'green' : 'amber' : 'neutral'}>{configuration.configured ? configuration.connection_status.replaceAll('_', ' ') : 'Not configured'}</Pill></header>
+    {configuration.configured && <div className="credential-current"><div><span className="eyebrow">ENCRYPTED CONNECTION</span><strong>{configuration.account_hint || 'Credential bundle stored'}</strong><small>Last verified {readableDate(configuration.last_health_at)}</small></div><div>{configuration.configured_fields.map((field) => <span key={field}><CheckCircle2 size={12} /> {configuration.fields.find((item) => item.name === field)?.label || field.replaceAll('_', ' ')}</span>)}</div></div>}
+    {configuration.last_error_code && <div className="credential-message credential-message--warning"><ShieldCheck size={15} /><span>Provider check needs attention: {configuration.last_error_code.replaceAll('_', ' ')}</span></div>}
+    {error && <div className="credential-message credential-message--error" role="alert"><ShieldCheck size={15} /><span>{error}</span><button type="button" onClick={() => setError('')}>Dismiss</button></div>}
+    {notice && <div className="credential-message credential-message--success" role="status"><CheckCircle2 size={15} /><span>{notice}</span><button type="button" onClick={() => setNotice('')}>Dismiss</button></div>}
+    <form className="credential-form" onSubmit={saveAndVerify} autoComplete="off">
+      <div className="credential-form__intro"><div><strong>{configuration.configured ? 'Replace credential bundle' : 'Add your provider credentials'}</strong><p>For security, existing values cannot be viewed or reused in this form. Complete every required field to replace the bundle.</p></div><span><ShieldCheck size={13} /> No secret redisplay</span></div>
+      <div className="credential-form__fields">{storedFields.map((field) => { const fieldId = `credential-${provider}-${field.name}`; const helpId = `${fieldId}-help`; return <div className="credential-field" key={field.name}><label htmlFor={fieldId}>{field.label}</label><input
+        id={fieldId}
+        aria-describedby={helpId}
+        type={field.input_type}
+        required={field.required}
+        value={values[field.name] || ''}
+        onChange={(event) => updateValue(field.name, event.target.value)}
+        placeholder={field.placeholder}
+        autoComplete={field.input_type === 'password' ? 'new-password' : 'off'}
+        spellCheck={false}
+        disabled={Boolean(busy)}
+      /><small id={helpId}>{field.help}</small></div>; })}</div>
+      {configuration.requires_test_recipient && <div className="credential-field credential-test-recipient"><label htmlFor={`credential-${provider}-test-recipient`}>{testRecipientField?.label || 'Verification email recipient'}</label><input
+        id={`credential-${provider}-test-recipient`}
+        aria-describedby={`credential-${provider}-test-recipient-help`}
+        type="email"
+        required
+        value={values.test_recipient || ''}
+        onChange={(event) => updateValue('test_recipient', event.target.value)}
+        placeholder={testRecipientField?.placeholder || 'you@example.com'}
+        autoComplete="off"
+        spellCheck={false}
+        disabled={Boolean(busy)}
+      /><small id={`credential-${provider}-test-recipient-help`}>{testRecipientField?.help || 'Verify & encrypt sends exactly one test email to this address. It is used for this check only and is never stored.'}</small></div>}
+      <div className="credential-verification-note"><TestTube2 size={15} /><span>{configuration.verification_mode === 'controlled_send' ? 'Controlled send: Verify & encrypt requests exactly one test email. No campaign or customer send is activated.' : 'Read-only verification: the CRM checks provider access without sending a message or changing provider data.'}</span></div>
+      <button className="button button--primary" type="submit" disabled={Boolean(busy)}>{busy === 'save' ? <><LoaderCircle className="spin" size={15} /> Encrypting and verifying…</> : configuration.configured ? 'Replace, verify & encrypt' : 'Verify & encrypt'}</button>
+    </form>
+    {configuration.configured && <div className="credential-existing-actions"><div><strong>Existing encrypted connection</strong><p>Run another provider check without entering the stored credentials again.</p>{configuration.requires_test_recipient && <div className="credential-field"><label htmlFor={`credential-${provider}-existing-test-recipient`}>{testRecipientField?.label || 'Verification email recipient'} for existing connection</label><input id={`credential-${provider}-existing-test-recipient`} type="email" value={values.test_recipient || ''} onChange={(event) => updateValue('test_recipient', event.target.value)} placeholder={testRecipientField?.placeholder || 'you@example.com'} autoComplete="off" spellCheck={false} disabled={Boolean(busy)} /><small>Testing sends exactly one email and never stores this address.</small></div>}</div><button className="button button--secondary button--sm" type="button" onClick={() => void testExisting()} disabled={Boolean(busy) || (configuration.requires_test_recipient && !testRecipient)}>{busy === 'test' ? 'Testing…' : configuration.verification_mode === 'controlled_send' ? 'Send one test email' : 'Test connection'}</button></div>}
+    {configuration.configured && (confirmDelete ? <div className="credential-delete-confirm"><span>Remove this workspace’s encrypted {configuration.name} credential bundle?</span><button className="button button--danger button--sm" type="button" onClick={() => void deleteCredentials()} disabled={Boolean(busy)}>{busy === 'delete' ? 'Removing…' : 'Confirm removal'}</button><button className="button button--ghost button--sm" type="button" onClick={() => setConfirmDelete(false)} disabled={Boolean(busy)}>Cancel</button></div> : <button className="credential-remove" type="button" onClick={() => setConfirmDelete(true)} disabled={Boolean(busy)}><Unplug size={14} /> Remove encrypted credentials</button>)}
+  </section>;
+}
+
 export function IntegrationsPage() {
-  const { workspace, mode } = useCRM();
+  const { workspace, mode, membership } = useCRM();
   const [searchParams] = useSearchParams();
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState('google');
@@ -203,6 +438,7 @@ export function IntegrationsPage() {
   const selectedStatus = statuses[selected];
   const connectedCount = Object.values(statuses).filter((item) => item.connection_status === 'connected').length;
   const readyCount = Object.values(statuses).filter((item) => item.platform_configured).length;
+  const canManageCredentials = canManageIntegrationCredentials(membership);
   const implementationLabel = (implementation: IntegrationStatus['implementation']) => ({
     live: 'live connector',
     foundation: 'server foundation',
@@ -210,7 +446,7 @@ export function IntegrationsPage() {
   }[implementation]);
 
   async function runGoogleAction(nextAction: 'connect' | 'test' | 'disconnect') {
-    if (!workspace || mode !== 'authenticated') return;
+    if (!workspace || mode !== 'authenticated' || !canManageCredentials) return;
     setAction(nextAction);
     setActionError('');
     setActionNotice('');
@@ -227,7 +463,11 @@ export function IntegrationsPage() {
         setActionNotice(`Google connection passed. ${writableCount} writable calendar${writableCount === 1 ? '' : 's'} found${result.account_hint ? ` for ${result.account_hint}` : ''}.`);
       } else {
         const result = await crmApi.integrations.disconnectGoogle(workspace.id);
-        setActionNotice(result.revoked ? 'Google access was revoked and the workspace connection was removed.' : 'The workspace connection was removed. Google reported that the grant was already inactive.');
+        setActionNotice(result.cleanup_pending
+          ? 'Google use is disabled immediately in this CRM. Provider revocation is still pending; use Retry revocation when Google is available.'
+          : result.revoked
+            ? 'Google access was revoked and the encrypted workspace connection was removed.'
+            : 'CRM access was disabled and the encrypted connection was removed. Google reported that the grant was already inactive.');
         setConfirmDisconnect(false);
       }
       setRefreshKey((value) => value + 1);
@@ -247,14 +487,20 @@ export function IntegrationsPage() {
         : { label: `${connectedCount} connected · ${readyCount} configured`, tone: connectedCount ? 'green' as const : 'purple' as const };
 
   const googleConnected = selectedStatus?.connection_status === 'connected' || selectedStatus?.connection_status === 'degraded';
-  const googleCanConnect = mode === 'authenticated' && selectedStatus?.platform_configured && !loadingStatuses && !statusError;
+  const googleCleanupPending = selectedStatus?.connection_status === 'disconnected' && Boolean(selectedStatus.last_error_code?.startsWith('revocation_pending'));
+  const googleCanConnect = mode === 'authenticated' && canManageCredentials && selectedStatus?.platform_configured && !loadingStatuses && !statusError;
   const googleCardStatus = statuses.google;
   const googleCardConnected = googleCardStatus?.connection_status === 'connected' || googleCardStatus?.connection_status === 'degraded';
-  const googleCardCanAct = mode === 'authenticated' && Boolean(googleCardStatus?.platform_configured) && !loadingStatuses && !statusError;
+  const googleCardCleanupPending = googleCardStatus?.connection_status === 'disconnected' && Boolean(googleCardStatus.last_error_code?.startsWith('revocation_pending'));
+  const googleCardCanAct = mode === 'authenticated' && canManageCredentials && Boolean(googleCardStatus?.platform_configured) && !loadingStatuses && !statusError;
   const googleCallbackStatus = searchParams.get('provider') === 'google' ? searchParams.get('status') : null;
   const googleCallbackCode = googleCallbackStatus === 'error' ? searchParams.get('code') : null;
   const googleCallbackError = googleCallbackCode === 'google_account_switch_requires_disconnect'
     ? 'This workspace is already linked to another Google account. Disconnect it first, then connect the new account.'
+    : googleCallbackCode === 'google_account_conflict'
+      ? 'This Google authorization is already reserved by another CRM workspace. Use a separate Google account or disconnect the existing CRM connection first.'
+    : googleCallbackCode === 'google_disconnect_cleanup_pending'
+      ? 'The previous Google grant is still awaiting revocation. Retry revocation before connecting again.'
     : googleCallbackCode === 'google_account_identity_missing'
       ? 'The existing Google connection needs to be disconnected before it can be replaced safely.'
       : 'Google did not connect. Review the server OAuth configuration, then try the provider-hosted consent flow again.';
@@ -266,10 +512,10 @@ export function IntegrationsPage() {
     {googleCallbackStatus === 'error' && <div className="integration-boundary"><ShieldCheck size={16} /><span>{googleCallbackError}</span></div>}
     {googleCallbackStatus === 'connected' && !actionNotice && <div className="integration-success"><CheckCircle2 size={16} /><span>Google returned successfully. The live workspace status below confirms whether the connection was stored.</span></div>}
     {actionNotice && <div className="integration-success"><CheckCircle2 size={16} /><span>{actionNotice}</span><button onClick={() => setActionNotice('')}>Dismiss</button></div>}
-    <section className="connection-architecture"><div><span><LockKeyhole size={18} /></span><div><strong>Browser</strong><small>No provider secrets</small></div></div><ChevronRight size={17} /><div><span><ShieldCheck size={18} /></span><div><strong>CRM API</strong><small>Authorization + audit</small></div></div><ChevronRight size={17} /><div><span><Webhook size={18} /></span><div><strong>Provider adapter</strong><small>Retries + signatures</small></div></div><ChevronRight size={17} /><div><span><CheckCircle2 size={18} /></span><div><strong>Workspace</strong><small>Normalized activity</small></div></div></section>
-    <section className="integration-quickstart panel"><header><div><span className="eyebrow">CONNECTION ORDER</span><h2>Bring services online safely</h2></div><Pill tone="green">Server-first setup</Pill></header><ol>{[['1', 'Provision secrets', 'Platform owner stores restricted credentials in the CRM server secret store.'], ['2', 'Authorize', 'Use provider-hosted OAuth or onboarding whenever available.'], ['3', 'Verify events', 'Register signed webhooks, deduplication, retries, and health checks.'], ['4', 'Test then activate', 'Pass sandbox fixtures and one controlled end-to-end journey.']].map(([number, title, text]) => <li key={number}><span>{number}</span><div><strong>{title}</strong><p>{text}</p></div></li>)}</ol></section>
-    <div className="integration-toolbar"><label className="search-field"><Search size={15} /><input aria-label="Search integrations" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search providers and capabilities…" /></label><div>{mode === 'authenticated' && <button className="button button--ghost button--sm" onClick={() => setRefreshKey((value) => value + 1)} disabled={loadingStatuses}><RefreshCw className={loadingStatuses ? 'spin' : ''} size={14} /> Refresh status</button>}<span><ShieldCheck size={14} /> Secrets are never entered in this UI</span></div></div>
-    <div className="integration-setup-layout"><div>{visible.length ? <div className="integration-grid integration-grid--selectable">{visible.map(({ icon: Icon, ...item }) => { const live = statuses[item.id]; const display = integrationDisplayStatus(live, { mode, loading: loadingStatuses, error: Boolean(statusError), fallback: item.status }); return <article key={item.id} className={selected === item.id ? 'selected' : ''}><header><span className="integration-icon"><Icon size={22} /></span><Pill tone={display.tone}>{display.label}</Pill></header><span className="eyebrow">{item.group.toUpperCase()}</span><h3>{item.name}</h3><p>{item.text}</p><footer><span>{live ? <>{live.connection_status === 'connected' ? <CheckCircle2 size={14} /> : <TestTube2 size={14} />} {live.platform_configured ? 'Platform configured' : 'Platform configuration needed'} · {implementationLabel(live.implementation)}</> : mode === 'demo' ? <><TestTube2 size={14} /> Demonstration only</> : loadingStatuses ? <><RefreshCw className="spin" size={14} /> Verifying server state</> : <><TestTube2 size={14} /> No verified readiness</>}</span><div><button className="button button--ghost button--sm" aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}>View setup</button>{item.id === 'google' && <button className="button button--primary button--sm" onClick={() => { setSelected('google'); void runGoogleAction(googleCardConnected ? 'test' : 'connect'); }} disabled={!googleCardCanAct || action !== ''}>{action && selected === 'google' ? 'Working…' : googleCardConnected ? 'Test' : googleCardStatus?.platform_configured ? 'Connect' : 'Setup required'}</button>}{item.id === 'stripe-billing' && <Link className="button button--secondary button--sm" to={`/app/${workspace?.slug || 'workspace'}/billing`}>Open billing</Link>}{item.id === 'gemini' && <Link className="button button--secondary button--sm" to={`/app/${workspace?.slug || 'workspace'}/ai`}>Open AI</Link>}</div></footer></article>; })}</div> : <section className="integration-empty panel"><Search size={24} /><h2>No integrations match “{query}”</h2><p>Try a provider name, channel, or capability.</p><button className="button button--secondary button--sm" onClick={() => setQuery('')}>Clear search</button></section>}</div>
+    <section className="connection-architecture"><div><span><LockKeyhole size={18} /></span><div><strong>Browser</strong><small>TLS entry · no redisplay</small></div></div><ChevronRight size={17} /><div><span><ShieldCheck size={18} /></span><div><strong>CRM API</strong><small>Validation + encryption</small></div></div><ChevronRight size={17} /><div><span><Webhook size={18} /></span><div><strong>Provider adapter</strong><small>Tests + signatures</small></div></div><ChevronRight size={17} /><div><span><CheckCircle2 size={18} /></span><div><strong>Workspace</strong><small>Tenant-bound access</small></div></div></section>
+    <section className="integration-quickstart panel"><header><div><span className="eyebrow">CONNECTION ORDER</span><h2>Bring services online safely</h2></div><Pill tone="green">Provider-aware setup</Pill></header><ol>{[['1', 'Choose the safe flow', 'Use hosted OAuth or onboarding when the provider supports it.'], ['2', 'Encrypt supported BYO keys', 'Authorized organization and workspace managers can submit Twilio, Resend, or Gemini credentials without redisplay.'], ['3', 'Verify the connection', 'Run a read-only check or one clearly disclosed controlled test send.'], ['4', 'Activate after approval', 'Pass consent, webhook, quota, and end-to-end delivery gates.']].map(([number, title, text]) => <li key={number}><span>{number}</span><div><strong>{title}</strong><p>{text}</p></div></li>)}</ol></section>
+    <div className="integration-toolbar"><label className="search-field"><Search size={15} /><input aria-label="Search integrations" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search providers and capabilities…" /></label><div>{mode === 'authenticated' && <button className="button button--ghost button--sm" onClick={() => setRefreshKey((value) => value + 1)} disabled={loadingStatuses}><RefreshCw className={loadingStatuses ? 'spin' : ''} size={14} /> Refresh status</button>}<span><ShieldCheck size={14} /> Supported BYO credentials are encrypted and never redisplayed</span></div></div>
+    <div className="integration-setup-layout"><div>{visible.length ? <div className="integration-grid integration-grid--selectable">{visible.map(({ icon: Icon, ...item }) => { const live = statuses[item.id]; const display = integrationDisplayStatus(live, { mode, loading: loadingStatuses, error: Boolean(statusError), fallback: item.status }); return <article key={item.id} className={selected === item.id ? 'selected' : ''}><header><span className="integration-icon"><Icon size={22} /></span><Pill tone={display.tone}>{display.label}</Pill></header><span className="eyebrow">{item.group.toUpperCase()}</span><h3>{item.name}</h3><p>{item.text}</p><footer><span>{live ? <>{live.connection_status === 'connected' ? <CheckCircle2 size={14} /> : <TestTube2 size={14} />} {live.platform_configured ? 'Platform configured' : 'Platform configuration needed'} · {implementationLabel(live.implementation)}</> : mode === 'demo' ? <><TestTube2 size={14} /> Demonstration only</> : loadingStatuses ? <><RefreshCw className="spin" size={14} /> Verifying server state</> : <><TestTube2 size={14} /> No verified readiness</>}</span><div><button className="button button--ghost button--sm" aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}>View setup</button>{item.id === 'google' && (mode === 'demo' || canManageCredentials) && <button className="button button--primary button--sm" onClick={() => { setSelected('google'); void runGoogleAction(googleCardCleanupPending ? 'disconnect' : googleCardConnected ? 'test' : 'connect'); }} disabled={!googleCardCanAct || action !== ''}>{action && selected === 'google' ? 'Working…' : googleCardCleanupPending ? 'Retry revocation' : googleCardConnected ? 'Test' : googleCardStatus?.platform_configured ? 'Connect' : 'Setup required'}</button>}{item.id === 'stripe-billing' && <Link className="button button--secondary button--sm" to={`/app/${workspace?.slug || 'workspace'}/billing`}>Open billing</Link>}{item.id === 'gemini' && <Link className="button button--secondary button--sm" to={`/app/${workspace?.slug || 'workspace'}/ai`}>Open AI</Link>}</div></footer></article>; })}</div> : <section className="integration-empty panel"><Search size={24} /><h2>No integrations match “{query}”</h2><p>Try a provider name, channel, or capability.</p><button className="button button--secondary button--sm" onClick={() => setQuery('')}>Clear search</button></section>}</div>
       {guide && selectedDefinition && <aside className="integration-guide panel"><header><span className="integration-guide__icon"><KeyRound size={20} /></span><div><span className="eyebrow">SETUP PLAYBOOK</span><h2>{guide.title}</h2></div></header><p>{guide.intro}</p>{mode === 'authenticated' && <section className="integration-live-state"><strong>Verified workspace state</strong>{loadingStatuses ? <p><RefreshCw className="spin" size={14} /> Checking {selectedDefinition.name}…</p> : statusError ? <p><ShieldCheck size={14} /> Status unavailable until the check succeeds.</p> : selectedStatus ? <dl><div><dt>Platform</dt><dd>{selectedStatus.platform_configured ? 'Configured' : 'Setup needed'}</dd></div><div><dt>Connection</dt><dd>{selectedStatus.connection_status.replaceAll('_', ' ')}</dd></div><div><dt>Implementation</dt><dd>{implementationLabel(selectedStatus.implementation)}</dd></div><div><dt>Account</dt><dd>{selectedStatus.external_account_hint || 'Not connected'}</dd></div><div><dt>Last health check</dt><dd>{readableDate(selectedStatus.last_health_at)}</dd></div>{selectedStatus.last_error_code && <div><dt>Provider error</dt><dd>{selectedStatus.last_error_code}</dd></div>}</dl> : <p><ShieldCheck size={14} /> This provider was not reported by the CRM API.</p>}</section>}{selected === 'google' && selectedStatus && <section><strong>Scheduling capabilities</strong><ul>{[
         ['freebusy_read', 'Google availability blocks busy times'],
         ['scheduling_worker', 'Durable scheduling worker is online'],
@@ -280,7 +526,7 @@ export function IntegrationsPage() {
         const active = Boolean(selectedStatus.capabilities[capability]) && (capability !== 'event_write' || Boolean(selectedStatus.capabilities.scheduling_worker));
         const unavailable = capability === 'event_write' && selectedStatus.capabilities.event_write && !selectedStatus.capabilities.scheduling_worker;
         return <li key={capability}>{active ? <CheckCircle2 size={14} /> : <ShieldCheck size={14} />} {label}: {active ? 'Active' : unavailable ? 'Needs worker' : 'Planned'}</li>;
-      })}</ul></section>}<section><strong>Before you start</strong><ul>{guide.requirements.map((item) => <li key={item}><CheckCircle2 size={14} /> {item}</li>)}</ul></section><section><strong>Connection steps</strong><ol>{guide.steps.map((item, index) => <li key={item}><span>{index + 1}</span>{item}</li>)}</ol></section><div className="integration-boundary"><ShieldCheck size={16} /><span>{guide.boundary}</span></div>{selected === 'google' && <div className="integration-guide__actions">{mode === 'demo' ? <button className="button button--primary" disabled>Google connection disabled in demo</button> : !selectedStatus || loadingStatuses || statusError ? <button className="button button--primary" disabled>{loadingStatuses ? 'Checking Google status…' : 'Google status unavailable'}</button> : !selectedStatus.platform_configured ? <button className="button button--primary" disabled>Platform setup required</button> : googleConnected ? <><button className="button button--primary" onClick={() => void runGoogleAction('test')} disabled={Boolean(action)}>{action === 'test' ? 'Testing…' : 'Test connection'}</button>{confirmDisconnect ? <div className="integration-disconnect-confirm"><span>Disconnect this workspace from Google?</span><button className="button button--danger button--sm" onClick={() => void runGoogleAction('disconnect')} disabled={Boolean(action)}>{action === 'disconnect' ? 'Disconnecting…' : 'Confirm disconnect'}</button><button className="button button--ghost button--sm" onClick={() => setConfirmDisconnect(false)} disabled={Boolean(action)}>Cancel</button></div> : <button className="button button--secondary" onClick={() => setConfirmDisconnect(true)}><Unplug size={15} /> Disconnect</button>}</> : <button className="button button--primary" onClick={() => void runGoogleAction('connect')} disabled={!googleCanConnect || Boolean(action)}>{action === 'connect' ? 'Opening Google…' : 'Connect Google'}</button>}</div>}{selected === 'stripe-billing' && <Link className="button button--primary" to={`/app/${workspace?.slug || 'workspace'}/billing`}>Open billing settings <ArrowRight size={15} /></Link>}{selected === 'gemini' && <Link className="button button--primary" to={`/app/${workspace?.slug || 'workspace'}/ai`}>Open Gemini sales agent <ArrowRight size={15} /></Link>}</aside>}
+      })}</ul></section>}<section><strong>Before you start</strong><ul>{guide.requirements.map((item) => <li key={item}><CheckCircle2 size={14} /> {item}</li>)}</ul></section><section><strong>Connection steps</strong><ol>{guide.steps.map((item, index) => <li key={item}><span>{index + 1}</span>{item}</li>)}</ol></section><div className="integration-boundary"><ShieldCheck size={16} /><span>{guide.boundary}</span></div>{isBYOProvider(selected) && workspace && (mode === 'authenticated' && !canManageCredentials ? <IntegrationCredentialReadOnlyNotice /> : <BYOCredentialsPanel key={`${workspace.id}:${selected}`} workspaceId={workspace.id} provider={selected} mode={mode} onStatusRefresh={() => setRefreshKey((value) => value + 1)} />)}{selected === 'google' && (mode === 'authenticated' && !canManageCredentials ? <IntegrationCredentialReadOnlyNotice /> : <div className="integration-guide__actions">{mode === 'demo' ? <button className="button button--primary" disabled>Google connection disabled in demo</button> : !selectedStatus || loadingStatuses || statusError ? <button className="button button--primary" disabled>{loadingStatuses ? 'Checking Google status…' : 'Google status unavailable'}</button> : googleCleanupPending ? <button className="button button--primary" onClick={() => void runGoogleAction('disconnect')} disabled={Boolean(action)}>{action === 'disconnect' ? 'Retrying revocation…' : 'Retry Google revocation'}</button> : !selectedStatus.platform_configured ? <button className="button button--primary" disabled>Platform setup required</button> : googleConnected ? <><button className="button button--primary" onClick={() => void runGoogleAction('test')} disabled={Boolean(action)}>{action === 'test' ? 'Testing…' : 'Test connection'}</button>{confirmDisconnect ? <div className="integration-disconnect-confirm"><span>Disconnect this workspace from Google?</span><button className="button button--danger button--sm" onClick={() => void runGoogleAction('disconnect')} disabled={Boolean(action)}>{action === 'disconnect' ? 'Disconnecting…' : 'Confirm disconnect'}</button><button className="button button--ghost button--sm" onClick={() => setConfirmDisconnect(false)} disabled={Boolean(action)}>Cancel</button></div> : <button className="button button--secondary" onClick={() => setConfirmDisconnect(true)}><Unplug size={15} /> Disconnect</button>}</> : <button className="button button--primary" onClick={() => void runGoogleAction('connect')} disabled={!googleCanConnect || Boolean(action)}>{action === 'connect' ? 'Opening Google…' : 'Connect Google'}</button>}</div>)}{selected === 'stripe-billing' && <Link className="button button--primary" to={`/app/${workspace?.slug || 'workspace'}/billing`}>Open billing settings <ArrowRight size={15} /></Link>}{selected === 'gemini' && <Link className="button button--primary" to={`/app/${workspace?.slug || 'workspace'}/ai`}>Open Gemini sales agent <ArrowRight size={15} /></Link>}</aside>}
     </div>
   </div>;
 }

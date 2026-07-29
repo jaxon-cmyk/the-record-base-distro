@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -102,6 +103,25 @@ def _asyncpg_dsn(sqlalchemy_url: str) -> str:
     if not sqlalchemy_url.startswith(prefix):
         raise RuntimeError("CRM_DATABASE_URL must use postgresql+asyncpg")
     return "postgresql://" + sqlalchemy_url[len(prefix) :]
+
+
+def _normalized_policy_expression(expression: str | None) -> str:
+    """Make PostgreSQL's cast-heavy policy rendering stable for assertions."""
+
+    if not expression:
+        return ""
+    normalized = expression.lower().replace('"', "")
+    normalized = re.sub(
+        r"::(?:text|name|jsonb|boolean|character varying|bpchar)(?:\[\])?",
+        "",
+        normalized,
+    )
+    return " ".join(normalized.split())
+
+
+def _has_google_provider_predicate(expression: str | None) -> bool:
+    normalized = _normalized_policy_expression(expression)
+    return bool(re.search(r"\bprovider\b[^=]{0,24}=\s*'google'", normalized))
 
 
 async def verify() -> None:
@@ -225,6 +245,114 @@ async def verify() -> None:
         )
         if idempotency_policy != 1:
             raise RuntimeError("CRM idempotency-record isolation policy is missing")
+
+        credential_read_policy = await connection.fetchrow(
+            """
+            SELECT cmd, qual
+            FROM pg_policies
+            WHERE schemaname = 'public'
+              AND tablename = 'integration_credentials'
+              AND policyname = 'crm_workspace_credential_read'
+            """
+        )
+        credential_read_qual = _normalized_policy_expression(
+            credential_read_policy["qual"] if credential_read_policy else None
+        )
+        if (
+            not credential_read_policy
+            or credential_read_policy["cmd"] != "SELECT"
+            or "crm_can_manage_integration_credentials" not in credential_read_qual
+            or "crm_can_use_integration_credentials" not in credential_read_qual
+            or "crm_can_access_workspace" in credential_read_qual
+        ):
+            raise RuntimeError(
+                "CRM integration credential read policy is not manager/runtime scoped"
+            )
+
+        credential_helpers = await connection.fetch(
+            """
+            SELECT p.proname, p.prosecdef, p.proconfig
+            FROM pg_proc p
+            JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = 'public'
+              AND p.proname = ANY($1::text[])
+            """,
+            [
+                "crm_can_manage_integration_credentials",
+                "crm_can_use_integration_credentials",
+            ],
+        )
+        if len(credential_helpers) != 2 or any(
+            not row["prosecdef"]
+            or not row["proconfig"]
+            or "search_path=public" not in row["proconfig"]
+            for row in credential_helpers
+        ):
+            raise RuntimeError(
+                "CRM credential policy helpers are missing safe SECURITY DEFINER settings"
+            )
+
+        credential_binding = await connection.fetchval(
+            """
+            SELECT pg_get_constraintdef(c.oid)
+            FROM pg_constraint c
+            JOIN pg_class t ON t.oid = c.conrelid
+            JOIN pg_namespace n ON n.oid = t.relnamespace
+            WHERE n.nspname = 'public'
+              AND t.relname = 'integration_credentials'
+              AND c.conname = 'fk_integration_credential_connection_binding'
+              AND c.contype = 'f'
+            """
+        )
+        normalized_binding = _normalized_policy_expression(credential_binding)
+        if (
+            "foreign key (workspace_id, integration_connection_id, provider)"
+            not in normalized_binding
+            or "references integration_connections(workspace_id, id, provider)"
+            not in normalized_binding
+        ):
+            raise RuntimeError(
+                "CRM integration credential provider-binding constraint is missing"
+            )
+
+        google_account_index = await connection.fetchrow(
+            """
+            SELECT i.indisunique,
+                   pg_get_indexdef(i.indexrelid, 1, true) AS key_expression,
+                   pg_get_expr(i.indpred, i.indrelid) AS predicate
+            FROM pg_index i
+            JOIN pg_class index_relation ON index_relation.oid = i.indexrelid
+            JOIN pg_class table_relation ON table_relation.oid = i.indrelid
+            JOIN pg_namespace n ON n.oid = table_relation.relnamespace
+            WHERE n.nspname = 'public'
+              AND table_relation.relname = 'integration_connections'
+              AND index_relation.relname =
+                  'uq_google_integration_external_account_active'
+            """
+        )
+        google_account_predicate = _normalized_policy_expression(
+            google_account_index["predicate"] if google_account_index else None
+        )
+        if (
+            not google_account_index
+            or not google_account_index["indisunique"]
+            or _normalized_policy_expression(
+                google_account_index["key_expression"]
+            ) != "external_account_id"
+            or not _has_google_provider_predicate(google_account_predicate)
+            or not re.search(
+                r"\bexternal_account_id\b[^a-z]+is not null",
+                google_account_predicate,
+            )
+            or not re.search(
+                r"\bdeleted_at\b[^a-z]+is null",
+                google_account_predicate,
+            )
+            or "status" in google_account_predicate
+        ):
+            raise RuntimeError(
+                "CRM active Google account reservation index is missing or too narrow"
+            )
 
         stripe_event_privileges = await connection.fetchrow(
             """
@@ -355,9 +483,9 @@ async def _verify_worker_role(api_database_url: str) -> None:
             raise RuntimeError(
                 "CRM worker role must not own or create objects in the application schema"
             )
-        policies = await connection.fetchval(
+        worker_policies = await connection.fetch(
             """
-            SELECT count(*)
+            SELECT tablename, qual, with_check
             FROM pg_policies
             WHERE schemaname = 'public'
               AND policyname = 'crm_worker_access'
@@ -372,8 +500,22 @@ async def _verify_worker_role(api_database_url: str) -> None:
                 "outbox_events",
             ],
         )
-        if policies != 6:
+        if len(worker_policies) != 6:
             raise RuntimeError("CRM worker RLS policies are incomplete")
+        policies_by_table = {row["tablename"]: row for row in worker_policies}
+        for table_name in (
+            "integration_connections",
+            "integration_credentials",
+        ):
+            policy = policies_by_table.get(table_name)
+            if (
+                not policy
+                or not _has_google_provider_predicate(policy["qual"])
+                or not _has_google_provider_predicate(policy["with_check"])
+            ):
+                raise RuntimeError(
+                    "CRM worker integration RLS must be restricted to Google rows"
+                )
         effective_table_privileges = await connection.fetch(
             """
             SELECT c.relname AS table_name, checked.privilege
@@ -468,6 +610,38 @@ async def _expect_immutable_failure(
         raise RuntimeError("CRM append-only trigger accepted a mutation")
 
 
+async def _expect_foreign_key_failure(
+    connection: asyncpg.Connection,
+    statement: str,
+    *args: object,
+) -> None:
+    try:
+        async with connection.transaction():
+            await connection.execute(statement, *args)
+    except asyncpg.PostgresError as exc:
+        if exc.sqlstate != "23503":
+            raise
+    else:
+        raise RuntimeError(
+            "CRM integration credential accepted a mismatched provider binding"
+        )
+
+
+async def _expect_unique_failure(
+    connection: asyncpg.Connection,
+    statement: str,
+    *args: object,
+) -> None:
+    try:
+        async with connection.transaction():
+            await connection.execute(statement, *args)
+    except asyncpg.PostgresError as exc:
+        if exc.sqlstate != "23505":
+            raise
+    else:
+        raise RuntimeError("CRM active Google account binding accepted a duplicate")
+
+
 async def _exercise_external_alpha_policies(connection: asyncpg.Connection) -> None:
     """Run rollback-only public/invitation flows as the real runtime role."""
 
@@ -475,9 +649,12 @@ async def _exercise_external_alpha_policies(connection: asyncpg.Connection) -> N
     now = datetime.now(timezone.utc)
     ids = {name: str(uuid.uuid4()) for name in (
         "owner", "invitee", "org", "workspace", "owner_org_membership",
-        "owner_workspace_membership", "invitation", "form", "contact", "consent",
-        "submission", "calendar", "booking_contact", "appointment", "workflow",
-        "workflow_version", "outbox", "integration", "integration_credential",
+        "owner_workspace_membership", "invitee_workspace_membership", "invitation",
+        "form", "contact", "consent", "submission", "calendar", "booking_contact",
+        "appointment", "workflow", "workflow_version", "outbox", "integration",
+        "integration_credential", "gemini_integration", "gemini_credential",
+        "binding_probe_integration", "mismatched_credential",
+        "google_conflict_workspace", "google_conflict_integration",
         "integration_oauth_state",
     )}
     transaction = connection.transaction()
@@ -526,6 +703,16 @@ async def _exercise_external_alpha_policies(connection: asyncpg.Connection) -> N
             VALUES ($1,$2,'RLS Workspace',$3,'UTC','USD',$4,$4,1,NULL)
             """,
             ids["workspace"], ids["org"], f"rls-workspace-{suffix}", now,
+        )
+        await connection.execute(
+            """
+            INSERT INTO workspaces
+              (id,organization_id,name,slug,timezone,currency,
+               created_at,updated_at,version,deleted_at)
+            VALUES ($1,$2,'RLS Google Conflict',$3,'UTC','USD',$4,$4,1,NULL)
+            """,
+            ids["google_conflict_workspace"], ids["org"],
+            f"rls-google-conflict-{suffix}", now,
         )
         await connection.execute(
             """
@@ -583,7 +770,8 @@ async def _exercise_external_alpha_policies(connection: asyncpg.Connection) -> N
                created_at,updated_at,version,deleted_at)
             VALUES ($1,$2,$3,$4,'sales','[]'::jsonb,$5,$5,1,NULL)
             """,
-            str(uuid.uuid4()), ids["invitee"], ids["org"], ids["workspace"], now,
+            ids["invitee_workspace_membership"], ids["invitee"], ids["org"],
+            ids["workspace"], now,
         )
 
         await connection.execute(
@@ -635,10 +823,39 @@ async def _exercise_external_alpha_policies(connection: asyncpg.Connection) -> N
               (id,workspace_id,provider,status,external_account_id,secret_reference,
                scopes,capabilities,last_health_at,last_event_at,last_error_code,
                created_at,updated_at,version,deleted_at)
-            VALUES ($1,$2,'google','pending',NULL,NULL,'[]'::jsonb,'{}'::jsonb,
-                    NULL,NULL,NULL,$3,$3,1,NULL)
+            VALUES ($1,$2,'google','pending',$3,NULL,'[]'::jsonb,'{}'::jsonb,
+                    NULL,NULL,NULL,$4,$4,1,NULL)
             """,
-            ids["integration"], ids["workspace"], now,
+            ids["integration"], ids["workspace"], f"google-subject-{suffix}", now,
+        )
+        await _expect_unique_failure(
+            connection,
+            """
+            INSERT INTO integration_connections
+              (id,workspace_id,provider,status,external_account_id,secret_reference,
+               scopes,capabilities,last_health_at,last_event_at,last_error_code,
+               created_at,updated_at,version,deleted_at)
+            VALUES ($1,$2,'google','disconnected',$3,NULL,'[]'::jsonb,'{}'::jsonb,
+                    NULL,NULL,'revoke_pending',$4,$4,1,NULL)
+            """,
+            ids["google_conflict_integration"],
+            ids["google_conflict_workspace"],
+            f"google-subject-{suffix}",
+            now,
+        )
+        await connection.execute(
+            """
+            INSERT INTO integration_connections
+              (id,workspace_id,provider,status,external_account_id,secret_reference,
+               scopes,capabilities,last_health_at,last_event_at,last_error_code,
+               created_at,updated_at,version,deleted_at)
+            VALUES ($1,$2,'google','disconnected',$3,NULL,'[]'::jsonb,'{}'::jsonb,
+                    NULL,NULL,NULL,$4,$4,1,$4)
+            """,
+            ids["google_conflict_integration"],
+            ids["google_conflict_workspace"],
+            f"google-subject-{suffix}",
+            now,
         )
         await connection.execute(
             """
@@ -648,6 +865,49 @@ async def _exercise_external_alpha_policies(connection: asyncpg.Connection) -> N
             VALUES ($1,$2,$3,'google','rls-smoke-ciphertext','v1',$4,$4)
             """,
             ids["integration_credential"], ids["workspace"], ids["integration"], now,
+        )
+        await connection.execute(
+            """
+            INSERT INTO integration_connections
+              (id,workspace_id,provider,status,external_account_id,secret_reference,
+               scopes,capabilities,last_health_at,last_event_at,last_error_code,
+               created_at,updated_at,version,deleted_at)
+            VALUES ($1,$2,'gemini','connected',NULL,'dbenc://runtime-smoke',
+                    '[]'::jsonb,'{}'::jsonb,NULL,NULL,NULL,$3,$3,1,NULL)
+            """,
+            ids["gemini_integration"], ids["workspace"], now,
+        )
+        await connection.execute(
+            """
+            INSERT INTO integration_credentials
+              (id,workspace_id,integration_connection_id,provider,ciphertext,key_version,
+               created_at,updated_at)
+            VALUES ($1,$2,$3,'gemini','rls-smoke-gemini-ciphertext','v1',$4,$4)
+            """,
+            ids["gemini_credential"], ids["workspace"],
+            ids["gemini_integration"], now,
+        )
+        await connection.execute(
+            """
+            INSERT INTO integration_connections
+              (id,workspace_id,provider,status,external_account_id,secret_reference,
+               scopes,capabilities,last_health_at,last_event_at,last_error_code,
+               created_at,updated_at,version,deleted_at)
+            VALUES ($1,$2,'twilio','pending',NULL,NULL,'[]'::jsonb,'{}'::jsonb,
+                    NULL,NULL,NULL,$3,$3,1,NULL)
+            """,
+            ids["binding_probe_integration"], ids["workspace"], now,
+        )
+        await _expect_foreign_key_failure(
+            connection,
+            """
+            INSERT INTO integration_credentials
+              (id,workspace_id,integration_connection_id,provider,ciphertext,key_version,
+               created_at,updated_at)
+            VALUES ($1,$2,$3,'resend','mismatched-ciphertext','v1',$4,$4)
+            """,
+            ids["mismatched_credential"], ids["workspace"],
+            ids["binding_probe_integration"], now,
         )
         await connection.execute(
             """
@@ -665,10 +925,77 @@ async def _exercise_external_alpha_policies(connection: asyncpg.Connection) -> N
         ) != 1:
             raise RuntimeError("CRM integration credential RLS denied its workspace owner")
         if await connection.fetchval(
+            "SELECT count(*) FROM integration_credentials WHERE workspace_id=$1",
+            ids["workspace"],
+        ) != 2:
+            raise RuntimeError(
+                "CRM integration credential manager did not receive its expected rows"
+            )
+        if await connection.fetchval(
             "SELECT count(*) FROM integration_oauth_states WHERE id=$1",
             ids["integration_oauth_state"],
         ) != 1:
             raise RuntimeError("CRM OAuth state RLS denied its initiating user")
+
+        await connection.execute(
+            "SELECT set_config('crm.user_id', $1, true), "
+            "set_config('crm.integration_credential_provider', '', true)",
+            ids["invitee"],
+        )
+        if await connection.fetchval(
+            "SELECT count(*) FROM integration_credentials WHERE workspace_id=$1",
+            ids["workspace"],
+        ) != 0:
+            raise RuntimeError(
+                "CRM credential RLS exposed ciphertext to an ordinary sales context"
+            )
+        await connection.execute(
+            "SELECT set_config('crm.integration_credential_provider', 'gemini', true)"
+        )
+        if await connection.fetchval(
+            "SELECT count(*) FROM integration_credentials "
+            "WHERE workspace_id=$1 AND provider='gemini'",
+            ids["workspace"],
+        ) != 1:
+            raise RuntimeError(
+                "CRM Gemini runtime scope did not expose its one bound credential"
+            )
+        if await connection.fetchval(
+            "SELECT count(*) FROM integration_credentials "
+            "WHERE workspace_id=$1 AND provider='google'",
+            ids["workspace"],
+        ) != 0:
+            raise RuntimeError(
+                "CRM Gemini runtime scope exposed a different provider credential"
+            )
+
+        await connection.execute(
+            "SELECT set_config('crm.user_id', $1, true), "
+            "set_config('crm.integration_credential_provider', '', true)",
+            ids["owner"],
+        )
+        await connection.execute(
+            "UPDATE memberships SET role='viewer' WHERE id=$1",
+            ids["invitee_workspace_membership"],
+        )
+        await connection.execute(
+            "SELECT set_config('crm.user_id', $1, true), "
+            "set_config('crm.integration_credential_provider', 'gemini', true)",
+            ids["invitee"],
+        )
+        if await connection.fetchval(
+            "SELECT count(*) FROM integration_credentials WHERE workspace_id=$1",
+            ids["workspace"],
+        ) != 0:
+            raise RuntimeError(
+                "CRM credential RLS exposed ciphertext to a viewer context"
+            )
+
+        await connection.execute(
+            "SELECT set_config('crm.user_id', $1, true), "
+            "set_config('crm.integration_credential_provider', '', true)",
+            ids["owner"],
+        )
 
         await connection.execute(
             "SELECT set_config('crm.user_id', '', true), "

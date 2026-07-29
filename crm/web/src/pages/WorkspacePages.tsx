@@ -155,6 +155,11 @@ function safeTimezone(value: string | undefined, fallback: string) {
   return 'UTC';
 }
 
+function apiUtcDate(value: string) {
+  const hasExplicitZone = /(?:Z|[+-]\d{2}:\d{2})$/i.test(value);
+  return new Date(hasExplicitZone ? value : `${value}Z`);
+}
+
 export function CalendarPage() {
   const { calendars, appointments, contacts, createCalendar, refreshAlpha, workspace, mode } = useCRM();
   const [createOpen, setCreateOpen] = useState(false);
@@ -191,8 +196,8 @@ export function CalendarPage() {
   const upcoming = appointments
     .filter((item) => (
       item.status !== 'cancelled' || item.provider_sync_status === 'conflict'
-    ) && new Date(item.start_at).getTime() >= Date.now())
-    .sort((a, b) => a.start_at.localeCompare(b.start_at));
+    ) && apiUtcDate(item.start_at).getTime() >= Date.now())
+    .sort((a, b) => apiUtcDate(a.start_at).getTime() - apiUtcDate(b.start_at).getTime());
   const scheduledCount = upcoming.filter((item) => item.status !== 'cancelled').length;
   const attentionCount = upcoming.filter((item) => (
     item.provider_sync_status === 'conflict'
@@ -318,7 +323,8 @@ export function CalendarPage() {
       const eventUrl = safeGoogleEventUrl(appointment.provider_event_url);
       const contact = contacts.find((item) => item.id === appointment.contact_id);
       const contactName = appointment.contact_name || `${appointment.first_name || contact?.first_name || ''} ${appointment.last_name || contact?.last_name || ''}`.trim() || appointment.email || contact?.email || 'Booked guest';
-      return <div key={appointment.id}><span className="appointment-date"><strong>{new Date(appointment.start_at).toLocaleDateString([], { day: '2-digit', timeZone: timezone })}</strong><small>{new Date(appointment.start_at).toLocaleDateString([], { month: 'short', timeZone: timezone })}</small></span><div><strong>{contactName}</strong><small>{new Date(appointment.start_at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZone: timezone, timeZoneName: 'short' })} · {timezone}</small></div><Pill tone={appointment.status === 'cancelled' ? 'rose' : 'green'}>{appointment.status}</Pill><span><Pill tone={sync.tone}>{sync.label}</Pill>{eventUrl && <> · <a href={eventUrl} target="_blank" rel="noreferrer">Open event</a></>}</span></div>;
+      const startsAt = apiUtcDate(appointment.start_at);
+      return <div key={appointment.id}><span className="appointment-date"><strong>{startsAt.toLocaleDateString([], { day: '2-digit', timeZone: timezone })}</strong><small>{startsAt.toLocaleDateString([], { month: 'short', timeZone: timezone })}</small></span><div><strong>{contactName}</strong><small>{startsAt.toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZone: timezone, timeZoneName: 'short' })} · {timezone}</small></div><Pill tone={appointment.status === 'cancelled' ? 'rose' : 'green'}>{appointment.status}</Pill><span><Pill tone={sync.tone}>{sync.label}</Pill>{eventUrl && <> · <a href={eventUrl} target="_blank" rel="noreferrer">Open event</a></>}</span></div>;
     })}{!upcoming.length && <EmptyState title="No appointments yet" description="Share a public booking link to receive your first appointment." />}</section>
     <section className="sandbox-notice"><ShieldCheck size={17} /><span><strong>Google scheduling is live only for calendars linked below.</strong> Those calendars block Google busy times and create guest invitations automatically. CRM-only calendars stay internal; Microsoft scheduling remains preview-only.</span></section>
     {createOpen && <Modal title="Create a booking calendar" description="Choose where confirmed appointments should be written, then set the public schedule’s duration and timezone." onClose={() => { if (!creating) { rotateCalendarSubmissionKey(); setCreateOpen(false); } }}><form className="modal-form" onSubmit={submit}><label>Calendar name<input required disabled={creating} value={form.name} onChange={(event) => updateCalendarForm({ ...form, name: event.target.value })} /></label><label>Public slug<input required disabled={creating} pattern="[a-z0-9-]+" value={form.slug} onChange={(event) => updateCalendarForm({ ...form, slug: event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-') })} /></label><label>Scheduling destination<select aria-label="Scheduling destination" disabled={creating} value={form.destination} onChange={(event) => selectDestination(event.target.value)}><option value="crm">CRM only — no external invitation</option>{googleCalendars.map((calendar) => <option key={calendar.id} value={`google:${calendar.id}`}>Google · {calendar.summary}{calendar.primary ? ' (Primary)' : ''}</option>)}</select><small>{loadingGoogle ? 'Checking your connected Google account…' : form.destination.startsWith('google:') ? 'Bookings check Google free/busy and send a Google Calendar invitation.' : 'Bookings stay in CRM and do not create an external event.'}</small></label>{googleError && <div className="integration-boundary"><ShieldCheck size={15} /><span>Google is unavailable: {googleError} <Link to={`/app/${workspace?.slug || 'workspace'}/integrations?provider=google`}>Open integration setup</Link></span></div>}{!loadingGoogle && !googleError && mode === 'authenticated' && !googleCalendars.length && <div className="integration-boundary"><ShieldCheck size={15} /><span>No writable Google calendars were found. You can create a CRM-only calendar or <Link to={`/app/${workspace?.slug || 'workspace'}/integrations?provider=google`}>review the Google connection</Link>.</span></div>}<div className="form-row"><label>Duration<select disabled={creating} value={form.duration} onChange={(event) => updateCalendarForm({ ...form, duration: event.target.value })}><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60">60 minutes</option></select></label><label>Calendar timezone<input aria-label="Calendar timezone" required disabled={creating} value={form.timezone} onChange={(event) => updateCalendarForm({ ...form, timezone: event.target.value })} /><small>Availability and confirmation times use this IANA timezone.</small></label></div>{error && <div className="form-error">{error}</div>}<div className="modal-form__actions"><Button type="button" variant="ghost" disabled={creating} onClick={() => { rotateCalendarSubmissionKey(); setCreateOpen(false); }}>Cancel</Button><Button type="submit" disabled={creating}>{creating ? 'Creating…' : 'Create calendar'}</Button></div></form></Modal>}

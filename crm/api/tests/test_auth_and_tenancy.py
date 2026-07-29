@@ -10,8 +10,13 @@ from sqlalchemy import select
 
 import crm.api.platform_owner as platform_owner_module
 import crm.api.routers.auth_lifecycle as auth_lifecycle_module
+from crm.api.app import _safe_validation_location
 from crm.api.config import Settings
 from crm.api.database import SessionFactory, set_tenant_user
+from crm.api.dependencies import (
+    INTEGRATION_CREDENTIALS_WRITE_PERMISSION,
+    has_permission,
+)
 from crm.api.models import (
     AuditEvent,
     AuthActionToken,
@@ -30,6 +35,9 @@ from crm.api.platform_owner import (
     reset_platform_owner_password,
 )
 from crm.api.security import (
+    ACCESS_COOKIE_PATH,
+    CSRF_COOKIE_PATH,
+    REFRESH_COOKIE_PATH,
     hash_action_credential,
     hash_password_async,
     hash_token,
@@ -37,6 +45,75 @@ from crm.api.security import (
 )
 
 from .conftest import csrf_headers, signup
+
+
+def _active_set_cookie(response, name: str) -> str:
+    matches = [
+        value
+        for value in response.headers.get_list("set-cookie")
+        if value.startswith(f"{name}=") and "Max-Age=0" not in value
+    ]
+    assert len(matches) == 1
+    return matches[0]
+
+
+async def test_validation_errors_never_echo_secret_input_or_context(
+    client: AsyncClient,
+) -> None:
+    secret = "sk_live_NEVER_ECHO_" + ("z" * 400)
+    malformed_payloads = (
+        {"email": "owner@example.com", "password": secret},
+        {"email": "owner@example.com", "password": {"nested": secret}},
+    )
+
+    for payload in malformed_payloads:
+        response = await client.post("/api/crm/v1/auth/login", json=payload)
+
+        assert response.status_code == 422
+        assert secret not in response.text
+        errors = response.json()["detail"]
+        assert errors
+        assert all(set(error) == {"loc", "type", "msg"} for error in errors)
+        assert "input" not in response.text
+        assert "ctx" not in response.text
+
+
+def test_validation_locations_never_echo_user_controlled_field_names() -> None:
+    secret_shaped_key = "sk_live_NEVER_ECHO_123456789"
+
+    assert _safe_validation_location("body", index=0) == "body"
+    assert _safe_validation_location(secret_shaped_key, index=1) == "field"
+
+
+def test_integration_credential_write_permission_is_admin_only_by_default() -> None:
+    for role in ("organization_owner", "organization_admin", "workspace_admin"):
+        assert has_permission(
+            Membership(role=role, permissions=[]),
+            INTEGRATION_CREDENTIALS_WRITE_PERMISSION,
+        )
+
+    for role in (
+        "billing_admin",
+        "sales",
+        "marketing",
+        "support",
+        "operations",
+        "analyst",
+        "viewer",
+        "portal_customer",
+    ):
+        assert not has_permission(
+            Membership(role=role, permissions=[]),
+            INTEGRATION_CREDENTIALS_WRITE_PERMISSION,
+        )
+
+    assert has_permission(
+        Membership(
+            role="viewer",
+            permissions=[INTEGRATION_CREDENTIALS_WRITE_PERMISSION],
+        ),
+        INTEGRATION_CREDENTIALS_WRITE_PERMISSION,
+    )
 
 
 async def test_health_plans_signup_me_refresh_and_logout(client: AsyncClient) -> None:
@@ -75,6 +152,53 @@ async def test_health_plans_signup_me_refresh_and_logout(client: AsyncClient) ->
     )
     assert logged_out.status_code == 204
     assert not client.cookies.get("crm_access")
+
+
+async def test_session_cookies_are_scoped_to_the_crm_surfaces(
+    client: AsyncClient,
+) -> None:
+    response = await client.post(
+        "/api/crm/v1/auth/signup",
+        json={
+            "email": "cookie-boundary@example.com",
+            "password": "correct-horse-123",
+            "full_name": "Cookie Boundary",
+            "organization_name": "Cookie Boundary Company",
+            "workspace_name": "Main Workspace",
+            "plan_code": "starter",
+        },
+    )
+    assert response.status_code == 201, response.text
+
+    access = _active_set_cookie(response, "crm_access")
+    refresh = _active_set_cookie(response, "crm_refresh")
+    csrf = _active_set_cookie(response, "crm_csrf")
+    assert f"Path={ACCESS_COOKIE_PATH}" in access
+    assert f"Path={REFRESH_COOKIE_PATH}" in refresh
+    assert f"Path={CSRF_COOKIE_PATH}" in csrf
+    assert "HttpOnly" in access
+    assert "HttpOnly" in refresh
+    assert "HttpOnly" not in csrf
+
+    crm_page_request = client.build_request("GET", "/crm/login")
+    crm_page_cookies = crm_page_request.headers.get("cookie", "")
+    assert "crm_csrf=" in crm_page_cookies
+    assert "crm_access=" not in crm_page_cookies
+    assert "crm_refresh=" not in crm_page_cookies
+
+    # The readable /crm cookie is intentionally absent from the API Cookie
+    # header. Its value must still validate when copied into X-CSRF-Token.
+    refresh_request = client.build_request(
+        "POST",
+        "/api/crm/v1/auth/refresh",
+        headers=csrf_headers(client),
+    )
+    api_cookies = refresh_request.headers.get("cookie", "")
+    assert "crm_access=" in api_cookies
+    assert "crm_refresh=" in api_cookies
+    assert "crm_csrf=" not in api_cookies
+    refresh_response = await client.send(refresh_request)
+    assert refresh_response.status_code == 200, refresh_response.text
 
 
 def test_generated_ids_are_uuidv7() -> None:
@@ -167,8 +291,15 @@ async def test_refresh_reuse_revokes_its_rotated_family(client: AsyncClient) -> 
 
     client.cookies.delete("crm_refresh")
     client.cookies.delete("crm_csrf")
-    client.cookies.set("crm_refresh", old_refresh, domain="testserver.local", path="/")
-    client.cookies.set("crm_csrf", old_csrf, domain="testserver.local", path="/")
+    client.cookies.set(
+        "crm_refresh",
+        old_refresh,
+        domain="testserver.local",
+        path=REFRESH_COOKIE_PATH,
+    )
+    client.cookies.set(
+        "crm_csrf", old_csrf, domain="testserver.local", path=CSRF_COOKIE_PATH
+    )
     replay = await client.post(
         "/api/crm/v1/auth/refresh", headers={"X-CSRF-Token": old_csrf}
     )
@@ -180,8 +311,15 @@ async def test_refresh_reuse_revokes_its_rotated_family(client: AsyncClient) -> 
 
     client.cookies.delete("crm_refresh")
     client.cookies.delete("crm_csrf")
-    client.cookies.set("crm_refresh", new_refresh, domain="testserver.local", path="/")
-    client.cookies.set("crm_csrf", new_csrf, domain="testserver.local", path="/")
+    client.cookies.set(
+        "crm_refresh",
+        new_refresh,
+        domain="testserver.local",
+        path=REFRESH_COOKIE_PATH,
+    )
+    client.cookies.set(
+        "crm_csrf", new_csrf, domain="testserver.local", path=CSRF_COOKIE_PATH
+    )
     family_revoked = await client.post(
         "/api/crm/v1/auth/refresh", headers={"X-CSRF-Token": new_csrf}
     )
@@ -204,15 +342,29 @@ async def test_logout_revokes_the_full_rotated_device_family(client: AsyncClient
 
     client.cookies.delete("crm_refresh")
     client.cookies.delete("crm_csrf")
-    client.cookies.set("crm_refresh", old_refresh, domain="testserver.local", path="/")
-    client.cookies.set("crm_csrf", old_csrf, domain="testserver.local", path="/")
+    client.cookies.set(
+        "crm_refresh",
+        old_refresh,
+        domain="testserver.local",
+        path=REFRESH_COOKIE_PATH,
+    )
+    client.cookies.set(
+        "crm_csrf", old_csrf, domain="testserver.local", path=CSRF_COOKIE_PATH
+    )
     logged_out = await client.post(
         "/api/crm/v1/auth/logout", headers={"X-CSRF-Token": old_csrf}
     )
     assert logged_out.status_code == 204
 
-    client.cookies.set("crm_refresh", new_refresh, domain="testserver.local", path="/")
-    client.cookies.set("crm_csrf", new_csrf, domain="testserver.local", path="/")
+    client.cookies.set(
+        "crm_refresh",
+        new_refresh,
+        domain="testserver.local",
+        path=REFRESH_COOKIE_PATH,
+    )
+    client.cookies.set(
+        "crm_csrf", new_csrf, domain="testserver.local", path=CSRF_COOKIE_PATH
+    )
     revoked = await client.post(
         "/api/crm/v1/auth/refresh", headers={"X-CSRF-Token": new_csrf}
     )
@@ -712,7 +864,7 @@ async def test_setup_required_blocks_stale_access_and_refresh_sessions(
         "crm_access",
         stale_access,
         domain="testserver.local",
-        path="/",
+        path=ACCESS_COOKIE_PATH,
     )
     blocked_me = await client.get("/api/crm/v1/auth/me")
     assert blocked_me.status_code == 428
@@ -759,7 +911,7 @@ async def test_pre_provision_access_token_cannot_revive_after_setup_completion(
         "crm_access",
         stale_access,
         domain="testserver.local",
-        path="/",
+        path=ACCESS_COOKIE_PATH,
     )
     replay = await client.get("/api/crm/v1/auth/me")
     assert replay.status_code == 401

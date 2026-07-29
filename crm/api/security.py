@@ -19,6 +19,9 @@ ACCESS_COOKIE = "crm_access"
 REFRESH_COOKIE = "crm_refresh"
 CSRF_COOKIE = "crm_csrf"
 CSRF_HEADER = "X-CSRF-Token"
+ACCESS_COOKIE_PATH = "/api/crm/v1"
+REFRESH_COOKIE_PATH = "/api/crm/v1/auth"
+CSRF_COOKIE_PATH = "/crm"
 JWT_ALGORITHM = "HS256"
 
 password_hasher = PasswordHasher(time_cost=3, memory_cost=65_536, parallelism=2)
@@ -166,57 +169,98 @@ def session_version_matches(payload: dict[str, Any], user_version: int) -> bool:
     )
 
 
-def require_csrf(request: Request, payload: dict[str, Any]) -> None:
-    cookie_value = request.cookies.get(CSRF_COOKIE)
+def require_csrf(request: Request, payload: dict[str, Any]) -> str:
+    """Validate a caller-readable token against the signed session claim.
+
+    The readable CSRF cookie is deliberately scoped to ``/crm`` so it is not
+    attached to API requests. The CRM client copies that value into this
+    non-simple request header, and the signed access/refresh JWT authenticates
+    its hash. This keeps CSRF validation independent from API cookie-path
+    matching without weakening the token binding.
+    """
+
     header_value = request.headers.get(CSRF_HEADER)
     if (
-        not cookie_value
-        or not header_value
-        or not hmac.compare_digest(cookie_value, header_value)
-        or not hmac.compare_digest(hash_token(cookie_value), str(payload.get("csrf", "")))
+        not header_value
+        or not hmac.compare_digest(
+            hash_token(header_value), str(payload.get("csrf", ""))
+        )
     ):
         raise HTTPException(status_code=403, detail="CSRF validation failed")
+    return header_value
+
+
+def _cookie_options(*, path: str) -> dict[str, Any]:
+    settings = get_settings()
+    return {
+        "secure": settings.cookie_secure,
+        "samesite": settings.cookie_samesite,
+        "path": path,
+    }
+
+
+def _delete_legacy_root_cookies(response: Response) -> None:
+    """Expire the pre-boundary root cookies during a rolling deployment."""
+
+    response.delete_cookie(
+        ACCESS_COOKIE,
+        httponly=True,
+        **_cookie_options(path="/"),
+    )
+    response.delete_cookie(
+        REFRESH_COOKIE,
+        httponly=True,
+        **_cookie_options(path="/"),
+    )
+    response.delete_cookie(
+        CSRF_COOKIE,
+        httponly=False,
+        **_cookie_options(path="/"),
+    )
 
 
 def set_session_cookies(
     response: Response, *, access_token: str, refresh_token: str, csrf_token: str
 ) -> None:
     settings = get_settings()
-    common = {
-        "secure": settings.cookie_secure,
-        "samesite": settings.cookie_samesite,
-        "path": "/",
-    }
+    _delete_legacy_root_cookies(response)
     response.set_cookie(
         ACCESS_COOKIE,
         access_token,
         httponly=True,
         max_age=settings.access_token_ttl_seconds,
-        **common,
+        **_cookie_options(path=ACCESS_COOKIE_PATH),
     )
     response.set_cookie(
         REFRESH_COOKIE,
         refresh_token,
         httponly=True,
         max_age=settings.refresh_token_ttl_seconds,
-        **common,
+        **_cookie_options(path=REFRESH_COOKIE_PATH),
     )
     response.set_cookie(
         CSRF_COOKIE,
         csrf_token,
         httponly=False,
         max_age=settings.refresh_token_ttl_seconds,
-        **common,
+        **_cookie_options(path=CSRF_COOKIE_PATH),
     )
 
 
 def clear_session_cookies(response: Response) -> None:
-    settings = get_settings()
-    common = {
-        "secure": settings.cookie_secure,
-        "samesite": settings.cookie_samesite,
-        "path": "/",
-    }
-    response.delete_cookie(ACCESS_COOKIE, httponly=True, **common)
-    response.delete_cookie(REFRESH_COOKIE, httponly=True, **common)
-    response.delete_cookie(CSRF_COOKIE, httponly=False, **common)
+    response.delete_cookie(
+        ACCESS_COOKIE,
+        httponly=True,
+        **_cookie_options(path=ACCESS_COOKIE_PATH),
+    )
+    response.delete_cookie(
+        REFRESH_COOKIE,
+        httponly=True,
+        **_cookie_options(path=REFRESH_COOKIE_PATH),
+    )
+    response.delete_cookie(
+        CSRF_COOKIE,
+        httponly=False,
+        **_cookie_options(path=CSRF_COOKIE_PATH),
+    )
+    _delete_legacy_root_cookies(response)

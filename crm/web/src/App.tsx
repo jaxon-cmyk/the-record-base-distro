@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect } from 'react';
 import { Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { useCRM } from './state/CRMContext';
-import { AuthPage, EnterprisePage, LandingPage, OnboardingPage } from './pages/PublicPages';
+import { AuthPage, EnterprisePage, LandingPage, OnboardingPage, PublicInfoPage } from './pages/PublicPages';
 import { ContactsPage, DashboardPage, PipelinesPage, TasksPage } from './pages/CorePages';
 import { AutomationsPage, CalendarPage, FormsPage, InboxPage, ProjectsPage, ReportsPage, SitesPage, TicketsPage } from './pages/WorkspacePages';
 import { AgencyPage, PortalPage, SettingsPage } from './pages/ManagementPages';
@@ -77,6 +77,9 @@ export default function App() {
     <Route path="/login" element={<AuthPage variant="login" />} />
     <Route path="/signup" element={<AuthPage variant="signup" />} />
     <Route path="/enterprise" element={<EnterprisePage />} />
+    <Route path="/privacy" element={<PublicInfoPage kind="privacy" />} />
+    <Route path="/terms" element={<PublicInfoPage kind="terms" />} />
+    <Route path="/status" element={<PublicInfoPage kind="status" />} />
     <Route path="/reset-password" element={<PasswordResetPage />} />
     <Route path="/verify-email" element={<EmailVerificationPage />} />
     <Route path="/accept-invitation" element={<InvitationAcceptPage />} />

@@ -164,9 +164,19 @@ async def _calendar_idempotency_replay(
     return CalendarRead.model_validate(existing.response_body)
 
 
-async def _calendar_by_slug(db: AsyncSession, slug: str, *, lock: bool = False) -> Calendar:
-    query = select(Calendar).where(
-        Calendar.slug == slug,
+async def _calendar_by_slug(
+    db: AsyncSession,
+    workspace_slug: str,
+    calendar_slug: str,
+    *,
+    lock: bool = False,
+) -> Calendar:
+    query = select(Calendar).join(
+        Workspace, Workspace.id == Calendar.workspace_id
+    ).where(
+        Workspace.slug == workspace_slug,
+        Workspace.deleted_at.is_(None),
+        Calendar.slug == calendar_slug,
         Calendar.is_active.is_(True),
         Calendar.deleted_at.is_(None),
     )
@@ -413,12 +423,17 @@ async def create_calendar(
     return calendar
 
 
-@router.get("/public/booking/{slug}", response_model=PublicCalendar)
+@router.get(
+    "/public/booking/{workspace_slug}/{calendar_slug}",
+    response_model=PublicCalendar,
+)
 async def public_calendar(
-    slug: str, db: Annotated[AsyncSession, Depends(get_db)]
+    workspace_slug: str,
+    calendar_slug: str,
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> PublicCalendar:
-    await set_public_calendar(db, slug)
-    calendar = await _calendar_by_slug(db, slug)
+    await set_public_calendar(db, calendar_slug)
+    calendar = await _calendar_by_slug(db, workspace_slug, calendar_slug)
     return PublicCalendar(
         name=calendar.name,
         slug=calendar.slug,
@@ -429,15 +444,19 @@ async def public_calendar(
     )
 
 
-@router.get("/public/booking/{slug}/slots", response_model=AvailabilitySlots)
+@router.get(
+    "/public/booking/{workspace_slug}/{calendar_slug}/slots",
+    response_model=AvailabilitySlots,
+)
 async def public_slots(
-    slug: str,
+    workspace_slug: str,
+    calendar_slug: str,
     request: Request,
     date_value: date = Query(alias="date"),
     db: Annotated[AsyncSession, Depends(get_db)] = None,
 ) -> AvailabilitySlots:
-    await set_public_calendar(db, slug)
-    calendar = await _calendar_by_slug(db, slug)
+    await set_public_calendar(db, calendar_slug)
+    calendar = await _calendar_by_slug(db, workspace_slug, calendar_slug)
     _validate_public_booking_date(calendar, date_value)
     if calendar.provider == "google":
         await public_write_rate_limiter.check_read(
@@ -466,11 +485,12 @@ def _booking_response(appointment: Appointment) -> BookingResponse:
 
 
 @router.get(
-    "/public/booking/{slug}/bookings/{appointment_id}",
+    "/public/booking/{workspace_slug}/{calendar_slug}/bookings/{appointment_id}",
     response_model=BookingResponse,
 )
 async def public_booking_status(
-    slug: str,
+    workspace_slug: str,
+    calendar_slug: str,
     appointment_id: Annotated[str, Path(min_length=36, max_length=36)],
     request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -478,13 +498,14 @@ async def public_booking_status(
     """Return only the booking created by this browser's original request.
 
     Appointment IDs are unguessable UUIDs, while the original idempotency key
-    acts as a second bearer secret and never appears in the URL. The calendar
-    slug also keeps PostgreSQL public RLS scoped to exactly one workspace.
+    acts as a second bearer secret and never appears in the URL. PostgreSQL RLS
+    is scoped by the globally unique calendar slug, then the route's workspace
+    slug is independently matched before any booking state is returned.
     """
 
     key = require_idempotency_key(request)
-    await set_public_calendar(db, slug)
-    calendar = await _calendar_by_slug(db, slug)
+    await set_public_calendar(db, calendar_slug)
+    calendar = await _calendar_by_slug(db, workspace_slug, calendar_slug)
     await public_write_rate_limiter.check_read(
         purpose=PUBLIC_BOOKING_STATUS_PURPOSE,
         ip_address=request.client.host[:64] if request.client else "unknown",
@@ -507,19 +528,22 @@ async def public_booking_status(
 
 
 @router.post(
-    "/public/booking/{slug}/bookings",
+    "/public/booking/{workspace_slug}/{calendar_slug}/bookings",
     response_model=BookingResponse,
     status_code=status.HTTP_201_CREATED,
 )
 async def create_booking(
-    slug: str,
+    workspace_slug: str,
+    calendar_slug: str,
     payload: BookingCreate,
     request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> BookingResponse:
     key = require_idempotency_key(request)
-    await set_public_calendar(db, slug)
-    calendar = await _calendar_by_slug(db, slug, lock=True)
+    await set_public_calendar(db, calendar_slug)
+    calendar = await _calendar_by_slug(
+        db, workspace_slug, calendar_slug, lock=True
+    )
     request_hash = _booking_request_hash(payload, calendar_timezone=calendar.timezone)
     existing = await db.scalar(
         select(Appointment).where(
@@ -563,7 +587,7 @@ async def create_booking(
     await public_write_rate_limiter.check(
         purpose="public-booking",
         ip_address=request.client.host[:64] if request.client else "unknown",
-        target=calendar.slug,
+        target=f"calendar:{calendar.id}",
         identity=str(payload.email),
     )
     start_at = as_utc(payload.start_at)
@@ -642,7 +666,7 @@ async def create_booking(
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        await set_public_calendar(db, slug)
+        await set_public_calendar(db, calendar_slug)
         replay = await db.scalar(
             select(Appointment).where(
                 Appointment.calendar_id == calendar.id,

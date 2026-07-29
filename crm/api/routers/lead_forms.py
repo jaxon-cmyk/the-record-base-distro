@@ -201,20 +201,35 @@ async def publish_lead_form(
     return form
 
 
-@router.get("/public/forms/{slug}", response_model=PublicLeadForm)
-async def public_lead_form(
-    slug: str, db: Annotated[AsyncSession, Depends(get_db)]
-) -> PublicLeadForm:
-    await set_public_form(db, slug)
+async def _public_form_by_slug(
+    db: AsyncSession, workspace_slug: str, form_slug: str
+) -> LeadForm:
     form = await db.scalar(
-        select(LeadForm).where(
-            LeadForm.slug == slug,
+        select(LeadForm)
+        .join(Workspace, Workspace.id == LeadForm.workspace_id)
+        .where(
+            Workspace.slug == workspace_slug,
+            Workspace.deleted_at.is_(None),
+            LeadForm.slug == form_slug,
             LeadForm.status == "published",
             LeadForm.deleted_at.is_(None),
         )
     )
     if not form:
         raise HTTPException(status_code=404, detail="Lead form not found")
+    return form
+
+
+@router.get(
+    "/public/forms/{workspace_slug}/{form_slug}", response_model=PublicLeadForm
+)
+async def public_lead_form(
+    workspace_slug: str,
+    form_slug: str,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> PublicLeadForm:
+    await set_public_form(db, form_slug)
+    form = await _public_form_by_slug(db, workspace_slug, form_slug)
     return PublicLeadForm(name=form.name, slug=form.slug, fields=form.fields)
 
 
@@ -228,12 +243,13 @@ def _submission_response(submission: LeadSubmission) -> LeadSubmissionResponse:
 
 
 @router.post(
-    "/public/forms/{slug}/submissions",
+    "/public/forms/{workspace_slug}/{form_slug}/submissions",
     response_model=LeadSubmissionResponse,
     status_code=status.HTTP_201_CREATED,
 )
 async def submit_lead_form(
-    slug: str,
+    workspace_slug: str,
+    form_slug: str,
     payload: PublicLeadSubmission,
     request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -241,16 +257,8 @@ async def submit_lead_form(
     key = require_idempotency_key(request)
     if not payload.email and not payload.phone:
         raise HTTPException(status_code=422, detail="Email or phone is required")
-    await set_public_form(db, slug)
-    form = await db.scalar(
-        select(LeadForm).where(
-            LeadForm.slug == slug,
-            LeadForm.status == "published",
-            LeadForm.deleted_at.is_(None),
-        )
-    )
-    if not form:
-        raise HTTPException(status_code=404, detail="Lead form not found")
+    await set_public_form(db, form_slug)
+    form = await _public_form_by_slug(db, workspace_slug, form_slug)
     existing = await db.scalar(
         select(LeadSubmission).where(
             LeadSubmission.form_id == form.id,
@@ -264,7 +272,7 @@ async def submit_lead_form(
     await public_write_rate_limiter.check(
         purpose="lead-form-submission",
         ip_address=request.client.host[:64] if request.client else "unknown",
-        target=form.slug,
+        target=f"form:{form.id}",
         identity=str(payload.email or payload.phone or "unknown"),
     )
     workspace = await db.scalar(
@@ -369,7 +377,7 @@ async def submit_lead_form(
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        await set_public_form(db, slug)
+        await set_public_form(db, form_slug)
         replay = await db.scalar(
             select(LeadSubmission).where(
                 LeadSubmission.form_id == form.id,

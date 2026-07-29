@@ -40,6 +40,57 @@ export type IntegrationStatus = {
   last_error_code?: string | null;
 };
 
+export type BYOIntegrationProvider = 'twilio' | 'resend' | 'gemini';
+
+export type IntegrationCredentialField = {
+  name: string;
+  label: string;
+  input_type: 'text' | 'password' | 'email';
+  required: boolean;
+  placeholder: string;
+  help: string;
+};
+
+export type IntegrationCredentialConfiguration = {
+  provider: BYOIntegrationProvider;
+  name: string;
+  configured: boolean;
+  connection_status: 'not_connected' | 'pending' | 'connected' | 'degraded' | 'disconnected';
+  account_hint: string | null;
+  configured_fields: string[];
+  verification_mode: 'read_only' | 'controlled_send';
+  requires_test_recipient: boolean;
+  fields: IntegrationCredentialField[];
+  last_health_at: string | null;
+  last_error_code: string | null;
+};
+
+export type TwilioCredentialInput = {
+  provider: 'twilio';
+  account_sid: string;
+  api_key_sid: string;
+  api_key_secret: string;
+  messaging_service_sid: string;
+};
+
+export type ResendCredentialInput = {
+  provider: 'resend';
+  api_key: string;
+  from_address: string;
+  test_recipient: string;
+};
+
+export type GeminiCredentialInput = {
+  provider: 'gemini';
+  api_key: string;
+  model: string;
+};
+
+export type IntegrationCredentialInput =
+  | TwilioCredentialInput
+  | ResendCredentialInput
+  | GeminiCredentialInput;
+
 export type GoogleAuthorizationSession = {
   authorization_url: string;
   expires_at: string;
@@ -63,6 +114,8 @@ export type GoogleDisconnectResult = {
   provider: 'google';
   connection_status: 'disconnected';
   revoked: boolean;
+  local_access_disabled: boolean;
+  cleanup_pending: boolean;
 };
 
 export type AIPolicy = {
@@ -118,11 +171,27 @@ export type AIAgentRun = {
   completed_at?: string | null;
 };
 
+export type AIUsageBudget = {
+  id: ID | null;
+  workspace_id: ID;
+  period_start: string;
+  period_end: string;
+  version: number;
+  budget_cents: number;
+  spent_cents: number;
+  remaining_cents: number;
+  hard_limit: true;
+  auto_replenish_cents: number;
+  created_at: string | null;
+  updated_at: string | null;
+};
+
 export type Membership = {
   id: ID;
   role: string;
   organization_id: ID;
   workspace_ids?: ID[];
+  permissions?: string[];
 };
 
 export type AuthPayload = {

@@ -1,13 +1,22 @@
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Any, Literal
+from datetime import datetime, timezone
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, field_validator
 
 
 class ORMModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
+
+
+def _as_utc(value: datetime | None) -> datetime | None:
+    """Keep the public timestamp contract explicit even when SQLite drops tzinfo."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 
 class VersionedRead(ORMModel):
@@ -60,6 +69,73 @@ class IntegrationStatusRead(BaseModel):
     last_error_code: str | None = None
 
 
+class IntegrationCredentialFieldRead(BaseModel):
+    name: str
+    label: str
+    input_type: Literal["text", "password", "email"]
+    required: bool = True
+    placeholder: str = ""
+    help: str = ""
+
+
+class IntegrationCredentialConfigurationRead(BaseModel):
+    provider: Literal["twilio", "resend", "gemini"]
+    name: str
+    configured: bool
+    connection_status: Literal[
+        "not_connected", "pending", "connected", "degraded", "disconnected"
+    ]
+    account_hint: str | None = None
+    configured_fields: list[str] = Field(default_factory=list)
+    verification_mode: Literal["read_only", "controlled_send"]
+    requires_test_recipient: bool = False
+    fields: list[IntegrationCredentialFieldRead] = Field(default_factory=list)
+    last_health_at: datetime | None = None
+    last_error_code: str | None = None
+
+
+class _IntegrationCredentialWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class TwilioCredentialWrite(_IntegrationCredentialWrite):
+    provider: Literal["twilio"]
+    account_sid: str = Field(min_length=34, max_length=34)
+    api_key_sid: str = Field(min_length=34, max_length=34)
+    api_key_secret: SecretStr = Field(min_length=20, max_length=512)
+    messaging_service_sid: str = Field(min_length=34, max_length=34)
+
+
+class ResendCredentialWrite(_IntegrationCredentialWrite):
+    provider: Literal["resend"]
+    api_key: SecretStr = Field(min_length=20, max_length=512)
+    from_address: str = Field(min_length=3, max_length=320)
+    test_recipient: EmailStr
+
+
+class GeminiCredentialWrite(_IntegrationCredentialWrite):
+    provider: Literal["gemini"]
+    api_key: SecretStr = Field(min_length=20, max_length=512)
+    model: str = Field(
+        default="gemini-3.6-flash",
+        min_length=1,
+        max_length=80,
+        pattern=r"^[A-Za-z0-9._-]+$",
+    )
+
+
+IntegrationCredentialWrite = Annotated[
+    TwilioCredentialWrite | ResendCredentialWrite | GeminiCredentialWrite,
+    Field(discriminator="provider"),
+]
+
+
+class IntegrationCredentialTestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    test_recipient: EmailStr | None = None
+
+
 class OAuthAuthorizationRead(BaseModel):
     authorization_url: str
     expires_at: datetime
@@ -85,6 +161,8 @@ class IntegrationDisconnectRead(BaseModel):
     provider: str
     connection_status: Literal["disconnected"] = "disconnected"
     revoked: bool
+    local_access_disabled: bool = True
+    cleanup_pending: bool = False
 
 
 class AIPolicyUpdate(BaseModel):
@@ -116,6 +194,12 @@ class AIPolicyRead(VersionedRead):
     provider: str = "gemini"
     model: str
     provider_configured: bool
+    usage_budget_required: bool = True
+    provider_side_spend_cap: bool = False
+    cost_estimate_only: bool = True
+    input_cost_cents_per_million: int
+    output_cost_cents_per_million: int
+    platform_fee_percent: int
 
 
 class AISalesAgentRequest(BaseModel):
@@ -472,6 +556,29 @@ class UsageSummary(BaseModel):
     categories: list[UsageCategorySummary]
     plan_code: str
     plan_entitlements: dict[str, Any]
+
+
+class UsageBudgetRead(BaseModel):
+    id: str | None
+    workspace_id: str
+    period_start: datetime
+    period_end: datetime
+    version: int
+    budget_cents: int
+    spent_cents: int
+    remaining_cents: int
+    hard_limit: bool
+    auto_replenish_cents: int
+    created_at: datetime | None
+    updated_at: datetime | None
+
+
+class UsageBudgetUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: int = Field(ge=0)
+    budget_cents: int = Field(ge=0, le=100_000_000)
+    hard_limit: Literal[True] = True
 
 
 BillingInterval = Literal["monthly", "annual"]
@@ -920,6 +1027,11 @@ class AppointmentRead(VersionedRead):
     provider_last_error_code: str | None
     provider_synced_at: datetime | None
 
+    @field_validator("start_at", "end_at", "provider_synced_at")
+    @classmethod
+    def normalize_appointment_timestamps(cls, value: datetime | None) -> datetime | None:
+        return _as_utc(value)
+
 
 class AppointmentPage(BaseModel):
     items: list[AppointmentRead]
@@ -935,6 +1047,13 @@ class BookingResponse(BaseModel):
     provider: str
     provider_sync_status: str
     provider_event_url: str | None = None
+
+    @field_validator("start_at", "end_at")
+    @classmethod
+    def normalize_booking_timestamps(cls, value: datetime) -> datetime:
+        normalized = _as_utc(value)
+        assert normalized is not None
+        return normalized
 
 
 WorkflowTrigger = Literal["lead.created"]

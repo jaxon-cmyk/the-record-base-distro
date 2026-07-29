@@ -42,7 +42,6 @@ from ..schemas import (
     WorkspaceRead,
 )
 from ..security import (
-    CSRF_COOKIE,
     REFRESH_COOKIE,
     action_credential_hashes,
     clear_session_cookies,
@@ -463,7 +462,7 @@ async def refresh(
         if exc.status_code == 401:
             return _invalid_session(str(exc.detail))
         raise
-    require_csrf(request, payload)
+    csrf_token = require_csrf(request, payload)
     refresh_session = await db.scalar(
         select(RefreshSession).where(
             RefreshSession.id == payload["jti"],
@@ -473,7 +472,7 @@ async def refresh(
     )
     if not refresh_session or _as_utc(refresh_session.expires_at) <= utc_now():
         return _invalid_session("Refresh session is unavailable")
-    if refresh_session.csrf_hash != hash_token(request.cookies.get(CSRF_COOKIE, "")):
+    if not secrets.compare_digest(refresh_session.csrf_hash, hash_token(csrf_token)):
         raise HTTPException(status_code=403, detail="CSRF validation failed")
     user = await db.scalar(
         select(User).where(

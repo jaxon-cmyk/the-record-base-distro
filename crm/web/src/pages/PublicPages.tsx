@@ -287,11 +287,80 @@ export function LandingPage() {
         <div><BrandMark /><p>{brand.tagline}</p></div>
         <div><strong>Product</strong><a href="#platform">Platform</a><a href="#pricing">Pricing</a><Link to="/login">Log in</Link></div>
         <div><strong>Company</strong><a href="#why">Why CRM</a><a href="#security">Security</a><a href={brand.enterpriseSalesUrl}>Contact</a></div>
-        <div><strong>Legal</strong><a href="#">Privacy</a><a href="#">Terms</a><a href="#">Status</a></div>
+        <div><strong>Legal</strong><Link to="/privacy">Privacy</Link><Link to="/terms">Terms</Link><Link to="/status">Status</Link></div>
         <small>© {new Date().getFullYear()} CRM. All rights reserved.</small>
       </footer>
     </div>
   );
+}
+
+type PublicInfoKind = 'privacy' | 'terms' | 'status';
+
+const publicInfoContent: Record<Exclude<PublicInfoKind, 'status'>, {
+  eyebrow: string;
+  title: string;
+  intro: string;
+  sections: Array<{ title: string; body: string }>;
+}> = {
+  privacy: {
+    eyebrow: 'PRIVACY NOTICE',
+    title: 'Your customer data stays under your control.',
+    intro: 'This launch notice explains the CRM privacy foundation. A jurisdiction-specific legal notice will be versioned here before broad public availability.',
+    sections: [
+      { title: 'Data we process', body: 'We process account, customer, communication, scheduling, billing, and usage data that you submit or connect to operate the CRM.' },
+      { title: 'How it is used', body: 'Data is used to provide requested CRM features, secure the service, support users, reconcile usage, and meet legal obligations. The CRM does not train its own public AI model on workspace data; connected AI providers process authorized prompts under the account and terms you configure.' },
+      { title: 'Connected providers', body: 'When you connect a provider, the CRM sends only the data needed for the action you authorize. Provider credentials are encrypted at rest and are never shown again after they are saved.' },
+      { title: 'Your controls', body: 'Workspace administrators can disconnect providers, export business records, manage access, and request deletion subject to security, billing, and legal retention requirements.' },
+    ],
+  },
+  terms: {
+    eyebrow: 'SERVICE TERMS',
+    title: 'Clear rules for a responsible CRM.',
+    intro: 'These launch terms describe the operating baseline. Final commercial terms, effective dates, and jurisdiction-specific provisions will be presented for acceptance before paid public use.',
+    sections: [
+      { title: 'Authorized use', body: 'Use the CRM only for lawful business activity and only communicate with people when you have the consent or other legal basis required for that channel.' },
+      { title: 'Account security', body: 'You are responsible for authorized users, connected provider accounts, accurate setup information, and promptly revoking access that is no longer needed.' },
+      { title: 'Third-party services', body: 'Google, Stripe, Twilio, Resend, Gemini, and other providers remain governed by their own agreements, approvals, limits, and availability.' },
+      { title: 'Preview capabilities', body: 'Features marked preview, setup-only, sandbox, planned, or roadmap are not represented as generally available production services.' },
+    ],
+  },
+};
+
+export function PublicInfoPage({ kind }: { kind: PublicInfoKind }) {
+  const [status, setStatus] = useState<'checking' | 'operational' | 'unavailable'>('checking');
+
+  useEffect(() => {
+    if (kind !== 'status') return;
+    let active = true;
+    crmApi.health()
+      .then(() => { if (active) setStatus('operational'); })
+      .catch(() => { if (active) setStatus('unavailable'); });
+    return () => { active = false; };
+  }, [kind]);
+
+  const content = kind === 'status' ? null : publicInfoContent[kind];
+  return <div className="public-info-site">
+    <header className="enterprise-nav"><Link to="/"><BrandMark /></Link><nav><Link to="/">Platform</Link><Link to="/#pricing">Plans</Link><Link to="/login">Log in</Link><Link className="button button--primary button--sm" to="/signup">Start free</Link></nav></header>
+    <main className="public-info-main">
+      {kind === 'status' ? <>
+        <span className="eyebrow">SYSTEM STATUS</span>
+        <h1>CRM service health.</h1>
+        <p className="public-info-main__intro">This check reads the CRM API readiness endpoint directly. Connected providers also have workspace-level health checks in the integration setup center.</p>
+        <section className={`public-status-card public-status-card--${status}`} aria-live="polite">
+          <span className="public-status-card__dot" aria-hidden="true" />
+          <div><strong>{status === 'checking' ? 'Checking CRM services…' : status === 'operational' ? 'CRM API is operational' : 'CRM API is not currently reachable'}</strong><p>{status === 'operational' ? 'The application API and its required database connection passed readiness checks.' : status === 'unavailable' ? 'Try again shortly. No provider or customer credentials are exposed by this check.' : 'The live readiness result will appear here.'}</p></div>
+          <button className="button button--secondary button--sm" onClick={() => window.location.reload()}>Refresh</button>
+        </section>
+        <section className="public-info-grid"><article><h2>Provider status</h2><p>Google, Stripe, Twilio, Resend, and Gemini health is verified separately for each workspace because provider credentials and approvals are tenant-specific.</p></article><article><h2>Need help?</h2><p>Workspace administrators can open Integrations to view a sanitized health result, reconnect an account, or safely replace a key.</p></article></section>
+      </> : <>
+        <span className="eyebrow">{content!.eyebrow}</span>
+        <h1>{content!.title}</h1>
+        <p className="public-info-main__intro">{content!.intro}</p>
+        <section className="public-info-grid">{content!.sections.map((section) => <article key={section.title}><h2>{section.title}</h2><p>{section.body}</p></article>)}</section>
+      </>}
+    </main>
+    <footer className="enterprise-footer"><BrandMark /><span>{brand.tagline}</span><Link to="/">Back to CRM</Link></footer>
+  </div>;
 }
 
 export function EnterprisePage() {

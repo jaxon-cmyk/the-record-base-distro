@@ -254,6 +254,28 @@ class IntegrationConnection(Base, IdentityMixin, MutableMixin):
     __table_args__ = (
         UniqueConstraint("workspace_id", "provider", name="uq_integration_workspace_provider"),
         Index("uq_integration_workspace_id", "workspace_id", "id", unique=True),
+        Index(
+            "uq_integration_workspace_id_provider",
+            "workspace_id",
+            "id",
+            "provider",
+            unique=True,
+        ),
+        Index(
+            "uq_google_integration_external_account_active",
+            "external_account_id",
+            unique=True,
+            postgresql_where=text(
+                "provider = 'google' "
+                "AND external_account_id IS NOT NULL "
+                "AND deleted_at IS NULL"
+            ),
+            sqlite_where=text(
+                "provider = 'google' "
+                "AND external_account_id IS NOT NULL "
+                "AND deleted_at IS NULL"
+            ),
+        ),
         Index("ix_integration_workspace_status", "workspace_id", "status", "provider"),
     )
 
@@ -281,9 +303,13 @@ class IntegrationCredential(Base, IdentityMixin, TimestampMixin):
         ),
         Index("ix_integration_credential_workspace", "workspace_id", "provider"),
         ForeignKeyConstraint(
-            ["workspace_id", "integration_connection_id"],
-            ["integration_connections.workspace_id", "integration_connections.id"],
-            name="fk_integration_credential_connection_workspace",
+            ["workspace_id", "integration_connection_id", "provider"],
+            [
+                "integration_connections.workspace_id",
+                "integration_connections.id",
+                "integration_connections.provider",
+            ],
+            name="fk_integration_credential_connection_binding",
             ondelete="CASCADE",
         ),
     )

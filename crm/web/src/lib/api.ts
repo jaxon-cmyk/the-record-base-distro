@@ -17,12 +17,16 @@ import type {
   Conversation,
   ConversationMessage,
   Invitation,
+  BYOIntegrationProvider,
+  IntegrationCredentialConfiguration,
+  IntegrationCredentialInput,
   IntegrationStatus,
   GoogleAuthorizationSession,
   GoogleCalendarConnectionTest,
   GoogleDisconnectResult,
   AIAgentRun,
   AIPolicy,
+  AIUsageBudget,
   LeadForm,
   LeadSubmission,
   MePayload,
@@ -275,8 +279,11 @@ export const crmApi = {
     ) => request<LeadForm>(`/workspaces/${workspaceId}/lead-forms`, json('POST', payload, true)),
     publish: (workspaceId: string, formId: string) =>
       request<LeadForm>(`/workspaces/${workspaceId}/lead-forms/${formId}/publish`, json('POST', {}, true)),
-    publicGet: (slug: string) => request<PublicLeadForm>(`/public/forms/${encodeURIComponent(slug)}`),
+    publicGet: (workspaceSlug: string, slug: string) => request<PublicLeadForm>(
+      `/public/forms/${encodeURIComponent(workspaceSlug)}/${encodeURIComponent(slug)}`,
+    ),
     submit: (
+      workspaceSlug: string,
       slug: string,
       payload: {
         first_name: string;
@@ -287,7 +294,10 @@ export const crmApi = {
         custom_fields?: Record<string, unknown>;
         consents?: Partial<Record<ConsentChannel, boolean>>;
       },
-    ) => request<LeadSubmission>(`/public/forms/${encodeURIComponent(slug)}/submissions`, json('POST', payload, true)),
+    ) => request<LeadSubmission>(
+      `/public/forms/${encodeURIComponent(workspaceSlug)}/${encodeURIComponent(slug)}/submissions`,
+      json('POST', payload, true),
+    ),
   },
   conversations: {
     list: (workspaceId: string) =>
@@ -314,15 +324,18 @@ export const crmApi = {
     ) => request<Calendar>(`/workspaces/${workspaceId}/calendars`, json('POST', payload, idempotencyKey || true)),
     appointments: (workspaceId: string) =>
       list<Appointment>(`/workspaces/${workspaceId}/appointments`).then((result) => result.items),
-    publicGet: (slug: string) =>
-      request<PublicBookingCalendar>(`/public/booking/${encodeURIComponent(slug)}`),
-    slots: async (slug: string, date: string) => {
+    publicGet: (workspaceSlug: string, slug: string) =>
+      request<PublicBookingCalendar>(
+        `/public/booking/${encodeURIComponent(workspaceSlug)}/${encodeURIComponent(slug)}`,
+      ),
+    slots: async (workspaceSlug: string, slug: string, date: string) => {
       const result = await request<{ date: string; timezone: string; slots: string[] }>(
-        `/public/booking/${encodeURIComponent(slug)}/slots?date=${encodeURIComponent(date)}`,
+        `/public/booking/${encodeURIComponent(workspaceSlug)}/${encodeURIComponent(slug)}/slots?date=${encodeURIComponent(date)}`,
       );
       return result.slots.map((startAt) => ({ start_at: startAt } satisfies BookingSlot));
     },
     book: (
+      workspaceSlug: string,
       slug: string,
       payload: {
         start_at: string;
@@ -334,12 +347,17 @@ export const crmApi = {
       },
       idempotencyKey: string = crypto.randomUUID(),
     ) => request<BookingResponse>(
-      `/public/booking/${encodeURIComponent(slug)}/bookings`,
+      `/public/booking/${encodeURIComponent(workspaceSlug)}/${encodeURIComponent(slug)}/bookings`,
       json('POST', payload, idempotencyKey),
     ),
-    bookingStatus: (slug: string, appointmentId: string, idempotencyKey: string) =>
+    bookingStatus: (
+      workspaceSlug: string,
+      slug: string,
+      appointmentId: string,
+      idempotencyKey: string,
+    ) =>
       request<BookingResponse>(
-        `/public/booking/${encodeURIComponent(slug)}/bookings/${encodeURIComponent(appointmentId)}`,
+        `/public/booking/${encodeURIComponent(workspaceSlug)}/${encodeURIComponent(slug)}/bookings/${encodeURIComponent(appointmentId)}`,
         { headers: { 'Idempotency-Key': idempotencyKey } },
       ),
   },
@@ -386,6 +404,31 @@ export const crmApi = {
       request<GoogleCalendarConnectionTest>(`/workspaces/${workspaceId}/integrations/google/test`, json('POST')),
     disconnectGoogle: (workspaceId: string) =>
       request<GoogleDisconnectResult>(`/workspaces/${workspaceId}/integrations/google`, json('DELETE', undefined, true)),
+    credentials: (workspaceId: string, provider: BYOIntegrationProvider) =>
+      request<IntegrationCredentialConfiguration>(
+        `/workspaces/${workspaceId}/integrations/${encodeURIComponent(provider)}/credentials`,
+      ),
+    saveCredentials: (
+      workspaceId: string,
+      provider: BYOIntegrationProvider,
+      payload: IntegrationCredentialInput,
+    ) => request<IntegrationCredentialConfiguration>(
+      `/workspaces/${workspaceId}/integrations/${encodeURIComponent(provider)}/credentials`,
+      json('PUT', payload, true),
+    ),
+    testCredentials: (
+      workspaceId: string,
+      provider: BYOIntegrationProvider,
+      testRecipient?: string,
+    ) => request<IntegrationCredentialConfiguration>(
+      `/workspaces/${workspaceId}/integrations/${encodeURIComponent(provider)}/credentials/test`,
+      json('POST', testRecipient ? { test_recipient: testRecipient } : {}, true),
+    ),
+    deleteCredentials: (workspaceId: string, provider: BYOIntegrationProvider) =>
+      request<IntegrationCredentialConfiguration>(
+        `/workspaces/${workspaceId}/integrations/${encodeURIComponent(provider)}/credentials`,
+        json('DELETE', undefined, true),
+      ),
   },
   ai: {
     policy: (workspaceId: string) =>
@@ -398,6 +441,15 @@ export const crmApi = {
     ) => request<AIAgentRun>(`/workspaces/${workspaceId}/ai/sales-agent`, json('POST', payload, true)),
     runs: (workspaceId: string) =>
       request<AIAgentRun[]>(`/workspaces/${workspaceId}/ai/runs`),
+    budget: (workspaceId: string) =>
+      request<AIUsageBudget>(`/workspaces/${workspaceId}/usage/budget`),
+    updateBudget: (
+      workspaceId: string,
+      payload: { version: number; budget_cents: number; hard_limit: true },
+    ) => request<AIUsageBudget>(
+      `/workspaces/${workspaceId}/usage/budget`,
+      json('PUT', payload),
+    ),
   },
   billing: {
     summary: (organizationId: string) =>

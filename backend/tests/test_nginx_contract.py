@@ -101,3 +101,24 @@ def test_deploy_installs_and_checks_every_managed_site_surface():
         assert expected_url in deploy_text
 
     assert "https://store.therecordbase.com/api/auth/me" in deploy_text
+
+
+def test_deploy_keeps_trb_and_jaxon_west_creative_independent_from_crm_builds():
+    deploy_text = DEPLOY_SCRIPT.read_text(encoding="utf-8")
+    package_text = (REPO_ROOT / "frontend" / "package.json").read_text(encoding="utf-8")
+
+    assert '"build:trb": "craco build"' in package_text
+    assert 'BUILD_PATH="$BUILD_TMP" npm run build:trb' in deploy_text
+    assert 'TRB_FRONTEND_BACKUP_DIR=$(mktemp -d /tmp/therecordbase-frontend-rollback.' in deploy_text
+    assert 'rsync -a --delete "$TRB_FRONTEND_BACKUP_DIR"/ frontend/build/' in deploy_text
+    assert 'rsync -a --delete "$BUILD_TMP"/ frontend/build/' in deploy_text
+
+    for route in [
+        "freelance",
+        "freelance/services",
+        "freelance/pricing",
+        "freelance/work",
+        "freelance/jaxon",
+        "freelance/contact",
+    ]:
+        assert route in deploy_text

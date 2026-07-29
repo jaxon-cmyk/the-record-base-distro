@@ -229,6 +229,32 @@ describe('workspace Google scheduling setup', () => {
     expect(await screen.findByText('Google needs attention')).toBeTruthy();
     expect(screen.queryByText('Google sync active')).toBeNull();
   });
+
+  it('treats legacy timezone-less API appointment values as UTC', async () => {
+    mocks.useCRM.mockReturnValue({
+      calendars: [],
+      appointments: [{
+        id: 'appointment-legacy-utc',
+        calendar_id: 'calendar-1',
+        contact_name: 'Calendar QA',
+        start_at: '2099-07-29T15:00:00',
+        end_at: '2099-07-29T15:30:00',
+        timezone: 'America/Denver',
+        status: 'confirmed',
+        provider: 'crm',
+        provider_sync_status: 'not_applicable',
+      }],
+      contacts: [],
+      createCalendar: mocks.createCalendar,
+      refreshAlpha: vi.fn(),
+      workspace: { id: 'workspace-1', organization_id: 'org-1', name: 'Northstar', slug: 'northstar', timezone: 'America/Denver' },
+      mode: 'authenticated',
+    });
+
+    render(<MemoryRouter><CalendarPage /></MemoryRouter>);
+
+    expect(await screen.findByText(/9:00 AM MDT/)).toBeTruthy();
+  });
 });
 
 describe('public Google booking flow', () => {
@@ -294,7 +320,7 @@ describe('public Google booking flow', () => {
     fireEvent.click(screen.getByRole('button', { name: /Confirm appointment/ }));
 
     expect(await screen.findByText(/Google Calendar invitation was created and sent/)).toBeTruthy();
-    expect(crmApi.calendars.book).toHaveBeenCalledWith('discovery', expect.objectContaining({
+    expect(crmApi.calendars.book).toHaveBeenCalledWith('northstar', 'discovery', expect.objectContaining({
       first_name: 'Maya',
       last_name: 'Chen',
       email: 'maya@example.com',
@@ -324,12 +350,12 @@ describe('public Google booking flow', () => {
     fireEvent.change(email, { target: { value: 'maya@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: /Confirm appointment/ }));
     expect(await screen.findByText('Failed to fetch')).toBeTruthy();
-    const firstKey = vi.mocked(crmApi.calendars.book).mock.calls[0][2];
+    const firstKey = vi.mocked(crmApi.calendars.book).mock.calls[0][3];
 
     fireEvent.click(screen.getByRole('button', { name: /Confirm appointment/ }));
     expect(await screen.findByRole('heading', { name: 'You’re booked.' })).toBeTruthy();
 
-    expect(vi.mocked(crmApi.calendars.book).mock.calls[1][2]).toBe(firstKey);
+    expect(vi.mocked(crmApi.calendars.book).mock.calls[1][3]).toBe(firstKey);
   });
 
   it('rotates the booking key after an edit even when the final values match', async () => {
@@ -353,14 +379,14 @@ describe('public Google booking flow', () => {
     fireEvent.change(email, { target: { value: 'maya@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: /Confirm appointment/ }));
     expect(await screen.findByText('Scheduling temporarily unavailable')).toBeTruthy();
-    const firstKey = vi.mocked(crmApi.calendars.book).mock.calls[0][2];
+    const firstKey = vi.mocked(crmApi.calendars.book).mock.calls[0][3];
 
     fireEvent.change(email, { target: { value: 'edited@example.com' } });
     fireEvent.change(email, { target: { value: 'maya@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: /Confirm appointment/ }));
     await waitFor(() => expect(crmApi.calendars.book).toHaveBeenCalledTimes(2));
 
-    expect(vi.mocked(crmApi.calendars.book).mock.calls[1][2]).not.toBe(firstKey);
+    expect(vi.mocked(crmApi.calendars.book).mock.calls[1][3]).not.toBe(firstKey);
   });
 
   it('prevents duplicate submits before React can disable the booking form', async () => {
@@ -422,10 +448,10 @@ describe('public Google booking flow', () => {
     expect(await screen.findByRole('heading', { name: 'Confirming your appointment…' })).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'You’re booked.' })).toBeNull();
     await waitFor(() => expect(crmApi.calendars.bookingStatus).toHaveBeenCalledTimes(1));
-    const bookingKey = vi.mocked(crmApi.calendars.book).mock.calls[0][2];
+    const bookingKey = vi.mocked(crmApi.calendars.book).mock.calls[0][3];
     expect(bookingKey).toEqual(expect.any(String));
     expect(crmApi.calendars.bookingStatus).toHaveBeenCalledWith(
-      'discovery', 'appointment-1', bookingKey,
+      'northstar', 'discovery', 'appointment-1', bookingKey,
     );
 
     await act(async () => {
@@ -500,7 +526,7 @@ describe('public Google booking flow', () => {
   });
 
   it('does not leave a previous calendar visible after the route changes and reload fails', async () => {
-    vi.mocked(crmApi.calendars.publicGet).mockImplementation(async (slug) => {
+    vi.mocked(crmApi.calendars.publicGet).mockImplementation(async (_workspaceSlug, slug) => {
       if (slug === 'missing') throw new CRMApiError('Calendar not found', 404);
       return {
         name: 'Discovery call',
@@ -527,7 +553,7 @@ describe('public Google booking flow', () => {
       resolveBooking = resolve;
     });
     vi.mocked(crmApi.calendars.book).mockReturnValueOnce(pendingBooking);
-    vi.mocked(crmApi.calendars.publicGet).mockImplementation(async (slug) => ({
+    vi.mocked(crmApi.calendars.publicGet).mockImplementation(async (_workspaceSlug, slug) => ({
       name: slug === 'second' ? 'Second consultation' : 'Discovery call',
       slug,
       timezone: 'America/Denver',

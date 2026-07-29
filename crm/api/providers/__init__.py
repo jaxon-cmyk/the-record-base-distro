@@ -4,6 +4,16 @@ from .contracts import (
     MessageDispatch,
     MessageProviderAdapter,
 )
+from .credential_checks import (
+    GeminiCredentialCheckConfig,
+    ProviderCredentialCheckResult,
+    ProviderCredentialError,
+    ResendCredentialCheckConfig,
+    TwilioCredentialCheckConfig,
+    check_gemini_credentials,
+    check_resend_credentials,
+    check_twilio_credentials,
+)
 from .dispatcher import MessageDispatcher, dispatch_message, sandbox_dispatcher
 from .errors import (
     ProviderDispatchError,
@@ -38,10 +48,13 @@ from .webhooks import VerifiedWebhook, verify_resend_webhook, verify_twilio_webh
 
 __all__ = [
     "DispatchResult",
+    "GeminiCredentialCheckConfig",
     "MessageChannel",
     "MessageDispatch",
     "MessageDispatcher",
     "MessageProviderAdapter",
+    "ProviderCredentialCheckResult",
+    "ProviderCredentialError",
     "ProviderDispatchError",
     "ProviderErrorKind",
     "ProviderFailure",
@@ -63,13 +76,18 @@ __all__ = [
     "IntegrationCredentialCipher",
     "ResendEmailAdapter",
     "ResendEmailConfig",
+    "ResendCredentialCheckConfig",
     "SandboxMessageAdapter",
     "TwilioSmsAdapter",
     "TwilioSmsConfig",
+    "TwilioCredentialCheckConfig",
     "VerifiedWebhook",
     "WebhookPayloadError",
     "WebhookVerificationError",
     "dispatch_message",
+    "check_gemini_credentials",
+    "check_resend_credentials",
+    "check_twilio_credentials",
     "sandbox_dispatcher",
     "pkce_challenge",
     "verify_resend_webhook",
