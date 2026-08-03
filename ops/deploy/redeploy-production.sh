@@ -14,7 +14,7 @@ git reset --hard origin/main
 .venv/bin/pip install -r backend/requirements.txt
 printf 'REACT_APP_BACKEND_URL=https://therecordbase.com\n' > frontend/.env.production
 cd frontend
-npm ci --no-audit --no-fund
+npm ci --no-audit --no-fund --legacy-peer-deps
 BUILD_TMP=/tmp/therecordbase-frontend-build
 rm -rf "$BUILD_TMP"
 BUILD_PATH="$BUILD_TMP" npm run build:trb
