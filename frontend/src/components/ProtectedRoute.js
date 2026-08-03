@@ -33,10 +33,14 @@ export function getAdminHomeLabel() {
 }
 
 export function hasAdminHostAccess(user) {
+  const hasCustomAdminAccess = user?.custom_admin_permissions_enabled
+    && user.role !== 'owner'
+    && Array.isArray(user.admin_permissions)
+    && user.admin_permissions.some((permission) => Object.values(adminPanelPermissionKeys).includes(permission));
   return Boolean(user) && (
     ADMIN_HOST_ROLES.has(user.role) ||
     Number(user.power_level || 0) >= 8 ||
-    (user.custom_admin_permissions_enabled && Array.isArray(user.admin_permissions) && user.admin_permissions.length > 0)
+    hasCustomAdminAccess
   );
 }
 
@@ -242,6 +246,9 @@ export function userCanAccessAdminRoles(user, roles) {
   if (!user || !Array.isArray(roles)) return false;
   if (user.custom_admin_permissions_enabled && user.role !== 'owner') {
     if (!Array.isArray(user.admin_permissions)) return false;
+    if (roles === adminPanelRoles.home) {
+      return user.admin_permissions.some((permission) => Object.values(adminPanelPermissionKeys).includes(permission));
+    }
     const permissionKey = getAdminPermissionKeyForRoles(roles);
     return Boolean(permissionKey && user.admin_permissions.includes(permissionKey));
   }
