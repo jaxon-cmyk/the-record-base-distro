@@ -53,6 +53,7 @@ NGINX_ENABLED=/etc/nginx/sites-enabled/therecordbase.conf
 STORE_NGINX_SOURCE=ops/nginx/store.therecordbase.com.conf
 STORE_NGINX_TARGET=/etc/nginx/sites-available/store.therecordbase.com.conf
 STORE_NGINX_ENABLED=/etc/nginx/sites-enabled/store.therecordbase.com.conf
+STORE_NGINX_LEGACY_ENABLED=/etc/nginx/sites-enabled/store.therecordbase.com
 if sudo test -e /etc/nginx/sites-enabled/store.therecordbase.com.live.conf || sudo test -L /etc/nginx/sites-enabled/store.therecordbase.com.live.conf; then
   STORE_NGINX_SOURCE=ops/nginx/store.therecordbase.com.live.conf
   STORE_NGINX_TARGET=/etc/nginx/sites-available/store.therecordbase.com.live.conf
@@ -148,6 +149,7 @@ if [[ "$CRM_ENABLED" == "1" ]]; then
   CRM_DEPLOYED=1
 fi
 
+sudo rm -f "$STORE_NGINX_LEGACY_ENABLED"
 sudo install -m 0644 ops/nginx/therecordbase.conf "$NGINX_TARGET"
 sudo ln -sfn "$NGINX_TARGET" "$NGINX_ENABLED"
 sudo install -m 0644 "$STORE_NGINX_SOURCE" "$STORE_NGINX_TARGET"
