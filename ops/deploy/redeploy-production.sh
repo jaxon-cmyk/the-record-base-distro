@@ -42,6 +42,9 @@ else
   echo "The isolated /crm routes will remain unavailable without affecting the existing TRB deployment." >&2
 fi
 
+sudo install -m 0644 ops/systemd/therecordbase.slice /etc/systemd/system/therecordbase.slice
+sudo systemctl daemon-reload
+
 DEPLOY_VERSION=$(git rev-parse --short HEAD)
 DEPLOY_ENV_TMP=$(mktemp /tmp/therecordbase-deploy-env.XXXXXX)
 printf 'APP_VERSION=%s\n' "$DEPLOY_VERSION" > "$DEPLOY_ENV_TMP"
@@ -187,13 +190,24 @@ sudo systemctl restart therecordbase-backend
 
 BACKEND_MEMORY_MAX=$(sudo systemctl show therecordbase-backend --property=MemoryMax --value)
 BACKEND_MEMORY_HIGH=$(sudo systemctl show therecordbase-backend --property=MemoryHigh --value)
-EXPECTED_MEMORY_MAX=$((18 * 1024 * 1024 * 1024))
+TRB_SLICE_MEMORY_MAX=$(sudo systemctl show therecordbase.slice --property=MemoryMax --value)
+TRB_SLICE_MEMORY_HIGH=$(sudo systemctl show therecordbase.slice --property=MemoryHigh --value)
+EXPECTED_MEMORY_MAX=$((10 * 1024 * 1024 * 1024))
+EXPECTED_SLICE_MEMORY_MAX=$((13 * 1024 * 1024 * 1024))
 if [[ ! "$BACKEND_MEMORY_MAX" =~ ^[0-9]+$ ]] || (( BACKEND_MEMORY_MAX <= 0 || BACKEND_MEMORY_MAX > EXPECTED_MEMORY_MAX )); then
   echo "Backend memory ceiling is not safely applied (MemoryMax=$BACKEND_MEMORY_MAX)." >&2
   exit 1
 fi
 if [[ ! "$BACKEND_MEMORY_HIGH" =~ ^[0-9]+$ ]] || (( BACKEND_MEMORY_HIGH <= 0 || BACKEND_MEMORY_HIGH >= BACKEND_MEMORY_MAX )); then
   echo "Backend memory pressure threshold is not safely applied (MemoryHigh=$BACKEND_MEMORY_HIGH, MemoryMax=$BACKEND_MEMORY_MAX)." >&2
+  exit 1
+fi
+if [[ ! "$TRB_SLICE_MEMORY_MAX" =~ ^[0-9]+$ ]] || (( TRB_SLICE_MEMORY_MAX != EXPECTED_SLICE_MEMORY_MAX )); then
+  echo "TRB aggregate memory ceiling is not safely applied (MemoryMax=$TRB_SLICE_MEMORY_MAX)." >&2
+  exit 1
+fi
+if [[ ! "$TRB_SLICE_MEMORY_HIGH" =~ ^[0-9]+$ ]] || (( TRB_SLICE_MEMORY_HIGH <= 0 || TRB_SLICE_MEMORY_HIGH >= TRB_SLICE_MEMORY_MAX )); then
+  echo "TRB aggregate memory pressure threshold is not safely applied (MemoryHigh=$TRB_SLICE_MEMORY_HIGH, MemoryMax=$TRB_SLICE_MEMORY_MAX)." >&2
   exit 1
 fi
 

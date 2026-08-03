@@ -18,6 +18,7 @@ This repo expects:
 
 - `ops/nginx/therecordbase.conf`
 - `ops/systemd/therecordbase-backend.service`
+- `ops/systemd/therecordbase.slice`
 - `ops/pm2/record-base-api.config.cjs`
 
 ## Oracle VM commands
@@ -62,8 +63,10 @@ PUBLIC_API_BASE_URL=https://therecordbase.com
 B2B_FRONTEND_URL=https://b2b.therecordbase.com
 CORS_ORIGINS=https://therecordbase.com,https://www.therecordbase.com,https://portal.therecordbase.com,https://admin.therecordbase.com,https://b2b.therecordbase.com
 UPLOADS_DIR=/home/ubuntu/the-record-base-distro/uploads
-WEB_CONCURRENCY=4
-MONGO_MAX_POOL_SIZE=40
+# 16 GB / 3 OCPU Oracle host profile. The launcher caps higher stale values as a
+# safeguard, but keep these values in the environment file too.
+WEB_CONCURRENCY=3
+MONGO_MAX_POOL_SIZE=24
 MONGO_MIN_POOL_SIZE=2
 ALLOW_ADMIN_BOOTSTRAP=true
 ADMIN_EMAIL=jaxon@jaxonwestmusic.com
@@ -220,6 +223,7 @@ queue until individually sent.
 ### 4. Install and enable the persistent backend service
 
 ```bash
+sudo cp /home/ubuntu/the-record-base-distro/ops/systemd/therecordbase.slice /etc/systemd/system/therecordbase.slice
 sudo cp /home/ubuntu/the-record-base-distro/ops/systemd/therecordbase-backend.service /etc/systemd/system/therecordbase-backend.service
 sudo systemctl daemon-reload
 sudo systemctl enable therecordbase-backend

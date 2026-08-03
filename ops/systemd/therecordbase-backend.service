@@ -17,14 +17,15 @@ Restart=always
 RestartSec=5
 KillMode=control-group
 TimeoutStopSec=30
+Slice=therecordbase.slice
 
-# Keep enough headroom on the 24 GB server for Linux, Nginx, and filesystem
-# cache while allowing the complete API process tree to use up to 18 GB.
+# Reserve 3 GB of the 16 GB Oracle host for Linux, Nginx, filesystem cache,
+# and the independently capped CRM services. The API process tree gets 10 GB.
 # MemoryHigh starts reclaim/throttling before MemoryMax becomes an emergency
 # stop. systemd restarts the service if the hard limit is ever reached.
 MemoryAccounting=true
-MemoryHigh=15G
-MemoryMax=18G
+MemoryHigh=8G
+MemoryMax=10G
 MemorySwapMax=0
 OOMPolicy=stop
 TasksMax=1024

@@ -335,12 +335,24 @@ DEPLOY_ENV_TMP="$(mktemp /tmp/therecordbase-crm-deploy-env.XXXXXX)"
 sudo install -m 0644 "$DEPLOY_ENV_TMP" "$DEPLOY_ENV_TARGET"
 rm -f "$DEPLOY_ENV_TMP"
 
+sudo install -m 0644 ops/systemd/therecordbase.slice /etc/systemd/system/therecordbase.slice
 sudo install -m 0644 ops/systemd/therecordbase-crm-api.service "$API_UNIT_TARGET"
 sudo install -m 0644 ops/systemd/therecordbase-crm-worker.service "$WORKER_UNIT_TARGET"
 sudo ln -sfn "$NEW_RELEASE" "$CURRENT_LINK"
 touch "$STATE_DIR/current-switched"
 
 sudo systemctl daemon-reload
+TRB_SLICE_MEMORY_MAX=$(sudo systemctl show therecordbase.slice --property=MemoryMax --value)
+TRB_SLICE_MEMORY_HIGH=$(sudo systemctl show therecordbase.slice --property=MemoryHigh --value)
+EXPECTED_TRB_SLICE_MEMORY_MAX=$((13 * 1024 * 1024 * 1024))
+if [[ ! "$TRB_SLICE_MEMORY_MAX" =~ ^[0-9]+$ ]] || (( TRB_SLICE_MEMORY_MAX != EXPECTED_TRB_SLICE_MEMORY_MAX )); then
+  echo "TRB aggregate memory ceiling is not safely applied (MemoryMax=$TRB_SLICE_MEMORY_MAX)." >&2
+  exit 1
+fi
+if [[ ! "$TRB_SLICE_MEMORY_HIGH" =~ ^[0-9]+$ ]] || (( TRB_SLICE_MEMORY_HIGH <= 0 || TRB_SLICE_MEMORY_HIGH >= TRB_SLICE_MEMORY_MAX )); then
+  echo "TRB aggregate memory pressure threshold is not safely applied (MemoryHigh=$TRB_SLICE_MEMORY_HIGH, MemoryMax=$TRB_SLICE_MEMORY_MAX)." >&2
+  exit 1
+fi
 sudo systemctl enable therecordbase-crm-api
 sudo systemctl restart therecordbase-crm-api
 if [[ "$CRM_WORKER_ENABLED" == "true" ]]; then

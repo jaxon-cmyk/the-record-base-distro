@@ -1,0 +1,10 @@
+[Unit]
+Description=The Record Base services resource budget
+
+[Slice]
+# The Oracle VM provides 16 GB. Keep the TRB API, CRM API, and CRM worker
+# within one 13 GB aggregate budget so Linux and Nginx always retain 3 GB.
+MemoryAccounting=true
+MemoryHigh=11G
+MemoryMax=13G
+MemorySwapMax=0
