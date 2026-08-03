@@ -78,6 +78,7 @@ const adminToolGroups = [
       { value: 'help_articles', label: 'Articles' },
       { value: 'legal', label: 'Legal' },
       { value: 'staff', label: 'Staff Management' },
+      { value: 'staff_help', label: 'Staff Help' },
       { value: 'site_staff', label: 'Public Staff' },
       { value: 'account_managers', label: 'Account Managers' },
       { value: 'tickets', label: 'Tickets' },

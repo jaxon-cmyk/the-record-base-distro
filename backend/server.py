@@ -24993,6 +24993,7 @@ def has_branding_access(user: dict) -> bool:
 
 ADMIN_PANEL_ROLE_ACCESS = {
     "staff_helper": set(INTERNAL_ROLES),
+    "staff_help": {"owner", "coo", "cao", "aceo", "acoo"},
     "boardroom": {"owner", "coo", "cao", "aceo", "acoo", "cmo", "cto", "cfo", "cro", "cco", "admin"},
     "presaves": {"owner", "coo", "cao", "aceo", "acoo", "cro", "cco", "admin"},
     "queue": {"owner", "coo", "cao", "aceo", "acoo", "cro", "cco", "admin", "qc_officer"},
@@ -27309,6 +27310,11 @@ class StaffHelperEscalationRequest(BaseModel):
     history: List[dict] = Field(default_factory=list, max_length=8)
 
 
+class StaffHelpResponseRequest(BaseModel):
+    response: str = Field(min_length=10, max_length=4000)
+    close_request: bool = True
+
+
 class OwnerVaultPasswordUpdate(BaseModel):
     current_password: Optional[str] = None
     new_password: str
@@ -29144,6 +29150,24 @@ async def send_staff_helper_escalation(user: dict, reason: str, history: List[di
         for item in normalized_history
     ) or "No Staff Helper conversation was included."
     staff_name = (user.get("name") or user.get("email") or "TRB staff member").strip()
+    request_id = str(uuid.uuid4())
+    created_at = datetime.now(timezone.utc).isoformat()
+    request_doc = {
+        "id": request_id,
+        "staff_user_id": str(user.get("_id") or ""),
+        "staff_name": staff_name,
+        "staff_email": (user.get("email") or "").strip().lower(),
+        "staff_role": get_user_role_key(user),
+        "staff_title": get_user_seat_title(user),
+        "staff_department": get_user_seat_department(user),
+        "reason": reason.strip(),
+        "conversation": normalized_history,
+        "status": "open",
+        "created_at": created_at,
+        "updated_at": created_at,
+        "leadership_email_sent_to": [],
+    }
+    await db.staff_help_requests.insert_one(request_doc)
     safe_reason = escape(reason.strip()).replace("\n", "<br>")
     safe_transcript = escape(transcript).replace("\n", "<br>")
     safe_name = escape(staff_name)
@@ -29171,9 +29195,44 @@ async def send_staff_helper_escalation(user: dict, reason: str, history: List[di
         if not isinstance(result, Exception) and result
     ]
     if len(sent_to) != len(STAFF_HELPER_ESCALATION_RECIPIENTS):
+        await db.staff_help_requests.update_one(
+            {"id": request_id},
+            {"$set": {"leadership_email_sent_to": sent_to, "email_delivery_status": "incomplete", "updated_at": datetime.now(timezone.utc).isoformat()}},
+        )
         logger.error("Staff Helper escalation email did not reach every recipient: %s", results)
         raise HTTPException(status_code=503, detail="The escalation email could not be delivered to every higher-up. Please try again or contact them directly.")
-    return {"message": "Escalation sent", "sent_to": sent_to}
+    await db.staff_help_requests.update_one(
+        {"id": request_id},
+        {"$set": {"leadership_email_sent_to": sent_to, "email_delivery_status": "sent", "updated_at": datetime.now(timezone.utc).isoformat()}},
+    )
+    return {"message": "Escalation sent", "request_id": request_id, "sent_to": sent_to}
+
+
+async def send_staff_help_response(help_request: dict, responder: dict, response_text: str) -> dict:
+    staff_email = (help_request.get("staff_email") or "").strip().lower()
+    if not staff_email:
+        raise HTTPException(status_code=400, detail="This Staff Help request has no staff email address")
+    safe_name = escape(help_request.get("staff_name") or "there")
+    safe_response = escape(response_text.strip()).replace("\n", "<br>")
+    responder_name = escape((responder.get("name") or responder.get("email") or "TRB leadership").strip())
+    html = f"""
+    <div style="font-family: Arial, sans-serif; max-width: 640px; color: #111827;">
+      <h2>Staff Help response</h2>
+      <p>Hi {safe_name},</p>
+      <p>A higher-up reviewed your Staff Help request. Here is what to do next:</p>
+      <div style="padding: 12px; border-left: 3px solid #2563eb; background: #f8fafc;">{safe_response}</div>
+      <p style="margin-top: 20px;">Response from {responder_name}</p>
+    </div>
+    """
+    result = await send_notification_email(
+        staff_email,
+        "Staff Help response from The Record Base",
+        html,
+        reply_to_email=(responder.get("email") or None),
+    )
+    if not result:
+        raise HTTPException(status_code=503, detail="The response email could not be delivered to the staff member")
+    return result
 
 
 def build_career_listing_ai_source(request_data: dict) -> dict:
@@ -56693,6 +56752,41 @@ async def admin_staff_helper_escalate(payload: StaffHelperEscalationRequest, req
     user = await get_current_user(request)
     require_admin_panel_access(user, "staff_helper")
     return await send_staff_helper_escalation(user, payload.reason, payload.history)
+
+
+@api_router.get("/admin/staff-help")
+async def get_admin_staff_help(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "staff_help")
+    requests = await db.staff_help_requests.find({}, {"_id": 0}).sort("created_at", -1).to_list(250)
+    return _json_safe_value(requests)
+
+
+@api_router.post("/admin/staff-help/{request_id}/respond")
+async def respond_to_staff_help(request_id: str, payload: StaffHelpResponseRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "staff_help")
+    help_request = await db.staff_help_requests.find_one({"id": request_id}, {"_id": 0})
+    if not help_request:
+        raise HTTPException(status_code=404, detail="Staff Help request not found")
+
+    response_text = payload.response.strip()
+    await send_staff_help_response(help_request, user, response_text)
+    responded_at = datetime.now(timezone.utc).isoformat()
+    status = "resolved" if payload.close_request else "responded"
+    await db.staff_help_requests.update_one(
+        {"id": request_id},
+        {"$set": {
+            "status": status,
+            "leadership_response": response_text,
+            "responded_at": responded_at,
+            "responded_by": str(user.get("_id") or ""),
+            "responded_by_name": user.get("name") or user.get("email"),
+            "staff_response_email_sent_at": responded_at,
+            "updated_at": responded_at,
+        }},
+    )
+    return {"message": "Response emailed to staff", "status": status}
 
 
 @api_router.patch("/admin/releases/{release_id}/queue")

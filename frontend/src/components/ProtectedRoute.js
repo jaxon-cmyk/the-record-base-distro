@@ -155,6 +155,7 @@ export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
 export const adminPanelRoles = {
   home: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'],
   staffHelper: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'],
+  staffHelp: ['owner', 'coo', 'cao', 'aceo', 'acoo'],
   boardroom: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin'],
   presaves: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cro', 'cco', 'admin'],
   queue: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cro', 'cco', 'admin', 'qc_officer'],
@@ -198,6 +199,7 @@ export const adminPanelRoles = {
 
 export const adminPanelPermissionKeys = {
   staffHelper: 'staff_helper',
+  staffHelp: 'staff_help',
   boardroom: 'boardroom',
   presaves: 'presaves',
   queue: 'queue',

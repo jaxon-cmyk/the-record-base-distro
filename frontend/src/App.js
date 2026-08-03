@@ -167,6 +167,7 @@ const AdminOwnerVault = lazy(() => import("./pages/admin/OwnerVault"));
 const AdminEnterpriseAccess = lazy(() => import("./pages/admin/EnterpriseAccess"));
 const AdminStaffMenu = lazy(() => import("./pages/admin/StaffMenu"));
 const AdminStaffHelper = lazy(() => import("./pages/admin/StaffHelper"));
+const AdminStaffHelp = lazy(() => import("./pages/admin/StaffHelp"));
 const AdminContentID = lazy(() => import("./pages/admin/ContentID"));
 const AdminDemoAccounts = lazy(() => import("./pages/admin/DemoAccounts"));
 const AdminAcrCloudScanner = lazy(() => import("./pages/admin/AcrCloudScanner"));
@@ -962,6 +963,11 @@ function CoreApp() {
           <Route path="/admin/staff-helper" element={
             <AdminRoute requiredRoles={adminPanelRoles.staffHelper}>
               <AdminStaffHelper />
+            </AdminRoute>
+          } />
+          <Route path="/admin/staff-help" element={
+            <AdminRoute requiredRoles={adminPanelRoles.staffHelp}>
+              <AdminStaffHelp />
             </AdminRoute>
           } />
           <Route path="/admin/queue" element={
