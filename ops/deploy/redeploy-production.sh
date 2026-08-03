@@ -28,7 +28,11 @@ fi
 sudo chown root:ubuntu /etc/therecordbase/backend.env
 sudo chmod 0640 /etc/therecordbase/backend.env
 CRM_ENABLED=0
-if sudo test -r /etc/therecordbase/crm-api.env \
+SKIP_CRM_DEPLOYMENT=${SKIP_CRM_DEPLOYMENT:-0}
+if [[ "$SKIP_CRM_DEPLOYMENT" == "1" ]]; then
+  echo "CRM deployment skipped by SKIP_CRM_DEPLOYMENT=1."
+  CRM_ENABLED=0
+elif sudo test -r /etc/therecordbase/crm-api.env \
   && sudo test -r /etc/therecordbase/crm-worker.env \
   && sudo test -r /etc/therecordbase/crm-migrate.env \
   && sudo test -r /etc/therecordbase/crm-roles.env; then
