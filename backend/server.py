@@ -16746,7 +16746,11 @@ async def _acrcloud_queue_loop() -> None:
         return
 
 
-def build_admin_queue_query(distribution_mode: Optional[str] = None, sandbox: bool = False) -> dict:
+def build_admin_queue_query(
+    distribution_mode: Optional[str] = None,
+    sandbox: bool = False,
+    include_escalated: bool = False,
+) -> dict:
     query = {"status": "pending"}
     if sandbox:
         query["toolost_sandbox_test"] = True
@@ -16755,6 +16759,8 @@ def build_admin_queue_query(distribution_mode: Optional[str] = None, sandbox: bo
     normalized_distribution_mode = (distribution_mode or "").strip().lower()
     if normalized_distribution_mode in {"music", "video"}:
         query["distribution_mode"] = normalized_distribution_mode
+    if not include_escalated:
+        query["senior_review_status"] = {"$ne": "escalated"}
     return query
 
 
@@ -16762,9 +16768,14 @@ async def get_admin_queue_releases_for_processing(
     *,
     distribution_mode: Optional[str] = None,
     sandbox: bool = False,
+    include_escalated: bool = False,
     limit: int = 250,
 ) -> list[dict]:
-    query = build_admin_queue_query(distribution_mode=distribution_mode, sandbox=sandbox)
+    query = build_admin_queue_query(
+        distribution_mode=distribution_mode,
+        sandbox=sandbox,
+        include_escalated=include_escalated,
+    )
     return await db.releases.find(query, {"_id": 0}).to_list(limit)
 
 
@@ -27275,6 +27286,15 @@ class ReleaseApprovalRequest(BaseModel):
     internal_notes: str = Field(default="", max_length=4000)
 
 
+class ReleaseEscalationRequest(BaseModel):
+    notes: str = Field(default="", max_length=4000)
+
+
+class AdminQueueAssistantRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=1200)
+    history: List[dict] = Field(default_factory=list, max_length=8)
+
+
 class OwnerVaultPasswordUpdate(BaseModel):
     current_password: Optional[str] = None
     new_password: str
@@ -28857,6 +28877,101 @@ async def generate_admin_queue_ai_summary(release: dict) -> dict:
             "admin_ai_summary_source_version": 1,
             "admin_ai_summary_error": str(e)[:220],
         }
+
+
+def build_admin_queue_assistant_source(release: dict, risk_profile: Optional[dict]) -> dict:
+    source = build_admin_queue_ai_summary_source(release)
+    source.update({
+        "artwork_uploaded": bool(release.get("artwork_path") or release.get("artwork_url") or release.get("artwork_external_url")),
+        "agreement_uploaded": bool(release.get("agreement_document_path")),
+        "agreement_review": _json_safe_value(release.get("agreement_document_review")),
+        "is_cover_song": bool(release.get("is_cover_song")),
+        "cover_license_paid": (release.get("cover_song_license_payment_status") or "").strip().lower() == "paid",
+        "senior_review_status": release.get("senior_review_status"),
+        "risk_profile": risk_profile or {"label": "Unknown", "score": None, "reasons": ["Risk profile unavailable"]},
+    })
+    return source
+
+
+def normalize_admin_queue_assistant_history(history: List[dict]) -> List[dict]:
+    normalized = []
+    for item in history[-8:]:
+        if not isinstance(item, dict):
+            continue
+        role = str(item.get("role") or "").strip().lower()
+        content = str(item.get("content") or "").strip()
+        if role not in {"user", "assistant"} or not content:
+            continue
+        normalized.append({"role": role, "content": content[:1200]})
+    return normalized
+
+
+async def ask_admin_queue_review_assistant(release: dict, question: str, history: List[dict]) -> dict:
+    owner = await find_admin_owner_record(release.get("user_id"), {"password_hash": 0})
+    owner_history = await db.releases.find({"user_id": release.get("user_id")}, {"_id": 0}).to_list(5000)
+    risk_profile = build_owner_risk_profile(owner_history, owner) if owner else None
+    source = build_admin_queue_assistant_source(release, risk_profile)
+    api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    model = (
+        os.environ.get("GEMINI_ADMIN_QUEUE_MODEL")
+        or os.environ.get("GEMINI_SOCIAL_MODERATION_MODEL")
+        or SOCIAL_GEMINI_DEFAULT_MODEL
+    ).strip()
+    if not api_key or not model:
+        return {
+            "answer": "Gemini is not configured for the review queue. Review the visible evidence and escalate to a higher up when anything is unclear.",
+            "provider": "unavailable",
+            "model": None,
+        }
+
+    system_prompt = (
+        "You are an internal assistant for music-release reviewers. Answer only from the release evidence provided. "
+        "Do not approve or reject a release and do not override TRB policy. Explain what evidence supports or weakens a review item, name missing information, and recommend escalation to a higher up whenever the evidence is uncertain, conflicting, or suggests unauthorized content. "
+        "Never provide lyrics or long copyrighted excerpts. Keep answers concise and practical."
+    )
+    contents = [{"role": "user", "parts": [{"text": f"Release evidence:\n{json.dumps(source, ensure_ascii=False)}"}]}]
+    for item in normalize_admin_queue_assistant_history(history):
+        contents.append({"role": "model" if item["role"] == "assistant" else "user", "parts": [{"text": item["content"]}]})
+    contents.append({"role": "user", "parts": [{"text": question.strip()}]})
+
+    models_to_try = list(dict.fromkeys((model, *SOCIAL_GEMINI_FALLBACK_MODELS)))
+    last_error: Optional[Exception] = None
+    for candidate_model in models_to_try:
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", candidate_model or ""):
+            continue
+        try:
+            response = await asyncio.to_thread(
+                requests.post,
+                f"https://generativelanguage.googleapis.com/v1beta/models/{candidate_model}:generateContent",
+                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                json={
+                    "systemInstruction": {"parts": [{"text": system_prompt}]},
+                    "contents": contents,
+                    "generationConfig": {"temperature": 0.2, "maxOutputTokens": 420},
+                },
+                timeout=20,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            parts = (((payload.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+            answer = next((part.get("text") for part in parts if isinstance(part, dict) and part.get("text")), "").strip()
+            if not answer:
+                raise ValueError("Gemini returned no queue assistant answer")
+            return {"answer": normalize_admin_queue_ai_summary_text(answer), "provider": "gemini", "model": candidate_model}
+        except requests.HTTPError as exc:
+            last_error = exc
+            if getattr(exc.response, "status_code", None) == 404 and candidate_model != models_to_try[-1]:
+                continue
+            break
+        except Exception as exc:
+            last_error = exc
+            break
+    logger.warning("Admin queue Gemini assistant failed: %s", last_error)
+    return {
+        "answer": "Gemini could not answer right now. Use the visible review evidence and escalate to a higher up if you are unsure.",
+        "provider": "fallback_error",
+        "model": model or None,
+    }
 
 
 def build_career_listing_ai_source(request_data: dict) -> dict:
@@ -55675,10 +55790,12 @@ async def get_admin_queue(
 ):
     user = await get_current_user(request)
     require_admin_panel_access(user, "queue")
+    include_escalated = get_user_power_level(user) >= BOARD_ACCESS_MIN_LEVEL
 
     releases = await get_admin_queue_releases_for_processing(
         distribution_mode=distribution_mode,
         sandbox=sandbox,
+        include_escalated=include_escalated,
         limit=250,
     )
     for index, release in enumerate(releases):
@@ -56345,6 +56462,20 @@ async def generate_admin_release_ai_summary_post(
     return await _generate_admin_release_ai_summary(release_id, request, payload.force_refresh)
 
 
+@api_router.post("/admin/releases/{release_id}/review-assistant")
+async def admin_release_review_assistant(
+    release_id: str,
+    payload: AdminQueueAssistantRequest,
+    request: Request,
+):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "queue")
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    return await ask_admin_queue_review_assistant(release, payload.question, payload.history)
+
+
 @api_router.patch("/admin/releases/{release_id}/queue")
 async def update_admin_queue_settings(release_id: str, payload: AdminQueueUpdate, request: Request):
     user = await get_current_user(request)
@@ -56915,6 +57046,51 @@ async def request_release_verification(release_id: str, request: Request):
         )
 
     return {"message": "Verification required email sent"}
+
+
+@api_router.post("/admin/releases/{release_id}/escalate")
+async def escalate_release_to_senior_review(
+    release_id: str,
+    payload: ReleaseEscalationRequest,
+    request: Request,
+):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "queue")
+
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if (release.get("status") or "").strip().lower() != "pending":
+        raise HTTPException(status_code=400, detail="Only pending releases can be escalated for senior review")
+
+    notes = (payload.notes or "").strip()
+    if not notes:
+        raise HTTPException(status_code=400, detail="Add an internal note explaining why this release needs senior review")
+
+    escalated_at = datetime.now(timezone.utc).isoformat()
+    await db.releases.update_one(
+        {"id": release_id},
+        {
+            "$set": {
+                "senior_review_status": "escalated",
+                "senior_review_escalated_at": escalated_at,
+                "senior_review_escalated_by": user["_id"],
+                "senior_review_notes": notes,
+                "admin_internal_notes": notes,
+                "updated_at": escalated_at,
+            },
+            "$push": {
+                "moderation_history": {
+                    "status": "escalated",
+                    "reason": "Escalated to a higher-up for review.",
+                    "internal_notes": notes,
+                    "checked_at": escalated_at,
+                    "escalated_by": user["_id"],
+                }
+            },
+        },
+    )
+    return {"message": "Release escalated to a higher-up for review"}
 
 
 @api_router.post("/admin/releases/{release_id}/accept-verification")

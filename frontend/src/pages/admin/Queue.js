@@ -12,7 +12,7 @@ import {
 } from '../../components/ui/dialog';
 import {
   ClipboardList, Search, Loader2, CheckCircle2, XCircle,
-  Music, Trash2, Flag, Play, Sparkles, RefreshCw, FileText, ExternalLink
+  Music, Trash2, Flag, Play, Sparkles, RefreshCw, FileText, ExternalLink, Send
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -231,7 +231,7 @@ const approvalChecklistGroups = [
     title: 'ACRCloud Results',
     items: [
       ['acrcloud_reviewed', 'Reviewed the ACRCloud match results.'],
-      ['acrcloud_outcome_confirmed', 'Confirmed any match is expected, or escalated the uncertain/suspicious result to Boone.'],
+      ['acrcloud_outcome_confirmed', 'Confirmed any match is expected, or escalated the uncertain/suspicious result to a higher up.'],
     ],
   },
   {
@@ -290,6 +290,7 @@ export default function AdminQueue({ sandboxMode = false }) {
   const [vevoActionLoading, setVevoActionLoading] = useState('');
   const [queueDrafts, setQueueDrafts] = useState({});
   const [approvalChecklists, setApprovalChecklists] = useState({});
+  const [assistantChats, setAssistantChats] = useState({});
   const [aiSummaryLoading, setAiSummaryLoading] = useState({});
   const queueType = searchParams.get('type') === 'video' ? 'video' : 'music';
   const isVideoQueue = queueType === 'video';
@@ -397,6 +398,25 @@ export default function AdminQueue({ sandboxMode = false }) {
       loadQueue();
     } catch (err) {
       console.error('Failed to request verification:', err);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleEscalateToHigherUp = async (release) => {
+    const savedNotes = queueDrafts[release.id]?.admin_internal_notes ?? release.admin_internal_notes ?? '';
+    const notes = window.prompt('Why does this release need higher-up review?', savedNotes);
+    if (notes === null) return;
+    if (!notes.trim()) {
+      window.alert('Add an internal note explaining why this release needs higher-up review.');
+      return;
+    }
+    setActionLoading(true);
+    try {
+      await adminAPI.escalateRelease(release.id, { notes });
+      loadQueue();
+    } catch (err) {
+      console.error('Failed to escalate release:', err);
     } finally {
       setActionLoading(false);
     }
@@ -530,6 +550,41 @@ export default function AdminQueue({ sandboxMode = false }) {
       else selected.add(itemKey);
       return { ...current, [releaseId]: [...selected] };
     });
+  };
+
+  const updateAssistantChat = (releaseId, update) => {
+    setAssistantChats((current) => ({
+      ...current,
+      [releaseId]: {
+        draft: '',
+        messages: [],
+        loading: false,
+        ...current[releaseId],
+        ...update,
+      },
+    }));
+  };
+
+  const handleAskReviewAssistant = async (releaseId) => {
+    const chat = assistantChats[releaseId] || { draft: '', messages: [] };
+    const question = chat.draft.trim();
+    if (!question || chat.loading) return;
+    const history = chat.messages.map(({ role, content }) => ({ role, content }));
+    const nextMessages = [...chat.messages, { role: 'user', content: question }];
+    updateAssistantChat(releaseId, { draft: '', messages: nextMessages, loading: true });
+    try {
+      const { data } = await adminAPI.askReleaseReviewAssistant(releaseId, { question, history });
+      updateAssistantChat(releaseId, {
+        messages: [...nextMessages, { role: 'assistant', content: data.answer || 'No answer returned.' }],
+        loading: false,
+      });
+    } catch (err) {
+      console.error('Failed to ask review assistant:', err);
+      updateAssistantChat(releaseId, {
+        messages: [...nextMessages, { role: 'assistant', content: 'The review assistant is unavailable. Use the visible evidence and escalate to a higher up if you are unsure.' }],
+        loading: false,
+      });
+    }
   };
 
   const saveQueueSettings = async (release) => {
@@ -1125,6 +1180,9 @@ export default function AdminQueue({ sandboxMode = false }) {
                     {release.verification_status === 'responded' && (
                       <span className="text-xs text-emerald-300">Verification response received</span>
                     )}
+                    {release.senior_review_status === 'escalated' && (
+                      <span className="text-xs text-amber-200">Escalated to higher-up review</span>
+                    )}
                   </div>
                 )}
                 {renderAcoustIdInsight(release)}
@@ -1451,7 +1509,7 @@ export default function AdminQueue({ sandboxMode = false }) {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <p className="text-xs uppercase tracking-[0.2em] text-amber-200">Required Approval Review</p>
-                          <p className="mt-1 text-sm text-white">Check every item before approval. When unsure, escalate to Boone.</p>
+                          <p className="mt-1 text-sm text-white">Check every item before approval. When unsure, escalate to a higher up.</p>
                         </div>
                         <span className="text-xs text-amber-100">
                           {(approvalChecklists[release.id] || []).length}/{approvalChecklistKeys.length} complete
@@ -1524,6 +1582,50 @@ export default function AdminQueue({ sandboxMode = false }) {
                       ) : (
                         <p className="text-sm text-gray-400">No summary yet.</p>
                       )}
+                    </div>
+
+                    <div className="mt-3 border-t border-white/10 pt-4">
+                      <div className="flex items-center gap-2">
+                        <Sparkles className="w-4 h-4 text-[#66a8ff]" />
+                        <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Gemini Review Assistant</p>
+                      </div>
+                      <p className="mt-1 text-sm text-gray-300">Ask about the evidence, risks, ACRCloud result, license, or missing information.</p>
+                      {(assistantChats[release.id]?.messages || []).length > 0 && (
+                        <div className="mt-3 max-h-64 space-y-2 overflow-y-auto pr-1">
+                          {assistantChats[release.id].messages.map((message, index) => (
+                            <div key={`${message.role}-${index}`} className={message.role === 'assistant' ? 'border-l-2 border-[#0070f3]/50 pl-3 text-sm text-white whitespace-pre-wrap' : 'text-sm text-gray-400'}>
+                              {message.content}
+                            </div>
+                          ))}
+                          {assistantChats[release.id]?.loading && (
+                            <div className="flex items-center gap-2 text-sm text-gray-400"><Loader2 className="h-4 w-4 animate-spin" /> Thinking</div>
+                          )}
+                        </div>
+                      )}
+                      <div className="mt-3 flex gap-2">
+                        <Input
+                          value={assistantChats[release.id]?.draft || ''}
+                          onChange={(event) => updateAssistantChat(release.id, { draft: event.target.value })}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' && !event.shiftKey) {
+                              event.preventDefault();
+                              handleAskReviewAssistant(release.id);
+                            }
+                          }}
+                          placeholder="Ask Gemini about this release..."
+                          className="border-white/10 bg-black/20 text-white"
+                        />
+                        <Button
+                          type="button"
+                          size="icon"
+                          onClick={() => handleAskReviewAssistant(release.id)}
+                          disabled={!assistantChats[release.id]?.draft?.trim() || !!assistantChats[release.id]?.loading}
+                          className="shrink-0 bg-[#0070f3] hover:bg-[#0060d3]"
+                          title="Ask Gemini"
+                        >
+                          <Send className="h-4 w-4" />
+                        </Button>
+                      </div>
                     </div>
 
                     <div className="mt-3 rounded bg-surface-elevated border border-white/5 p-4">
@@ -1616,6 +1718,16 @@ export default function AdminQueue({ sandboxMode = false }) {
                             Verification Required
                           </Button>
                         )}
+                        <Button
+                          onClick={() => handleEscalateToHigherUp(release)}
+                          disabled={actionLoading}
+                          variant="outline"
+                          className="flex-1 lg:flex-none border-amber-400/50 text-amber-200 hover:bg-amber-500/10"
+                          data-testid={`escalate-${release.id}`}
+                        >
+                          <Flag className="w-4 h-4 mr-2" />
+                          Escalate to a Higher Up
+                        </Button>
                       </>
                     ) : (
                       <Button

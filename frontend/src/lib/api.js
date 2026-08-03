@@ -887,6 +887,7 @@ export const adminAPI = {
   getVevoSignups: (status) => api.get('/admin/vevo-signups', { params: status ? { status } : undefined }),
   generateQueueAiSummary: (releaseId, forceRefresh = false) =>
     api.post(`/admin/releases/${releaseId}/ai-summary`, { force_refresh: !!forceRefresh }),
+  askReleaseReviewAssistant: (releaseId, data) => api.post(`/admin/releases/${releaseId}/review-assistant`, data),
   getRiskQueue: (minimumScore = 0) => api.get('/admin/risk-queue', { params: { minimum_score: minimumScore } }),
   updateRiskScore: (userId, data) => api.patch(`/admin/risk-queue/${userId}`, data),
   createRiskStrike: (userId, data) => api.post(`/admin/risk-queue/${userId}/strikes`, data),
@@ -919,6 +920,7 @@ export const adminAPI = {
   }),
   runReleaseChromaprintScan: (id) => api.post(`/admin/releases/${id}/chromaprint-scan`, null, { timeout: 120000 }),
   requestVerification: (id) => api.post(`/admin/releases/${id}/request-verification`),
+  escalateRelease: (id, data) => api.post(`/admin/releases/${id}/escalate`, data),
   acceptVerification: (id) => api.post(`/admin/releases/${id}/accept-verification`),
   rejectRelease: (id, reason) => api.post(`/admin/releases/${id}/reject?reason=${encodeURIComponent(reason)}`),
   deleteRelease: (id) => api.delete(`/releases/${id}`),
