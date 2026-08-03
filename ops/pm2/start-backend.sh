@@ -7,6 +7,11 @@ ENV_FILE="/etc/therecordbase/backend.env"
 
 cd "$REPO_ROOT"
 
+if [[ ! -r "$ENV_FILE" ]]; then
+  echo "Cannot read $ENV_FILE as $(id -un). Ensure /etc/therecordbase is root:ubuntu 0750 and backend.env is root:ubuntu 0640." >&2
+  exit 1
+fi
+
 load_env_file() {
   local line key value
   while IFS= read -r line || [[ -n "$line" ]]; do

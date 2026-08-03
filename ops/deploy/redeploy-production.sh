@@ -20,10 +20,13 @@ rm -rf "$BUILD_TMP"
 BUILD_PATH="$BUILD_TMP" npm run build:trb
 cd ..
 
+sudo install -d -o root -g ubuntu -m 0750 /etc/therecordbase
 if [[ ! -f /etc/therecordbase/backend.env ]]; then
   echo "Missing /etc/therecordbase/backend.env; refusing to restart the API." >&2
   exit 1
 fi
+sudo chown root:ubuntu /etc/therecordbase/backend.env
+sudo chmod 0640 /etc/therecordbase/backend.env
 CRM_ENABLED=0
 if sudo test -r /etc/therecordbase/crm-api.env \
   && sudo test -r /etc/therecordbase/crm-worker.env \
