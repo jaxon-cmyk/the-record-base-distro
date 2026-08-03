@@ -889,6 +889,7 @@ export const adminAPI = {
     api.post(`/admin/releases/${releaseId}/ai-summary`, { force_refresh: !!forceRefresh }),
   askReleaseReviewAssistant: (releaseId, data) => api.post(`/admin/releases/${releaseId}/review-assistant`, data),
   askStaffHelper: (data) => api.post('/admin/staff-helper/chat', data),
+  escalateStaffHelper: (data) => api.post('/admin/staff-helper/escalate', data),
   getRiskQueue: (minimumScore = 0) => api.get('/admin/risk-queue', { params: { minimum_score: minimumScore } }),
   updateRiskScore: (userId, data) => api.patch(`/admin/risk-queue/${userId}`, data),
   createRiskStrike: (userId, data) => api.post(`/admin/risk-queue/${userId}/strikes`, data),

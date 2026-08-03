@@ -27304,6 +27304,11 @@ class StaffHelperRequest(BaseModel):
     history: List[dict] = Field(default_factory=list, max_length=8)
 
 
+class StaffHelperEscalationRequest(BaseModel):
+    reason: str = Field(min_length=10, max_length=4000)
+    history: List[dict] = Field(default_factory=list, max_length=8)
+
+
 class OwnerVaultPasswordUpdate(BaseModel):
     current_password: Optional[str] = None
     new_password: str
@@ -29078,7 +29083,7 @@ async def ask_staff_helper(user: dict, question: str, history: List[dict]) -> di
         "You are Staff Helper, a helpful general internal assistant for The Record Base staff. Help with day-to-day work, operational questions, prioritization, internal communication, release-review workflow, rights checks, queue handling, and internal tools. "
         "Do not claim access to records or systems that were not provided, do not take actions, and do not make final approval, rejection, legal, or financial decisions. "
         "Use the supplied staff context to explain the user's scope, self-service paths, and appropriate escalation roles. Never call someone their manager unless a direct-manager assignment is provided. "
-        "When evidence or policy is unclear, recommend escalation to a higher up. Keep answers concise and practical."
+        "When the staff member needs escalation because the issue is outside their scope, uncertain, rights-related, policy-sensitive, or requires a decision, begin your answer with [ESCALATE]. Say you need to get this to a higher staff member, then ask for the reason they need help, the relevant evidence or release/account details, and the outcome they need. Direct them to send the Staff Helper escalation handoff. Keep answers concise and practical."
     )
     contents = [{"role": "user", "parts": [{"text": f"Staff context:\n{json.dumps(staff_context, ensure_ascii=False)}"}]}]
     for item in normalize_admin_queue_assistant_history(history):
@@ -29108,7 +29113,15 @@ async def ask_staff_helper(user: dict, question: str, history: List[dict]) -> di
             answer = next((part.get("text") for part in parts if isinstance(part, dict) and part.get("text")), "").strip()
             if not answer:
                 raise ValueError("Gemini returned no Staff Helper answer")
-            return {"answer": normalize_admin_queue_ai_summary_text(answer), "provider": "gemini", "model": candidate_model}
+            escalation_recommended = answer.lstrip().startswith("[ESCALATE]")
+            if escalation_recommended:
+                answer = re.sub(r"^\s*\[ESCALATE\]\s*", "", answer, count=1, flags=re.IGNORECASE)
+            return {
+                "answer": normalize_admin_queue_ai_summary_text(answer),
+                "provider": "gemini",
+                "model": candidate_model,
+                "escalation_recommended": escalation_recommended,
+            }
         except requests.HTTPError as exc:
             last_error = exc
             if getattr(exc.response, "status_code", None) == 404 and candidate_model != models_to_try[-1]:
@@ -29119,6 +29132,48 @@ async def ask_staff_helper(user: dict, question: str, history: List[dict]) -> di
             break
     logger.warning("Gemini Staff Helper failed: %s", last_error)
     return {"answer": "Staff Helper is unavailable right now. Escalate to a higher up if you need a decision.", "provider": "fallback_error", "model": model or None}
+
+
+STAFF_HELPER_ESCALATION_RECIPIENTS = ("jaxon@therecordbase.com", "boone@therecordbase.com")
+
+
+async def send_staff_helper_escalation(user: dict, reason: str, history: List[dict]) -> dict:
+    normalized_history = normalize_admin_queue_assistant_history(history)
+    transcript = "\n".join(
+        f"{item['role'].title()}: {item['content']}"
+        for item in normalized_history
+    ) or "No Staff Helper conversation was included."
+    staff_name = (user.get("name") or user.get("email") or "TRB staff member").strip()
+    safe_reason = escape(reason.strip()).replace("\n", "<br>")
+    safe_transcript = escape(transcript).replace("\n", "<br>")
+    safe_name = escape(staff_name)
+    safe_email = escape((user.get("email") or "Unknown").strip())
+    safe_title = escape(get_user_seat_title(user))
+    safe_department = escape(get_user_seat_department(user))
+    html = f"""
+    <div style="font-family: Arial, sans-serif; max-width: 640px; color: #111827;">
+      <h2>Staff Helper escalation</h2>
+      <p><strong>Staff member:</strong> {safe_name} ({safe_email})</p>
+      <p><strong>Role:</strong> {safe_title} · {safe_department}</p>
+      <p><strong>Reason for help:</strong></p>
+      <div style="padding: 12px; border-left: 3px solid #2563eb; background: #f8fafc;">{safe_reason}</div>
+      <p><strong>Recent Staff Helper conversation:</strong></p>
+      <div style="padding: 12px; background: #f8fafc; white-space: normal;">{safe_transcript}</div>
+    </div>
+    """
+    subject = f"Staff Helper escalation from {staff_name}"
+    results = await asyncio.gather(
+        *(send_notification_email(recipient, subject, html, reply_to_email=(user.get("email") or None)) for recipient in STAFF_HELPER_ESCALATION_RECIPIENTS),
+        return_exceptions=True,
+    )
+    sent_to = [
+        recipient for recipient, result in zip(STAFF_HELPER_ESCALATION_RECIPIENTS, results)
+        if not isinstance(result, Exception) and result
+    ]
+    if len(sent_to) != len(STAFF_HELPER_ESCALATION_RECIPIENTS):
+        logger.error("Staff Helper escalation email did not reach every recipient: %s", results)
+        raise HTTPException(status_code=503, detail="The escalation email could not be delivered to every higher-up. Please try again or contact them directly.")
+    return {"message": "Escalation sent", "sent_to": sent_to}
 
 
 def build_career_listing_ai_source(request_data: dict) -> dict:
@@ -56631,6 +56686,13 @@ async def admin_staff_helper_chat(payload: StaffHelperRequest, request: Request)
     user = await get_current_user(request)
     require_admin_panel_access(user, "staff_helper")
     return await ask_staff_helper(user, payload.question, payload.history)
+
+
+@api_router.post("/admin/staff-helper/escalate")
+async def admin_staff_helper_escalate(payload: StaffHelperEscalationRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "staff_helper")
+    return await send_staff_helper_escalation(user, payload.reason, payload.history)
 
 
 @api_router.patch("/admin/releases/{release_id}/queue")
