@@ -28764,6 +28764,62 @@ Operational rules:
 """.strip()
 
 
+STAFF_HELPER_ESCALATION_ROLES = {
+    "support_agent": ["Operations Administrator", "Vice Chairman (COO)", "Chairman (Owner)"],
+    "qc_officer": ["Operations Administrator", "Chief Compliance Officer", "Vice Chairman (COO)", "Chairman (Owner)"],
+    "admin": ["Vice Chairman (COO)", "Chairman (Owner)"],
+    "cmo": ["Vice Chairman (COO)", "Chairman (Owner)"],
+    "cto": ["Vice Chairman (COO)", "Chairman (Owner)"],
+    "cfo": ["Vice Chairman (COO)", "Chairman (Owner)"],
+    "cro": ["Vice Chairman (COO)", "Chairman (Owner)"],
+    "cco": ["Vice Chairman (COO)", "Chairman (Owner)"],
+    "cao": ["Vice Chairman (COO)", "Chairman (Owner)"],
+    "aceo": ["Chairman (Owner)"],
+    "acoo": ["Vice Chairman (COO)", "Chairman (Owner)"],
+    "coo": ["Chairman (Owner)"],
+    "owner": [],
+}
+
+
+async def build_staff_helper_context(user: dict) -> dict:
+    role = get_user_role_key(user)
+    current_power = get_user_power_level(user)
+    staff_rows = await db.users.find(
+        {"role": {"$in": INTERNAL_ROLES}, "seat_status": {"$ne": "vacant"}},
+        {"_id": 1, "name": 1, "email": 1, "role": 1, "power_level": 1, "seat_title": 1, "seat_department": 1},
+    ).to_list(100)
+    senior_staff = [
+        {
+            "name": staff.get("name") or staff.get("email") or "Unnamed staff member",
+            "role": get_user_role_key(staff),
+            "title": get_user_seat_title(staff),
+            "department": get_user_seat_department(staff),
+            "power_level": get_user_power_level(staff),
+        }
+        for staff in staff_rows
+        if str(staff.get("_id") or "") != str(user.get("_id") or "") and get_user_power_level(staff) > current_power
+    ]
+    senior_staff.sort(key=lambda staff: staff["power_level"])
+    return {
+        "staff_role": role,
+        "staff_title": get_user_seat_title(user),
+        "department": get_user_seat_department(user),
+        "power_level": current_power,
+        "direct_manager": None,
+        "direct_manager_note": "No direct-manager assignment is stored in the staff record. Do not claim a person is this staff member's manager.",
+        "recommended_escalation_roles": STAFF_HELPER_ESCALATION_ROLES.get(role, ["Vice Chairman (COO)", "Chairman (Owner)"]),
+        "available_senior_staff": senior_staff[:4],
+        "self_service_paths": {
+            "release_review": "/admin/queue",
+            "risk_and_escalations": "/admin/risk-queue and the queue escalation action",
+            "content_id_and_claims": "/admin/content-id",
+            "audio_match_checks": "/admin/acrcloud-scanner",
+            "support_cases": "/admin/tickets",
+            "internal_guidance": "/admin/help-articles",
+        },
+    }
+
+
 async def generate_admin_queue_ai_summary(release: dict) -> dict:
     now = datetime.now(timezone.utc).isoformat()
     source = build_admin_queue_ai_summary_source(release)
@@ -28930,7 +28986,12 @@ def normalize_admin_queue_assistant_history(history: List[dict]) -> List[dict]:
     return normalized
 
 
-async def ask_admin_queue_review_assistant(release: dict, question: str, history: List[dict]) -> dict:
+async def ask_admin_queue_review_assistant(
+    release: dict,
+    question: str,
+    history: List[dict],
+    staff_context: Optional[dict] = None,
+) -> dict:
     owner = await find_admin_owner_record(release.get("user_id"), {"password_hash": 0})
     owner_history = await db.releases.find({"user_id": release.get("user_id")}, {"_id": 0}).to_list(5000)
     risk_profile = build_owner_risk_profile(owner_history, owner) if owner else None
@@ -28952,9 +29013,10 @@ async def ask_admin_queue_review_assistant(release: dict, question: str, history
         f"{TRB_AGENT_KNOWLEDGE}\n\n"
         "You are an internal assistant for music-release reviewers. Answer only from the release evidence provided. "
         "Do not approve or reject a release and do not override TRB policy. Explain what evidence supports or weakens a review item, name missing information, and recommend escalation to a higher up whenever the evidence is uncertain, conflicting, or suggests unauthorized content. "
+        "For help or escalation questions, use the supplied staff context. Never claim a person is the staff member's direct manager unless that context explicitly says so. "
         "Never provide lyrics or long copyrighted excerpts. Keep answers concise and practical."
     )
-    contents = [{"role": "user", "parts": [{"text": f"Release evidence:\n{json.dumps(source, ensure_ascii=False)}"}]}]
+    contents = [{"role": "user", "parts": [{"text": f"Release evidence:\n{json.dumps(source, ensure_ascii=False)}\n\nStaff context:\n{json.dumps(staff_context or {}, ensure_ascii=False)}"}]}]
     for item in normalize_admin_queue_assistant_history(history):
         contents.append({"role": "model" if item["role"] == "assistant" else "user", "parts": [{"text": item["content"]}]})
     contents.append({"role": "user", "parts": [{"text": question.strip()}]})
@@ -29010,15 +29072,12 @@ async def ask_staff_helper(user: dict, question: str, history: List[dict]) -> di
     if not api_key or not model:
         return {"answer": "Gemini is not configured for Staff Helper right now.", "provider": "unavailable", "model": None}
 
-    staff_context = {
-        "staff_role": get_user_role_key(user),
-        "staff_title": get_user_seat_title(user),
-        "department": get_user_seat_department(user),
-    }
+    staff_context = await build_staff_helper_context(user)
     system_prompt = (
         f"{TRB_AGENT_KNOWLEDGE}\n\n"
-        "You are Staff Helper, an internal assistant for The Record Base staff. Help with operational questions, release-review workflow, rights checks, queue handling, and internal tools. "
+        "You are Staff Helper, a helpful general internal assistant for The Record Base staff. Help with day-to-day work, operational questions, prioritization, internal communication, release-review workflow, rights checks, queue handling, and internal tools. "
         "Do not claim access to records or systems that were not provided, do not take actions, and do not make final approval, rejection, legal, or financial decisions. "
+        "Use the supplied staff context to explain the user's scope, self-service paths, and appropriate escalation roles. Never call someone their manager unless a direct-manager assignment is provided. "
         "When evidence or policy is unclear, recommend escalation to a higher up. Keep answers concise and practical."
     )
     contents = [{"role": "user", "parts": [{"text": f"Staff context:\n{json.dumps(staff_context, ensure_ascii=False)}"}]}]
@@ -56563,7 +56622,8 @@ async def admin_release_review_assistant(
     release = await db.releases.find_one({"id": release_id})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
-    return await ask_admin_queue_review_assistant(release, payload.question, payload.history)
+    staff_context = await build_staff_helper_context(user)
+    return await ask_admin_queue_review_assistant(release, payload.question, payload.history, staff_context)
 
 
 @api_router.post("/admin/staff-helper/chat")
