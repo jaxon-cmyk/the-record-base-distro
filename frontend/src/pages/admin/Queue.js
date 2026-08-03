@@ -226,6 +226,55 @@ const agreementReviewConfig = {
   insufficient: { label: 'AI license check: weak proof', className: 'bg-red-500/10 text-red-300 border border-red-500/30' },
 };
 
+const approvalChecklistGroups = [
+  {
+    title: 'ACRCloud Results',
+    items: [
+      ['acrcloud_reviewed', 'Reviewed the ACRCloud match results.'],
+      ['acrcloud_outcome_confirmed', 'Confirmed any match is expected, or escalated the uncertain/suspicious result to Boone.'],
+    ],
+  },
+  {
+    title: 'Beat License',
+    items: [['beat_license_reviewed', 'Confirmed no third-party beat is used, or verified a valid beat license is attached.']],
+  },
+  {
+    title: 'Metadata',
+    items: [
+      ['artist_names_reviewed', 'Artist name(s) are correct.'],
+      ['titles_reviewed', 'Release and track titles are accurate.'],
+      ['featured_artists_reviewed', 'Featured artists are listed correctly.'],
+      ['explicit_content_reviewed', 'Explicit content is labeled correctly.'],
+    ],
+  },
+  {
+    title: 'Artwork',
+    items: [
+      ['artwork_reviewed', 'Artwork meets TRB guidelines.'],
+      ['artwork_rights_reviewed', 'Artwork is not copyrighted, misleading, or low quality.'],
+    ],
+  },
+  {
+    title: 'General + Risk Review',
+    items: [
+      ['suspicious_activity_reviewed', 'Reviewed for suspicious activity.'],
+      ['impersonation_reviewed', 'Reviewed for artist impersonation.'],
+      ['artist_information_reviewed', 'Artist information makes sense.'],
+      ['required_files_reviewed', 'All required files and information are included.'],
+      ['risk_score_reviewed', 'Reviewed the account risk score and escalated high risk when needed.'],
+    ],
+  },
+  {
+    title: 'Final Decision',
+    items: [
+      ['approval_decision_confirmed', 'Confirmed this release complies with TRB policy and can be approved.'],
+      ['internal_note_recorded', 'Recorded an internal note explaining the approval decision.'],
+    ],
+  },
+];
+
+const approvalChecklistKeys = approvalChecklistGroups.flatMap((group) => group.items.map(([key]) => key));
+
 export default function AdminQueue({ sandboxMode = false }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [releases, setReleases] = useState([]);
@@ -240,6 +289,7 @@ export default function AdminQueue({ sandboxMode = false }) {
   const [bulkRescanLoading, setBulkRescanLoading] = useState(false);
   const [vevoActionLoading, setVevoActionLoading] = useState('');
   const [queueDrafts, setQueueDrafts] = useState({});
+  const [approvalChecklists, setApprovalChecklists] = useState({});
   const [aiSummaryLoading, setAiSummaryLoading] = useState({});
   const queueType = searchParams.get('type') === 'video' ? 'video' : 'music';
   const isVideoQueue = queueType === 'video';
@@ -292,11 +342,23 @@ export default function AdminQueue({ sandboxMode = false }) {
     setSearchParams(nextParams, { replace: true });
   };
 
-  const handleApprove = async (releaseId, force = false) => {
+  const handleApprove = async (release) => {
+    const releaseId = release.id;
+    const force = release.moderation_status !== 'CLEARED' || ['requested', 'responded'].includes((release.verification_status || '').toLowerCase());
+    const completedChecklist = approvalChecklists[releaseId] || [];
+    const internalNotes = queueDrafts[releaseId]?.admin_internal_notes ?? release.admin_internal_notes ?? '';
+    if (completedChecklist.length !== approvalChecklistKeys.length) {
+      window.alert('Complete every release review checklist item before approving.');
+      return;
+    }
+    if (!internalNotes.trim()) {
+      window.alert('Add an internal approval note before approving this release.');
+      return;
+    }
     if (force && !window.confirm('Override the verification/moderation warning and approve this release?')) return;
     setActionLoading(true);
     try {
-      await adminAPI.approveRelease(releaseId, force);
+      await adminAPI.approveRelease(releaseId, { checklist: completedChecklist, internal_notes: internalNotes }, force);
       loadQueue();
     } catch (err) {
       console.error('Failed to approve:', err);
@@ -459,6 +521,15 @@ export default function AdminQueue({ sandboxMode = false }) {
         [field]: value,
       },
     }));
+  };
+
+  const toggleApprovalChecklistItem = (releaseId, itemKey) => {
+    setApprovalChecklists((current) => {
+      const selected = new Set(current[releaseId] || []);
+      if (selected.has(itemKey)) selected.delete(itemKey);
+      else selected.add(itemKey);
+      return { ...current, [releaseId]: [...selected] };
+    });
   };
 
   const saveQueueSettings = async (release) => {
@@ -1018,6 +1089,7 @@ export default function AdminQueue({ sandboxMode = false }) {
           <div className="space-y-4">
             {filteredReleases.map((release, i) => {
               const previewTrack = (release.tracks || []).find((track) => track.audio_url);
+              const artworkUrl = release.download_artwork_url || release.artwork_url || release.artwork_external_url;
               const isVideoRelease = (release.distribution_mode || '').toLowerCase() === 'video';
               const videoPreviewUrl = release.video_preview_url || release.download_video_url;
               const scanDecision = release?.moderation_details?.scan_decision;
@@ -1105,9 +1177,11 @@ export default function AdminQueue({ sandboxMode = false }) {
                 )}
                 <div className="flex flex-col lg:flex-row lg:items-center gap-6">
                   {/* Artwork */}
-                  <div className="w-24 h-24 rounded bg-surface-elevated flex items-center justify-center shrink-0">
-                    {release.artwork_path ? (
-                      <div className="w-full h-full bg-gradient-to-br from-[#0070f3]/30 to-purple-500/30 rounded" />
+                  <div className="w-24 h-24 rounded bg-surface-elevated flex items-center justify-center shrink-0 overflow-hidden border border-white/10">
+                    {artworkUrl ? (
+                      <a href={artworkUrl} target="_blank" rel="noreferrer" className="block h-full w-full" title="Open full artwork">
+                        <img src={artworkUrl} alt={`Artwork for ${release.title}`} className="h-full w-full object-cover" />
+                      </a>
                     ) : (
                       <Music className="w-10 h-10 text-gray-500" />
                     )}
@@ -1202,6 +1276,15 @@ export default function AdminQueue({ sandboxMode = false }) {
                         <p className="text-white">Parent Label: {release.parent_label_name || 'The Record Base'}</p>
                         <p className="text-white">Sublabel: {release.sublabel_name || 'None'}</p>
                         <p className="text-gray-400 mt-1">{buildSplitSummary(release)}</p>
+                      </div>
+                      <div className="rounded bg-surface-elevated border border-white/5 p-3">
+                        <p className="text-gray-500 uppercase tracking-[0.2em] mb-1">Account Risk</p>
+                        <p className={`font-medium ${release.owner?.risk_profile?.tier === 'high' ? 'text-red-300' : release.owner?.risk_profile?.tier === 'medium' ? 'text-amber-200' : 'text-emerald-300'}`}>
+                          {release.owner?.risk_profile ? `${release.owner.risk_profile.label}: ${release.owner.risk_profile.score}/100` : 'Risk profile unavailable'}
+                        </p>
+                        {release.owner?.risk_profile?.reasons?.slice(0, 2).map((reason) => (
+                          <p key={reason} className="mt-1 text-gray-400">{reason}</p>
+                        ))}
                       </div>
                     </div>
 
@@ -1364,6 +1447,38 @@ export default function AdminQueue({ sandboxMode = false }) {
 
                     {renderModerationChecks(release)}
 
+                    <div className="mt-3 rounded bg-surface-elevated border border-amber-400/20 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs uppercase tracking-[0.2em] text-amber-200">Required Approval Review</p>
+                          <p className="mt-1 text-sm text-white">Check every item before approval. When unsure, escalate to Boone.</p>
+                        </div>
+                        <span className="text-xs text-amber-100">
+                          {(approvalChecklists[release.id] || []).length}/{approvalChecklistKeys.length} complete
+                        </span>
+                      </div>
+                      <div className="mt-4 grid gap-4 xl:grid-cols-2">
+                        {approvalChecklistGroups.map((group) => (
+                          <fieldset key={group.title} className="min-w-0">
+                            <legend className="text-xs font-semibold uppercase tracking-[0.16em] text-gray-400">{group.title}</legend>
+                            <div className="mt-2 space-y-2">
+                              {group.items.map(([itemKey, label]) => (
+                                <label key={itemKey} className="flex cursor-pointer items-start gap-2 text-sm text-gray-200">
+                                  <input
+                                    type="checkbox"
+                                    checked={(approvalChecklists[release.id] || []).includes(itemKey)}
+                                    onChange={() => toggleApprovalChecklistItem(release.id, itemKey)}
+                                    className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-500"
+                                  />
+                                  <span>{label}</span>
+                                </label>
+                              ))}
+                            </div>
+                          </fieldset>
+                        ))}
+                      </div>
+                    </div>
+
                     <div className="mt-3 rounded bg-surface-elevated border border-white/5 p-4">
                       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
                         <div className="flex items-center gap-2">
@@ -1458,8 +1573,8 @@ export default function AdminQueue({ sandboxMode = false }) {
                   {/* Actions */}
                   <div className="flex lg:flex-col gap-3">
                     <Button
-                      onClick={() => handleApprove(release.id, canOverrideApproval)}
-                      disabled={actionLoading || (release.is_cover_song && release.cover_song_license_payment_status !== 'paid')}
+                      onClick={() => handleApprove(release)}
+                      disabled={actionLoading || (release.is_cover_song && release.cover_song_license_payment_status !== 'paid') || (approvalChecklists[release.id] || []).length !== approvalChecklistKeys.length || !(queueDrafts[release.id]?.admin_internal_notes ?? release.admin_internal_notes ?? '').trim()}
                       className="flex-1 lg:flex-none bg-emerald-500 hover:bg-emerald-600 text-white"
                       data-testid={`approve-${release.id}`}
                     >

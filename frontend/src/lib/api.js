@@ -906,7 +906,7 @@ export const adminAPI = {
   getTakedownSummary: () => api.get('/admin/takedowns/summary'),
   getPublicTakedownRequests: () => api.get('/admin/public-takedown-requests'),
   updatePublicTakedownRequest: (id, status) => api.patch(`/admin/public-takedown-requests/${id}?status=${status}`),
-  approveRelease: (id, force = false) => api.post(`/admin/releases/${id}/approve`, null, {
+  approveRelease: (id, data, force = false) => api.post(`/admin/releases/${id}/approve`, data, {
     params: force ? { force: true } : undefined,
   }),
   resubmitRelease: (id) => api.post(`/admin/releases/${id}/resubmit`),

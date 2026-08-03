@@ -27250,6 +27250,31 @@ class AdminQueueUpdate(BaseModel):
     admin_internal_notes: Optional[str] = None
 
 
+RELEASE_APPROVAL_CHECKLIST_KEYS = {
+    "acrcloud_reviewed",
+    "acrcloud_outcome_confirmed",
+    "beat_license_reviewed",
+    "artist_names_reviewed",
+    "titles_reviewed",
+    "featured_artists_reviewed",
+    "explicit_content_reviewed",
+    "artwork_reviewed",
+    "artwork_rights_reviewed",
+    "suspicious_activity_reviewed",
+    "impersonation_reviewed",
+    "artist_information_reviewed",
+    "required_files_reviewed",
+    "risk_score_reviewed",
+    "approval_decision_confirmed",
+    "internal_note_recorded",
+}
+
+
+class ReleaseApprovalRequest(BaseModel):
+    checklist: List[str] = Field(default_factory=list)
+    internal_notes: str = Field(default="", max_length=4000)
+
+
 class OwnerVaultPasswordUpdate(BaseModel):
     current_password: Optional[str] = None
     new_password: str
@@ -55683,6 +55708,20 @@ async def get_admin_queue(
             continue
         owner_map[str(owner["_id"])] = build_admin_owner_payload(owner)
 
+    release_history = await db.releases.find(
+        {"user_id": {"$in": user_ids}},
+        {"_id": 0},
+    ).to_list(5000) if user_ids else []
+    releases_by_owner = {}
+    for owner_release in release_history:
+        releases_by_owner.setdefault(str(owner_release.get("user_id") or ""), []).append(owner_release)
+    owners_by_id = {str(owner.get("_id")): owner for owner in owners if owner}
+    for owner_id, owner_payload in owner_map.items():
+        owner_payload["risk_profile"] = build_owner_risk_profile(
+            releases_by_owner.get(owner_id, []),
+            owners_by_id.get(owner_id),
+        )
+
     priority_rank = {"urgent": 0, "high": 1, "normal": 2, "low": 3}
     releases.sort(
         key=lambda release: (
@@ -56412,9 +56451,22 @@ async def purge_release(release_id: str, request: Request):
     return {"message": "Release marked as taken down", "status": "takedown_completed", "takedown_completed_at": completed_at}
 
 @api_router.post("/admin/releases/{release_id}/approve")
-async def approve_release(release_id: str, request: Request, force: bool = Query(False)):
+async def approve_release(
+    release_id: str,
+    payload: ReleaseApprovalRequest,
+    request: Request,
+    force: bool = Query(False),
+):
     user = await get_current_user(request)
     require_admin_panel_access(user, "queue")
+
+    completed_checklist = {str(item).strip() for item in payload.checklist if str(item).strip()}
+    missing_checklist = sorted(RELEASE_APPROVAL_CHECKLIST_KEYS - completed_checklist)
+    internal_notes = (payload.internal_notes or "").strip()
+    if missing_checklist:
+        raise HTTPException(status_code=400, detail="Complete every release review checklist item before approving.")
+    if not internal_notes:
+        raise HTTPException(status_code=400, detail="Add an internal approval note before approving this release.")
 
     release = await db.releases.find_one({"id": release_id})
     if not release:
@@ -56439,6 +56491,10 @@ async def approve_release(release_id: str, request: Request, force: bool = Query
                 "approved_at": approved_at,
                 "approval_override": bool(force),
                 "verification_approval_override": bool(force and verification_override_allowed),
+                "admin_internal_notes": internal_notes,
+                "approval_review_checklist": sorted(completed_checklist),
+                "approval_reviewed_at": approved_at,
+                "approval_reviewed_by": user["_id"],
             },
             "$push": {
                 "moderation_history": {
@@ -56447,6 +56503,8 @@ async def approve_release(release_id: str, request: Request, force: bool = Query
                     "checked_at": approved_at,
                     "approval_override": bool(force),
                     "verification_approval_override": bool(force and verification_override_allowed),
+                    "review_checklist": sorted(completed_checklist),
+                    "internal_notes": internal_notes,
                 }
             },
         }
@@ -56460,6 +56518,10 @@ async def approve_release(release_id: str, request: Request, force: bool = Query
         "approved_at": approved_at,
         "approval_override": bool(force),
         "verification_approval_override": bool(force and verification_override_allowed),
+        "admin_internal_notes": internal_notes,
+        "approval_review_checklist": sorted(completed_checklist),
+        "approval_reviewed_at": approved_at,
+        "approval_reviewed_by": user["_id"],
     }
     internal_catalog_result = await _store_internal_approved_catalog_entries(updated_release)
     if internal_catalog_result.get("available") is False:
