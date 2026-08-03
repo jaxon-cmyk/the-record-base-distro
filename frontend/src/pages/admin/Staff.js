@@ -12,7 +12,7 @@ import {
 } from '../../components/ui/dialog';
 import { 
   Users, UserPlus, Loader2, Crown, Shield, 
-  ClipboardCheck, Headphones, Trash2, Briefcase, Megaphone, DollarSign
+  ClipboardCheck, Headphones, Trash2, Briefcase, Megaphone, DollarSign, Settings
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -31,6 +31,86 @@ const internalRoles = [
   { value: 'support_agent', label: 'Support Agent', icon: Headphones, color: 'text-emerald-400', description: 'Ticket and billing support access' }
 ];
 
+const adminToolGroups = [
+  {
+    label: 'Operations',
+    tools: [
+      { value: 'boardroom', label: 'Boardroom' },
+      { value: 'needs_attention', label: 'Needs Attention' },
+      { value: 'queue', label: 'Queue + Risk Queue' },
+      { value: 'release_manager', label: 'Releases + Catalog Import' },
+      { value: 'presaves', label: 'Presaves' },
+      { value: 'takedowns', label: 'Takedowns' },
+      { value: 'export', label: 'Export' },
+      { value: 'ddex', label: 'DDEX' },
+      { value: 'special_access', label: 'Special Access' },
+      { value: 'lyrics', label: 'Lyrics' },
+    ],
+  },
+  {
+    label: 'Finance + Security',
+    tools: [
+      { value: 'bank', label: 'Bank' },
+      { value: 'billing', label: 'Billing' },
+      { value: 'compliance', label: 'Compliance' },
+      { value: 'content_id', label: 'Content ID Apps' },
+      { value: 'acrcloud', label: 'ACRCloud Scanner' },
+      { value: 'mfeb', label: 'MFEB' },
+      { value: 'owner_vault', label: 'Owner Area' },
+    ],
+  },
+  {
+    label: 'Publishing + People',
+    tools: [
+      { value: 'partners', label: 'Plans' },
+      { value: 'developer', label: 'Developer Keys' },
+      { value: 'careers', label: 'Careers' },
+      { value: 'news', label: 'News + Added Updates' },
+      { value: 'social', label: 'TRB Social' },
+      { value: 'roadmap', label: 'Roadmap' },
+      { value: 'marketing', label: 'Marketing' },
+      { value: 'calendar', label: 'Booking Calendar' },
+      { value: 'our_designs', label: 'OurDesigns' },
+      { value: 'artist_awards', label: 'Artist Awards' },
+      { value: 'affiliates', label: 'Affiliates' },
+      { value: 'demo_accounts', label: 'Demo Accounts' },
+      { value: 'help_articles', label: 'Articles' },
+      { value: 'legal', label: 'Legal' },
+      { value: 'staff', label: 'Staff Management' },
+      { value: 'site_staff', label: 'Public Staff' },
+      { value: 'account_managers', label: 'Account Managers' },
+      { value: 'tickets', label: 'Tickets' },
+      { value: 'users_admin', label: 'Users' },
+      { value: 'enterprise_access', label: 'Enterprise Access Portals' },
+    ],
+  },
+];
+
+function ToolAccessPicker({ selectedPermissions, onToggle }) {
+  return (
+    <div className="space-y-4">
+      {adminToolGroups.map((group) => (
+        <div key={group.label} className="rounded-lg border border-white/10 bg-white/[0.03] p-3">
+          <p className="mb-3 text-xs font-semibold uppercase tracking-[0.18em] text-gray-400">{group.label}</p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {group.tools.map((tool) => (
+              <label key={tool.value} className="flex min-h-10 items-center gap-3 rounded-md border border-white/10 bg-black/20 px-3 py-2 text-sm text-gray-200">
+                <input
+                  type="checkbox"
+                  checked={selectedPermissions.includes(tool.value)}
+                  onChange={() => onToggle(tool.value)}
+                  className="h-4 w-4 rounded border-white/20 bg-surface-elevated accent-[#0070f3]"
+                />
+                <span>{tool.label}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function AdminStaff() {
   const [staff, setStaff] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -39,6 +119,14 @@ export default function AdminStaff() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState('');
+  const [customAccess, setCustomAccess] = useState(false);
+  const [customRoleName, setCustomRoleName] = useState('');
+  const [selectedPermissions, setSelectedPermissions] = useState([]);
+  const [editingMember, setEditingMember] = useState(null);
+  const [editCustomAccess, setEditCustomAccess] = useState(false);
+  const [editCustomRoleName, setEditCustomRoleName] = useState('');
+  const [editPermissions, setEditPermissions] = useState([]);
+  const [savingPermissions, setSavingPermissions] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -69,20 +157,82 @@ export default function AdminStaff() {
       setError('Password must be at least 8 characters');
       return;
     }
+    if (customAccess && selectedPermissions.length === 0) {
+      setError('Choose at least one tool for custom access');
+      return;
+    }
 
     setSubmitting(true);
     try {
-      await adminAPI.createStaff({ name, email, password, role });
+      await adminAPI.createStaff({
+        name,
+        email,
+        password,
+        role,
+        custom_admin_permissions_enabled: customAccess,
+        admin_permissions: customAccess ? selectedPermissions : [],
+        custom_staff_role_name: customAccess ? customRoleName : '',
+      });
       setCreateOpen(false);
       setName('');
       setEmail('');
       setPassword('');
       setRole('');
+      setCustomAccess(false);
+      setCustomRoleName('');
+      setSelectedPermissions([]);
       loadStaff();
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to create staff member');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const toggleCreatePermission = (permission) => {
+    setSelectedPermissions((current) => (
+      current.includes(permission)
+        ? current.filter((item) => item !== permission)
+        : [...current, permission]
+    ));
+  };
+
+  const toggleEditPermission = (permission) => {
+    setEditPermissions((current) => (
+      current.includes(permission)
+        ? current.filter((item) => item !== permission)
+        : [...current, permission]
+    ));
+  };
+
+  const openPermissionEditor = (member) => {
+    setError('');
+    setEditingMember(member);
+    setEditCustomAccess(Boolean(member.custom_admin_permissions_enabled));
+    setEditCustomRoleName(member.custom_staff_role_name || '');
+    setEditPermissions(Array.isArray(member.admin_permissions) ? member.admin_permissions : []);
+  };
+
+  const handleSavePermissions = async () => {
+    if (!editingMember) return;
+    setError('');
+    if (editCustomAccess && editPermissions.length === 0) {
+      setError('Choose at least one tool for custom access');
+      return;
+    }
+    setSavingPermissions(true);
+    try {
+      await adminAPI.updateStaffPermissions(editingMember.id, {
+        custom_admin_permissions_enabled: editCustomAccess,
+        admin_permissions: editCustomAccess ? editPermissions : [],
+        custom_staff_role_name: editCustomAccess ? editCustomRoleName : '',
+      });
+      setEditingMember(null);
+      loadStaff();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to update staff permissions');
+    } finally {
+      setSavingPermissions(false);
     }
   };
 
@@ -130,7 +280,7 @@ export default function AdminStaff() {
                 Add Staff Member
               </Button>
             </DialogTrigger>
-            <DialogContent className="bg-surface border-white/10">
+            <DialogContent className="max-w-3xl bg-surface border-white/10">
               <DialogHeader>
                 <DialogTitle className="text-white">Add Staff Member</DialogTitle>
               </DialogHeader>
@@ -204,6 +354,35 @@ export default function AdminStaff() {
                   )}
                 </div>
 
+                <div className="rounded-lg border border-white/10 bg-white/[0.03] p-4">
+                  <label className="flex items-center gap-3 text-sm font-medium text-white">
+                    <input
+                      type="checkbox"
+                      checked={customAccess}
+                      onChange={(e) => setCustomAccess(e.target.checked)}
+                      className="h-4 w-4 rounded border-white/20 bg-surface-elevated accent-[#0070f3]"
+                    />
+                    Custom tool access
+                  </label>
+                  <p className="mt-1 text-xs text-gray-500">
+                    When enabled, this staff member can only open the tools selected below.
+                  </p>
+                  {customAccess && (
+                    <div className="mt-4 space-y-4">
+                      <div>
+                        <Label className="text-gray-300">Custom Role Label</Label>
+                        <Input
+                          value={customRoleName}
+                          onChange={(e) => setCustomRoleName(e.target.value)}
+                          placeholder="Catalog Reviewer"
+                          className="mt-1 bg-surface-elevated border-white/10 text-white"
+                        />
+                      </div>
+                      <ToolAccessPicker selectedPermissions={selectedPermissions} onToggle={toggleCreatePermission} />
+                    </div>
+                  )}
+                </div>
+
                 <Button
                   onClick={handleCreate}
                   disabled={submitting}
@@ -223,6 +402,62 @@ export default function AdminStaff() {
             </DialogContent>
           </Dialog>
         </div>
+
+        <Dialog open={Boolean(editingMember)} onOpenChange={(open) => !open && setEditingMember(null)}>
+          <DialogContent className="max-w-3xl bg-surface border-white/10">
+            <DialogHeader>
+              <DialogTitle className="text-white">Tool Access</DialogTitle>
+            </DialogHeader>
+            {error && (
+              <div className="p-3 rounded bg-red-500/10 border border-red-500/50 text-red-400 text-sm">
+                {error}
+              </div>
+            )}
+            <div className="space-y-4">
+              <div>
+                <p className="text-sm font-medium text-white">{editingMember?.name}</p>
+                <p className="text-xs text-gray-500">{editingMember?.email}</p>
+              </div>
+              <label className="flex items-center gap-3 text-sm font-medium text-white">
+                <input
+                  type="checkbox"
+                  checked={editCustomAccess}
+                  onChange={(e) => setEditCustomAccess(e.target.checked)}
+                  className="h-4 w-4 rounded border-white/20 bg-surface-elevated accent-[#0070f3]"
+                />
+                Use custom tool access
+              </label>
+              {editCustomAccess && (
+                <>
+                  <div>
+                    <Label className="text-gray-300">Custom Role Label</Label>
+                    <Input
+                      value={editCustomRoleName}
+                      onChange={(e) => setEditCustomRoleName(e.target.value)}
+                      placeholder="Catalog Reviewer"
+                      className="mt-1 bg-surface-elevated border-white/10 text-white"
+                    />
+                  </div>
+                  <ToolAccessPicker selectedPermissions={editPermissions} onToggle={toggleEditPermission} />
+                </>
+              )}
+              <Button
+                onClick={handleSavePermissions}
+                disabled={savingPermissions}
+                className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
+              >
+                {savingPermissions ? (
+                  <>
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    Saving...
+                  </>
+                ) : (
+                  'Save Tool Access'
+                )}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
 
         {/* Role Descriptions */}
         <div className="grid sm:grid-cols-3 gap-4 mb-8">
@@ -270,6 +505,7 @@ export default function AdminStaff() {
                   const roleConfig = getRoleConfig(member.role);
                   const Icon = roleConfig.icon;
                   const isOwner = member.role === 'owner';
+                  const hasCustomAccess = Boolean(member.custom_admin_permissions_enabled);
 
                   return (
                     <motion.tr
@@ -294,23 +530,39 @@ export default function AdminStaff() {
                       <td className="p-4">
                         <span className={`flex items-center gap-2 ${roleConfig.color}`}>
                           <Icon className="w-4 h-4" />
-                          {roleConfig.label}
+                          {hasCustomAccess ? (member.custom_staff_role_name || 'Custom Access') : roleConfig.label}
                         </span>
+                        {hasCustomAccess && (
+                          <p className="mt-1 text-xs text-gray-500">
+                            {(member.admin_permissions || []).length} selected tools
+                          </p>
+                        )}
                       </td>
                       <td className="p-4 text-gray-400 text-sm">
                         {new Date(member.created_at).toLocaleDateString()}
                       </td>
                       <td className="p-4 text-right">
                         {!isOwner && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleDelete(member.id)}
-                            className="text-red-400 hover:text-red-300 hover:bg-red-500/10"
-                            data-testid={`delete-staff-${member.id}`}
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </Button>
+                          <div className="flex justify-end gap-2">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => openPermissionEditor(member)}
+                              className="text-gray-300 hover:text-white hover:bg-white/10"
+                              data-testid={`edit-staff-access-${member.id}`}
+                            >
+                              <Settings className="w-4 h-4" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleDelete(member.id)}
+                              className="text-red-400 hover:text-red-300 hover:bg-red-500/10"
+                              data-testid={`delete-staff-${member.id}`}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </Button>
+                          </div>
                         )}
                       </td>
                     </motion.tr>

@@ -21838,6 +21838,9 @@ async def serialize_auth_user(user: dict) -> dict:
         "seat_title": get_user_seat_title(user),
         "seat_department": get_user_seat_department(user),
         "seat_status": get_user_seat_status(user),
+        "custom_admin_permissions_enabled": bool(user.get("custom_admin_permissions_enabled")),
+        "admin_permissions": normalize_admin_permissions(user.get("admin_permissions")),
+        "custom_staff_role_name": (user.get("custom_staff_role_name") or "").strip() or None,
         "label_name": user.get("label_name"),
         "artist_name": user.get("artist_name"),
         "legal_name": user.get("legal_name"),
@@ -24977,15 +24980,18 @@ def has_branding_access(user: dict) -> bool:
 
 
 ADMIN_PANEL_ROLE_ACCESS = {
+    "boardroom": {"owner", "coo", "cao", "aceo", "acoo", "cmo", "cto", "cfo", "cro", "cco", "admin"},
     "presaves": {"owner", "coo", "cao", "aceo", "acoo", "cro", "cco", "admin"},
     "queue": {"owner", "coo", "cao", "aceo", "acoo", "cro", "cco", "admin", "qc_officer"},
     "release_manager": {"owner", "coo", "cao", "aceo", "acoo", "cro", "cco", "admin", "qc_officer"},
+    "ddex": {"owner", "coo", "cao", "aceo", "acoo", "cro", "admin", "qc_officer"},
     "dummy_store": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
     "takedowns": {"owner", "coo", "cao", "aceo", "acoo", "admin", "qc_officer"},
     "partners": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
     "developer": {"owner", "coo", "cao", "aceo", "acoo", "cto", "admin"},
     "careers": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
     "tickets": {"owner", "coo", "cao", "aceo", "acoo", "admin", "support_agent"},
+    "help_articles": {"owner", "coo", "cao", "aceo", "acoo", "admin", "support_agent"},
     "users": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
     "export": {"owner", "coo", "cao", "aceo", "acoo", "cro", "admin", "qc_officer"},
     "bank": {"owner", "coo", "aceo", "acoo", "admin", "cfo"},
@@ -25008,6 +25014,7 @@ ADMIN_PANEL_ROLE_ACCESS = {
     "users_admin": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
     "demo_accounts": {"owner", "coo", "cao", "aceo", "acoo", "admin", "cmo"},
     "owner_vault": {"owner", "coo", "aceo", "acoo"},
+    "enterprise_access": {"owner", "coo", "aceo", "acoo", "admin"},
     "content_id": {"owner", "coo", "cao", "aceo", "acoo", "cco", "admin", "qc_officer", "support_agent"},
     "acrcloud": {"owner", "coo", "cao", "aceo", "acoo", "cco", "admin", "qc_officer", "support_agent"},
     "needs_attention": {"owner", "coo", "cao", "aceo", "acoo", "cro", "cco", "admin", "qc_officer", "support_agent"},
@@ -25015,10 +25022,25 @@ ADMIN_PANEL_ROLE_ACCESS = {
     "social": {"owner", "coo", "cao", "aceo", "acoo", "cmo", "cro", "cco", "admin", "qc_officer", "support_agent"},
 }
 
+ADMIN_PANEL_KEYS = set(ADMIN_PANEL_ROLE_ACCESS.keys())
+
+
+def normalize_admin_permissions(values: Optional[list]) -> list[str]:
+    if not values:
+        return []
+    normalized = []
+    for value in values:
+        key = str(value or "").strip().lower()
+        if key and key in ADMIN_PANEL_KEYS and key not in normalized:
+            normalized.append(key)
+    return normalized
+
 
 def has_admin_panel_access(user: dict, panel: str) -> bool:
+    if user.get("custom_admin_permissions_enabled") and get_user_role_key(user) != "owner":
+        return panel in set(normalize_admin_permissions(user.get("admin_permissions")))
     allowed_roles = ADMIN_PANEL_ROLE_ACCESS.get(panel, set())
-    return user.get("role") in allowed_roles
+    return get_user_role_key(user) in allowed_roles
 
 
 def require_admin_panel_access(user: dict, panel: str) -> None:
@@ -31170,6 +31192,9 @@ async def login(credentials: UserLogin, response: Response, request: Request):
         "seat_title": get_user_seat_title(user),
         "seat_department": get_user_seat_department(user),
         "seat_status": get_user_seat_status(user),
+        "custom_admin_permissions_enabled": bool(user.get("custom_admin_permissions_enabled")),
+        "admin_permissions": normalize_admin_permissions(user.get("admin_permissions")),
+        "custom_staff_role_name": (user.get("custom_staff_role_name") or "").strip() or None,
         "label_name": user.get("label_name"),
         "artist_name": user.get("artist_name"),
         "legal_name": user.get("legal_name"),
@@ -31621,6 +31646,9 @@ async def get_me(request: Request):
         "seat_title": get_user_seat_title(user),
         "seat_department": get_user_seat_department(user),
         "seat_status": get_user_seat_status(user),
+        "custom_admin_permissions_enabled": bool(user.get("custom_admin_permissions_enabled")),
+        "admin_permissions": normalize_admin_permissions(user.get("admin_permissions")),
+        "custom_staff_role_name": (user.get("custom_staff_role_name") or "").strip() or None,
         "label_name": user.get("label_name"),
         "artist_name": user.get("artist_name"),
         "legal_name": user.get("legal_name"),
@@ -66524,6 +66552,15 @@ class StaffCreate(BaseModel):
     email: EmailStr
     password: str
     role: str
+    custom_admin_permissions_enabled: bool = False
+    admin_permissions: list[str] = Field(default_factory=list)
+    custom_staff_role_name: Optional[str] = None
+
+
+class StaffPermissionsUpdate(BaseModel):
+    custom_admin_permissions_enabled: bool = False
+    admin_permissions: list[str] = Field(default_factory=list)
+    custom_staff_role_name: Optional[str] = None
 
 @api_router.get("/admin/staff")
 async def get_staff(request: Request):
@@ -66551,6 +66588,12 @@ async def create_staff(staff_data: StaffCreate, request: Request):
     allowed_staff_roles = [role for role in INTERNAL_ROLES if role != "owner"]
     if staff_data.role not in allowed_staff_roles:
         raise HTTPException(status_code=400, detail="Invalid role")
+
+    admin_permissions = normalize_admin_permissions(staff_data.admin_permissions)
+    custom_permissions_enabled = bool(staff_data.custom_admin_permissions_enabled)
+    custom_role_name = (staff_data.custom_staff_role_name or "").strip()
+    if custom_permissions_enabled and not admin_permissions:
+        raise HTTPException(status_code=400, detail="Choose at least one admin tool for custom access")
     
     email = staff_data.email.lower()
     existing = await db.users.find_one({"email": email})
@@ -66567,6 +66610,9 @@ async def create_staff(staff_data: StaffCreate, request: Request):
         "seat_title": ROLE_SEAT_TITLES.get(staff_data.role, staff_data.role.replace("_", " ").title()),
         "seat_department": ROLE_DEPARTMENTS.get(staff_data.role, "General"),
         "seat_status": SEAT_STATUS_ACTIVE,
+        "custom_admin_permissions_enabled": custom_permissions_enabled,
+        "admin_permissions": admin_permissions,
+        "custom_staff_role_name": custom_role_name or None,
         "agreement_version_accepted": CURRENT_AGREEMENT_VERSION,
         "label_name": None,
         "artist_name": None,
@@ -66580,6 +66626,36 @@ async def create_staff(staff_data: StaffCreate, request: Request):
     }
     result = await db.users.insert_one(staff_doc)
     return {"message": "Staff member created", "id": str(result.inserted_id)}
+
+
+@api_router.patch("/admin/staff/{user_id}/permissions")
+async def update_staff_permissions(user_id: str, permissions_data: StaffPermissionsUpdate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "staff")
+
+    target = await db.users.find_one({"_id": ObjectId(user_id)})
+    if not target or target.get("role") not in INTERNAL_ROLES:
+        raise HTTPException(status_code=404, detail="Staff member not found")
+    if target.get("role") == "owner":
+        raise HTTPException(status_code=400, detail="Owner access cannot be customized here")
+    require_owner_for_internal_account_action(user, target.get("role"), "update")
+
+    admin_permissions = normalize_admin_permissions(permissions_data.admin_permissions)
+    custom_permissions_enabled = bool(permissions_data.custom_admin_permissions_enabled)
+    custom_role_name = (permissions_data.custom_staff_role_name or "").strip()
+    if custom_permissions_enabled and not admin_permissions:
+        raise HTTPException(status_code=400, detail="Choose at least one admin tool for custom access")
+
+    await db.users.update_one(
+        {"_id": ObjectId(user_id)},
+        {"$set": {
+            "custom_admin_permissions_enabled": custom_permissions_enabled,
+            "admin_permissions": admin_permissions,
+            "custom_staff_role_name": custom_role_name or None,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }},
+    )
+    return {"message": "Staff permissions updated"}
 
 @api_router.delete("/admin/staff/{user_id}")
 async def delete_staff(user_id: str, request: Request):

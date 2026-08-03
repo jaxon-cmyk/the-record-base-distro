@@ -1,7 +1,7 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { adminAPI, authAPI, labelSiteAPI, notificationsAPI, paymentsAPI, publicAPI } from '../lib/api';
-import { adminPanelRoles, getAdminLandingPath, getAdminHomeLabel } from './ProtectedRoute';
+import { adminPanelRoles, getAdminLandingPath, getAdminHomeLabel, userCanAccessAdminRoles } from './ProtectedRoute';
 import { Badge } from './ui/badge';
 import { 
   LayoutDashboard, Music, Wallet, Users,
@@ -188,8 +188,11 @@ export function Layout({ children }) {
   const artistPortalUser = (isPortalHost || shouldLoadPortalSiteByHost) && isWhiteLabelArtistPortalUser(user);
   const isBrandedPortalAccount = !isAdminHost && (isEnterpriseAccount || artistPortalUser);
 
-  const isAdmin = user && ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
-  const visibleAdminNavItems = adminNavItems.filter((item) => item.roles.includes(user?.role));
+  const isAdmin = user && (
+    ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'].includes(user.role) ||
+    (user.custom_admin_permissions_enabled && Array.isArray(user.admin_permissions) && user.admin_permissions.length > 0)
+  );
+  const visibleAdminNavItems = adminNavItems.filter((item) => userCanAccessAdminRoles(user, item.roles));
   const visibleAdminGroups = [...new Set(visibleAdminNavItems.map((item) => item.group).filter(Boolean))];
   const isViewer = user?.role === 'viewer';
   const canAccessBank = user?.role !== 'viewer';

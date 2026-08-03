@@ -33,7 +33,11 @@ export function getAdminHomeLabel() {
 }
 
 export function hasAdminHostAccess(user) {
-  return Boolean(user) && (ADMIN_HOST_ROLES.has(user.role) || Number(user.power_level || 0) >= 8);
+  return Boolean(user) && (
+    ADMIN_HOST_ROLES.has(user.role) ||
+    Number(user.power_level || 0) >= 8 ||
+    (user.custom_admin_permissions_enabled && Array.isArray(user.admin_permissions) && user.admin_permissions.length > 0)
+  );
 }
 
 export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
@@ -105,7 +109,7 @@ export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
   if (requiredRoles && requiredRoles.length > 0) {
     const hasBoardroomPowerOverride = location.pathname === '/admin/boardroom'
       && Number(user.power_level || 0) >= 8;
-    if (!requiredRoles.includes(user.role) && !hasBoardroomPowerOverride) {
+    if (!userCanAccessAdminRoles(user, requiredRoles) && !hasBoardroomPowerOverride) {
       return <Navigate to={isAdminHost ? (hasAdminHostAccess(user) ? getAdminLandingPath(user) : '/login') : "/dashboard"} replace />;
     }
   }
@@ -186,6 +190,66 @@ export const adminPanelRoles = {
   acrCloud: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cco', 'admin', 'qc_officer', 'support_agent'],
   needsAttention: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'],
 };
+
+export const adminPanelPermissionKeys = {
+  boardroom: 'boardroom',
+  presaves: 'presaves',
+  queue: 'queue',
+  releaseManager: 'release_manager',
+  ddex: 'ddex',
+  dummyStore: 'dummy_store',
+  bank: 'bank',
+  billing: 'billing',
+  takedowns: 'takedowns',
+  partners: 'partners',
+  developer: 'developer',
+  tickets: 'tickets',
+  helpArticles: 'help_articles',
+  export: 'export',
+  specialAccess: 'special_access',
+  lyrics: 'lyrics',
+  staff: 'staff',
+  siteStaff: 'site_staff',
+  accountManagers: 'account_managers',
+  careers: 'careers',
+  users: 'users_admin',
+  marketing: 'marketing',
+  calendar: 'calendar',
+  ourDesigns: 'our_designs',
+  mfeb: 'mfeb',
+  mafa: 'mafa',
+  artistAwards: 'artist_awards',
+  affiliates: 'affiliates',
+  news: 'news',
+  social: 'social',
+  roadmap: 'roadmap',
+  legal: 'legal',
+  demoAccounts: 'demo_accounts',
+  compliance: 'compliance',
+  ownerVault: 'owner_vault',
+  enterpriseAccess: 'enterprise_access',
+  contentId: 'content_id',
+  acrCloud: 'acrcloud',
+  needsAttention: 'needs_attention',
+};
+
+export function getAdminPermissionKeyForRoles(roles) {
+  const match = Object.entries(adminPanelRoles).find(([, panelRoles]) => panelRoles === roles);
+  return match ? adminPanelPermissionKeys[match[0]] : null;
+}
+
+export function userCanAccessAdminRoles(user, roles) {
+  if (!user || !Array.isArray(roles)) return false;
+  if (user.custom_admin_permissions_enabled && user.role !== 'owner') {
+    if (!Array.isArray(user.admin_permissions)) return false;
+    const permissionKey = getAdminPermissionKeyForRoles(roles);
+    return Boolean(permissionKey && user.admin_permissions.includes(permissionKey));
+  }
+  if (roles.includes(user.role)) return true;
+  if (!Array.isArray(user.admin_permissions)) return false;
+  const permissionKey = getAdminPermissionKeyForRoles(roles);
+  return Boolean(permissionKey && user.admin_permissions.includes(permissionKey));
+}
 
 export function AdminRoute({ children, requiredRoles }) {
   const adminRoles = requiredRoles || ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'];

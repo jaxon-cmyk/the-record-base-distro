@@ -1023,6 +1023,7 @@ export const adminAPI = {
   // Staff Management
   getStaff: () => api.get('/admin/staff'),
   createStaff: (data) => api.post('/admin/staff', data),
+  updateStaffPermissions: (id, data) => api.patch(`/admin/staff/${id}/permissions`, data),
   deleteStaff: (id) => api.delete(`/admin/staff/${id}`),
   getCareerListings: () => api.get('/admin/careers/listings'),
   createCareerListing: (data) => api.post('/admin/careers/listings', data),

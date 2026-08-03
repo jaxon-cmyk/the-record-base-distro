@@ -36,7 +36,7 @@ import {
 } from 'lucide-react';
 import { SOCIAL_PRODUCT_NAME } from '../../components/SocialBrand';
 import { Layout } from '../../components/Layout';
-import { adminPanelRoles } from '../../components/ProtectedRoute';
+import { adminPanelRoles, userCanAccessAdminRoles } from '../../components/ProtectedRoute';
 import { useAuth } from '../../contexts/AuthContext';
 
 const sections = [
@@ -163,12 +163,12 @@ function MenuCard({ item }) {
 
 export default function AdminStaffMenu() {
   const { user } = useAuth();
-  const canOpenBoardroom = adminPanelRoles.boardroom.includes(user?.role);
-  const canOpenQueue = adminPanelRoles.queue.includes(user?.role);
+  const canOpenBoardroom = userCanAccessAdminRoles(user, adminPanelRoles.boardroom);
+  const canOpenQueue = userCanAccessAdminRoles(user, adminPanelRoles.queue);
   const visibleSections = sections
     .map((section) => ({
       ...section,
-      items: section.items.filter((item) => item.roles.includes(user?.role)),
+      items: section.items.filter((item) => userCanAccessAdminRoles(user, item.roles)),
     }))
     .filter((section) => section.items.length > 0);
   const totalItems = visibleSections.reduce((count, section) => count + section.items.length, 0);
