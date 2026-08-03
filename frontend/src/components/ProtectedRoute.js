@@ -259,6 +259,6 @@ export function userCanAccessAdminRoles(user, roles) {
 }
 
 export function AdminRoute({ children, requiredRoles }) {
-  const adminRoles = requiredRoles || ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'];
+  const adminRoles = requiredRoles || adminPanelRoles.home;
   return <ProtectedRoute requiredRoles={adminRoles}>{children}</ProtectedRoute>;
 }
