@@ -21851,6 +21851,7 @@ async def serialize_auth_user(user: dict) -> dict:
         "seat_status": get_user_seat_status(user),
         "custom_admin_permissions_enabled": bool(user.get("custom_admin_permissions_enabled")),
         "admin_permissions": normalize_admin_permissions(user.get("admin_permissions")),
+        "staff_helper_enabled": user.get("staff_helper_enabled") is not False,
         "custom_staff_role_name": (user.get("custom_staff_role_name") or "").strip() or None,
         "label_name": user.get("label_name"),
         "artist_name": user.get("artist_name"),
@@ -24991,6 +24992,7 @@ def has_branding_access(user: dict) -> bool:
 
 
 ADMIN_PANEL_ROLE_ACCESS = {
+    "staff_helper": set(INTERNAL_ROLES),
     "boardroom": {"owner", "coo", "cao", "aceo", "acoo", "cmo", "cto", "cfo", "cro", "cco", "admin"},
     "presaves": {"owner", "coo", "cao", "aceo", "acoo", "cro", "cco", "admin"},
     "queue": {"owner", "coo", "cao", "aceo", "acoo", "cro", "cco", "admin", "qc_officer"},
@@ -25049,6 +25051,8 @@ def normalize_admin_permissions(values: Optional[list]) -> list[str]:
 
 def has_admin_panel_access(user: dict, panel: str) -> bool:
     if user.get("custom_admin_permissions_enabled") and get_user_role_key(user) != "owner":
+        if panel == "staff_helper":
+            return user.get("staff_helper_enabled") is not False
         return panel in set(normalize_admin_permissions(user.get("admin_permissions")))
     allowed_roles = ADMIN_PANEL_ROLE_ACCESS.get(panel, set())
     return get_user_role_key(user) in allowed_roles
@@ -27295,6 +27299,11 @@ class AdminQueueAssistantRequest(BaseModel):
     history: List[dict] = Field(default_factory=list, max_length=8)
 
 
+class StaffHelperRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=1200)
+    history: List[dict] = Field(default_factory=list, max_length=8)
+
+
 class OwnerVaultPasswordUpdate(BaseModel):
     current_password: Optional[str] = None
     new_password: str
@@ -28741,6 +28750,20 @@ def build_admin_queue_ai_summary_fallback(source: dict) -> str:
     return "\n".join([line for line in lines if line]).strip()
 
 
+TRB_AGENT_KNOWLEDGE = """
+The Record Base (TRB) is a music-distribution and artist-services platform. Staff work across release intake and review, delivery, royalties, support, Content ID, artist and label tools, and internal operations.
+
+Operational rules:
+- A release moves through review before delivery. Staff must inspect metadata, artwork, audio/moderation evidence, ACRCloud or fingerprint results, licensing documents when applicable, account risk, required files, and internal notes.
+- Never treat an ACRCloud, fingerprint, catalog, or metadata match as automatically authorized. If a result is unexplained, suspicious, conflicting, or incomplete, escalate the release to a higher-up rather than approving it.
+- Third-party beats, samples, covers, remixes, artwork, likenesses, names, and other third-party material require the applicable rights or permissions. A missing or unclear license blocks approval.
+- Content ID is an in-house TRB workflow, not an automatic delivery destination. It requires the rights owner to control the required master and composition rights. Unclear ownership, non-exclusive or leased elements, unlicensed samples, covers, remixes, royalty-free material, or AI content without proven commercial rights need additional review or cannot be accepted.
+- Staff never make legal, financial, rights-ownership, or final executive decisions from assumptions. Do not promise delivery, DSP acceptance, payouts, timing, Content ID eligibility, or third-party platform outcomes.
+- When a reviewer cannot complete a review confidently, they should leave a useful internal note and escalate to a higher-up. Senior review is available to board-level staff.
+- Use only release/account evidence supplied to you for case-specific claims. Do not claim to have opened a file, checked a system, or seen a record unless that evidence is present in the request.
+""".strip()
+
+
 async def generate_admin_queue_ai_summary(release: dict) -> dict:
     now = datetime.now(timezone.utc).isoformat()
     source = build_admin_queue_ai_summary_source(release)
@@ -28791,6 +28814,7 @@ async def generate_admin_queue_ai_summary(release: dict) -> dict:
 
     try:
         system_prompt = (
+            f"{TRB_AGENT_KNOWLEDGE}\n\n"
             "Write a concise internal admin summary of a music release queue item based only on the provided JSON.\n"
             "Rules:\n"
             "- Do not include lyrics or any copyrighted excerpts.\n"
@@ -28925,6 +28949,7 @@ async def ask_admin_queue_review_assistant(release: dict, question: str, history
         }
 
     system_prompt = (
+        f"{TRB_AGENT_KNOWLEDGE}\n\n"
         "You are an internal assistant for music-release reviewers. Answer only from the release evidence provided. "
         "Do not approve or reject a release and do not override TRB policy. Explain what evidence supports or weakens a review item, name missing information, and recommend escalation to a higher up whenever the evidence is uncertain, conflicting, or suggests unauthorized content. "
         "Never provide lyrics or long copyrighted excerpts. Keep answers concise and practical."
@@ -28972,6 +28997,69 @@ async def ask_admin_queue_review_assistant(release: dict, question: str, history
         "provider": "fallback_error",
         "model": model or None,
     }
+
+
+async def ask_staff_helper(user: dict, question: str, history: List[dict]) -> dict:
+    api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    model = (
+        os.environ.get("GEMINI_STAFF_HELPER_MODEL")
+        or os.environ.get("GEMINI_ADMIN_QUEUE_MODEL")
+        or os.environ.get("GEMINI_SOCIAL_MODERATION_MODEL")
+        or SOCIAL_GEMINI_DEFAULT_MODEL
+    ).strip()
+    if not api_key or not model:
+        return {"answer": "Gemini is not configured for Staff Helper right now.", "provider": "unavailable", "model": None}
+
+    staff_context = {
+        "staff_role": get_user_role_key(user),
+        "staff_title": get_user_seat_title(user),
+        "department": get_user_seat_department(user),
+    }
+    system_prompt = (
+        f"{TRB_AGENT_KNOWLEDGE}\n\n"
+        "You are Staff Helper, an internal assistant for The Record Base staff. Help with operational questions, release-review workflow, rights checks, queue handling, and internal tools. "
+        "Do not claim access to records or systems that were not provided, do not take actions, and do not make final approval, rejection, legal, or financial decisions. "
+        "When evidence or policy is unclear, recommend escalation to a higher up. Keep answers concise and practical."
+    )
+    contents = [{"role": "user", "parts": [{"text": f"Staff context:\n{json.dumps(staff_context, ensure_ascii=False)}"}]}]
+    for item in normalize_admin_queue_assistant_history(history):
+        contents.append({"role": "model" if item["role"] == "assistant" else "user", "parts": [{"text": item["content"]}]})
+    contents.append({"role": "user", "parts": [{"text": question.strip()}]})
+
+    models_to_try = list(dict.fromkeys((model, *SOCIAL_GEMINI_FALLBACK_MODELS)))
+    last_error: Optional[Exception] = None
+    for candidate_model in models_to_try:
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", candidate_model or ""):
+            continue
+        try:
+            response = await asyncio.to_thread(
+                requests.post,
+                f"https://generativelanguage.googleapis.com/v1beta/models/{candidate_model}:generateContent",
+                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                json={
+                    "systemInstruction": {"parts": [{"text": system_prompt}]},
+                    "contents": contents,
+                    "generationConfig": {"temperature": 0.2, "maxOutputTokens": 420},
+                },
+                timeout=20,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            parts = (((payload.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+            answer = next((part.get("text") for part in parts if isinstance(part, dict) and part.get("text")), "").strip()
+            if not answer:
+                raise ValueError("Gemini returned no Staff Helper answer")
+            return {"answer": normalize_admin_queue_ai_summary_text(answer), "provider": "gemini", "model": candidate_model}
+        except requests.HTTPError as exc:
+            last_error = exc
+            if getattr(exc.response, "status_code", None) == 404 and candidate_model != models_to_try[-1]:
+                continue
+            break
+        except Exception as exc:
+            last_error = exc
+            break
+    logger.warning("Gemini Staff Helper failed: %s", last_error)
+    return {"answer": "Staff Helper is unavailable right now. Escalate to a higher up if you need a decision.", "provider": "fallback_error", "model": model or None}
 
 
 def build_career_listing_ai_source(request_data: dict) -> dict:
@@ -31334,6 +31422,7 @@ async def login(credentials: UserLogin, response: Response, request: Request):
         "seat_status": get_user_seat_status(user),
         "custom_admin_permissions_enabled": bool(user.get("custom_admin_permissions_enabled")),
         "admin_permissions": normalize_admin_permissions(user.get("admin_permissions")),
+        "staff_helper_enabled": user.get("staff_helper_enabled") is not False,
         "custom_staff_role_name": (user.get("custom_staff_role_name") or "").strip() or None,
         "label_name": user.get("label_name"),
         "artist_name": user.get("artist_name"),
@@ -31788,6 +31877,7 @@ async def get_me(request: Request):
         "seat_status": get_user_seat_status(user),
         "custom_admin_permissions_enabled": bool(user.get("custom_admin_permissions_enabled")),
         "admin_permissions": normalize_admin_permissions(user.get("admin_permissions")),
+        "staff_helper_enabled": user.get("staff_helper_enabled") is not False,
         "custom_staff_role_name": (user.get("custom_staff_role_name") or "").strip() or None,
         "label_name": user.get("label_name"),
         "artist_name": user.get("artist_name"),
@@ -56476,6 +56566,13 @@ async def admin_release_review_assistant(
     return await ask_admin_queue_review_assistant(release, payload.question, payload.history)
 
 
+@api_router.post("/admin/staff-helper/chat")
+async def admin_staff_helper_chat(payload: StaffHelperRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "staff_helper")
+    return await ask_staff_helper(user, payload.question, payload.history)
+
+
 @api_router.patch("/admin/releases/{release_id}/queue")
 async def update_admin_queue_settings(release_id: str, payload: AdminQueueUpdate, request: Request):
     user = await get_current_user(request)
@@ -66792,12 +66889,14 @@ class StaffCreate(BaseModel):
     role: str
     custom_admin_permissions_enabled: bool = False
     admin_permissions: list[str] = Field(default_factory=list)
+    staff_helper_enabled: bool = True
     custom_staff_role_name: Optional[str] = None
 
 
 class StaffPermissionsUpdate(BaseModel):
     custom_admin_permissions_enabled: bool = False
     admin_permissions: list[str] = Field(default_factory=list)
+    staff_helper_enabled: bool = True
     custom_staff_role_name: Optional[str] = None
 
 @api_router.get("/admin/staff")
@@ -66850,6 +66949,7 @@ async def create_staff(staff_data: StaffCreate, request: Request):
         "seat_status": SEAT_STATUS_ACTIVE,
         "custom_admin_permissions_enabled": custom_permissions_enabled,
         "admin_permissions": admin_permissions,
+        "staff_helper_enabled": bool(staff_data.staff_helper_enabled),
         "custom_staff_role_name": custom_role_name or None,
         "agreement_version_accepted": CURRENT_AGREEMENT_VERSION,
         "label_name": None,
@@ -66889,6 +66989,7 @@ async def update_staff_permissions(user_id: str, permissions_data: StaffPermissi
         {"$set": {
             "custom_admin_permissions_enabled": custom_permissions_enabled,
             "admin_permissions": admin_permissions,
+            "staff_helper_enabled": bool(permissions_data.staff_helper_enabled),
             "custom_staff_role_name": custom_role_name or None,
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }},

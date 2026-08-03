@@ -44,6 +44,7 @@ const adminToolGroups = [
       { value: 'export', label: 'Export' },
       { value: 'ddex', label: 'DDEX' },
       { value: 'special_access', label: 'Special Access' },
+      { value: 'staff_helper', label: 'Staff Helper' },
       { value: 'lyrics', label: 'Lyrics' },
     ],
   },
@@ -171,6 +172,7 @@ export default function AdminStaff() {
         role,
         custom_admin_permissions_enabled: customAccess,
         admin_permissions: customAccess ? selectedPermissions : [],
+        staff_helper_enabled: !customAccess || selectedPermissions.includes('staff_helper'),
         custom_staff_role_name: customAccess ? customRoleName : '',
       });
       setCreateOpen(false);
@@ -210,7 +212,8 @@ export default function AdminStaff() {
     setEditingMember(member);
     setEditCustomAccess(Boolean(member.custom_admin_permissions_enabled));
     setEditCustomRoleName(member.custom_staff_role_name || '');
-    setEditPermissions(Array.isArray(member.admin_permissions) ? member.admin_permissions : []);
+    const permissions = Array.isArray(member.admin_permissions) ? member.admin_permissions : [];
+    setEditPermissions(member.staff_helper_enabled === false || permissions.includes('staff_helper') ? permissions : [...permissions, 'staff_helper']);
   };
 
   const handleSavePermissions = async () => {
@@ -225,6 +228,7 @@ export default function AdminStaff() {
       await adminAPI.updateStaffPermissions(editingMember.id, {
         custom_admin_permissions_enabled: editCustomAccess,
         admin_permissions: editCustomAccess ? editPermissions : [],
+        staff_helper_enabled: !editCustomAccess || editPermissions.includes('staff_helper'),
         custom_staff_role_name: editCustomAccess ? editCustomRoleName : '',
       });
       setEditingMember(null);
@@ -359,7 +363,12 @@ export default function AdminStaff() {
                     <input
                       type="checkbox"
                       checked={customAccess}
-                      onChange={(e) => setCustomAccess(e.target.checked)}
+                      onChange={(e) => {
+                        setCustomAccess(e.target.checked);
+                        if (e.target.checked && !selectedPermissions.includes('staff_helper')) {
+                          setSelectedPermissions((current) => [...current, 'staff_helper']);
+                        }
+                      }}
                       className="h-4 w-4 rounded border-white/20 bg-surface-elevated accent-[#0070f3]"
                     />
                     Custom tool access
@@ -422,7 +431,12 @@ export default function AdminStaff() {
                 <input
                   type="checkbox"
                   checked={editCustomAccess}
-                  onChange={(e) => setEditCustomAccess(e.target.checked)}
+                  onChange={(e) => {
+                    setEditCustomAccess(e.target.checked);
+                    if (e.target.checked && !editPermissions.includes('staff_helper')) {
+                      setEditPermissions((current) => [...current, 'staff_helper']);
+                    }
+                  }}
                   className="h-4 w-4 rounded border-white/20 bg-surface-elevated accent-[#0070f3]"
                 />
                 Use custom tool access

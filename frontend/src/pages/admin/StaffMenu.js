@@ -6,6 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../..
 import {
   ArrowRight,
   AlertTriangle,
+  Bot,
   Award,
   Banknote,
   BarChart3,
@@ -44,6 +45,7 @@ const sections = [
     title: 'Core Operations',
     description: 'Day-to-day release review, queue management, and delivery workflows.',
     items: [
+      { label: 'Staff Helper', href: '/admin/staff-helper', icon: Bot, tone: 'from-cyan-500/20 to-blue-400/10', roles: adminPanelRoles.staffHelper },
       { label: 'Boardroom Overview', href: '/admin/boardroom', icon: LayoutDashboard, tone: 'from-[#0070f3]/20 to-cyan-400/10', roles: adminPanelRoles.boardroom },
       { label: 'Needs Attention', href: '/admin/needs-attention', icon: AlertTriangle, tone: 'from-amber-500/20 to-yellow-400/10', roles: adminPanelRoles.needsAttention },
       { label: 'Queue', href: '/admin/queue', icon: FolderKanban, tone: 'from-blue-500/20 to-sky-400/10', roles: adminPanelRoles.queue },

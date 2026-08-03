@@ -154,6 +154,7 @@ export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
 
 export const adminPanelRoles = {
   home: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'],
+  staffHelper: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'],
   boardroom: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin'],
   presaves: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cro', 'cco', 'admin'],
   queue: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cro', 'cco', 'admin', 'qc_officer'],
@@ -196,6 +197,7 @@ export const adminPanelRoles = {
 };
 
 export const adminPanelPermissionKeys = {
+  staffHelper: 'staff_helper',
   boardroom: 'boardroom',
   presaves: 'presaves',
   queue: 'queue',
@@ -250,6 +252,7 @@ export function userCanAccessAdminRoles(user, roles) {
       return user.admin_permissions.some((permission) => Object.values(adminPanelPermissionKeys).includes(permission));
     }
     const permissionKey = getAdminPermissionKeyForRoles(roles);
+    if (permissionKey === 'staff_helper') return user.staff_helper_enabled !== false;
     return Boolean(permissionKey && user.admin_permissions.includes(permissionKey));
   }
   if (roles.includes(user.role)) return true;
