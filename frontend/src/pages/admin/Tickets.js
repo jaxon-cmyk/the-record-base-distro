@@ -576,7 +576,7 @@ export default function AdminTickets() {
                       className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
                     >
                       {aiLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
-                      Analyze
+                      Draft reply
                     </Button>
                   </div>
                   {aiAssist ? (
@@ -621,7 +621,7 @@ export default function AdminTickets() {
                     </div>
                   ) : (
                     <p className="text-sm leading-6 text-gray-300">
-                      Scan the thread to suggest routing, priority, status, and draft replies.
+                      Review the thread for routing guidance and ready-to-edit reply drafts.
                     </p>
                   )}
                 </div>

@@ -6,7 +6,7 @@ import TaxComplianceModule from '../components/TaxComplianceModule';
 import { 
   Music, TrendingUp, DollarSign, Clock, 
   Disc, Play, Loader2, ArrowUpRight, BarChart3, Building2, CheckCircle2, Users, ShieldCheck, Sparkles,
-  CalendarClock, AlertTriangle, Link2, Fingerprint
+  CalendarClock, AlertTriangle, Link2, Fingerprint, X
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
@@ -63,6 +63,10 @@ function AccountPlanBadge({ plan }) {
   );
 }
 
+const FREE_ARTIST_DELIVERY_STORES = ['TikTok', 'Instagram', 'Facebook', 'YouTube / YouTube Music'];
+const FREE_ARTIST_UPGRADE_CODE = 'JaxonWest';
+const FREE_ARTIST_NOTICE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
 export default function Dashboard() {
   const { user, refreshUser } = useAuth();
   const manualReviewLocked = isManualReviewActive(user);
@@ -75,6 +79,7 @@ export default function Dashboard() {
   const [complianceFile, setComplianceFile] = useState(null);
   const [complianceSaving, setComplianceSaving] = useState(false);
   const [complianceFeedback, setComplianceFeedback] = useState('');
+  const [showFreeArtistNotice, setShowFreeArtistNotice] = useState(false);
   const canManageLabelBranding = hasBrandingAccess(user);
   const hasArtistRosterAccess = canViewRoster(user);
   const hasPrioritySupport = hasPrioritySupportAccess(user);
@@ -86,6 +91,7 @@ export default function Dashboard() {
   const slackSupportDisplayUrl = hasPrioritySupport ? 'therecordbase.slack.com' : 'therecordbasesupport Slack invite';
   const hasW9 = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING')).toUpperCase() === 'VERIFIED';
   const effectivePlan = getEffectivePlan(user);
+  const isFreeArtistPlan = effectivePlan === 'artist' && !hasPaidSubscription(user);
   const streamActivityData = Array.isArray(stats?.stream_activity_data) ? stats.stream_activity_data : [];
   const estimatedUsagePayment = Number(stats?.estimated_payment || 0);
   const estimatedUsageGrossPayment = Number(stats?.estimated_gross_payment || estimatedUsagePayment || 0);
@@ -125,6 +131,22 @@ export default function Dashboard() {
   useEffect(() => {
     setLabelName(user?.label_name || '');
   }, [user?.label_name]);
+
+  useEffect(() => {
+    if (!isFreeArtistPlan) {
+      setShowFreeArtistNotice(false);
+      return;
+    }
+
+    const accountKey = user?._id || user?.id || user?.email;
+    if (!accountKey || typeof window === 'undefined') return;
+    const storageKey = `trb-free-artist-delivery-notice:${accountKey}`;
+    const lastShownAt = Number(window.localStorage.getItem(storageKey) || 0);
+    if (Date.now() - lastShownAt < FREE_ARTIST_NOTICE_INTERVAL_MS) return;
+
+    window.localStorage.setItem(storageKey, String(Date.now()));
+    setShowFreeArtistNotice(true);
+  }, [isFreeArtistPlan, user?._id, user?.id, user?.email]);
 
   const loadStats = async (showLoading = false) => {
     if (showLoading) {
@@ -356,6 +378,40 @@ export default function Dashboard() {
         </div>
 
         <ManualReviewNotice user={user} className="mb-8" />
+
+        {showFreeArtistNotice && (
+          <motion.section
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="mb-8 border border-amber-400/30 bg-amber-400/10 p-5"
+            aria-label="Free Artist plan delivery notice"
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-200">Your Artist plan delivery</p>
+                <h2 className="mt-2 font-unbounded text-lg font-semibold text-white">New releases are currently routed to selected stores.</h2>
+                <p className="mt-2 text-sm leading-6 text-amber-50/85">
+                  Included: {FREE_ARTIST_DELIVERY_STORES.join(', ')}. Upgrade for the full store network and additional plan perks.
+                </p>
+                <p className="mt-3 text-sm text-white">Use code <span className="font-semibold text-amber-200">{FREE_ARTIST_UPGRADE_CODE}</span> at checkout.</p>
+                <Link to={`/pricing?promo=${encodeURIComponent(FREE_ARTIST_UPGRADE_CODE)}`} className="mt-4 inline-flex">
+                  <Button className="bg-amber-400 text-black hover:bg-amber-300">
+                    See paid plans
+                    <ArrowUpRight className="ml-2 h-4 w-4" />
+                  </Button>
+                </Link>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowFreeArtistNotice(false)}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center text-amber-100/70 transition-colors hover:bg-amber-100/10 hover:text-white"
+                aria-label="Dismiss delivery notice"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </motion.section>
+        )}
 
         {loading && !stats && releases.length === 0 ? (
           <div className="flex items-center justify-center py-20">

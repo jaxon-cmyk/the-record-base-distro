@@ -573,6 +573,7 @@ export default function Pricing() {
   const planRefs = useRef({});
   const autoCheckoutStartedRef = useRef(false);
   const referralSlug = (searchParams.get('ref') || '').trim().toLowerCase();
+  const promoCodeFromQuery = (searchParams.get('promo') || '').trim();
   const requestedCheckoutPlan = (searchParams.get('checkout_plan') || '').trim().toLowerCase();
   const referralQuery = referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : '';
 
@@ -589,6 +590,11 @@ export default function Pricing() {
       { name: 'Pricing', path: '/pricing' },
     ]),
   });
+
+  useEffect(() => {
+    if (!promoCodeFromQuery) return;
+    setPromoCodeInput((current) => current || promoCodeFromQuery);
+  }, [promoCodeFromQuery]);
 
   useEffect(() => {
     const loadReferral = async () => {
