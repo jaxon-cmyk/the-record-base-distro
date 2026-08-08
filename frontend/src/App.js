@@ -124,6 +124,8 @@ const EnterpriseDashboard = lazy(() => import("./pages/EnterpriseDashboard"));
 const EnterpriseAccessDenied = lazy(() => import("./pages/EnterpriseAccessDenied"));
 const LabelWebsite = lazy(() => import("./pages/LabelWebsite"));
 const ArtistWebsite = lazy(() => import("./pages/ArtistWebsite"));
+const BioLinks = lazy(() => import("./pages/BioLinks"));
+const PublicBioLink = lazy(() => import("./pages/PublicBioLink"));
 const ArtistSolutions = lazy(() => import("./pages/solutions/Artist"));
 const LabelSolutions = lazy(() => import("./pages/solutions/Label"));
 const ManagerSolutions = lazy(() => import("./pages/solutions/Manager"));
@@ -160,6 +162,7 @@ const AdminNews = lazy(() => import("./pages/admin/News"));
 const AdminAddedUpdates = lazy(() => import("./pages/admin/AddedUpdates"));
 const AdminRoadmap = lazy(() => import("./pages/admin/Roadmap"));
 const AdminLegal = lazy(() => import("./pages/admin/Legal"));
+const AdminCompanyPolicies = lazy(() => import("./pages/admin/CompanyPolicies"));
 const AdminCompliance = lazy(() => import("./pages/admin/Compliance"));
 const AdminBoardroom = lazy(() => import("./pages/admin/Boardroom"));
 const AdminPresaves = lazy(() => import("./pages/admin/Presaves"));
@@ -693,6 +696,7 @@ function CoreApp() {
           <Route path="/sponsored-content-policy" element={<SponsoredContentPolicy />} />
           <Route path="/s/:releaseId" element={<SmartLinkPage />} />
           <Route path="/pre-save/:releaseId" element={<PreSavePage />} />
+          <Route path="/@:slug" element={<PublicBioLink />} />
           <Route path="/social" element={<SocialAccessBoundary><SocialFeed /></SocialAccessBoundary>} />
           <Route path="/social/signup" element={<SocialSignup />} />
           <Route path="/feed" element={<Navigate to="/social" replace />} />
@@ -877,6 +881,11 @@ function CoreApp() {
           <Route path="/artist-site" element={
             <ProtectedRoute>
               <ArtistWebsite />
+            </ProtectedRoute>
+          } />
+          <Route path="/bio-links" element={
+            <ProtectedRoute>
+              <BioLinks />
             </ProtectedRoute>
           } />
           <Route path="/enterprise/dashboard/catalog" element={
@@ -1133,6 +1142,11 @@ function CoreApp() {
           <Route path="/admin/legal" element={
             <AdminRoute requiredRoles={adminPanelRoles.legal}>
               <AdminLegal />
+            </AdminRoute>
+          } />
+          <Route path="/admin/company-policies" element={
+            <AdminRoute requiredRoles={adminPanelRoles.home}>
+              <AdminCompanyPolicies />
             </AdminRoute>
           } />
           <Route path="/admin/boardroom" element={

@@ -71,6 +71,7 @@ const adminNavItems = [
   { path: '/admin/demo-accounts', label: 'Demo Accounts', roles: adminPanelRoles.demoAccounts, icon: Sparkles, group: 'Publishing' },
   { path: '/admin/help-articles', label: 'Articles', roles: adminPanelRoles.helpArticles, group: 'Publishing' },
   { path: '/admin/legal', label: 'Legal', roles: adminPanelRoles.legal, icon: FileText, group: 'Publishing' },
+  { path: '/admin/company-policies', label: 'Company Policies', roles: adminPanelRoles.home, icon: ShieldCheck, group: 'People' },
   { path: '/admin/staff', label: 'Staff', roles: adminPanelRoles.staff, group: 'People' },
   { path: '/admin/site-staff', label: 'Public Staff', roles: adminPanelRoles.siteStaff, icon: Crown, group: 'People' },
   { path: '/admin/account-managers', label: 'Account Managers', roles: adminPanelRoles.accountManagers, icon: UserRound, group: 'People' },

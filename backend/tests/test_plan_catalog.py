@@ -36,6 +36,18 @@ class FakePaymentTransactions:
         return SimpleNamespace(inserted_id=doc["id"])
 
 
+class FakeUpdateCollection:
+    def __init__(self, docs):
+        self.docs = [dict(doc) for doc in docs]
+
+    async def update_one(self, query, update):
+        for doc in self.docs:
+            if all(str(doc.get(key)) == str(value) for key, value in query.items()):
+                doc.update(update.get("$set", {}))
+                return SimpleNamespace(matched_count=1, modified_count=1)
+        return SimpleNamespace(matched_count=0, modified_count=0)
+
+
 class FakeCursor:
     def __init__(self, docs):
         self.docs = list(docs)
@@ -419,3 +431,43 @@ def test_giveaway_checkout_requires_card_check_before_claim(monkeypatch):
     assert captured["success_url"].endswith("next=%2Fgiveaway%3Fcheckout_plan%3Dmusician")
     assert transactions.inserted[0]["purpose"] == "signup_card_check"
     assert users.updated[0][1]["$set"]["signup_card_check_status"] == "pending"
+
+
+@pytest.mark.parametrize("event_type,stripe_status", [
+    ("customer.subscription.deleted", "canceled"),
+    ("customer.subscription.updated", "past_due"),
+])
+def test_stripe_subscription_loss_clears_paid_entitlement_flags(monkeypatch, event_type, stripe_status):
+    users = FakeUpdateCollection([{
+        "_id": "user-1",
+        "plan": "label",
+        "active_paid_plan": "label",
+        "has_paid_subscription": True,
+    }])
+    transactions = FakeUpdateCollection([{
+        "id": "txn-1",
+        "subscription_id": "sub-1",
+        "plan": "label",
+    }])
+    monkeypatch.setattr(server, "db", SimpleNamespace(users=users, payment_transactions=transactions))
+
+    asyncio.run(server.update_billing_state_from_stripe_status(
+        user_id="user-1",
+        txn=transactions.docs[0],
+        event_type=event_type,
+        stripe_status=stripe_status,
+    ))
+
+    assert users.docs[0]["active_paid_plan"] is None
+    assert users.docs[0]["has_paid_subscription"] is False
+
+
+def test_bio_links_are_included_only_with_a_paid_entitlement():
+    assert server.has_bio_links_access({
+        "role": "artist", "plan": "musician", "active_paid_plan": "musician", "has_paid_subscription": True,
+    }) is True
+    assert server.has_bio_links_access({
+        "role": "artist", "plan": "musician", "active_paid_plan": None, "has_paid_subscription": False,
+    }) is False
+    assert server.has_bio_links_access({"role": "artist", "plan": "artist"}) is False
+    assert server.has_bio_links_access({"role": "artist", "plan": "trb_select"}) is True

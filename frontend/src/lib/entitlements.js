@@ -15,7 +15,10 @@ export const PLAN_CATALOG = {
   growth: { label: 'Growth', price: 'Legacy', royaltySplit: 90, artistLimit: null, customBranding: false, legacy: true },
 };
 
-export const PUBLIC_PAID_PLANS = ['musician', 'musician_pro', 'label'];
+// Keep this aligned with backend/server.py's PUBLIC_SELF_SERVE_PAID_PLANS.
+// API Portal is a public self-serve subscription, so it must participate in
+// the same paid-subscription and entitlement checks as the other paid plans.
+export const PUBLIC_PAID_PLANS = ['musician', 'musician_pro', 'label', 'api_portal'];
 const SELF_SERVE_PAID_PLANS = new Set([...PUBLIC_PAID_PLANS, 'manager', 'growth', 'enterprise']);
 const TEAM_ENABLED_PLANS = new Set(['trb_select', 'musician_pro', 'label', 'api_portal', 'enterprise', 'manager']);
 const ROSTER_ENABLED_PLANS = new Set(['artist', 'musician', 'trb_core', 'trb_grow', 'trb_select', 'musician_pro', 'label', 'api_portal', 'enterprise', 'manager']);
@@ -75,6 +78,15 @@ export function getPlanArtistLimit(user) {
 
 export function hasPaidSubscription(user) {
   return Boolean(user?.has_paid_subscription && getEffectivePlan(user) && SELF_SERVE_PAID_PLANS.has(getEffectivePlan(user)));
+}
+
+export function hasBioLinksAccess(user) {
+  if (INTERNAL_ROLES.has(user?.role) || isLabelTeamMember(user)) return true;
+  if (isWhiteLabelArtistPortalUser(user)) return false;
+  if (user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner) return true;
+  const plan = getEntitlementPlan(user);
+  if (['trb_core', 'trb_grow', 'trb_select'].includes(plan)) return true;
+  return hasPaidSubscription(user);
 }
 
 export function hasBrandingAccess(user) {

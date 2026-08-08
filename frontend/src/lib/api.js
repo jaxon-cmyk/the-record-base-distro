@@ -5,7 +5,7 @@ const backendBaseUrl = getBackendBaseUrl();
 const API_URL = `${backendBaseUrl}/api`;
 const CURRENT_AGREEMENT_VERSION = 7;
 
-const api = axios.create({
+export const api = axios.create({
   baseURL: API_URL,
   withCredentials: true,
 });
@@ -469,6 +469,19 @@ export const artistSiteAPI = {
     const formData = new FormData();
     formData.append('file', file);
     return api.post('/artist-site/me/upload-image', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
+};
+
+export const bioLinksAPI = {
+  getMine: () => api.get('/bio-links/me'),
+  saveMine: (data) => api.put('/bio-links/me', data),
+  getAnalytics: () => api.get('/bio-links/me/analytics'),
+  uploadImage: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/bio-links/me/upload-image', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
   },
@@ -1132,6 +1145,14 @@ export const adminAPI = {
   deleteRoadmapItem: (id) => api.delete(`/admin/roadmap/${id}`),
   getLegalPages: () => api.get('/admin/legal-pages'),
   updateLegalPage: (slug, data) => api.patch(`/admin/legal-pages/${slug}`, data),
+  getCompanyPolicyCategories: () => api.get('/admin/company-policies/categories'),
+  getCompanyPolicies: () => api.get('/admin/company-policies'),
+  createCompanyPolicy: (data) => api.post('/admin/company-policies', data),
+  updateCompanyPolicy: (id, data) => api.patch(`/admin/company-policies/${id}`, data),
+  publishCompanyPolicy: (id) => api.post(`/admin/company-policies/${id}/publish`),
+  archiveCompanyPolicy: (id) => api.post(`/admin/company-policies/${id}/archive`),
+  acknowledgeCompanyPolicy: (id, version) => api.post(`/admin/company-policies/${id}/acknowledge`, { version }),
+  getCompanyPolicyAcknowledgments: (slug) => api.get('/admin/company-policies/acknowledgments', { params: slug ? { policy_slug: slug } : {} }),
   getSiteStaff: () => api.get('/admin/site-staff'),
   createSiteStaff: (data) => api.post('/admin/site-staff', data),
   updateSiteStaff: (id, data) => api.patch(`/admin/site-staff/${id}`, data),

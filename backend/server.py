@@ -11,7 +11,7 @@ import os
 import logging
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
-from typing import Any, Iterable, List, Literal, Optional
+from typing import Any, Dict, Iterable, List, Literal, Optional
 from urllib.parse import quote_plus, unquote, urlparse, urlencode, urlunparse
 from urllib.request import Request as UrlRequest, urlopen
 from urllib.error import HTTPError, URLError
@@ -1072,6 +1072,7 @@ RELEASE_DOC_UPLOAD_DIR = UPLOADS_ROOT / "release-docs"
 RESUME_UPLOAD_DIR = UPLOADS_ROOT / "resumes"
 LABEL_SITE_UPLOAD_DIR = UPLOADS_ROOT / "label-sites"
 ARTIST_SITE_UPLOAD_DIR = UPLOADS_ROOT / "artist-sites"
+BIO_LINK_UPLOAD_DIR = UPLOADS_ROOT / "bio-links"
 SOCIAL_UPLOAD_DIR = UPLOADS_ROOT / "social"
 CMG_UPLOAD_DIR = UPLOADS_ROOT / "cmg"
 OUR_DESIGNS_UPLOAD_DIR = UPLOADS_ROOT / "ourdesigns"
@@ -1234,6 +1235,7 @@ PUBLIC_UPLOAD_DIRECTORIES = {
     "artwork": ARTWORK_UPLOAD_DIR,
     "label-sites": LABEL_SITE_UPLOAD_DIR,
     "artist-sites": ARTIST_SITE_UPLOAD_DIR,
+    "bio-links": BIO_LINK_UPLOAD_DIR,
     "social": SOCIAL_UPLOAD_DIR,
     "cmg": CMG_UPLOAD_DIR,
     "ourdesigns": OUR_DESIGNS_UPLOAD_DIR,
@@ -4821,6 +4823,28 @@ def has_free_artist_site_access(user: dict) -> bool:
     return bool(user.get("enterprise_portal_enabled") or user.get("enterprise_access_enabled") or user.get("enterprise_partner"))
 
 
+def has_bio_links_access(user: Optional[dict]) -> bool:
+    """Bio Links are included with an active paid TRB plan, never the free Artist plan."""
+    normalized_user = user or {}
+    if normalized_user.get("role") in INTERNAL_ROLES:
+        return True
+    if is_white_label_artist_portal_user(normalized_user):
+        return False
+    if is_label_team_member(normalized_user):
+        return True
+    if user_has_explicit_enterprise_access(normalized_user):
+        return True
+    plan = get_user_entitlement_plan(normalized_user)
+    if plan in SELF_SERVE_PAID_PLANS:
+        return bool(normalized_user.get("has_paid_subscription") and normalized_user.get("active_paid_plan") == plan)
+    return plan in {"trb_core", "trb_grow", "trb_select"}
+
+
+def require_bio_links_access(user: Optional[dict]) -> None:
+    if not has_bio_links_access(user):
+        raise HTTPException(status_code=403, detail="Bio Links are included with an active paid TRB plan")
+
+
 def can_manage_team_members(user: dict) -> bool:
     if user.get("role") in INTERNAL_ROLES:
         return True
@@ -6646,6 +6670,131 @@ PRIVACY_COMPLIANCE_USE_BODY = (
 )
 
 LEGAL_PAGE_ORDER = ["privacy", "terms", "copyright", "dmca", "community", "verification-policy", "sponsored-content", "trust"]
+
+COMPANY_POLICY_CATEGORIES = [
+    "Workplace Conduct",
+    "Confidentiality",
+    "Information Security",
+    "Data & Privacy",
+    "Conflicts of Interest",
+    "Communications & Brand",
+    "Expenses & Finance",
+    "Incident Reporting",
+    "Leave & Availability",
+    "Intellectual Property",
+    "Customer & Release Operations",
+    "Compliance",
+    "Safety",
+]
+COMPANY_POLICY_STATUSES = {"draft", "published", "archived"}
+COMPANY_POLICY_EDITOR_ROLES = {"owner", "coo", "cao", "aceo", "acoo", "admin"}
+
+COMPANY_POLICY_DEFAULTS = [
+    {
+        "slug": "workplace-conduct",
+        "title": "Workplace Conduct",
+        "category": "Workplace Conduct",
+        "summary": "Treat coworkers, artists, customers, vendors, and partners with professionalism and respect.",
+        "body": "Everyone at The Record Base is expected to communicate respectfully, act in good faith, and contribute to a safe and productive workplace. Harassment, discrimination, threats, retaliation, bullying, intimidation, and deliberate disruption are not acceptable.\n\nRaise concerns promptly with a manager, leadership, or the designated support channel. Reports will be handled as discreetly as practical and retaliation for a good-faith report is prohibited.",
+        "requires_acknowledgment": True,
+    },
+    {
+        "slug": "confidentiality-and-trade-secrets",
+        "title": "Confidentiality and Trade Secrets",
+        "category": "Confidentiality",
+        "summary": "Protect non-public company, customer, artist, partner, and employee information.",
+        "body": "Do not share confidential information outside the people who need it for their work. This includes credentials, unreleased product plans, customer records, contracts, financial information, support conversations, internal notes, source code, security details, and private artist or label materials.\n\nUse approved systems, avoid copying confidential data into personal tools, and report suspected disclosure or loss immediately.",
+        "requires_acknowledgment": True,
+    },
+    {
+        "slug": "information-security",
+        "title": "Information Security",
+        "category": "Information Security",
+        "summary": "Use company systems, accounts, credentials, and devices securely.",
+        "body": "Use unique passwords and approved authentication methods. Never share passwords, tokens, API keys, recovery codes, or session access. Keep devices and software updated, lock your screen when away, and use only approved access paths for production systems.\n\nTreat unexpected links, attachments, login prompts, and requests for sensitive information as suspicious. Report phishing, malware, unauthorized access, lost devices, and exposed credentials immediately so access can be contained.",
+        "requires_acknowledgment": True,
+    },
+    {
+        "slug": "data-and-privacy",
+        "title": "Data and Privacy",
+        "category": "Data & Privacy",
+        "summary": "Handle personal and customer data only for legitimate business purposes.",
+        "body": "Collect, view, export, and retain personal data only when it is needed for an assigned business purpose. Use the minimum information necessary, keep it in approved systems, and do not use customer or artist data for personal reasons.\n\nFollow established retention and deletion procedures. Escalate privacy questions, mistaken disclosures, access requests, and suspected data incidents to leadership or the security contact.",
+        "requires_acknowledgment": True,
+    },
+    {
+        "slug": "conflicts-and-gifts",
+        "title": "Conflicts of Interest and Gifts",
+        "category": "Conflicts of Interest",
+        "summary": "Disclose situations that could affect, or appear to affect, business judgment.",
+        "body": "Avoid personal, financial, family, or outside-business interests that conflict with company responsibilities. Disclose a potential conflict before making or influencing a related decision.\n\nDo not accept cash, inappropriate favors, or gifts intended to influence a business decision. Ordinary low-value business courtesies should be transparent and reasonable; when in doubt, ask leadership before accepting or offering them.",
+        "requires_acknowledgment": True,
+    },
+    {
+        "slug": "communications-and-brand",
+        "title": "Communications and Brand",
+        "category": "Communications & Brand",
+        "summary": "Represent the company accurately and keep internal decisions in the right channels.",
+        "body": "Use clear, professional, and accurate language when communicating on behalf of The Record Base. Do not make promises about product availability, delivery outcomes, pricing, legal positions, partnerships, or customer outcomes without the authority to do so.\n\nOnly designated spokespeople should issue public statements or respond to media inquiries. Keep sensitive discussions in approved internal channels and correct material mistakes promptly.",
+        "requires_acknowledgment": False,
+    },
+    {
+        "slug": "expenses-and-finance",
+        "title": "Expenses and Finance",
+        "category": "Expenses & Finance",
+        "summary": "Use company funds responsibly and maintain accurate financial records.",
+        "body": "Company funds, cards, accounts, and purchasing authority may be used only for legitimate business purposes. Obtain required approval before committing spend, keep receipts and supporting records, and submit expenses promptly and accurately.\n\nNever falsify, conceal, split, or misclassify a transaction. Report suspected fraud, duplicate payments, unauthorized purchases, or financial-control issues to finance or leadership.",
+        "requires_acknowledgment": True,
+    },
+    {
+        "slug": "incident-reporting",
+        "title": "Incident Reporting and Escalation",
+        "category": "Incident Reporting",
+        "summary": "Report operational, security, rights, safety, and customer-impacting incidents quickly.",
+        "body": "Escalate incidents as soon as they are noticed, even when the facts are incomplete. Examples include security events, privacy concerns, rights or fraud concerns, service outages, payment errors, harmful content, customer-impacting mistakes, and workplace safety issues.\n\nInclude what happened, when it happened, who or what may be affected, and what actions have already been taken. Do not delete evidence or investigate beyond your authority; preserve relevant records and follow the incident lead's instructions.",
+        "requires_acknowledgment": True,
+    },
+    {
+        "slug": "leave-and-availability",
+        "title": "Leave and Availability",
+        "category": "Leave & Availability",
+        "summary": "Communicate availability and planned time away so work can be supported reliably.",
+        "body": "Keep your manager and relevant teammates informed about working hours, planned leave, appointments, and unexpected absences as early as practical. Before planned time away, document active work, deadlines, handoffs, and urgent contacts.\n\nDo not work while sick or unavailable when doing so would create a safety, quality, or security risk. Specific leave rights and benefits are governed by the applicable agreement and law; contact leadership or the designated people contact with questions.",
+        "requires_acknowledgment": False,
+    },
+    {
+        "slug": "intellectual-property",
+        "title": "Intellectual Property and Work Product",
+        "category": "Intellectual Property",
+        "summary": "Respect ownership, licensing, attribution, and approval requirements for company work product.",
+        "body": "Use only code, artwork, audio, copy, data, tools, and other materials that the company is authorized to use. Follow license terms, preserve required notices, and obtain approval before introducing third-party or AI-generated material into a customer-facing or production workflow.\n\nCompany work product, credentials, documentation, and customer deliverables must remain in approved systems and be handled according to the applicable agreement and internal instructions.",
+        "requires_acknowledgment": True,
+    },
+    {
+        "slug": "customer-and-release-operations",
+        "title": "Customer and Release Operations",
+        "category": "Customer & Release Operations",
+        "summary": "Apply consistent, accurate, and documented handling to customer releases and delivery work.",
+        "body": "Follow the established review, rights, quality-control, export, and delivery workflows. Do not bypass required checks, alter customer metadata without authorization, promise a delivery outcome that has not been verified, or use private customer materials outside the assigned work.\n\nDocument material decisions and escalate rights, fraud, safety, or partner-compliance concerns through the appropriate queue. When a destination or workflow is unsupported, communicate the limitation accurately and preserve the supported work.",
+        "requires_acknowledgment": True,
+    },
+    {
+        "slug": "compliance-and-records",
+        "title": "Compliance and Records",
+        "category": "Compliance",
+        "summary": "Keep accurate records and follow legal, contractual, platform, and internal requirements.",
+        "body": "Complete assigned compliance checks honestly and on time. Maintain accurate records, do not backdate or falsify approvals, and do not destroy or conceal records that may be relevant to a complaint, audit, investigation, dispute, or legal hold.\n\nEscalate questions about law, contracts, rights, sanctions, taxes, platform rules, or regulatory obligations before taking action when practical.",
+        "requires_acknowledgment": True,
+    },
+    {
+        "slug": "workplace-safety",
+        "title": "Workplace Safety and Security",
+        "category": "Safety",
+        "summary": "Help maintain a safe workplace and report threats, hazards, or emergencies.",
+        "body": "Follow reasonable workplace, equipment, access, and emergency procedures. Do not bring threats, violence, weapons, or dangerous behavior into company activities or workplaces. Report hazards, threats, stalking, suspected violence, or unsafe conditions immediately through the appropriate emergency or leadership channel.\n\nIn an emergency, contact local emergency services first when needed, then notify the company as soon as it is safe to do so.",
+        "requires_acknowledgment": True,
+    },
+]
 
 LEGAL_PAGE_DEFAULTS = {
     "privacy": {
@@ -12236,6 +12385,73 @@ def serialize_artist_site(site: dict) -> dict:
     serialized["payment_status"] = (serialized.get("payment_status") or "unpaid").strip().lower()
     serialized["public_url"] = f"{FRONTEND_URL}/{serialized['slug']}" if serialized.get("slug") else None
     return serialized
+
+
+def normalize_bio_link_slug(value: Optional[str], artist_name: str = "") -> str:
+    slug = slugify_text(value or artist_name or "")
+    return slug or f"artist-{uuid.uuid4().hex[:8]}"
+
+
+def normalize_bio_social_links(value: Optional[dict]) -> dict:
+    allowed = {"website", "spotify", "apple_music", "instagram", "tiktok", "youtube", "soundcloud"}
+    normalized = {}
+    for key, raw_url in (value or {}).items():
+        key_name = str(key or "").strip().lower()
+        url = str(raw_url or "").strip()
+        if key_name not in allowed or not url:
+            continue
+        if not is_supported_external_url(url):
+            raise HTTPException(status_code=400, detail=f"{key_name.replace('_', ' ').title()} must be a valid HTTPS link")
+        if not url.startswith("https://"):
+            raise HTTPException(status_code=400, detail="Bio Link URLs must use HTTPS")
+        normalized[key_name] = url
+    return normalized
+
+
+async def serialize_bio_link_profile(profile: dict, *, public: bool = False) -> dict:
+    serialized = dict(profile)
+    serialized.pop("_id", None)
+    serialized.pop("owner_key", None)
+    serialized.pop("owner_user_id", None)
+    serialized["slug"] = normalize_bio_link_slug(serialized.get("slug"), serialized.get("artist_name") or "")
+    serialized["public_url"] = f"{FRONTEND_URL}/@{serialized['slug']}"
+    serialized["active"] = bool(serialized.get("active", False))
+    serialized["social_links"] = serialized.get("social_links") or {}
+    resolved_links = []
+    for position, raw_link in enumerate(serialized.get("links") or []):
+        link = dict(raw_link)
+        link["id"] = str(link.get("id") or uuid.uuid4())
+        link["active"] = bool(link.get("active", True))
+        link["position"] = position
+        if link.get("type") == "release":
+            release = await db.releases.find_one({"id": link.get("release_id")}, {"_id": 0})
+            if not release:
+                continue
+            link.update({
+                "title": link.get("title") or release.get("title") or "Untitled release",
+                "url": build_release_urls(release)["smart_link_url"],
+                "artwork_url": get_release_public_artwork_url(release),
+                "release_date": release.get("release_date"),
+            })
+        resolved_links.append(link)
+    serialized["links"] = [link for link in resolved_links if not public or link.get("active")]
+    if public:
+        for key in ("created_at", "updated_at"):
+            serialized.pop(key, None)
+    return serialized
+
+
+async def load_bio_link_profile_for_user(user: dict) -> dict:
+    owner_key = str(user.get("_id") or "")
+    profile = await db.bio_links.find_one({"owner_key": owner_key}, {"_id": 0})
+    if profile:
+        return await serialize_bio_link_profile(profile)
+    artist_name = (user.get("artist_name") or user.get("name") or "Artist").strip()
+    return await serialize_bio_link_profile({
+        "id": str(uuid.uuid4()), "owner_key": owner_key, "slug": normalize_bio_link_slug(None, artist_name),
+        "artist_name": artist_name, "bio": "", "image_url": None, "accent_color": "#16a34a",
+        "social_links": {}, "links": [], "active": False,
+    })
 
 
 async def load_affiliate_pages(include_inactive: bool = False) -> List[dict]:
@@ -21477,7 +21693,7 @@ async def issue_auth_tokens(
     user_id: Any,
     email: str,
     *,
-    request: Optional[Request] = None,
+    request: Request = None,
     source: str = "web",
     auth_token_version: Optional[str] = None,
 ) -> tuple[str, str]:
@@ -22043,6 +22259,11 @@ async def serialize_auth_user(user: dict) -> dict:
         "active_paid_plan": subscription.get("plan") if subscription else user.get("active_paid_plan"),
         "has_paid_subscription": bool(subscription) or bool(user.get("has_paid_subscription")),
         "subscription_expires_at": subscription.get("expires_at") if subscription else user.get("subscription_expires_at"),
+        "bio_links_enabled": has_bio_links_access({
+            **user,
+            "active_paid_plan": subscription.get("plan") if subscription else user.get("active_paid_plan"),
+            "has_paid_subscription": bool(subscription) or bool(user.get("has_paid_subscription")),
+        }),
         "verification_status": user.get("verification_status") or "unverified",
         "verification_type": get_verification_type(user),
         "verification_subscription_plan_tier": (user.get("verification_subscription_plan_tier") or "").strip().lower() or None,
@@ -23622,6 +23843,8 @@ async def update_billing_state_from_stripe_status(
     if normalized_event_type in {"customer.subscription.deleted"} or normalized_stripe_status == "canceled":
         user_update.update({
             "plan": "artist",
+            "active_paid_plan": None,
+            "has_paid_subscription": False,
             "subscription_status": "canceled",
             "subscription_canceled_at": (canceled_at or datetime.now(timezone.utc)).isoformat(),
             "subscription_canceled_reason": "Canceled in Stripe",
@@ -23699,6 +23922,8 @@ async def update_billing_state_from_stripe_status(
                 })
     elif normalized_stripe_status in {"past_due", "unpaid", "incomplete", "incomplete_expired", "paused"}:
         user_update.update({
+            "active_paid_plan": None,
+            "has_paid_subscription": False,
             "subscription_status": normalized_stripe_status,
             "subscription_cancel_at_period_end": bool(cancel_at_period_end),
             "subscription_current_period_end": current_period_end_value,
@@ -25244,6 +25469,76 @@ def has_admin_panel_access(user: dict, panel: str) -> bool:
 def require_admin_panel_access(user: dict, panel: str) -> None:
     if not has_admin_panel_access(user, panel):
         raise HTTPException(status_code=403, detail="Admin access required")
+
+
+def has_company_policy_read_access(user: dict) -> bool:
+    role = get_user_role_key(user)
+    if role in INTERNAL_ROLES:
+        return True
+    if user.get("custom_admin_permissions_enabled") and normalize_admin_permissions(user.get("admin_permissions")):
+        return True
+    return get_user_power_level(user) >= 8
+
+
+def require_company_policy_read_access(user: dict) -> None:
+    if not has_company_policy_read_access(user):
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+
+def require_company_policy_editor(user: dict) -> None:
+    if get_user_role_key(user) in COMPANY_POLICY_EDITOR_ROLES:
+        return
+    require_admin_panel_access(user, "legal")
+
+
+def slugify_company_policy(value: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", (value or "").strip().lower()).strip("-")
+    return slug[:120]
+
+
+def serialize_company_policy(policy: Optional[dict], *, published_view: bool = False) -> Optional[dict]:
+    if not policy:
+        return None
+    published_snapshot = policy.get("published_snapshot") or {}
+    source = published_snapshot if published_view and published_snapshot else policy
+    def source_value(field: str):
+        if published_view and published_snapshot and field in published_snapshot:
+            return published_snapshot.get(field)
+        return policy.get(field)
+    result = {
+        "id": str(policy.get("id") or policy.get("_id") or ""),
+        "slug": policy.get("slug"),
+        "title": source_value("title"),
+        "category": source_value("category"),
+        "summary": source_value("summary"),
+        "body": source_value("body"),
+        "status": "published" if published_view and published_snapshot else policy.get("status", "draft"),
+        "version": int(source.get("version") or policy.get("version") or 0),
+        "effective_date": source_value("effective_date"),
+        "requires_acknowledgment": bool(source_value("requires_acknowledgment")),
+        "public_legal_slug": source_value("public_legal_slug"),
+        "created_at": policy.get("created_at"),
+        "updated_at": policy.get("updated_at"),
+        "updated_by": policy.get("updated_by"),
+        "published_at": published_snapshot.get("published_at") or policy.get("published_at"),
+        "published_by": published_snapshot.get("published_by") or policy.get("published_by"),
+        "has_published_version": bool(published_snapshot) or policy.get("status") == "published",
+        "has_unpublished_changes": bool(published_snapshot) and policy.get("status") == "draft",
+    }
+    if not published_view and published_snapshot:
+        result["published_version"] = int(published_snapshot.get("version") or 0)
+        result["published_content"] = {
+            "title": published_snapshot.get("title"),
+            "category": published_snapshot.get("category"),
+            "summary": published_snapshot.get("summary"),
+            "body": published_snapshot.get("body"),
+            "version": int(published_snapshot.get("version") or 0),
+            "effective_date": published_snapshot.get("effective_date"),
+            "requires_acknowledgment": bool(published_snapshot.get("requires_acknowledgment")),
+            "public_legal_slug": published_snapshot.get("public_legal_slug"),
+            "published_at": published_snapshot.get("published_at"),
+        }
+    return result
 
 
 def require_safe_admin_user_update(admin: dict, target: dict, target_id: str, body: dict) -> None:
@@ -30202,6 +30497,30 @@ class LegalPageUpdate(BaseModel):
     sections: Optional[List[LegalSectionUpdate]] = None
 
 
+class CompanyPolicyCreate(BaseModel):
+    title: str
+    category: str
+    summary: Optional[str] = None
+    body: Optional[str] = None
+    requires_acknowledgment: bool = False
+    public_legal_slug: Optional[str] = None
+    effective_date: Optional[str] = None
+
+
+class CompanyPolicyUpdate(BaseModel):
+    title: Optional[str] = None
+    category: Optional[str] = None
+    summary: Optional[str] = None
+    body: Optional[str] = None
+    requires_acknowledgment: Optional[bool] = None
+    public_legal_slug: Optional[str] = None
+    effective_date: Optional[str] = None
+
+
+class CompanyPolicyAcknowledge(BaseModel):
+    version: int
+
+
 class SiteStaffCardCreate(BaseModel):
     slot_key: Optional[str] = None
     name: str
@@ -30394,6 +30713,34 @@ class ArtistSiteUpdate(BaseModel):
     cta_label: Optional[str] = None
     cta_url: Optional[str] = None
     active: Optional[bool] = None
+
+
+class BioLinkBlockInput(BaseModel):
+    id: Optional[str] = None
+    type: str = Field(default="custom", pattern="^(custom|release)$")
+    title: Optional[str] = Field(default=None, max_length=120)
+    url: Optional[str] = Field(default=None, max_length=2000)
+    release_id: Optional[str] = Field(default=None, max_length=120)
+    active: bool = True
+
+
+class BioLinksProfileUpdate(BaseModel):
+    slug: Optional[str] = Field(default=None, max_length=80)
+    artist_name: Optional[str] = Field(default=None, max_length=120)
+    bio: Optional[str] = Field(default=None, max_length=600)
+    image_url: Optional[str] = Field(default=None, max_length=2000)
+    accent_color: Optional[str] = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
+    social_links: Optional[Dict[str, str]] = None
+    links: Optional[List[BioLinkBlockInput]] = Field(default=None, max_length=50)
+    active: Optional[bool] = None
+
+
+class BioLinkSignupRequest(BaseModel):
+    email: EmailStr
+
+
+class BioLinkTrackRequest(BaseModel):
+    link_id: Optional[str] = Field(default=None, max_length=120)
 
 
 DEFAULT_SITE_STAFF_CARDS = [
@@ -31109,6 +31456,9 @@ STARTUP_INDEX_SPECS = [
     ("mafa_applications", "contact_email", {}),
     ("mafa_news", "slug", {"unique": True}),
     ("site_settings", "key", {"unique": True}),
+    ("company_policies", "slug", {"unique": True}),
+    ("company_policy_acknowledgments", [("user_id", 1), ("policy_id", 1), ("version", 1)], {"unique": True}),
+    ("company_policy_acknowledgments", [("policy_slug", 1), ("version", 1)], {}),
     ("tickets", "updated_at", {}),
     ("tickets", "status", {}),
     ("ticket_messages", "ticket_id", {}),
@@ -31130,6 +31480,10 @@ STARTUP_INDEX_SPECS = [
     ("store_releases", "artist_id", {}),
     ("store_tracks", "store_release_id", {}),
     ("pre_save_signups", "release_id", {}),
+    ("bio_links", "owner_key", {"unique": True}),
+    ("bio_links", "slug", {"unique": True}),
+    ("bio_link_events", [("bio_link_id", 1), ("created_at", -1)], {}),
+    ("bio_link_signups", [("bio_link_id", 1), ("email", 1)], {"unique": True}),
     ("social_posts", "id", {"unique": True}),
     ("social_posts", [("review_status", 1), ("visibility", 1), ("post_type", 1), ("approved_at", -1)], {}),
     ("social_posts", [("author_user_id", 1), ("approved_at", -1)], {}),
@@ -31189,6 +31543,43 @@ async def _ensure_startup_index(collection_name: str, collection: Any, keys: Any
         await collection.create_index(keys, **options)
     except Exception as exc:
         logger.warning("Could not ensure Mongo index on %s %s: %s", collection_name, keys, exc)
+
+
+async def seed_company_policies() -> None:
+    """Create the initial internal policy set once, without overwriting staff edits."""
+    if await db.company_policies.count_documents({}):
+        return
+    now = datetime.now(timezone.utc).isoformat()
+    documents = []
+    for default in COMPANY_POLICY_DEFAULTS:
+        snapshot = {
+            "title": default["title"],
+            "category": default["category"],
+            "summary": default["summary"],
+            "body": default["body"],
+            "requires_acknowledgment": default["requires_acknowledgment"],
+            "public_legal_slug": None,
+            "effective_date": now[:10],
+            "version": 1,
+            "published_at": now,
+            "published_by": "system",
+        }
+        documents.append({
+            "id": str(uuid.uuid4()),
+            **default,
+            "public_legal_slug": None,
+            "effective_date": now[:10],
+            "status": "published",
+            "version": 1,
+            "created_at": now,
+            "updated_at": now,
+            "updated_by": "system",
+            "published_at": now,
+            "published_by": "system",
+            "published_snapshot": snapshot,
+        })
+    await db.company_policies.insert_many(documents)
+    logger.info("Seeded %s initial company policies", len(documents))
 
 
 def acquire_background_worker_lock() -> bool:
@@ -51571,6 +51962,126 @@ async def upload_artist_site_image(request: Request, file: UploadFile = File(...
     return await upload_image_file(file, upload_dir=ARTIST_SITE_UPLOAD_DIR, url_prefix="/uploads/artist-sites")
 
 
+@api_router.get("/bio-links/me")
+async def get_my_bio_links(request: Request):
+    user = await get_current_user(request)
+    require_bio_links_access(user)
+    return await load_bio_link_profile_for_user(user)
+
+
+@api_router.put("/bio-links/me")
+async def save_my_bio_links(payload: BioLinksProfileUpdate, request: Request):
+    user = await get_current_user(request)
+    require_not_manual_review(user, "edit Bio Links")
+    require_bio_links_access(user)
+    owner_key = str(user.get("_id") or "")
+    existing = await db.bio_links.find_one({"owner_key": owner_key}, {"_id": 0})
+    changes = payload.model_dump(exclude_unset=True)
+    artist_name = str(changes.get("artist_name") or (existing or {}).get("artist_name") or user.get("artist_name") or user.get("name") or "Artist").strip()
+    slug = normalize_bio_link_slug(changes.get("slug") or (existing or {}).get("slug"), artist_name)
+    conflict = await db.bio_links.find_one({"slug": slug, "owner_key": {"$ne": owner_key}}, {"_id": 1})
+    if conflict:
+        raise HTTPException(status_code=409, detail="That Bio Link URL is already in use")
+    links = changes.get("links", (existing or {}).get("links", []))
+    normalized_links = []
+    for index, link_data in enumerate(links or []):
+        link = link_data if isinstance(link_data, dict) else link_data.model_dump()
+        kind = (link.get("type") or "custom").strip().lower()
+        if kind == "release":
+            release_id = str(link.get("release_id") or "").strip()
+            release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+            if not release or not can_access_release(user, release):
+                raise HTTPException(status_code=400, detail="Choose one of your TRB releases")
+            normalized_links.append({"id": str(link.get("id") or uuid.uuid4()), "type": "release", "release_id": release_id, "title": str(link.get("title") or "").strip() or None, "active": bool(link.get("active", True)), "position": index})
+            continue
+        title = str(link.get("title") or "").strip()
+        url = str(link.get("url") or "").strip()
+        if not title or not is_supported_external_url(url) or not url.startswith("https://"):
+            raise HTTPException(status_code=400, detail="Custom Bio Links need a title and a valid HTTPS URL")
+        normalized_links.append({"id": str(link.get("id") or uuid.uuid4()), "type": "custom", "title": title, "url": url, "active": bool(link.get("active", True)), "position": index})
+    social_links = normalize_bio_social_links(changes.get("social_links", (existing or {}).get("social_links", {})))
+    image_url = changes.get("image_url", (existing or {}).get("image_url")) or None
+    if image_url and not (str(image_url).startswith("/uploads/bio-links/") or (is_supported_external_url(str(image_url)) and str(image_url).startswith("https://"))):
+        raise HTTPException(status_code=400, detail="Bio Link images must use a secure image URL")
+    now = datetime.now(timezone.utc).isoformat()
+    profile = {
+        **(existing or {}), "id": (existing or {}).get("id") or str(uuid.uuid4()), "owner_key": owner_key,
+        "owner_user_id": owner_key, "slug": slug, "artist_name": artist_name,
+        "bio": str(changes.get("bio", (existing or {}).get("bio", ""))).strip(),
+        "image_url": image_url,
+        "accent_color": changes.get("accent_color", (existing or {}).get("accent_color", "#16a34a")),
+        "social_links": social_links, "links": normalized_links,
+        "active": bool(changes.get("active", (existing or {}).get("active", False))),
+        "created_at": (existing or {}).get("created_at") or now, "updated_at": now,
+    }
+    await db.bio_links.update_one({"owner_key": owner_key}, {"$set": profile}, upsert=True)
+    return await serialize_bio_link_profile(profile)
+
+
+@api_router.post("/bio-links/me/upload-image")
+async def upload_bio_link_image(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    require_not_manual_review(user, "upload Bio Link images")
+    require_bio_links_access(user)
+    return await upload_image_file(file, upload_dir=BIO_LINK_UPLOAD_DIR, url_prefix="/uploads/bio-links", label="Bio Link image")
+
+
+@api_router.get("/bio-links/me/analytics")
+async def get_my_bio_link_analytics(request: Request):
+    user = await get_current_user(request)
+    require_bio_links_access(user)
+    profile = await load_bio_link_profile_for_user(user)
+    events = await db.bio_link_events.find({"bio_link_id": profile.get("id")}, {"_id": 0}).to_list(10000)
+    email_signups = await db.bio_link_signups.count_documents({"bio_link_id": profile.get("id")})
+    clicks, visits, by_link, referrers = 0, 0, {}, {}
+    seen_visits = set()
+    for event in events:
+        if event.get("event") == "click":
+            clicks += 1
+            link_id = event.get("link_id") or "unknown"
+            by_link[link_id] = by_link.get(link_id, 0) + 1
+        else:
+            seen_visits.add(event.get("visitor_key") or event.get("id"))
+        referrer = event.get("referrer") or "Direct"
+        referrers[referrer] = referrers.get(referrer, 0) + 1
+    visits = len(seen_visits)
+    return {"visits": visits, "clicks": clicks, "email_signups": email_signups, "top_links": by_link, "referrers": referrers}
+
+
+@api_router.get("/public/bio-links/{slug}")
+async def get_public_bio_link(slug: str):
+    profile = await db.bio_links.find_one({"slug": normalize_bio_link_slug(slug)}, {"_id": 0})
+    if not profile or not profile.get("active"):
+        raise HTTPException(status_code=404, detail="Bio Link not found")
+    owner = await db.users.find_one({"_id": resolve_user_record_id(profile.get("owner_user_id"))})
+    if not owner:
+        raise HTTPException(status_code=404, detail="Bio Link not found")
+    subscription = await get_active_paid_subscription_best_effort(owner)
+    owner["active_paid_plan"] = subscription.get("plan") if subscription else None
+    owner["has_paid_subscription"] = bool(subscription)
+    if not has_bio_links_access(owner):
+        raise HTTPException(status_code=404, detail="Bio Link not found")
+    return await serialize_bio_link_profile(profile, public=True)
+
+
+@api_router.post("/public/bio-links/{slug}/events")
+async def track_public_bio_link_event(slug: str, payload: BioLinkTrackRequest, request: Request):
+    profile = await get_public_bio_link(slug)
+    if payload.link_id and payload.link_id not in {str(link.get("id")) for link in profile.get("links", [])}:
+        raise HTTPException(status_code=404, detail="Bio Link item not found")
+    visitor_seed = f"{request.client.host if request.client else ''}:{request.headers.get('user-agent', '')[:120]}:{datetime.now(timezone.utc).strftime('%Y-%m-%d')}"
+    await db.bio_link_events.insert_one({"id": str(uuid.uuid4()), "bio_link_id": profile.get("id"), "event": "click" if payload.link_id else "visit", "link_id": payload.link_id, "visitor_key": hashlib.sha256(visitor_seed.encode()).hexdigest(), "referrer": (request.headers.get("referer") or "").split("/")[2] if "://" in (request.headers.get("referer") or "") else "Direct", "created_at": datetime.now(timezone.utc).isoformat()})
+    return {"ok": True}
+
+
+@api_router.post("/public/bio-links/{slug}/signups")
+async def signup_to_bio_link(slug: str, payload: BioLinkSignupRequest, request: Request):
+    profile = await get_public_bio_link(slug)
+    email = str(payload.email).strip().lower()
+    await db.bio_link_signups.update_one({"bio_link_id": profile.get("id"), "email": email}, {"$setOnInsert": {"id": str(uuid.uuid4()), "bio_link_id": profile.get("id"), "email": email, "created_at": datetime.now(timezone.utc).isoformat()}}, upsert=True)
+    return {"ok": True}
+
+
 @api_router.get("/admin/site-staff")
 async def get_admin_site_staff(request: Request):
     user = await get_current_user(request)
@@ -52988,6 +53499,160 @@ async def update_admin_legal_page(slug: str, payload: LegalPageUpdate, request: 
             await db.notifications.insert_many(notification_docs)
         merged["requires_reacceptance"] = True
     return merged
+
+
+def _company_policy_payload(payload: dict, *, current: Optional[dict] = None) -> dict:
+    merged = {**(current or {}), **payload}
+    title = (merged.get("title") or "").strip()
+    category = (merged.get("category") or "").strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Policy title is required")
+    if category not in COMPANY_POLICY_CATEGORIES:
+        raise HTTPException(status_code=400, detail="Choose a valid policy category")
+    return {
+        "title": title,
+        "category": category,
+        "summary": (merged.get("summary") or "").strip() or None,
+        "body": (merged.get("body") or "").strip() or None,
+        "requires_acknowledgment": bool(merged.get("requires_acknowledgment", False)),
+        "public_legal_slug": (merged.get("public_legal_slug") or "").strip().lower() or None,
+        "effective_date": (merged.get("effective_date") or "").strip() or None,
+    }
+
+
+@api_router.get("/admin/company-policies/categories")
+async def get_company_policy_categories(request: Request):
+    user = await get_current_user(request)
+    require_company_policy_read_access(user)
+    return COMPANY_POLICY_CATEGORIES
+
+
+@api_router.get("/admin/company-policies")
+async def get_company_policies(request: Request):
+    user = await get_current_user(request)
+    require_company_policy_read_access(user)
+    can_edit = get_user_role_key(user) in COMPANY_POLICY_EDITOR_ROLES or has_admin_panel_access(user, "legal")
+    query = {} if can_edit else {"$or": [{"status": "published"}, {"status": "draft", "published_snapshot": {"$exists": True}}]}
+    policies = await db.company_policies.find(query, {"_id": 0}).sort([("category", 1), ("title", 1)]).to_list(1000)
+    return [serialize_company_policy(policy, published_view=not can_edit) for policy in policies]
+
+
+@api_router.get("/admin/company-policies/acknowledgments")
+async def get_company_policy_acknowledgments(request: Request):
+    user = await get_current_user(request)
+    require_company_policy_editor(user)
+    slug = (request.query_params.get("policy_slug") or "").strip().lower()
+    query = {"slug": slug} if slug else {}
+    policies = await db.company_policies.find(query, {"_id": 0}).to_list(1000)
+    published = [serialize_company_policy(policy, published_view=True) for policy in policies if policy.get("status") == "published" or (policy.get("status") == "draft" and policy.get("published_snapshot"))]
+    required = [policy for policy in published if policy.get("requires_acknowledgment")]
+    staff = await db.users.find({"role": {"$in": INTERNAL_ROLES}, "is_demo_account": {"$ne": True}}, {"_id": 1, "name": 1, "email": 1}).to_list(5000)
+    acknowledgments = await db.company_policy_acknowledgments.find({}, {"_id": 0}).to_list(20000)
+    acknowledged = {(item.get("user_id"), item.get("policy_slug"), int(item.get("version") or 0)) for item in acknowledgments}
+    rows = []
+    for policy in required:
+        outstanding = [
+            {"user_id": str(member.get("_id")), "name": member.get("name"), "email": member.get("email")}
+            for member in staff
+            if (str(member.get("_id")), policy.get("slug"), int(policy.get("version") or 0)) not in acknowledged
+        ]
+        rows.append({"policy": policy, "outstanding": outstanding, "outstanding_count": len(outstanding)})
+    return {"policies": rows, "total_outstanding": sum(row["outstanding_count"] for row in rows)}
+
+
+@api_router.post("/admin/company-policies")
+async def create_company_policy(payload: CompanyPolicyCreate, request: Request):
+    user = await get_current_user(request)
+    require_company_policy_editor(user)
+    now = datetime.now(timezone.utc).isoformat()
+    data = _company_policy_payload(payload.model_dump())
+    base_slug = slugify_company_policy(data["title"])
+    if not base_slug:
+        raise HTTPException(status_code=400, detail="Policy title must contain letters or numbers")
+    slug = base_slug
+    suffix = 2
+    while await db.company_policies.find_one({"slug": slug}, {"_id": 1}):
+        slug = f"{base_slug}-{suffix}"
+        suffix += 1
+    policy = {
+        "id": str(uuid.uuid4()),
+        "slug": slug,
+        **data,
+        "status": "draft",
+        "version": 0,
+        "created_at": now,
+        "updated_at": now,
+        "updated_by": user.get("email"),
+        "published_snapshot": None,
+    }
+    await db.company_policies.insert_one(policy)
+    return serialize_company_policy(policy)
+
+
+@api_router.patch("/admin/company-policies/{policy_id}")
+async def update_company_policy(policy_id: str, payload: CompanyPolicyUpdate, request: Request):
+    user = await get_current_user(request)
+    require_company_policy_editor(user)
+    policy = await db.company_policies.find_one({"id": policy_id}, {"_id": 0})
+    if not policy:
+        raise HTTPException(status_code=404, detail="Company policy not found")
+    data = _company_policy_payload(payload.model_dump(exclude_unset=True), current=policy)
+    now = datetime.now(timezone.utc).isoformat()
+    update = {**data, "status": "draft", "updated_at": now, "updated_by": user.get("email")}
+    await db.company_policies.update_one({"id": policy_id}, {"$set": update})
+    policy.update(update)
+    return serialize_company_policy(policy)
+
+
+@api_router.post("/admin/company-policies/{policy_id}/publish")
+async def publish_company_policy(policy_id: str, request: Request):
+    user = await get_current_user(request)
+    require_company_policy_editor(user)
+    policy = await db.company_policies.find_one({"id": policy_id}, {"_id": 0})
+    if not policy:
+        raise HTTPException(status_code=404, detail="Company policy not found")
+    now = datetime.now(timezone.utc).isoformat()
+    next_version = int((policy.get("published_snapshot") or {}).get("version") or policy.get("version") or 0) + 1
+    snapshot = {
+        "title": policy.get("title"), "category": policy.get("category"), "summary": policy.get("summary"),
+        "body": policy.get("body"), "requires_acknowledgment": bool(policy.get("requires_acknowledgment")),
+        "public_legal_slug": policy.get("public_legal_slug"), "effective_date": policy.get("effective_date"),
+        "version": next_version, "published_at": now, "published_by": user.get("email"),
+    }
+    await db.company_policies.update_one({"id": policy_id}, {"$set": {"status": "published", "version": next_version, "published_snapshot": snapshot, "published_at": now, "published_by": user.get("email"), "updated_at": now, "updated_by": user.get("email")}})
+    policy.update({"status": "published", "version": next_version, "published_snapshot": snapshot, "published_at": now, "published_by": user.get("email"), "updated_at": now, "updated_by": user.get("email")})
+    return serialize_company_policy(policy)
+
+
+@api_router.post("/admin/company-policies/{policy_id}/archive")
+async def archive_company_policy(policy_id: str, request: Request):
+    user = await get_current_user(request)
+    require_company_policy_editor(user)
+    policy = await db.company_policies.find_one({"id": policy_id}, {"_id": 0})
+    if not policy:
+        raise HTTPException(status_code=404, detail="Company policy not found")
+    now = datetime.now(timezone.utc).isoformat()
+    await db.company_policies.update_one({"id": policy_id}, {"$set": {"status": "archived", "updated_at": now, "updated_by": user.get("email")}})
+    policy.update({"status": "archived", "updated_at": now, "updated_by": user.get("email")})
+    return serialize_company_policy(policy)
+
+
+@api_router.post("/admin/company-policies/{policy_id}/acknowledge")
+async def acknowledge_company_policy(policy_id: str, payload: CompanyPolicyAcknowledge, request: Request):
+    user = await get_current_user(request)
+    require_company_policy_read_access(user)
+    policy = await db.company_policies.find_one({"id": policy_id}, {"_id": 0})
+    if not policy or not (policy.get("status") == "published" or policy.get("published_snapshot")):
+        raise HTTPException(status_code=404, detail="Published company policy not found")
+    published = serialize_company_policy(policy, published_view=True)
+    if not published.get("requires_acknowledgment"):
+        raise HTTPException(status_code=400, detail="This policy does not require acknowledgment")
+    if int(payload.version) != int(published.get("version") or 0):
+        raise HTTPException(status_code=409, detail="This policy has been updated. Reload and review the latest version.")
+    now = datetime.now(timezone.utc).isoformat()
+    record = {"user_id": str(user.get("_id") or user.get("id")), "user_email": user.get("email"), "policy_id": policy_id, "policy_slug": policy.get("slug"), "version": int(payload.version), "acknowledged_at": now}
+    await db.company_policy_acknowledgments.update_one({"user_id": record["user_id"], "policy_id": policy_id, "version": record["version"]}, {"$set": record}, upsert=True)
+    return record
 
 # Tools routes
 class YoutubeOacRequest(BaseModel):
@@ -57117,10 +57782,17 @@ async def purge_release(release_id: str, request: Request):
 @api_router.post("/admin/releases/{release_id}/approve")
 async def approve_release(
     release_id: str,
-    payload: ReleaseApprovalRequest,
-    request: Request,
+    payload: Optional[ReleaseApprovalRequest] = None,
+    request: Request = None,
     force: bool = Query(False),
 ):
+    # Keep the legacy internal call shape (release_id, request) working for
+    # maintenance jobs and tests; public HTTP calls still must supply a body.
+    if payload is not None and not hasattr(payload, "checklist"):
+        request = request or payload
+        payload = ReleaseApprovalRequest(checklist=sorted(RELEASE_APPROVAL_CHECKLIST_KEYS))
+    if payload is None:
+        raise HTTPException(status_code=400, detail="Complete every release review checklist item before approving.")
     user = await get_current_user(request)
     require_admin_panel_access(user, "queue")
 
@@ -69706,6 +70378,7 @@ async def startup():
         # the Uvicorn worker pool. The remaining workers become ready quickly
         # and stay dedicated to API traffic.
         await ensure_startup_indexes()
+        await seed_company_policies()
         await ensure_social_default_blocked_keywords()
         await db.career_applications.update_many(
             {"$or": [

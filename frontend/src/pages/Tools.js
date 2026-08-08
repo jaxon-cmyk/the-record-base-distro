@@ -11,10 +11,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs'
 import { Checkbox } from '../components/ui/checkbox';
 import { motion } from 'framer-motion';
 import { useAuth } from '../contexts/AuthContext';
-import { getEffectivePlan, hasBrandingAccess, hasTeamAccess } from '../lib/entitlements';
+import { getEffectivePlan, hasBioLinksAccess, hasBrandingAccess, hasTeamAccess } from '../lib/entitlements';
 import {
   Archive, Captions, CheckCircle2, Copy, Download, ExternalLink, FileSearch, Globe, Loader2,
-  Music, Sparkles, Wrench
+  Link2, Music, Sparkles, Wrench
 } from 'lucide-react';
 import ManualReviewNotice from '../components/ManualReviewNotice';
 import { isManualReviewActive } from '../lib/manualReview';
@@ -161,6 +161,7 @@ export default function Tools() {
     has_paid_subscription: billingSummary?.has_paid_subscription ?? user?.has_paid_subscription,
   });
   const canAccessLabelWebsite = hasTeamAccess(user);
+  const canAccessBioLinks = hasBioLinksAccess(user);
   const selectedTheme = marketingThemePresets.find((theme) => theme.key === promoThemeKey) || marketingThemePresets[0];
   const websiteTools = [
     {
@@ -186,6 +187,14 @@ export default function Tools() {
       icon: Music,
       locked: manualReviewLocked,
       lockLabel: manualReviewLocked ? 'Account under review' : '',
+    },
+    {
+      path: '/bio-links',
+      label: 'Bio Links',
+      description: 'Build one artist link hub for releases, campaigns, and your audience.',
+      icon: Link2,
+      locked: manualReviewLocked || !canAccessBioLinks,
+      lockLabel: manualReviewLocked ? 'Account under review' : 'Included with paid plans',
     },
   ];
 

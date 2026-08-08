@@ -100,6 +100,7 @@ const sections = [
       { label: 'Demo Accounts', href: '/admin/demo-accounts', icon: KeyRound, tone: 'from-[#0070f3]/20 to-violet-400/10', roles: adminPanelRoles.demoAccounts },
       { label: 'Help Articles', href: '/admin/help-articles', icon: FileText, tone: 'from-emerald-500/20 to-lime-400/10', roles: adminPanelRoles.helpArticles },
       { label: 'Legal', href: '/admin/legal', icon: FileText, tone: 'from-slate-500/20 to-zinc-400/10', roles: adminPanelRoles.legal },
+      { label: 'Company Policies', href: '/admin/company-policies', icon: ShieldCheck, tone: 'from-cyan-500/20 to-blue-400/10', roles: adminPanelRoles.home },
     ],
   },
   {

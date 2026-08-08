@@ -4968,6 +4968,7 @@ def test_startup_does_not_wait_on_chromaprint_backfill(monkeypatch):
     monkeypatch.setattr(server, "ensure_upload_dirs", lambda: None)
     monkeypatch.setattr(server, "seed_admin", fake_seed_admin)
     monkeypatch.setattr(server, "seed_help_articles", fake_seed_help_articles)
+    monkeypatch.setattr(server, "seed_company_policies", fake_noop)
     monkeypatch.setattr(server, "_reconcile_approved_catalogs", fake_reconcile_approved_catalogs)
     monkeypatch.setattr(server.b2b_api, "startup_b2b", fake_noop)
     monkeypatch.setattr(server, "schedule_pending_admin_queue_acrcloud_backfill", fake_noop)
