@@ -354,10 +354,6 @@ export default function AdminQueue({ sandboxMode = false }) {
       window.alert('Complete every release review checklist item before approving.');
       return;
     }
-    if (!internalNotes.trim()) {
-      window.alert('Add an internal approval note before approving this release.');
-      return;
-    }
     if (force && !window.confirm('Override the verification/moderation warning and approve this release?')) return;
     setActionLoading(true);
     try {
@@ -1154,12 +1150,9 @@ export default function AdminQueue({ sandboxMode = false }) {
               const isVideoRelease = (release.distribution_mode || '').toLowerCase() === 'video';
               const videoPreviewUrl = release.video_preview_url || release.download_video_url;
               const scanDecision = release?.moderation_details?.scan_decision;
-              const hasVerificationReview = ['requested', 'responded'].includes((release.verification_status || '').toLowerCase());
-              const canOverrideApproval = release.moderation_status !== 'CLEARED' || hasVerificationReview;
               const completedApprovalChecklist = approvalChecklists[release.id] || [];
               const isApprovalChecklistComplete = completedApprovalChecklist.length === approvalChecklistKeys.length;
-              const hasApprovalNotes = Boolean((queueDrafts[release.id]?.admin_internal_notes ?? release.admin_internal_notes ?? '').trim());
-              const isApprovalReady = isApprovalChecklistComplete && hasApprovalNotes;
+              const isApprovalReady = isApprovalChecklistComplete;
               const editChangeSummary = Array.isArray(release.edit_change_summary) ? release.edit_change_summary : [];
               const hasEditChangeSummary = editChangeSummary.length > 0;
               return (
@@ -1519,7 +1512,7 @@ export default function AdminQueue({ sandboxMode = false }) {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <p className={`text-xs uppercase tracking-[0.2em] ${isApprovalChecklistComplete ? 'text-emerald-200' : 'text-amber-200'}`}>{isApprovalChecklistComplete ? 'Approval Review Complete' : 'Required Approval Review'}</p>
-                          <p className="mt-1 text-sm text-white">{isApprovalChecklistComplete ? (hasApprovalNotes ? 'Ready for approval.' : 'Add the required internal note to approve.') : 'Check every item before approval. When unsure, escalate to a higher up.'}</p>
+                          <p className="mt-1 text-sm text-white">{isApprovalChecklistComplete ? 'Ready for approval.' : 'Check every item before approval. When unsure, escalate to a higher up.'}</p>
                         </div>
                         <span className={`text-xs ${isApprovalChecklistComplete ? 'text-emerald-100' : 'text-amber-100'}`}>
                           {completedApprovalChecklist.length}/{approvalChecklistKeys.length} complete
@@ -1691,7 +1684,7 @@ export default function AdminQueue({ sandboxMode = false }) {
                       data-testid={`approve-${release.id}`}
                     >
                       <CheckCircle2 className="w-4 h-4 mr-2" />
-                      {canOverrideApproval ? 'Override Approval' : 'Approve'}
+                      Approve
                     </Button>
                     {approvalErrors[release.id] && (
                       <p className="basis-full text-sm text-red-300" role="alert">{approvalErrors[release.id]}</p>

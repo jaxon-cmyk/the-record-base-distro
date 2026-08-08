@@ -9113,7 +9113,7 @@ def test_approve_release_allows_force_override(monkeypatch):
         "release-1",
         SimpleNamespace(
             checklist=sorted(server.RELEASE_APPROVAL_CHECKLIST_KEYS),
-            internal_notes="Manual review completed; override approved with documented rationale.",
+            internal_notes="",
         ),
         force=True,
     ))
@@ -9164,6 +9164,41 @@ def test_ticket_ai_assist_prefers_gemini_when_configured(monkeypatch):
     assert result["draft_replies"][0]["body"].startswith("Please share")
     assert captured["url"].endswith("/gemini-test-model:generateContent")
     assert captured["json"]["generationConfig"]["responseMimeType"] == "application/json"
+
+
+def test_customer_ticket_ai_assist_returns_editable_gemini_suggestion(monkeypatch):
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "candidates": [{
+                    "content": {
+                        "parts": [{"text": '{"suggested_subject":"Store delivery status question","suggested_message":"My release is not showing at the selected store. Please review the delivery status.","missing_information":["Store name","Release UPC"]}' }]
+                    }
+                }]
+            }
+
+    def fake_post(*_args, **_kwargs):
+        return FakeResponse()
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("GEMINI_SUPPORT_AI_MODEL", "gemini-test-model")
+    monkeypatch.setattr(server.requests, "post", fake_post)
+
+    result = asyncio.run(server.generate_customer_ticket_ai_assist(
+        {"_id": "user-1", "role": "artist"},
+        server.SupportTicketAiAssistRequest(
+            category="store_rejection",
+            subject="store issue",
+            message="my song is not on spotify",
+        ),
+    ))
+
+    assert result["provider"] == "gemini"
+    assert result["suggested_subject"] == "Store delivery status question"
+    assert result["missing_information"] == ["Store name", "Release UPC"]
 
 
 def test_build_export_artwork_url_uses_exact_stored_artwork_path(monkeypatch, tmp_path):

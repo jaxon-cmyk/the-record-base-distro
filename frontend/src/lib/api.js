@@ -762,6 +762,7 @@ export const enterpriseArtistsAPI = {
 // Tickets
 export const ticketsAPI = {
   create: (data) => api.post('/tickets', data),
+  aiAssist: (data) => api.post('/tickets/ai-assist', data),
   getAll: () => api.get('/tickets'),
   getOne: (id) => api.get(`/tickets/${id}`),
   reply: (id, data) => api.post(`/tickets/${id}/reply`, data),

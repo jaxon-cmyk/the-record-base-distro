@@ -20878,6 +20878,96 @@ async def generate_ticket_ai_assist(ticket: dict, messages: List[dict]) -> dict:
         return {**fallback, "provider": "fallback_error", "model": model or None, "error": str(exc)[:220]}
 
 
+async def generate_customer_ticket_ai_assist(user: dict, payload: "SupportTicketAiAssistRequest") -> dict:
+    category = normalize_ticket_category(payload.category)
+    category_label = category.replace("_", " ").title()
+    release_context = await build_ticket_release_context(payload.release_id, user)
+    subject = (payload.subject or "").strip()
+    message = (payload.message or "").strip()
+    fallback_subject = subject or f"Help with {category_label}"
+    fallback = {
+        "suggested_subject": fallback_subject[:180],
+        "suggested_message": message,
+        "missing_information": [
+            "What happened and what you expected instead.",
+            "Any exact error or store message, plus dates and links when available.",
+        ],
+        "provider": "fallback",
+        "model": None,
+    }
+    api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    model = (
+        os.environ.get("GEMINI_SUPPORT_AI_MODEL")
+        or os.environ.get("GEMINI_STAFF_HELPER_MODEL")
+        or os.environ.get("GEMINI_ADMIN_QUEUE_MODEL")
+        or SOCIAL_GEMINI_DEFAULT_MODEL
+    ).strip()
+    enabled = os.environ.get("CUSTOMER_SUPPORT_AI_ENABLED", "true").lower() not in {"0", "false", "no"}
+    if not enabled or not api_key or not model:
+        return {**fallback, "provider": "unavailable" if enabled else "disabled"}
+
+    source = {
+        "category": category,
+        "category_label": category_label,
+        "subject": subject,
+        "customer_details": message,
+        "store_name": (payload.store_name or "").strip() or None,
+        "impact": (payload.impact or "").strip() or None,
+        "external_link": (payload.external_link or "").strip() or None,
+        "release_context": release_context,
+    }
+    system_prompt = (
+        f"{TRB_AGENT_KNOWLEDGE}\n\n"
+        "You help a customer prepare a concise support ticket for The Record Base. Return JSON only. "
+        "Do not promise a decision, delivery outcome, refund, approval, or timeline. Do not ask for passwords, full payment details, or security codes. "
+        "Use only supplied information. Improve clarity without inventing facts. "
+        "Return keys: suggested_subject, suggested_message, missing_information. "
+        "suggested_subject must be under 180 characters. suggested_message should preserve the customer's facts and be under 1800 characters. "
+        "missing_information must list up to 4 concise details that would help the support team."
+    )
+    models_to_try = list(dict.fromkeys((model, *SOCIAL_GEMINI_FALLBACK_MODELS)))
+    last_error: Optional[Exception] = None
+    for candidate_model in models_to_try:
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", candidate_model or ""):
+            continue
+        try:
+            response = await asyncio.to_thread(
+                requests.post,
+                f"https://generativelanguage.googleapis.com/v1beta/models/{candidate_model}:generateContent",
+                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                json={
+                    "systemInstruction": {"parts": [{"text": system_prompt}]},
+                    "contents": [{"role": "user", "parts": [{"text": json.dumps(source, ensure_ascii=False)}]}],
+                    "generationConfig": {"temperature": 0.2, "maxOutputTokens": 700, "responseMimeType": "application/json"},
+                },
+                timeout=20,
+            )
+            response.raise_for_status()
+            response_payload = response.json()
+            parts = (((response_payload.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+            raw = next((part.get("text") for part in parts if isinstance(part, dict) and part.get("text")), "").strip()
+            if not raw:
+                raise ValueError("Gemini returned no ticket suggestion")
+            parsed = json.loads(raw)
+            return {
+                "suggested_subject": str(parsed.get("suggested_subject") or fallback_subject)[:180],
+                "suggested_message": str(parsed.get("suggested_message") or message)[:1800],
+                "missing_information": [str(item)[:220] for item in (parsed.get("missing_information") or [])[:4]],
+                "provider": "gemini",
+                "model": candidate_model,
+            }
+        except requests.HTTPError as exc:
+            last_error = exc
+            if getattr(exc.response, "status_code", None) == 404 and candidate_model != models_to_try[-1]:
+                continue
+            break
+        except Exception as exc:
+            last_error = exc
+            break
+    logger.warning("Customer support ticket AI failed: %s", last_error)
+    return {**fallback, "provider": "fallback_error", "model": model or None}
+
+
 def _append_ticket_status_event(history: Optional[List[dict]], *, event_type: str, status: Optional[str], actor: Optional[dict], note: Optional[str] = None, created_at: Optional[str] = None) -> List[dict]:
     event = {
         "id": str(uuid.uuid4()),
@@ -20989,27 +21079,58 @@ async def resolve_admin_staff_option(staff_id: Optional[str]) -> Optional[dict]:
 
 
 async def send_ticket_reply_email(ticket: dict, recipient_email: str, is_admin_recipient: bool = False) -> None:
-    ticket_link = f"{ADMIN_FRONTEND_URL}/admin/tickets" if is_admin_recipient else f"{FRONTEND_URL}/support"
+    ticket_link = f"{ADMIN_FRONTEND_URL}/admin/tickets" if is_admin_recipient else f"{FRONTEND_URL}/support/tickets/{ticket.get('id')}"
     ticket_label = f"#{ticket.get('ticket_number')}" if ticket.get("ticket_number") else f"#{ticket.get('id')}"
-    subject = f"New reply on your ticket {ticket_label}"
+    safe_label = escape(ticket_label)
+    safe_subject = escape(str(ticket.get("subject") or "Support Ticket"))
+    next_status = "Waiting on TRB" if is_admin_recipient else "Waiting on you"
+    email_subject = re.sub(r"[\r\n]+", " ", str(ticket.get("subject") or "Support Ticket")).strip()
+    subject = f"New reply on ticket {ticket_label}: {email_subject}"
     html = f"""
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
-        <h2 style="color: #ffffff; margin: 0 0 10px 0; font-size: 20px;">New Ticket Reply</h2>
+        <p style="color: #9cc7ff; font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em; margin: 0 0 8px 0;">TRB Desk</p>
+        <h2 style="color: #ffffff; margin: 0 0 10px 0; font-size: 20px;">New support reply</h2>
         <p style="color: #9ca3af; font-size: 14px; margin: 0 0 20px 0;">
-            There is a new reply on ticket <strong>{ticket_label}</strong>.
+            There is a new reply on ticket <strong>{safe_label}</strong>.
         </p>
         <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 20px;">
             <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Subject</p>
-            <p style="color: #ffffff; font-size: 14px; margin: 0;">{ticket.get("subject", "Support Ticket")}</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0 0 14px 0;">{safe_subject}</p>
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Status</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0;">{next_status}</p>
         </div>
         <p style="text-align: center; margin: 0;">
             <a href="{ticket_link}" style="display: inline-block; background: #0070f3; color: #ffffff; text-decoration: none; padding: 12px 20px; border-radius: 8px; font-weight: 600;">
-                View Ticket
+                Open Ticket
             </a>
         </p>
     </div>
     """
     await send_notification_email(recipient_email, subject, html)
+
+
+async def send_ticket_received_email(ticket: dict) -> None:
+    ticket_label = f"#{ticket.get('ticket_number')}" if ticket.get("ticket_number") else f"#{ticket.get('id')}"
+    safe_label = escape(ticket_label)
+    safe_subject = escape(str(ticket.get("subject") or "Support Ticket"))
+    ticket_link = f"{FRONTEND_URL}/support/tickets/{ticket.get('id')}"
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <p style="color: #9cc7ff; font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em; margin: 0 0 8px 0;">TRB Desk</p>
+        <h2 style="color: #ffffff; margin: 0 0 10px 0; font-size: 20px;">Your ticket is open</h2>
+        <p style="color: #d1d5db; font-size: 14px; line-height: 1.6; margin: 0 0 20px 0;">We received your request and attached it to your account and release context.</p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 20px;">
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Ticket</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0 0 14px 0;">{safe_label}</p>
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Subject</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0;">{safe_subject}</p>
+        </div>
+        <p style="text-align: center; margin: 0;">
+            <a href="{ticket_link}" style="display: inline-block; background: #0070f3; color: #ffffff; text-decoration: none; padding: 12px 20px; border-radius: 8px; font-weight: 600;">View Ticket</a>
+        </p>
+    </div>
+    """
+    await send_notification_email(ticket.get("user_email"), f"TRB Desk ticket received {ticket_label}", html)
 
 # Password helpers
 def hash_password(password: str) -> str:
@@ -29856,6 +29977,16 @@ class TicketCreate(BaseModel):
     issue_type: Optional[str] = None
     impact: Optional[str] = None
     external_link: Optional[str] = None
+
+
+class SupportTicketAiAssistRequest(BaseModel):
+    category: str = Field(default="general", max_length=80)
+    subject: str = Field(default="", max_length=180)
+    message: str = Field(default="", max_length=5000)
+    release_id: Optional[str] = Field(default=None, max_length=100)
+    store_name: Optional[str] = Field(default=None, max_length=120)
+    impact: Optional[str] = Field(default=None, max_length=160)
+    external_link: Optional[str] = Field(default=None, max_length=1000)
 
 
 class GptSupportEscalationCreate(BaseModel):
@@ -49434,6 +49565,13 @@ async def accept_team_invite(invite_id: str, request: Request):
     }
 
 # Support tickets
+@api_router.post("/tickets/ai-assist")
+async def generate_customer_ticket_ai_assist_endpoint(payload: SupportTicketAiAssistRequest, request: Request):
+    user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot use support")
+    return await generate_customer_ticket_ai_assist(user, payload)
+
+
 @api_router.post("/tickets")
 async def create_ticket(ticket_data: TicketCreate, request: Request):
     user = await get_current_user(request)
@@ -49494,6 +49632,7 @@ async def create_ticket(ticket_data: TicketCreate, request: Request):
         "created_at": created_at,
         "is_admin_reply": False,
     })
+    await send_ticket_received_email(ticket_doc)
     return {"message": "Ticket created", "id": ticket_doc["id"], "ticket_number": ticket_number, "ticket_label": f"#{ticket_number}"}
 
 
@@ -56990,9 +57129,6 @@ async def approve_release(
     internal_notes = (payload.internal_notes or "").strip()
     if missing_checklist:
         raise HTTPException(status_code=400, detail="Complete every release review checklist item before approving.")
-    if not internal_notes:
-        raise HTTPException(status_code=400, detail="Add an internal approval note before approving this release.")
-
     release = await db.releases.find_one({"id": release_id})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")

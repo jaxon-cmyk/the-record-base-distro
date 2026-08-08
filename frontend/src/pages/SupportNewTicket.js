@@ -26,6 +26,8 @@ export default function SupportNewTicket() {
   const [releases, setReleases] = useState([]);
   const [loadingReleases, setLoadingReleases] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiAssist, setAiAssist] = useState(null);
   const [error, setError] = useState('');
   const [form, setForm] = useState({
     category: initialCategory,
@@ -99,6 +101,40 @@ export default function SupportNewTicket() {
     }
   };
 
+  const handleAiAssist = async () => {
+    setError('');
+    if (!form.subject.trim() && !form.message.trim()) {
+      setError('Add a subject or a few details first so AI can help improve the ticket.');
+      return;
+    }
+    setAiLoading(true);
+    try {
+      const { data } = await ticketsAPI.aiAssist({
+        category: selectedCategory.key,
+        subject: form.subject.trim(),
+        message: form.message.trim(),
+        release_id: form.release_id || undefined,
+        store_name: form.store_name.trim() || undefined,
+        impact: form.impact || undefined,
+        external_link: form.external_link.trim() || undefined,
+      });
+      setAiAssist(data);
+    } catch (err) {
+      setError(err.response?.data?.detail || 'AI could not help draft this ticket right now. You can still send it to the team.');
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const applyAiSuggestion = () => {
+    if (!aiAssist) return;
+    setForm((current) => ({
+      ...current,
+      subject: aiAssist.suggested_subject || current.subject,
+      message: aiAssist.suggested_message || current.message,
+    }));
+  };
+
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-white">
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(0,112,243,0.2),rgba(10,10,10,0.96)_48%)]" />
@@ -166,6 +202,43 @@ export default function SupportNewTicket() {
                   </p>
                 </div>
               </div>
+            </div>
+
+            <div className="mb-6 rounded-2xl border border-[#66a8ff]/20 bg-surface-elevated p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex min-w-0 items-start gap-3">
+                  <Sparkles className="mt-0.5 h-5 w-5 shrink-0 text-[#9cc7ff]" />
+                  <div>
+                    <p className="font-semibold text-white">AI ticket helper</p>
+                    <p className="mt-1 text-sm leading-6 text-gray-300">Turn your notes into a clearer ticket and see what information may still be needed. Review every suggestion before sending.</p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleAiAssist}
+                  disabled={aiLoading || (!form.subject.trim() && !form.message.trim())}
+                  className="shrink-0 border-[#66a8ff]/35 bg-[#0070f3]/10 text-[#c7ddff] hover:bg-[#0070f3]/20"
+                >
+                  {aiLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
+                  Improve My Ticket
+                </Button>
+              </div>
+              {aiAssist && (
+                <div className="mt-4 rounded-xl border border-white/10 bg-black/15 p-4">
+                  <p className="text-sm font-semibold text-white">Suggested ticket</p>
+                  <p className="mt-2 text-sm text-gray-200">{aiAssist.suggested_subject}</p>
+                  <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-gray-300">{aiAssist.suggested_message}</p>
+                  {(aiAssist.missing_information || []).length > 0 && (
+                    <div className="mt-3 space-y-1 text-sm text-amber-100/90">
+                      {aiAssist.missing_information.map((item) => <p key={item}>- {item}</p>)}
+                    </div>
+                  )}
+                  <Button type="button" size="sm" onClick={applyAiSuggestion} className="mt-4 bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                    Use Suggestion
+                  </Button>
+                </div>
+              )}
             </div>
 
             {error && (
