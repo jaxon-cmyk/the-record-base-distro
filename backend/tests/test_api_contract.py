@@ -5816,6 +5816,83 @@ def test_create_checkout_applies_trial_offer_to_subscription_session(monkeypatch
     assert server.db.payment_transactions.docs[0]["trial_offer_applied"] is True
 
 
+def test_paid_plan_checkout_status_activates_account_when_webhook_is_delayed(monkeypatch):
+    class Collection:
+        def __init__(self, docs):
+            self.docs = [dict(doc) for doc in docs]
+
+        async def find_one(self, query, *args, **kwargs):
+            for doc in self.docs:
+                if all(doc.get(key) == value for key, value in query.items()):
+                    return dict(doc)
+            return None
+
+        async def update_one(self, query, update):
+            for doc in self.docs:
+                if all(doc.get(key) == value for key, value in query.items()):
+                    doc.update(update.get("$set", {}))
+                    return SimpleNamespace(matched_count=1, modified_count=1)
+            return SimpleNamespace(matched_count=0, modified_count=0)
+
+    class FakeSession:
+        status = "complete"
+        payment_status = "paid"
+        amount_total = 1099
+        currency = "usd"
+        payment_intent = SimpleNamespace(id="pi_paid_plan")
+        setup_intent = None
+        subscription = SimpleNamespace(id="sub_paid_plan")
+
+        def to_dict_recursive(self):
+            return {
+                "id": "cs_paid_plan",
+                "status": self.status,
+                "payment_status": self.payment_status,
+                "mode": "subscription",
+                "payment_intent": "pi_paid_plan",
+                "subscription": "sub_paid_plan",
+                "metadata": {},
+            }
+
+    async def fake_current_user(_request):
+        return {"_id": "user-1"}
+
+    def fake_retrieve(session_id, **_kwargs):
+        assert session_id == "cs_paid_plan"
+        return FakeSession()
+
+    transactions = Collection([{
+        "id": "txn-paid-plan",
+        "session_id": "cs_paid_plan",
+        "user_id": "user-1",
+        "plan": "musician",
+        "purpose": "plan_subscription",
+        "payment_status": "pending",
+        "subscription_status": "pending",
+    }])
+    users = Collection([{
+        "_id": "user-1",
+        "plan": "artist",
+        "active_paid_plan": None,
+        "has_paid_subscription": False,
+    }])
+
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "STRIPE_API_KEY", "test-key")
+    monkeypatch.setattr(server.stripe.checkout.Session, "retrieve", fake_retrieve)
+    monkeypatch.setattr(server, "db", SimpleNamespace(payment_transactions=transactions, users=users))
+
+    result = asyncio.run(server.check_payment_status("cs_paid_plan", SimpleNamespace()))
+
+    assert result["payment_status"] == "paid"
+    assert result["transaction_payment_status"] == "paid"
+    assert result["billing_status"] == "active"
+    assert transactions.docs[0]["subscription_id"] == "sub_paid_plan"
+    assert users.docs[0]["plan"] == "musician"
+    assert users.docs[0]["active_paid_plan"] == "musician"
+    assert users.docs[0]["has_paid_subscription"] is True
+
+
 def test_create_signup_card_check_checkout_uses_setup_mode(monkeypatch):
     class InsertCollection:
         def __init__(self):
@@ -9032,13 +9109,61 @@ def test_approve_release_allows_force_override(monkeypatch):
 
     monkeypatch.setattr(server, "ensure_release_in_store", fake_ensure_release_in_store)
 
-    result = asyncio.run(server.approve_release("release-1", SimpleNamespace(), force=True))
+    result = asyncio.run(server.approve_release(
+        "release-1",
+        SimpleNamespace(
+            checklist=sorted(server.RELEASE_APPROVAL_CHECKLIST_KEYS),
+            internal_notes="Manual review completed; override approved with documented rationale.",
+        ),
+        force=True,
+    ))
 
     assert result["message"] == "Release approved"
     assert fake_releases.updated
     assert fake_releases.updated[0][1]["$set"]["status"] == "approved"
     assert fake_releases.updated[0][1]["$set"]["approval_override"] is True
     assert fake_releases.updated[0][1]["$push"]["moderation_history"]["approval_override"] is True
+
+
+def test_ticket_ai_assist_prefers_gemini_when_configured(monkeypatch):
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "candidates": [{
+                    "content": {
+                        "parts": [{"text": '{"summary":"Billing question needs a reply.","suggested_category":"billing","suggested_department":"billing","suggested_priority":"normal","suggested_status":"waiting_on_staff","confidence":"high","signal_notes":["Customer asked about a charge."],"missing_information":[],"recommended_actions":["Check the payment transaction."],"draft_replies":[{"label":"Request details","body":"Please share the checkout receipt ID so we can review this."}]}' }]
+                    }
+                }]
+            }
+
+    captured = {}
+
+    def fake_post(url, **kwargs):
+        captured["url"] = url
+        captured.update(kwargs)
+        return FakeResponse()
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("GEMINI_SUPPORT_AI_MODEL", "gemini-test-model")
+    monkeypatch.delenv("ADMIN_SUPPORT_AI_PROVIDER", raising=False)
+    monkeypatch.delenv("ADMIN_QUEUE_AI_PROVIDER", raising=False)
+    monkeypatch.setattr(server.requests, "post", fake_post)
+
+    result = asyncio.run(server.generate_ticket_ai_assist({
+        "id": "ticket-1",
+        "subject": "Payment question",
+        "category": "billing",
+        "status": "waiting_on_staff",
+    }, []))
+
+    assert result["provider"] == "gemini"
+    assert result["model"] == "gemini-test-model"
+    assert result["draft_replies"][0]["body"].startswith("Please share")
+    assert captured["url"].endswith("/gemini-test-model:generateContent")
+    assert captured["json"]["generationConfig"]["responseMimeType"] == "application/json"
 
 
 def test_build_export_artwork_url_uses_exact_stored_artwork_path(monkeypatch, tmp_path):

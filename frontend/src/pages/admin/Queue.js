@@ -286,6 +286,7 @@ export default function AdminQueue({ sandboxMode = false }) {
   const [rejectReason, setRejectReason] = useState('');
   const [rejectTrackIndex, setRejectTrackIndex] = useState(0);
   const [actionLoading, setActionLoading] = useState(false);
+  const [approvalErrors, setApprovalErrors] = useState({});
   const [bulkRescanLoading, setBulkRescanLoading] = useState(false);
   const [vevoActionLoading, setVevoActionLoading] = useState('');
   const [queueDrafts, setQueueDrafts] = useState({});
@@ -348,6 +349,7 @@ export default function AdminQueue({ sandboxMode = false }) {
     const force = release.moderation_status !== 'CLEARED' || ['requested', 'responded'].includes((release.verification_status || '').toLowerCase());
     const completedChecklist = approvalChecklists[releaseId] || [];
     const internalNotes = queueDrafts[releaseId]?.admin_internal_notes ?? release.admin_internal_notes ?? '';
+    setApprovalErrors((current) => ({ ...current, [releaseId]: '' }));
     if (completedChecklist.length !== approvalChecklistKeys.length) {
       window.alert('Complete every release review checklist item before approving.');
       return;
@@ -363,6 +365,10 @@ export default function AdminQueue({ sandboxMode = false }) {
       loadQueue();
     } catch (err) {
       console.error('Failed to approve:', err);
+      setApprovalErrors((current) => ({
+        ...current,
+        [releaseId]: err?.response?.data?.detail || 'Approval could not be completed. Please try again.',
+      }));
     } finally {
       setActionLoading(false);
     }
@@ -1150,6 +1156,10 @@ export default function AdminQueue({ sandboxMode = false }) {
               const scanDecision = release?.moderation_details?.scan_decision;
               const hasVerificationReview = ['requested', 'responded'].includes((release.verification_status || '').toLowerCase());
               const canOverrideApproval = release.moderation_status !== 'CLEARED' || hasVerificationReview;
+              const completedApprovalChecklist = approvalChecklists[release.id] || [];
+              const isApprovalChecklistComplete = completedApprovalChecklist.length === approvalChecklistKeys.length;
+              const hasApprovalNotes = Boolean((queueDrafts[release.id]?.admin_internal_notes ?? release.admin_internal_notes ?? '').trim());
+              const isApprovalReady = isApprovalChecklistComplete && hasApprovalNotes;
               const editChangeSummary = Array.isArray(release.edit_change_summary) ? release.edit_change_summary : [];
               const hasEditChangeSummary = editChangeSummary.length > 0;
               return (
@@ -1505,14 +1515,14 @@ export default function AdminQueue({ sandboxMode = false }) {
 
                     {renderModerationChecks(release)}
 
-                    <div className="mt-3 rounded bg-surface-elevated border border-amber-400/20 p-4">
+                    <div className={`mt-3 rounded border p-4 ${isApprovalChecklistComplete ? 'border-emerald-400/30 bg-emerald-500/10' : 'border-amber-400/20 bg-surface-elevated'}`}>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
-                          <p className="text-xs uppercase tracking-[0.2em] text-amber-200">Required Approval Review</p>
-                          <p className="mt-1 text-sm text-white">Check every item before approval. When unsure, escalate to a higher up.</p>
+                          <p className={`text-xs uppercase tracking-[0.2em] ${isApprovalChecklistComplete ? 'text-emerald-200' : 'text-amber-200'}`}>{isApprovalChecklistComplete ? 'Approval Review Complete' : 'Required Approval Review'}</p>
+                          <p className="mt-1 text-sm text-white">{isApprovalChecklistComplete ? (hasApprovalNotes ? 'Ready for approval.' : 'Add the required internal note to approve.') : 'Check every item before approval. When unsure, escalate to a higher up.'}</p>
                         </div>
-                        <span className="text-xs text-amber-100">
-                          {(approvalChecklists[release.id] || []).length}/{approvalChecklistKeys.length} complete
+                        <span className={`text-xs ${isApprovalChecklistComplete ? 'text-emerald-100' : 'text-amber-100'}`}>
+                          {completedApprovalChecklist.length}/{approvalChecklistKeys.length} complete
                         </span>
                       </div>
                       <div className="mt-4 grid gap-4 xl:grid-cols-2">
@@ -1676,13 +1686,16 @@ export default function AdminQueue({ sandboxMode = false }) {
                   <div className="flex lg:flex-col gap-3">
                     <Button
                       onClick={() => handleApprove(release)}
-                      disabled={actionLoading || (release.is_cover_song && release.cover_song_license_payment_status !== 'paid') || (approvalChecklists[release.id] || []).length !== approvalChecklistKeys.length || !(queueDrafts[release.id]?.admin_internal_notes ?? release.admin_internal_notes ?? '').trim()}
-                      className="flex-1 lg:flex-none bg-emerald-500 hover:bg-emerald-600 text-white"
+                      disabled={actionLoading || (release.is_cover_song && release.cover_song_license_payment_status !== 'paid') || !isApprovalReady}
+                      className={`flex-1 lg:flex-none text-white ${isApprovalReady ? 'bg-emerald-500 hover:bg-emerald-600' : 'bg-white/10 text-gray-400 hover:bg-white/10'}`}
                       data-testid={`approve-${release.id}`}
                     >
                       <CheckCircle2 className="w-4 h-4 mr-2" />
-                      {canOverrideApproval && release.moderation_status !== 'CLEARED' ? 'Override Approval' : 'Approve'}
+                      {canOverrideApproval ? 'Override Approval' : 'Approve'}
                     </Button>
+                    {approvalErrors[release.id] && (
+                      <p className="basis-full text-sm text-red-300" role="alert">{approvalErrors[release.id]}</p>
+                    )}
                     {release.moderation_status === 'FLAGGED' ? (
                       <>
                         <Button

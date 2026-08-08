@@ -20748,20 +20748,34 @@ def build_ticket_ai_fallback(ticket: dict, messages: List[dict]) -> dict:
 
 
 async def generate_ticket_ai_assist(ticket: dict, messages: List[dict]) -> dict:
-    model = (os.environ.get("ADMIN_SUPPORT_AI_MODEL") or os.environ.get("ADMIN_QUEUE_AI_MODEL") or "").strip()
-    api_key = (os.environ.get("OPENAI_API_KEY") or "").strip()
+    provider = (
+        os.environ.get("ADMIN_SUPPORT_AI_PROVIDER")
+        or os.environ.get("ADMIN_QUEUE_AI_PROVIDER")
+        or ("gemini" if (os.environ.get("GEMINI_API_KEY") or "").strip() else "openai")
+    ).strip().lower()
+    if provider not in {"gemini", "openai"}:
+        provider = "gemini" if (os.environ.get("GEMINI_API_KEY") or "").strip() else "openai"
+    if provider == "gemini":
+        model = (
+            os.environ.get("GEMINI_SUPPORT_AI_MODEL")
+            or os.environ.get("GEMINI_STAFF_HELPER_MODEL")
+            or os.environ.get("GEMINI_ADMIN_QUEUE_MODEL")
+            or SOCIAL_GEMINI_DEFAULT_MODEL
+        ).strip()
+        api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    else:
+        model = (os.environ.get("ADMIN_SUPPORT_AI_MODEL") or os.environ.get("ADMIN_QUEUE_AI_MODEL") or "").strip()
+        api_key = (os.environ.get("OPENAI_API_KEY") or "").strip()
     enabled = os.environ.get("ADMIN_SUPPORT_AI_ENABLED", os.environ.get("ADMIN_QUEUE_AI_ENABLED", "true")).lower() not in {"0", "false", "no"}
     fallback = build_ticket_ai_fallback(ticket, messages)
 
     if not enabled:
         return {**fallback, "provider": "disabled"}
     if not api_key or not model:
-        return {**fallback, "note": "Set OPENAI_API_KEY and ADMIN_SUPPORT_AI_MODEL to enable live AI ticket analysis."}
+        env_name = "GEMINI_API_KEY" if provider == "gemini" else "OPENAI_API_KEY"
+        return {**fallback, "note": f"Set {env_name} and the support AI model to enable live AI ticket analysis."}
 
     try:
-        from openai import OpenAI  # type: ignore
-
-        client = OpenAI(api_key=api_key)
         system_prompt = (
             f"{TRB_AGENT_KNOWLEDGE}\n\n"
             "You are TRB Desk AI Assist for a music distribution support team. Analyze the ticket and return JSON only.\n"
@@ -20777,17 +20791,62 @@ async def generate_ticket_ai_assist(ticket: dict, messages: List[dict]) -> dict:
             "draft_replies must be an array of 2-3 objects with label and body. Keep replies professional, concise, and specific to music distribution support.\n"
             "Do not invent facts. Ask for missing details when needed."
         )
-        completion = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": json.dumps(build_ticket_ai_source(ticket, messages), ensure_ascii=False)},
-            ],
-            temperature=0.25,
-            max_tokens=900,
-            response_format={"type": "json_object"},
-        )
-        raw = completion.choices[0].message.content or "{}"
+        source = json.dumps(build_ticket_ai_source(ticket, messages), ensure_ascii=False)
+        resolved_model = model
+        if provider == "gemini":
+            raw = ""
+            models_to_try = list(dict.fromkeys((model, *SOCIAL_GEMINI_FALLBACK_MODELS)))
+            last_error: Optional[Exception] = None
+            for candidate_model in models_to_try:
+                if not re.fullmatch(r"[A-Za-z0-9._-]+", candidate_model or ""):
+                    raise ValueError("Invalid Gemini support AI model name")
+                try:
+                    response = await asyncio.to_thread(
+                        requests.post,
+                        f"https://generativelanguage.googleapis.com/v1beta/models/{candidate_model}:generateContent",
+                        headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                        json={
+                            "systemInstruction": {"parts": [{"text": system_prompt}]},
+                            "contents": [{"role": "user", "parts": [{"text": source}]}],
+                            "generationConfig": {
+                                "temperature": 0.25,
+                                "maxOutputTokens": 900,
+                                "responseMimeType": "application/json",
+                            },
+                        },
+                        timeout=20,
+                    )
+                    response.raise_for_status()
+                    response_payload = response.json()
+                    parts = (((response_payload.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+                    raw = next((part.get("text") for part in parts if isinstance(part, dict) and part.get("text")), "").strip()
+                    if not raw:
+                        raise ValueError("Gemini returned no ticket analysis")
+                    resolved_model = candidate_model
+                    break
+                except requests.HTTPError as exc:
+                    last_error = exc
+                    if getattr(exc.response, "status_code", None) == 404 and candidate_model != models_to_try[-1]:
+                        continue
+                    raise
+            if not raw:
+                raise last_error or ValueError("Gemini returned no ticket analysis")
+        else:
+            from openai import OpenAI  # type: ignore
+
+            client = OpenAI(api_key=api_key)
+            completion = await asyncio.to_thread(
+                client.chat.completions.create,
+                model=model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": source},
+                ],
+                temperature=0.25,
+                max_tokens=900,
+                response_format={"type": "json_object"},
+            )
+            raw = completion.choices[0].message.content or "{}"
         parsed = json.loads(raw)
         category = normalize_ticket_category(parsed.get("suggested_category"))
         status = normalize_ticket_status(parsed.get("suggested_status"))
@@ -20812,8 +20871,8 @@ async def generate_ticket_ai_assist(ticket: dict, messages: List[dict]) -> dict:
                 for item in drafts[:3]
                 if isinstance(item, dict) and str(item.get("body") or "").strip()
             ] or fallback["draft_replies"],
-            "provider": "openai",
-            "model": model,
+            "provider": provider,
+            "model": resolved_model,
         }
     except Exception as exc:
         return {**fallback, "provider": "fallback_error", "model": model or None, "error": str(exc)[:220]}
@@ -23596,7 +23655,7 @@ async def sync_user_subscription_from_stripe_event(event: dict) -> Optional[dict
     if not txn:
         return None
 
-    user_id = (txn.get("user_id") or "").strip()
+    user_id = str(txn.get("user_id") or "").strip()
     if not user_id:
         return txn
 
@@ -33941,6 +34000,26 @@ async def check_payment_status(session_id: str, request: Request):
             event_type="checkout.session.completed",
             data_object=session,
         )
+    elif txn and status == "complete" and purpose == "plan_subscription" and payment_status in {"paid", "no_payment_required"}:
+        # Webhooks are authoritative, but a paid buyer returning from Stripe
+        # must not remain on the free plan while a webhook is delayed or retried.
+        now = datetime.now(timezone.utc).isoformat()
+        await db.payment_transactions.update_one(
+            {"session_id": session_id},
+            {"$set": {
+                "payment_status": "paid",
+                "subscription_status": "active",
+                "payment_intent": payment_intent_id or txn.get("payment_intent"),
+                "subscription_id": subscription_id or txn.get("subscription_id"),
+                "updated_at": now,
+            }},
+        )
+        session_payload = session.to_dict_recursive() if hasattr(session, "to_dict_recursive") else dict(session)
+        await sync_user_subscription_from_stripe_event({
+            "type": "checkout.session.completed",
+            "data": {"object": session_payload},
+        })
+        txn = await db.payment_transactions.find_one({"session_id": session_id}) or txn
     elif txn and status == "complete" and purpose in {"mastering_song", "mastering_unlimited"}:
         session_payload = session.to_dict_recursive() if hasattr(session, "to_dict_recursive") else dict(session)
         await sync_user_subscription_from_stripe_event({
