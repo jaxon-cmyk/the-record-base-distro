@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
-import { DollarSign, Loader2, Wallet } from 'lucide-react';
+import { DollarSign, FileUp, Loader2, Upload, Wallet } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
@@ -24,6 +24,9 @@ export default function AdminBank() {
   const [bulkReason, setBulkReason] = useState('Royalty balance entry');
   const [bulkSearch, setBulkSearch] = useState('');
   const [bulkAdjusting, setBulkAdjusting] = useState(false);
+  const [earningsCsvFile, setEarningsCsvFile] = useState(null);
+  const [earningsImporting, setEarningsImporting] = useState(false);
+  const [earningsImportResult, setEarningsImportResult] = useState(null);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
@@ -155,6 +158,25 @@ export default function AdminBank() {
     setBulkAdjusting(false);
   };
 
+  const handleEarningsCsvUpload = async () => {
+    if (!earningsCsvFile) return;
+    setEarningsImporting(true);
+    setError('');
+    setSuccess('');
+    setEarningsImportResult(null);
+    try {
+      const { data } = await adminAPI.uploadRoyaltyReport(earningsCsvFile);
+      setEarningsImportResult(data);
+      setEarningsCsvFile(null);
+      setSuccess(data?.message || 'Earnings CSV imported and Bank balances updated.');
+      await loadSummary();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to import the earnings CSV.');
+    } finally {
+      setEarningsImporting(false);
+    }
+  };
+
   const adjustableUsers = summary?.adjustable_users || [];
   const normalizedBulkSearch = bulkSearch.trim().toLowerCase();
   const visibleBulkUsers = adjustableUsers.filter((account) => {
@@ -200,16 +222,40 @@ export default function AdminBank() {
               animate={{ opacity: 1, y: 0 }}
               className="rounded-xl border border-white/10 bg-surface p-6"
             >
-              <h2 className="font-unbounded text-lg text-white mb-2">Boardroom Uploads</h2>
+              <h2 className="font-unbounded text-lg text-white mb-2">Monthly Earnings CSV</h2>
               <p className="text-sm text-gray-400">
-                Royalty CSV intake now lives in the boardroom area so Spotify and Apple Music stream imports stay alongside the rest of the admin upload workflow.
+                Upload the Artists Earning Summary CSV here. Files with <code>Release Artist</code> and <code>Total</code> update each matched artist's monthly Bank total.
               </p>
-              <div className="mt-5">
-                <Link
-                  to="/admin/boardroom#royalty-streams"
-                  className="inline-flex items-center justify-center rounded-lg bg-[#0070f3] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#005fce]"
+              <div className="mt-5 grid gap-4 lg:grid-cols-[1fr_auto] lg:items-end">
+                <label className="rounded-lg border border-dashed border-white/15 bg-black/20 p-4 flex flex-col gap-2">
+                  <span className="text-xs uppercase tracking-[0.2em] text-gray-500">Earnings CSV</span>
+                  <Input
+                    type="file"
+                    accept=".csv,text/csv"
+                    onChange={(event) => setEarningsCsvFile(event.target.files?.[0] || null)}
+                    className="bg-transparent border-white/10 text-white"
+                  />
+                  <span className="text-xs text-gray-500">The dated filename determines the monthly period. Re-uploading that month replaces the prior amount instead of duplicating it.</span>
+                </label>
+                <Button
+                  onClick={handleEarningsCsvUpload}
+                  disabled={!earningsCsvFile || earningsImporting}
+                  className="bg-[#0070f3] text-white hover:bg-[#005fce]"
                 >
-                  Open Boardroom Uploads
+                  {earningsImporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                  Import Earnings
+                </Button>
+              </div>
+              {earningsImportResult && (
+                <div className="mt-4 rounded-lg border border-emerald-500/20 bg-emerald-500/10 p-4 text-sm text-emerald-100">
+                  <div className="flex items-center gap-2"><FileUp className="w-4 h-4" /><span>{earningsImportResult.period || 'Monthly period'} imported</span></div>
+                  <p className="mt-2">{earningsImportResult.matched_rows || 0} artists matched · ${Number(earningsImportResult.total_amount || 0).toFixed(2)} total · {earningsImportResult.users_updated || 0} balances updated</p>
+                  {!!earningsImportResult.skipped_rows && <p className="mt-1 text-amber-200">{earningsImportResult.skipped_rows} row(s) could not be matched.</p>}
+                </div>
+              )}
+              <div className="mt-4">
+                <Link to="/admin/boardroom" className="text-sm text-blue-300 hover:text-blue-200">
+                  Open other Boardroom tools →
                 </Link>
               </div>
             </motion.div>

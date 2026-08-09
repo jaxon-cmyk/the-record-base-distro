@@ -6689,6 +6689,160 @@ COMPANY_POLICY_CATEGORIES = [
 COMPANY_POLICY_STATUSES = {"draft", "published", "archived"}
 COMPANY_POLICY_EDITOR_ROLES = {"owner", "coo", "cao", "aceo", "acoo", "admin"}
 
+BOARDROOM_DOCUMENT_CATEGORIES = [
+    "Agreements",
+    "Onboarding",
+    "Approvals",
+    "Incidents",
+    "Discipline",
+    "Security",
+    "Offboarding",
+    "Finance",
+    "Leave & Availability",
+]
+BOARDROOM_DOCUMENT_STATUSES = {"draft", "review", "published", "archived"}
+BOARDROOM_DOCUMENT_REVIEW_STATUSES = {"not_reviewed", "reviewed", "needs_changes"}
+BOARDROOM_DOCUMENT_EDITOR_ROLES = COMPANY_POLICY_EDITOR_ROLES
+BOARDROOM_DOCUMENT_REVIEWER_ROLES = {"owner", "coo", "cao", "admin"}
+
+BOARDROOM_DOCUMENT_DEFAULTS = [
+    {
+        "slug": "remote-contributor-agreement",
+        "title": "Remote Contributor / Independent Contractor Agreement",
+        "category": "Agreements",
+        "purpose": "Set expectations for remote contributors, ownership, access, and termination.",
+        "legal_review_required": True,
+        "placeholders": ["date", "contributor_name", "role_title", "duties", "compensation_terms"],
+        "body": "THE RECORD BASE\nREMOTE CONTRIBUTOR AGREEMENT\n\nDate: [[date]]\nBetween: The Record Base (\"Company\") and [[contributor_name]] (\"Contributor\")\nRole/Title: [[role_title]]\n\n1. DUTIES AND COMPENSATION\nThe Contributor will perform: [[duties]]. Compensation terms: [[compensation_terms]].\n\n2. INTELLECTUAL PROPERTY AND BRANDING\nWork product created for Company duties must be delivered to the Company and handled according to the applicable written agreement and law. The Contributor may not represent ownership of Company brand assets, customer materials, music, artwork, software, or confidential information without written authorization.\n\n3. ACCOUNT AUTHORIZATION AND SECURITY\nThe Contributor may not create or manage websites, social accounts, email addresses, or software systems representing The Record Base without prior written approval. Access credentials may not be shared.\n\n4. END OF ENGAGEMENT\nEither party may end the engagement according to the applicable agreement and law. On completion, access will be revoked and Company materials must be returned or deleted as directed.\n\nThis is a general operational template and must be reviewed for the applicable jurisdiction before signature.\n\nContributor Signature: _______________________ Date: _________\nCompany Representative: _____________________ Date: _________",
+    },
+    {
+        "slug": "staff-onboarding-letter",
+        "title": "Staff Offer & Onboarding Letter",
+        "category": "Onboarding",
+        "purpose": "Document a staff role, communication expectations, systems access, and authority limits.",
+        "legal_review_required": True,
+        "placeholders": ["date", "employee_name", "job_title", "platforms", "manager_name", "start_date"],
+        "body": "THE RECORD BASE\nOFFICIAL STAFF ONBOARDING\n\nDate: [[date]]\nTo: [[employee_name]]\nFrom: Ownership, The Record Base\nSubject: Welcome to the Team - [[job_title]]\nStart Date: [[start_date]]\nManager: [[manager_name]]\n\nWelcome to The Record Base. Your role is [[job_title]]. Your primary systems access includes: [[platforms]].\n\nCOMMUNICATION\nUse approved team channels for Company work. Keep notifications on during agreed working hours and respond to direct leadership requests within the applicable team expectation.\n\nSYSTEM ACCESS\nAccess is personal, limited to assigned duties, and may not be shared. Master passwords, financial controls, production credentials, and final administrative authority remain with authorized leadership.\n\nSCOPE OF AUTHORITY\nFinal label decisions, artist signings, contracts, public commitments, account creation, and financial expenditures require the approval level assigned to your role.\n\nPlease review the current Company Policies and ask your manager about anything unclear.\n\nStaff Signature: _______________________ Date: _________\nCompany Representative: _______________ Date: _________",
+    },
+    {
+        "slug": "confidentiality-ip-security-acknowledgment",
+        "title": "Confidentiality, IP & Systems Access Acknowledgment",
+        "category": "Agreements",
+        "purpose": "Record staff acknowledgment of confidentiality, ownership, and secure systems handling.",
+        "legal_review_required": True,
+        "placeholders": ["date", "staff_name", "role_title", "systems"],
+        "body": "THE RECORD BASE\nCONFIDENTIALITY, IP & SYSTEMS ACCESS ACKNOWLEDGMENT\n\nDate: [[date]]\nStaff Member: [[staff_name]]\nRole: [[role_title]]\nApproved Systems: [[systems]]\n\nI understand that Company, customer, artist, partner, financial, security, source-code, unreleased product, and personnel information may be confidential. I will use it only for assigned work, keep credentials private, use approved systems, and promptly report suspected disclosure or loss.\n\nI understand that Company work product and brand materials must be handled according to applicable agreements, licenses, and law. I will not copy confidential material into personal tools or accounts without approval.\n\nThis acknowledgment supplements, and does not replace, any applicable written agreement or law.\n\nStaff Signature: _______________________ Date: _________\nCompany Representative: _______________ Date: _________",
+    },
+    {
+        "slug": "staff-action-approval-request",
+        "title": "Staff Action / Approval Request",
+        "category": "Approvals",
+        "purpose": "Document staff requests for spending, account creation, artist commitments, or other high-impact actions.",
+        "legal_review_required": False,
+        "placeholders": ["submitted_by", "date", "request_type", "details", "business_benefit", "decision", "conditions"],
+        "body": "THE RECORD BASE\nACTION / APPROVAL REQUEST\n\nSubmitted By: [[submitted_by]]\nDate Submitted: [[date]]\nRequest Type: [[request_type]]\n\nDETAILS OF REQUEST\n[[details]]\n\nBUSINESS BENEFIT\n[[business_benefit]]\n\nOWNERSHIP REVIEW\nDecision: [[decision]]\nNotes / Conditions: [[conditions]]\n\nRequester Signature: ____________________ Date: _________\nApprover Signature: ______________________ Date: _________",
+    },
+    {
+        "slug": "incident-report-investigation-intake",
+        "title": "Incident Report and Investigation Intake",
+        "category": "Incidents",
+        "purpose": "Capture operational, safety, rights, privacy, security, or customer-impacting incidents.",
+        "legal_review_required": False,
+        "placeholders": ["reported_by", "date_reported", "incident_date", "incident_type", "facts", "affected_people", "actions_taken", "evidence"],
+        "body": "THE RECORD BASE\nINCIDENT REPORT AND INVESTIGATION INTAKE\n\nReported By: [[reported_by]]\nDate Reported: [[date_reported]]\nIncident Date/Time: [[incident_date]]\nIncident Type: [[incident_type]]\n\nFACTS OBSERVED\n[[facts]]\n\nPEOPLE, SYSTEMS, OR CUSTOMERS AFFECTED\n[[affected_people]]\n\nACTIONS ALREADY TAKEN\n[[actions_taken]]\n\nEVIDENCE OR RECORDS PRESERVED\n[[evidence]]\n\nDo not delete evidence or make conclusions beyond your authority. Route this report to the designated incident lead and preserve confidentiality.",
+    },
+    {
+        "slug": "formal-policy-violation-notice",
+        "title": "Formal Policy Violation Notice",
+        "category": "Discipline",
+        "purpose": "Provide a documented notice of an alleged or confirmed policy violation and required corrective action.",
+        "legal_review_required": True,
+        "placeholders": ["date", "staff_name", "policy_name", "incident_date", "incident_description", "required_action", "due_date", "consequences"],
+        "body": "THE RECORD BASE\nFORMAL POLICY VIOLATION NOTICE\n\nDate: [[date]]\nTo: [[staff_name]]\nPolicy or Standard: [[policy_name]]\nIncident Date: [[incident_date]]\n\nCONCERN\nThis notice records the following concern or policy violation: [[incident_description]]\n\nREQUIRED CORRECTIVE ACTION\n[[required_action]]\nDue Date: [[due_date]]\n\nNEXT STEPS\nThe staff member may provide relevant context or supporting information through the designated Company channel. Further action, up to and including access restriction or ending the relationship, may be considered consistent with applicable agreements, policy, and law. [[consequences]]\n\nThis general template is not a legal determination and should be reviewed before use.\n\nStaff Signature: _______________________ Date: _________\nCompany Representative: _______________ Date: _________",
+    },
+    {
+        "slug": "corrective-action-performance-improvement",
+        "title": "Corrective Action / Performance Improvement Notice",
+        "category": "Discipline",
+        "purpose": "Set measurable expectations and a review period for performance or conduct correction.",
+        "legal_review_required": True,
+        "placeholders": ["date", "staff_name", "role_title", "concerns", "expectations", "support", "review_date", "outcome"],
+        "body": "THE RECORD BASE\nCORRECTIVE ACTION / PERFORMANCE IMPROVEMENT NOTICE\n\nDate: [[date]]\nStaff Member: [[staff_name]]\nRole: [[role_title]]\nReview Date: [[review_date]]\n\nAREAS REQUIRING IMPROVEMENT\n[[concerns]]\n\nEXPECTED STANDARD AND MEASURES\n[[expectations]]\n\nSUPPORT PROVIDED\n[[support]]\n\nREVIEW OUTCOME\nAt the review date, the Company will document progress, continued concerns, or next steps: [[outcome]]\n\nThis is a general operational template and must be reviewed for the applicable agreement and jurisdiction before use.\n\nStaff Signature: _______________________ Date: _________\nCompany Representative: _______________ Date: _________",
+    },
+    {
+        "slug": "final-written-warning",
+        "title": "Final Written Warning",
+        "category": "Discipline",
+        "purpose": "Document a serious or repeated concern before additional action is considered.",
+        "legal_review_required": True,
+        "placeholders": ["date", "staff_name", "prior_notices", "violation", "required_change", "effective_date", "next_action"],
+        "body": "THE RECORD BASE\nFINAL WRITTEN WARNING\n\nDate: [[date]]\nTo: [[staff_name]]\nPrior Notices or Coaching: [[prior_notices]]\n\nDOCUMENTED CONCERN\n[[violation]]\n\nREQUIRED CHANGE\n[[required_change]]\nEffective Date: [[effective_date]]\n\nFURTHER ACTION\nFailure to meet the stated standard may result in additional action, including access restriction or separation, subject to the applicable agreement, policy, and law. [[next_action]]\n\nThis general template is not a legal determination and should be reviewed before use.\n\nStaff Signature: _______________________ Date: _________\nCompany Representative: _______________ Date: _________",
+    },
+    {
+        "slug": "access-suspension-security-revocation",
+        "title": "Access Suspension and Security Credential Revocation Notice",
+        "category": "Security",
+        "purpose": "Document temporary access suspension, credential rotation, and return-of-property instructions.",
+        "legal_review_required": True,
+        "placeholders": ["date", "staff_name", "systems", "effective_time", "reason", "return_items", "contact"],
+        "body": "THE RECORD BASE\nACCESS SUSPENSION AND SECURITY CREDENTIAL REVOCATION\n\nDate: [[date]]\nStaff Member: [[staff_name]]\nEffective Time: [[effective_time]]\nSystems Affected: [[systems]]\n\nREASON / AUTHORITY\n[[reason]]\n\nINSTRUCTIONS\nAccess may not be attempted, shared, or restored except by an authorized administrator. Return or preserve Company property and records as follows: [[return_items]].\nQuestions should be directed to: [[contact]].\n\nThis notice should be coordinated with the security lead and reviewed for the applicable agreement and law before use.\n\nCompany Representative: _______________ Date: _________\nStaff Acknowledgment: __________________ Date: _________",
+    },
+    {
+        "slug": "separation-termination-notice",
+        "title": "Separation / Termination Notice",
+        "category": "Offboarding",
+        "purpose": "Document the end of a staff or contributor relationship and required final steps.",
+        "legal_review_required": True,
+        "placeholders": ["date", "staff_name", "relationship", "effective_date", "reason", "final_pay_or_invoice", "contact"],
+        "body": "THE RECORD BASE\nSEPARATION / TERMINATION NOTICE\n\nDate: [[date]]\nTo: [[staff_name]]\nRelationship: [[relationship]]\nEffective Date: [[effective_date]]\n\nNOTICE\nThe Company is documenting the end of this relationship for the following stated reason or business basis: [[reason]]\n\nFINAL ADMINISTRATION\nFinal pay, invoice, benefits, or other administration will be handled according to the applicable agreement and law: [[final_pay_or_invoice]].\n\nReturn Company property, preserve records, stop using Company credentials and brand assets, and direct questions to [[contact]].\n\nThis general template must be reviewed for the applicable agreement and jurisdiction before use.\n\nCompany Representative: _______________ Date: _________\nStaff Acknowledgment: __________________ Date: _________",
+    },
+    {
+        "slug": "staff-offboarding-checklist",
+        "title": "Staff Offboarding Checklist",
+        "category": "Offboarding",
+        "purpose": "Track access, property, handoffs, records, and final communications when staff leave.",
+        "legal_review_required": False,
+        "placeholders": ["staff_name", "effective_date", "manager_name", "systems", "open_work", "property", "final_notes"],
+        "body": "THE RECORD BASE\nSTAFF OFFBOARDING CHECKLIST\n\nStaff Member: [[staff_name]]\nEffective Date: [[effective_date]]\nManager: [[manager_name]]\n\n[ ] Notify authorized leadership and relevant teammates\n[ ] Revoke or transfer access: [[systems]]\n[ ] Rotate shared credentials and tokens\n[ ] Collect Company equipment and property: [[property]]\n[ ] Transfer open work, deadlines, and customer/release context: [[open_work]]\n[ ] Preserve Company records and remove unauthorized copies\n[ ] Confirm final communication and outstanding administration\n\nFinal Notes: [[final_notes]]\n\nCompleted By: __________________________ Date: _________",
+    },
+    {
+        "slug": "conflict-of-interest-gifts-disclosure",
+        "title": "Conflict of Interest and Gifts Disclosure",
+        "category": "Approvals",
+        "purpose": "Capture potential conflicts, outside interests, gifts, or business courtesies for review.",
+        "legal_review_required": True,
+        "placeholders": ["date", "staff_name", "outside_interest", "relationship", "gift_or_benefit", "decision", "conditions"],
+        "body": "THE RECORD BASE\nCONFLICT OF INTEREST AND GIFTS DISCLOSURE\n\nDate: [[date]]\nStaff Member: [[staff_name]]\nOutside Interest or Relationship: [[outside_interest]]\nRelevant Person or Organization: [[relationship]]\nGift, Payment, or Benefit: [[gift_or_benefit]]\n\nDISCLOSURE\nDescribe the facts, timing, value, and business decision involved.\n\nREVIEW\nDecision: [[decision]]\nConditions or Recusal Required: [[conditions]]\n\nStaff Signature: _______________________ Date: _________\nReviewer Signature: ____________________ Date: _________",
+    },
+    {
+        "slug": "expense-reimbursement-request",
+        "title": "Expense Reimbursement Request",
+        "category": "Finance",
+        "purpose": "Request approval and reimbursement for an authorized business expense.",
+        "legal_review_required": False,
+        "placeholders": ["submitted_by", "date", "expense_date", "vendor", "business_purpose", "amount", "receipt_reference", "decision", "notes"],
+        "body": "THE RECORD BASE\nEXPENSE REIMBURSEMENT REQUEST\n\nSubmitted By: [[submitted_by]]\nSubmitted Date: [[date]]\nExpense Date: [[expense_date]]\nVendor: [[vendor]]\nAmount: [[amount]]\nReceipt / Evidence: [[receipt_reference]]\n\nBUSINESS PURPOSE\n[[business_purpose]]\n\nREVIEW\nDecision: [[decision]]\nNotes: [[notes]]\n\nRequester Signature: ____________________ Date: _________\nApprover Signature: ______________________ Date: _________",
+    },
+    {
+        "slug": "leave-availability-request",
+        "title": "Leave / Availability Request",
+        "category": "Leave & Availability",
+        "purpose": "Document planned time away, availability changes, handoffs, and coverage.",
+        "legal_review_required": True,
+        "placeholders": ["staff_name", "date", "leave_start", "leave_end", "availability", "handoff", "urgent_contact"],
+        "body": "THE RECORD BASE\nLEAVE / AVAILABILITY REQUEST\n\nStaff Member: [[staff_name]]\nSubmitted Date: [[date]]\nLeave or Availability Change: [[leave_start]] through [[leave_end]]\nAvailability Notes: [[availability]]\n\nHANDOFF PLAN\n[[handoff]]\nUrgent Contact: [[urgent_contact]]\n\nThis request is subject to the applicable agreement, Company policy, and law. It is not approval until confirmed by the authorized manager.\n\nStaff Signature: _______________________ Date: _________\nManager Signature: _____________________ Date: _________",
+    },
+    {
+        "slug": "data-security-privacy-incident-report",
+        "title": "Data Security or Privacy Incident Report",
+        "category": "Security",
+        "purpose": "Escalate suspected credential exposure, privacy incidents, unauthorized access, or data loss.",
+        "legal_review_required": False,
+        "placeholders": ["reported_by", "date_reported", "discovery_time", "systems", "data", "containment", "evidence", "contacts"],
+        "body": "THE RECORD BASE\nDATA SECURITY OR PRIVACY INCIDENT REPORT\n\nReported By: [[reported_by]]\nDate Reported: [[date_reported]]\nDiscovery Time: [[discovery_time]]\nSystems or Accounts: [[systems]]\nData Potentially Involved: [[data]]\n\nCONTAINMENT ACTIONS\n[[containment]]\n\nEVIDENCE PRESERVED\n[[evidence]]\n\nPEOPLE OR PARTNERS CONTACTED\n[[contacts]]\n\nDo not investigate beyond your authority, delete evidence, or notify affected parties unless directed by the incident lead. Escalate immediately through the approved security channel.",
+    },
+]
+
 COMPANY_POLICY_DEFAULTS = [
     {
         "slug": "workplace-conduct",
@@ -25491,6 +25645,183 @@ def require_company_policy_editor(user: dict) -> None:
     require_admin_panel_access(user, "legal")
 
 
+def require_boardroom_document_read_access(user: dict) -> None:
+    require_board_access(user)
+
+
+def require_boardroom_document_editor(user: dict) -> None:
+    if get_user_role_key(user) in BOARDROOM_DOCUMENT_EDITOR_ROLES:
+        return
+    require_admin_panel_access(user, "legal")
+
+
+def require_boardroom_document_reviewer(user: dict) -> None:
+    if get_user_role_key(user) in BOARDROOM_DOCUMENT_REVIEWER_ROLES:
+        return
+    require_admin_panel_access(user, "legal")
+
+
+def slugify_boardroom_document(value: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", (value or "").strip().lower()).strip("-")
+    return slug[:120]
+
+
+def serialize_boardroom_document(document: Optional[dict], *, published_view: bool = False) -> Optional[dict]:
+    if not document:
+        return None
+    snapshot = document.get("published_snapshot") or {}
+    source = snapshot if published_view and snapshot else document
+
+    def value(field: str):
+        if published_view and snapshot and field in snapshot:
+            return snapshot.get(field)
+        return document.get(field)
+
+    result = {
+        "id": str(document.get("id") or document.get("_id") or ""),
+        "slug": document.get("slug"),
+        "title": value("title"),
+        "category": value("category"),
+        "purpose": value("purpose"),
+        "body": value("body"),
+        "placeholders": list(value("placeholders") or []),
+        "legal_review_required": bool(value("legal_review_required")),
+        "legal_review_status": document.get("legal_review_status") or "not_reviewed",
+        "legal_review_notes": document.get("legal_review_notes"),
+        "legal_reviewed_at": document.get("legal_reviewed_at"),
+        "legal_reviewed_by": document.get("legal_reviewed_by"),
+        "status": "published" if published_view and snapshot else document.get("status", "draft"),
+        "version": int(source.get("version") or document.get("version") or 0),
+        "created_at": document.get("created_at"),
+        "updated_at": document.get("updated_at"),
+        "updated_by": document.get("updated_by"),
+        "published_at": snapshot.get("published_at") or document.get("published_at"),
+        "published_by": snapshot.get("published_by") or document.get("published_by"),
+        "has_published_version": bool(snapshot) or document.get("status") == "published",
+        "has_unpublished_changes": bool(snapshot) and document.get("status") in {"draft", "review"},
+    }
+    if not published_view and snapshot:
+        result["published_version"] = int(snapshot.get("version") or 0)
+        result["published_content"] = {
+            "title": snapshot.get("title"),
+            "category": snapshot.get("category"),
+            "purpose": snapshot.get("purpose"),
+            "body": snapshot.get("body"),
+            "placeholders": list(snapshot.get("placeholders") or []),
+            "legal_review_required": bool(snapshot.get("legal_review_required")),
+            "published_at": snapshot.get("published_at"),
+        }
+    return result
+
+
+def _xml_escape_text(value: Any) -> str:
+    return escape(str(value or ""), quote=False)
+
+
+def build_boardroom_document_docx(document: dict) -> bytes:
+    """Create a minimal, standards-compatible DOCX without a runtime dependency."""
+    title = str(document.get("title") or "The Record Base Document")
+    body = str(document.get("body") or "")
+    paragraphs = [title, f"Category: {document.get('category') or ''}", f"Version: {document.get('version') or 0}", ""] + body.splitlines()
+    paragraph_xml = []
+    for index, paragraph in enumerate(paragraphs):
+        style = "Title" if index == 0 else "Normal"
+        paragraph_xml.append(
+            f'<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr><w:r><w:t xml:space="preserve">{_xml_escape_text(paragraph)}</w:t></w:r></w:p>'
+        )
+    document_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:body>' + "".join(paragraph_xml) +
+        '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>'
+        '</w:body></w:document>'
+    )
+    content_types = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
+        '</Types>')
+    rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+        '</Relationships>')
+    document_rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+        '</Relationships>')
+    styles = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>'
+        '<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:rPr><w:b/><w:sz w:val="32"/></w:rPr></w:style>'
+        '</w:styles>')
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", content_types)
+        archive.writestr("_rels/.rels", rels)
+        archive.writestr("word/_rels/document.xml.rels", document_rels)
+        archive.writestr("word/document.xml", document_xml)
+        archive.writestr("word/styles.xml", styles)
+    return output.getvalue()
+
+
+def _pdf_escape(value: str) -> str:
+    normalized = unicodedata.normalize("NFKD", str(value or "")).encode("ascii", "ignore").decode("ascii")
+    return normalized.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def build_boardroom_document_pdf(document: dict) -> bytes:
+    """Create a simple paginated PDF using only the Python standard library."""
+    raw_lines = [str(document.get("title") or "The Record Base Document"), f"Category: {document.get('category') or ''}", f"Version: {document.get('version') or 0}", ""] + str(document.get("body") or "").splitlines()
+    lines = []
+    for raw_line in raw_lines:
+        text_line = unicodedata.normalize("NFKD", raw_line).encode("ascii", "ignore").decode("ascii")
+        while len(text_line) > 94:
+            split_at = text_line.rfind(" ", 0, 94) or 94
+            lines.append(text_line[:split_at])
+            text_line = text_line[split_at:].lstrip()
+        lines.append(text_line)
+    pages = [lines[index:index + 52] for index in range(0, len(lines), 52)] or [[]]
+    objects = []
+    page_ids = []
+    for page_lines in pages:
+        content_lines = ["BT", "/F1 11 Tf", "72 760 Td"]
+        for line in page_lines:
+            content_lines.append(f"({_pdf_escape(line)}) Tj")
+            content_lines.append("0 -14 Td")
+        content_lines.append("ET")
+        stream = "\n".join(content_lines).encode("latin-1", "replace")
+        content_id = len(objects) + 1
+        objects.append(f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream")
+        page_id = len(objects) + 1
+        page_ids.append(page_id)
+        objects.append(b"")
+        objects[page_id - 1] = b"__PAGE__" + str(content_id).encode()
+    pages_id = len(objects) + 1
+    objects.append(b"")
+    font_id = len(objects) + 1
+    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    for index, marker in enumerate(page_ids):
+        content_id = int(objects[marker - 1].split(b"__PAGE__", 1)[1])
+        objects[marker - 1] = f"<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 {font_id} 0 R >> >> /Contents {content_id} 0 R >>".encode()
+    kids = " ".join(f"{page_id} 0 R" for page_id in page_ids)
+    objects[pages_id - 1] = f"<< /Type /Pages /Kids [{kids}] /Count {len(page_ids)} >>".encode()
+    catalog_id = len(objects) + 1
+    objects.append(f"<< /Type /Catalog /Pages {pages_id} 0 R >>".encode())
+    output = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for index, obj in enumerate(objects, 1):
+        offsets.append(len(output))
+        output.extend(f"{index} 0 obj\n".encode() + obj + b"\nendobj\n")
+    xref_offset = len(output)
+    output.extend(f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode())
+    for offset in offsets[1:]:
+        output.extend(f"{offset:010d} 00000 n \n".encode())
+    output.extend(f"trailer\n<< /Size {len(objects) + 1} /Root {catalog_id} 0 R >>\nstartxref\n{xref_offset}\n%%EOF".encode())
+    return bytes(output)
+
+
 def slugify_company_policy(value: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", (value or "").strip().lower()).strip("-")
     return slug[:120]
@@ -30521,6 +30852,29 @@ class CompanyPolicyAcknowledge(BaseModel):
     version: int
 
 
+class BoardroomDocumentCreate(BaseModel):
+    title: str
+    category: str
+    purpose: Optional[str] = None
+    body: Optional[str] = None
+    placeholders: List[str] = Field(default_factory=list)
+    legal_review_required: bool = True
+
+
+class BoardroomDocumentUpdate(BaseModel):
+    title: Optional[str] = None
+    category: Optional[str] = None
+    purpose: Optional[str] = None
+    body: Optional[str] = None
+    placeholders: Optional[List[str]] = None
+    legal_review_required: Optional[bool] = None
+
+
+class BoardroomDocumentReview(BaseModel):
+    status: Literal["reviewed", "needs_changes"]
+    notes: Optional[str] = None
+
+
 class SiteStaffCardCreate(BaseModel):
     slot_key: Optional[str] = None
     name: str
@@ -31459,6 +31813,8 @@ STARTUP_INDEX_SPECS = [
     ("company_policies", "slug", {"unique": True}),
     ("company_policy_acknowledgments", [("user_id", 1), ("policy_id", 1), ("version", 1)], {"unique": True}),
     ("company_policy_acknowledgments", [("policy_slug", 1), ("version", 1)], {}),
+    ("boardroom_documents", "slug", {"unique": True}),
+    ("boardroom_documents", [("status", 1), ("category", 1), ("title", 1)], {}),
     ("tickets", "updated_at", {}),
     ("tickets", "status", {}),
     ("ticket_messages", "ticket_id", {}),
@@ -31580,6 +31936,35 @@ async def seed_company_policies() -> None:
         })
     await db.company_policies.insert_many(documents)
     logger.info("Seeded %s initial company policies", len(documents))
+
+
+async def seed_boardroom_documents() -> None:
+    """Seed official staff document templates without overwriting admin edits."""
+    collection = getattr(db, "boardroom_documents", None)
+    if collection is None:
+        return
+    now = datetime.now(timezone.utc).isoformat()
+    for default in BOARDROOM_DOCUMENT_DEFAULTS:
+        if await collection.find_one({"slug": default["slug"]}, {"_id": 1}):
+            continue
+        document = {
+            "id": str(uuid.uuid4()),
+            **default,
+            "status": "draft",
+            "version": 0,
+            "legal_review_status": "not_reviewed",
+            "legal_review_notes": None,
+            "legal_reviewed_at": None,
+            "legal_reviewed_by": None,
+            "created_at": now,
+            "updated_at": now,
+            "updated_by": "system",
+            "published_at": None,
+            "published_by": None,
+            "published_snapshot": None,
+        }
+        await collection.insert_one(document)
+    logger.info("Ensured %s Boardroom document templates", len(BOARDROOM_DOCUMENT_DEFAULTS))
 
 
 def acquire_background_worker_lock() -> bool:
@@ -60418,6 +60803,218 @@ async def get_boardroom_summary(request: Request):
     }
 
 
+def _boardroom_document_payload(payload: dict, *, current: Optional[dict] = None) -> dict:
+    merged = {**(current or {}), **payload}
+    title = (merged.get("title") or "").strip()
+    category = (merged.get("category") or "").strip()
+    body = (merged.get("body") or "").strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Document title is required")
+    if category not in BOARDROOM_DOCUMENT_CATEGORIES:
+        raise HTTPException(status_code=400, detail="Choose a valid document category")
+    if not body:
+        raise HTTPException(status_code=400, detail="Document body is required")
+    placeholders = []
+    for item in merged.get("placeholders") or []:
+        token = re.sub(r"[^a-z0-9_]+", "", str(item or "").strip().lower())
+        if token and token not in placeholders:
+            placeholders.append(token)
+    return {
+        "title": title,
+        "category": category,
+        "purpose": (merged.get("purpose") or "").strip() or None,
+        "body": body,
+        "placeholders": placeholders,
+        "legal_review_required": bool(merged.get("legal_review_required", True)),
+    }
+
+
+@api_router.get("/admin/boardroom/documents/categories")
+async def get_boardroom_document_categories(request: Request):
+    user = await get_current_user(request)
+    require_boardroom_document_read_access(user)
+    return BOARDROOM_DOCUMENT_CATEGORIES
+
+
+@api_router.get("/admin/boardroom/documents")
+async def get_boardroom_documents(
+    request: Request,
+    status: Optional[str] = Query(default=None),
+    category: Optional[str] = Query(default=None),
+):
+    user = await get_current_user(request)
+    require_boardroom_document_read_access(user)
+    query = {}
+    if status:
+        normalized_status = status.strip().lower()
+        if normalized_status not in BOARDROOM_DOCUMENT_STATUSES:
+            raise HTTPException(status_code=400, detail="Invalid document status")
+        query["status"] = normalized_status
+    if category:
+        if category not in BOARDROOM_DOCUMENT_CATEGORIES:
+            raise HTTPException(status_code=400, detail="Invalid document category")
+        query["category"] = category
+    documents = await db.boardroom_documents.find(query, {"_id": 0}).sort([("category", 1), ("title", 1)]).to_list(500)
+    return [serialize_boardroom_document(document) for document in documents]
+
+
+@api_router.post("/admin/boardroom/documents")
+async def create_boardroom_document(payload: BoardroomDocumentCreate, request: Request):
+    user = await get_current_user(request)
+    require_boardroom_document_editor(user)
+    data = _boardroom_document_payload(payload.model_dump())
+    base_slug = slugify_boardroom_document(data["title"])
+    if not base_slug:
+        raise HTTPException(status_code=400, detail="Document title must contain letters or numbers")
+    slug = base_slug
+    suffix = 2
+    while await db.boardroom_documents.find_one({"slug": slug}, {"_id": 1}):
+        slug = f"{base_slug}-{suffix}"
+        suffix += 1
+    now = datetime.now(timezone.utc).isoformat()
+    document = {
+        "id": str(uuid.uuid4()),
+        "slug": slug,
+        **data,
+        "status": "draft",
+        "version": 0,
+        "legal_review_status": "not_reviewed",
+        "legal_review_notes": None,
+        "legal_reviewed_at": None,
+        "legal_reviewed_by": None,
+        "created_at": now,
+        "updated_at": now,
+        "updated_by": user.get("email"),
+        "published_at": None,
+        "published_by": None,
+        "published_snapshot": None,
+    }
+    await db.boardroom_documents.insert_one(document)
+    return serialize_boardroom_document(document)
+
+
+@api_router.patch("/admin/boardroom/documents/{document_id}")
+async def update_boardroom_document(document_id: str, payload: BoardroomDocumentUpdate, request: Request):
+    user = await get_current_user(request)
+    require_boardroom_document_editor(user)
+    document = await db.boardroom_documents.find_one({"id": document_id}, {"_id": 0})
+    if not document:
+        raise HTTPException(status_code=404, detail="Boardroom document not found")
+    data = _boardroom_document_payload(payload.model_dump(exclude_unset=True), current=document)
+    now = datetime.now(timezone.utc).isoformat()
+    update = {
+        **data,
+        "status": "draft",
+        "updated_at": now,
+        "updated_by": user.get("email"),
+        "legal_review_status": "not_reviewed" if data["legal_review_required"] else "reviewed",
+        "legal_review_notes": None,
+        "legal_reviewed_at": None,
+        "legal_reviewed_by": None,
+    }
+    await db.boardroom_documents.update_one({"id": document_id}, {"$set": update})
+    document.update(update)
+    return serialize_boardroom_document(document)
+
+
+@api_router.post("/admin/boardroom/documents/{document_id}/submit-review")
+async def submit_boardroom_document_for_review(document_id: str, request: Request):
+    user = await get_current_user(request)
+    require_boardroom_document_editor(user)
+    document = await db.boardroom_documents.find_one({"id": document_id}, {"_id": 0})
+    if not document:
+        raise HTTPException(status_code=404, detail="Boardroom document not found")
+    if document.get("status") not in {"draft", "review"}:
+        raise HTTPException(status_code=400, detail="Only draft documents can be submitted for review")
+    now = datetime.now(timezone.utc).isoformat()
+    await db.boardroom_documents.update_one({"id": document_id}, {"$set": {"status": "review", "updated_at": now, "updated_by": user.get("email")}})
+    document.update({"status": "review", "updated_at": now, "updated_by": user.get("email")})
+    return serialize_boardroom_document(document)
+
+
+@api_router.post("/admin/boardroom/documents/{document_id}/legal-review")
+async def review_boardroom_document(document_id: str, payload: BoardroomDocumentReview, request: Request):
+    user = await get_current_user(request)
+    require_boardroom_document_reviewer(user)
+    document = await db.boardroom_documents.find_one({"id": document_id}, {"_id": 0})
+    if not document:
+        raise HTTPException(status_code=404, detail="Boardroom document not found")
+    if document.get("status") not in {"review", "draft"}:
+        raise HTTPException(status_code=400, detail="Only draft or review documents can receive legal review")
+    now = datetime.now(timezone.utc).isoformat()
+    update = {
+        "legal_review_status": payload.status,
+        "legal_review_notes": (payload.notes or "").strip() or None,
+        "legal_reviewed_at": now,
+        "legal_reviewed_by": user.get("email"),
+        "status": "review" if payload.status == "reviewed" else "draft",
+        "updated_at": now,
+        "updated_by": user.get("email"),
+    }
+    await db.boardroom_documents.update_one({"id": document_id}, {"$set": update})
+    document.update(update)
+    return serialize_boardroom_document(document)
+
+
+@api_router.post("/admin/boardroom/documents/{document_id}/publish")
+async def publish_boardroom_document(document_id: str, request: Request):
+    user = await get_current_user(request)
+    require_boardroom_document_reviewer(user)
+    document = await db.boardroom_documents.find_one({"id": document_id}, {"_id": 0})
+    if not document:
+        raise HTTPException(status_code=404, detail="Boardroom document not found")
+    if document.get("status") != "review":
+        raise HTTPException(status_code=400, detail="Submit the document for review before publishing")
+    if document.get("legal_review_required") and document.get("legal_review_status") != "reviewed":
+        raise HTTPException(status_code=400, detail="Legal review must be marked complete before publishing this document")
+    now = datetime.now(timezone.utc).isoformat()
+    next_version = int((document.get("published_snapshot") or {}).get("version") or document.get("version") or 0) + 1
+    snapshot = {
+        "title": document.get("title"),
+        "category": document.get("category"),
+        "purpose": document.get("purpose"),
+        "body": document.get("body"),
+        "placeholders": list(document.get("placeholders") or []),
+        "legal_review_required": bool(document.get("legal_review_required")),
+        "version": next_version,
+        "published_at": now,
+        "published_by": user.get("email"),
+    }
+    update = {"status": "published", "version": next_version, "published_snapshot": snapshot, "published_at": now, "published_by": user.get("email"), "updated_at": now, "updated_by": user.get("email")}
+    await db.boardroom_documents.update_one({"id": document_id}, {"$set": update})
+    document.update(update)
+    return serialize_boardroom_document(document)
+
+
+@api_router.post("/admin/boardroom/documents/{document_id}/archive")
+async def archive_boardroom_document(document_id: str, request: Request):
+    user = await get_current_user(request)
+    require_boardroom_document_reviewer(user)
+    document = await db.boardroom_documents.find_one({"id": document_id}, {"_id": 0})
+    if not document:
+        raise HTTPException(status_code=404, detail="Boardroom document not found")
+    now = datetime.now(timezone.utc).isoformat()
+    await db.boardroom_documents.update_one({"id": document_id}, {"$set": {"status": "archived", "updated_at": now, "updated_by": user.get("email")}})
+    document.update({"status": "archived", "updated_at": now, "updated_by": user.get("email")})
+    return serialize_boardroom_document(document)
+
+
+@api_router.get("/admin/boardroom/documents/{document_id}/download")
+async def download_boardroom_document(document_id: str, request: Request, format: str = Query("pdf")):
+    user = await get_current_user(request)
+    require_boardroom_document_reviewer(user)
+    if format not in {"pdf", "docx"}:
+        raise HTTPException(status_code=400, detail="Format must be pdf or docx")
+    document = await db.boardroom_documents.find_one({"id": document_id}, {"_id": 0})
+    if not document or not document.get("published_snapshot"):
+        raise HTTPException(status_code=404, detail="Only published Boardroom documents can be downloaded")
+    published = serialize_boardroom_document(document, published_view=True)
+    filename = f"{document.get('slug') or 'boardroom-document'}-v{published.get('version') or 1}.{format}"
+    if format == "docx":
+        return Response(content=build_boardroom_document_docx(published), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+    return Response(content=build_boardroom_document_pdf(published), media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
 @api_router.post("/admin/boardroom/chromaprint/fetch")
 async def fetch_boardroom_chromaprint_catalog(request: Request):
     user = await get_current_user(request)
@@ -70530,6 +71127,7 @@ async def startup():
         # and stay dedicated to API traffic.
         await ensure_startup_indexes()
         await seed_company_policies()
+        await seed_boardroom_documents()
         await ensure_social_default_blocked_keywords()
         await db.career_applications.update_many(
             {"$or": [

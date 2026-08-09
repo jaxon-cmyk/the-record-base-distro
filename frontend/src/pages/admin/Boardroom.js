@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, Building2, CalendarDays, CheckCircle2, Disc3, Download, FileUp, Loader2, RefreshCw, Shield, Sparkles, TrendingUp, Upload } from 'lucide-react';
+import { AlertTriangle, Building2, CalendarDays, CheckCircle2, Disc3, Download, FileText, FileUp, Loader2, RefreshCw, Shield, Sparkles, TrendingUp, Upload } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
@@ -525,8 +525,16 @@ export default function AdminBoardroom() {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <div className="mb-8">
           <p className="text-xs uppercase tracking-[0.25em] text-[#66a8ff] mb-2">Levels 8 to 10</p>
-          <h1 className="font-unbounded text-3xl font-bold text-white">Overview</h1>
-          <p className="text-gray-400 mt-2">Aggregate control view for leadership and operations oversight.</p>
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+            <div>
+              <h1 className="font-unbounded text-3xl font-bold text-white">Overview</h1>
+              <p className="text-gray-400 mt-2">Aggregate control view for leadership and operations oversight.</p>
+            </div>
+            <Link to="/admin/boardroom/documents" className="inline-flex items-center justify-center rounded-lg border border-cyan-400/30 bg-cyan-400/10 px-4 py-2 text-sm font-semibold text-cyan-100 transition hover:bg-cyan-400/20">
+              <FileText className="mr-2 h-4 w-4" />
+              Staff &amp; Policy Documents
+            </Link>
+          </div>
         </div>
 
         {error && (
