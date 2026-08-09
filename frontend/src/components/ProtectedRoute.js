@@ -191,6 +191,7 @@ export const adminPanelRoles = {
   demoAccounts: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin', 'cmo'],
   compliance: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin', 'cfo'],
   ownerVault: ['owner', 'coo', 'aceo', 'acoo'],
+  ownerDocs: ['owner'],
   enterpriseAccess: ['owner', 'coo', 'aceo', 'acoo', 'admin'],
   contentId: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cco', 'admin', 'qc_officer', 'support_agent'],
   acrCloud: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cco', 'admin', 'qc_officer', 'support_agent'],

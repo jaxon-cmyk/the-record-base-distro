@@ -82,6 +82,7 @@ const adminNavItems = [
   { path: '/admin/acrcloud-scanner', label: 'ACRCloud Scanner', roles: adminPanelRoles.acrCloud, icon: Search, group: 'Security' },
   { path: '/admin/mfeb', label: 'MFEB', roles: adminPanelRoles.mfeb, icon: ShieldCheck, group: 'Security' },
   { path: '/admin/owner-vault', label: 'Owner Area', roles: adminPanelRoles.ownerVault, icon: Crown, group: 'Security' },
+  { path: '/admin/docs', label: 'Owner Docs', roles: adminPanelRoles.ownerDocs, icon: FileText, group: 'Security' },
   { path: '/admin/enterprise-access-portals', label: 'Enterprise Access Portals', roles: adminPanelRoles.enterpriseAccess, icon: Building2, group: 'Enterprise' },
 ];
 
