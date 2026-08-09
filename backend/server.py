@@ -179,6 +179,7 @@ PLAN_CATALOG = {
         "amount_cents": 1099,
         "interval": "year",
         "price_id": os.environ.get("STRIPE_MUSICIAN_PRICE_ID") or "price_1TbpB1FsKFZProJ1Allixg6F",
+        "product_id": os.environ.get("STRIPE_MUSICIAN_PRODUCT_ID") or "prod_Ub1Dbwz9DJDCun",
         "artist_limit": 1,
         "royalty_split": 100,
         "custom_branding": False,
@@ -221,6 +222,7 @@ PLAN_CATALOG = {
         "amount_cents": 2599,
         "interval": "year",
         "price_id": os.environ.get("STRIPE_MUSICIAN_PRO_PRICE_ID") or "price_1TbpBhFsKFZProJ1e5vM9yik",
+        "product_id": os.environ.get("STRIPE_MUSICIAN_PRO_PRODUCT_ID") or "prod_Ub1Enm68CLkCr3",
         "artist_limit": 5,
         "royalty_split": 100,
         "custom_branding": True,
@@ -233,6 +235,7 @@ PLAN_CATALOG = {
         "amount_cents": 3099,
         "interval": "year",
         "price_id": os.environ.get("STRIPE_LABEL_YEARLY_PRICE_ID") or os.environ.get("STRIPE_LABEL_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_LABEL") or "price_1TbpCvFsKFZProJ187vquy9F",
+        "product_id": os.environ.get("STRIPE_LABEL_PRODUCT_ID") or "prod_Ub1Fsv11MgGm24",
         "artist_limit": None,
         "royalty_split": 100,
         "custom_branding": True,
@@ -246,6 +249,7 @@ PLAN_CATALOG = {
         "amount_cents": 3099,
         "interval": "month",
         "price_id": os.environ.get("STRIPE_API_PORTAL_PRICE_ID") or "price_1TbpDQFsKFZProJ1dXnYX74K",
+        "product_id": os.environ.get("STRIPE_API_PORTAL_PRODUCT_ID") or "prod_Ub1FP0tFAElUiH",
         "artist_limit": 5,
         "royalty_split": 100,
         "custom_branding": True,
@@ -272,6 +276,7 @@ PLAN_CATALOG = {
 LEGACY_PAID_PLAN_CONFIG = {
     "manager": {
         "price_id": os.environ.get("STRIPE_MANAGER_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_MANAGER") or "price_1TK4Q7FsKFZProJ1xb8jo34Y",
+        "product_id": os.environ.get("STRIPE_MANAGER_PRODUCT_ID") or "prod_UIflk1Qhwijd4w",
         "display_name": "Artist+",
         "legacy": True,
     },
@@ -312,13 +317,14 @@ GIVEAWAY_EVENT_TYPES = {
 
 VIDEO_DISTRIBUTION_CONFIG = {
     "price_id": os.environ.get("STRIPE_TRB_VIDEO_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_TRB_VIDEO") or "price_1TXrmoFsKFZProJ1LhFORJaY",
+    "product_id": os.environ.get("STRIPE_TRB_VIDEO_PRODUCT_ID") or "prod_UWvesvttZNFkCN",
     "amount_cents": max(100, int(os.environ.get("STRIPE_TRB_VIDEO_AMOUNT_CENTS", "500") or 500)),
     "display_name": "TRB Video Submission",
 }
 
 VEVO_CHANNEL_CREATION_CONFIG = {
     "price_id": os.environ.get("STRIPE_TRB_CHANNEL_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_TRB_CHANNEL") or "price_1TXrmcFsKFZProJ1hALG3Kq8",
-    "product_id": os.environ.get("STRIPE_TRB_CHANNEL_PRODUCT_ID"),
+    "product_id": os.environ.get("STRIPE_TRB_CHANNEL_PRODUCT_ID") or "prod_UWvdlxqKSzpO11",
     "amount_cents": max(100, int(os.environ.get("STRIPE_TRB_CHANNEL_AMOUNT_CENTS", "3000") or 3000)),
     "display_name": "TRB Managed Channel Creation",
 }
@@ -47675,6 +47681,8 @@ async def ensure_release_additional_content_id_applications(
 ) -> int:
     if "youtube_content_id" not in (release.get("additional_delivery_services") or []):
         return 0
+    if user.get("youtube_content_id_blocked"):
+        return 0
 
     tracks = release.get("tracks") or [{
         "track_number": 1,
@@ -54075,6 +54083,15 @@ CONTENT_ID_AI_PLAN_VALUES = {"none", "suno_free_basic", "suno_pro", "suno_premie
 CONTENT_ID_LYRICS_ORIGIN_VALUES = {"human", "ai", "human_ai_assisted", "third_party", "instrumental", "unknown"}
 
 
+def require_youtube_content_id_access(user: dict) -> None:
+    """Stop new YouTube Content ID submissions for an administratively blocked account."""
+    if user.get("youtube_content_id_blocked"):
+        raise HTTPException(
+            status_code=403,
+            detail="This account is not eligible to submit songs for YouTube Content ID. Contact The Record Base support if you believe this is an error.",
+        )
+
+
 class ContentIdApplicationCreateRequest(BaseModel):
     release_id: str
     track_number: Optional[int] = None
@@ -54398,6 +54415,7 @@ async def create_tools_content_id_application(data: ContentIdApplicationCreateRe
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot use tools")
     require_not_manual_review(user, "submit Content ID applications")
+    require_youtube_content_id_access(user)
 
     release_id = (data.release_id or "").strip()
     if not release_id:
@@ -54555,6 +54573,7 @@ async def create_tools_content_id_album_application(
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot use tools")
     require_not_manual_review(user, "submit Content ID applications")
+    require_youtube_content_id_access(user)
 
     release_id = (data.release_id or "").strip()
     if not release_id:
@@ -54703,6 +54722,7 @@ async def create_tools_content_id_application_with_audio(
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot use tools")
     require_not_manual_review(user, "submit Content ID applications")
+    require_youtube_content_id_access(user)
 
     release_id = (release_id or "").strip()
     if not release_id:
@@ -54910,6 +54930,7 @@ async def create_tools_standalone_content_id_application(
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot use tools")
     require_not_manual_review(user, "submit Content ID applications")
+    require_youtube_content_id_access(user)
 
     clean_title = re.sub(r"\s+", " ", str(song_title or "").strip())[:240]
     clean_artist = re.sub(r"\s+", " ", str(artist_name or "").strip())[:240]
@@ -61982,6 +62003,8 @@ async def update_user(user_id: str, request: Request):
         update_fields["apple_motion_artwork_enabled"] = bool(body["apple_motion_artwork_enabled"])
     if "ai_mastering_enabled" in body:
         update_fields["ai_mastering_enabled"] = bool(body["ai_mastering_enabled"])
+    if "youtube_content_id_blocked" in body:
+        update_fields["youtube_content_id_blocked"] = bool(body["youtube_content_id_blocked"])
     if "enterprise_portal_enabled" in body:
         update_fields["enterprise_portal_enabled"] = bool(body["enterprise_portal_enabled"])
     if "enterprise_access_enabled" in body:
