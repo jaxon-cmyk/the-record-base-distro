@@ -700,7 +700,7 @@ export default function AdminBoardroom() {
                   <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Royalty Streams</p>
                   <h2 className="font-unbounded text-xl text-white">Import Spotify and Apple Music streams</h2>
                   <p className="text-sm text-gray-400">
-                    Upload a CSV export from your distributor or royalty system. Spotify and Apple Music reports now live in the boardroom area so the upload workflow stays in one place.
+                    Upload a CSV export from your distributor or royalty system. Monthly artist earning summaries with `Release Artist` and `Total` are also supported and update each artist's Bank balance.
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-3">
@@ -766,7 +766,7 @@ export default function AdminBoardroom() {
                     className="bg-transparent border-white/10 text-white"
                   />
                   <span className="text-xs text-gray-500">
-                    Use a CSV export with `song name`, `artist name`, `isrc`, and `streams` columns for Spotify, or `period`, `description`, `isrc`, `upc`, and `net amount` for royalty statements.
+                    Use a CSV export with `song name`, `artist name`, `isrc`, and `streams` for usage, `period`, `description`, `isrc`, `upc`, and `net amount` for royalty statements, or `Release Artist` and `Total` for monthly artist earnings summaries.
                   </span>
                 </label>
                 <div className="rounded-lg border border-white/10 bg-black/20 p-4">
@@ -775,6 +775,7 @@ export default function AdminBoardroom() {
                     <li>Spotify exports match by ISRC first, then by song name and artist name.</li>
                     <li>Apple Music royalty statements still match by description, ISRC, or UPC.</li>
                     <li>Stream rows update release totals even when net amount is missing.</li>
+                    <li>Artist earning summaries use the dated filename as the month and replace that artist/month entry if uploaded again.</li>
                   </ul>
                 </div>
               </div>

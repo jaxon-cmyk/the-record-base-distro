@@ -63703,6 +63703,155 @@ async def download_release_assets_zip(release_id: str, request: Request):
     )
 
 
+def infer_artist_earnings_summary_period(filename: Optional[str]) -> str:
+    """Use the report date in the filename as the monthly accounting period."""
+    filename_text = str(filename or "")
+    match = re.search(r"(?<!\d)(20\d{2})[-_](\d{2})[-_](\d{2})(?!\d)", filename_text)
+    if match:
+        return f"{match.group(1)}-{match.group(2)}"
+    return datetime.now(timezone.utc).strftime("%Y-%m")
+
+
+async def process_artist_earnings_summary_file(file: UploadFile, reader: csv.DictReader) -> dict:
+    """Import monthly artist totals such as the Artists Earning Summary export."""
+    rows = list(reader)
+    period = infer_artist_earnings_summary_period(file.filename)
+    totals_by_artist: dict[str, dict[str, Any]] = {}
+    invalid_rows = 0
+
+    for row in rows:
+        artist_name = get_csv_value(row, "release artist", "artist name", "artist")
+        if not artist_name:
+            invalid_rows += 1
+            continue
+        try:
+            amount = round(float(get_csv_value(row, "total", "amount", "earnings") or 0), 2)
+        except (TypeError, ValueError):
+            invalid_rows += 1
+            continue
+        artist_key = normalize_import_artist_text(artist_name)
+        if not artist_key:
+            invalid_rows += 1
+            continue
+        bucket = totals_by_artist.setdefault(artist_key, {"artist_name": artist_name.strip(), "amount": 0.0})
+        bucket["amount"] = round(float(bucket["amount"]) + amount, 2)
+
+    if not totals_by_artist:
+        return {
+            "message": "Artist earnings summary contained no usable rows",
+            "source_format": "artist_earning_summary",
+            "period": period,
+            "imported_rows": len(rows),
+            "matched_rows": 0,
+            "users_updated": 0,
+            "total_amount": 0.0,
+            "skipped_rows": invalid_rows,
+            "artist_breakdown": [],
+        }
+
+    user_projection = {"_id": 1, "name": 1, "artist_name": 1, "label_name": 1, "email": 1, "role": 1}
+    users = await db.users.find({"role": {"$nin": list(INTERNAL_ROLES)}}, user_projection).to_list(10000)
+    users_by_artist: dict[str, list[dict]] = {}
+    for user in users:
+        for field in ("artist_name", "name", "label_name"):
+            key = normalize_import_artist_text(user.get(field))
+            if key:
+                users_by_artist.setdefault(key, []).append(user)
+
+    # Roster exports can use the release artist while the account itself has a
+    # different legal/name field. Use uniquely owned releases as a second match.
+    releases = await db.releases.find({}, {"id": 1, "user_id": 1, "primary_artists": 1, "assigned_artist_name": 1, "label_name": 1}).to_list(10000)
+    user_by_id = {str(user.get("_id")): user for user in users if user.get("_id") is not None}
+    release_owner_by_artist: dict[str, set[str]] = {}
+    for release in releases:
+        owner_id = release.get("user_id")
+        artist_key = normalize_import_artist_text(get_release_primary_artist_text(release))
+        if owner_id is not None and artist_key:
+            release_owner_by_artist.setdefault(artist_key, set()).add(str(owner_id))
+
+    breakdown = []
+    users_updated: set[str] = set()
+    total_amount = 0.0
+    matched_rows = 0
+    skipped_rows = invalid_rows
+    source = "Artist Earnings Summary"
+
+    for artist_key, bucket in totals_by_artist.items():
+        candidates = list({str(user.get("_id")): user for user in users_by_artist.get(artist_key, []) if user.get("_id") is not None}.values())
+        if len(candidates) != 1:
+            release_owner_ids = release_owner_by_artist.get(artist_key, set())
+            candidates = [user_by_id[user_id] for user_id in release_owner_ids if user_id in user_by_id]
+        if len(candidates) != 1:
+            skipped_rows += 1
+            breakdown.append({"artist_name": bucket["artist_name"], "amount": bucket["amount"], "status": "unmatched"})
+            continue
+
+        target_user = candidates[0]
+        target_user_id = target_user["_id"]
+        import_key = f"artist-earnings-summary:{period}:{artist_key}"
+        existing = await db.transactions.find_one({"import_key": import_key}, {"_id": 0})
+        old_amount = round(float((existing or {}).get("amount") or 0), 2)
+        old_user_id = (existing or {}).get("user_id")
+        new_amount = round(float(bucket["amount"]), 2)
+
+        # The report is a monthly total, so the balance changes only by the
+        # difference from the prior import for this artist and month.
+        if existing and str(old_user_id) != str(target_user_id):
+            await db.users.update_one({"_id": resolve_user_record_id(old_user_id)}, {"$inc": {"wallet_balance": -old_amount, "bank_balance": -old_amount}})
+            await db.users.update_one({"_id": target_user_id}, {"$inc": {"wallet_balance": new_amount, "bank_balance": new_amount}})
+            users_updated.update({str(old_user_id), str(target_user_id)})
+        else:
+            delta = round(new_amount - old_amount, 2)
+            if delta:
+                await db.users.update_one({"_id": target_user_id}, {"$inc": {"wallet_balance": delta, "bank_balance": delta}})
+                users_updated.add(str(target_user_id))
+
+        transaction = {
+            "id": (existing or {}).get("id") or str(uuid.uuid4()),
+            "user_id": target_user_id,
+            "release_id": None,
+            "amount": new_amount,
+            "source": source,
+            "type": "Credit",
+            "status": "completed",
+            "description": f"{period} artist earnings summary: {bucket['artist_name']}",
+            "created_at": (existing or {}).get("created_at") or datetime.now(timezone.utc).isoformat(),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "period": period,
+            "artist_name": bucket["artist_name"],
+            "import_key": import_key,
+            "artist_earnings_summary": True,
+        }
+        if existing:
+            await db.transactions.update_one({"id": transaction["id"]}, {"$set": transaction})
+            await db.transaction_history.update_one({"id": transaction["id"]}, {"$set": transaction})
+        else:
+            await db.transactions.insert_one(transaction)
+            await db.transaction_history.insert_one(transaction)
+
+        matched_rows += 1
+        total_amount = round(total_amount + new_amount, 2)
+        breakdown.append({
+            "artist_name": bucket["artist_name"],
+            "amount": new_amount,
+            "user_id": str(target_user_id),
+            "user_email": target_user.get("email"),
+            "status": "updated" if existing else "credited",
+        })
+
+    return {
+        "message": "Monthly artist earnings summary imported",
+        "source_format": "artist_earning_summary",
+        "period": period,
+        "imported_rows": len(rows),
+        "matched_rows": matched_rows,
+        "users_updated": len(users_updated),
+        "total_amount": total_amount,
+        "skipped_rows": skipped_rows,
+        "artist_breakdown": breakdown,
+    }
+
+
 async def process_royalty_report_file(file: UploadFile) -> dict:
     content = await file.read()
     try:
@@ -63715,6 +63864,8 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         raise HTTPException(status_code=400, detail="CSV file is missing headers")
 
     header_names = {str(name).strip().lower() for name in (reader.fieldnames or []) if str(name).strip()}
+    if {"release artist", "total"}.issubset(header_names):
+        return await process_artist_earnings_summary_file(file, reader)
     filename_lower = (file.filename or "").strip().lower()
     usage_summary_platform = None
     for platform_key, aliases in [
