@@ -12601,6 +12601,18 @@ async def serialize_bio_link_profile(profile: dict, *, public: bool = False) -> 
     return serialized
 
 
+async def ensure_bio_link_slug_is_separate(slug: str) -> None:
+    """Keep Bio Links in their own public namespace, separate from legacy artist sites/profiles."""
+    normalized = normalize_bio_link_slug(slug)
+    if normalized in RESERVED_PUBLIC_SLUGS:
+        raise HTTPException(status_code=400, detail="That Bio Link URL is reserved")
+
+    if await db.artist_sites.find_one({"slug": normalized}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="That URL belongs to an Artist Website. Choose a different Bio Link URL.")
+    if await db.artist_profiles.find_one({"public_slug": normalized}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="That URL belongs to an Artist Profile. Choose a different Bio Link URL.")
+
+
 async def load_bio_link_profile_for_user(user: dict) -> dict:
     owner_key = str(user.get("_id") or "")
     profile = await db.bio_links.find_one({"owner_key": owner_key}, {"_id": 0})
@@ -52375,6 +52387,7 @@ async def save_my_bio_links(payload: BioLinksProfileUpdate, request: Request):
     conflict = await db.bio_links.find_one({"slug": slug, "owner_key": {"$ne": owner_key}}, {"_id": 1})
     if conflict:
         raise HTTPException(status_code=409, detail="That Bio Link URL is already in use")
+    await ensure_bio_link_slug_is_separate(slug)
     links = changes.get("links", (existing or {}).get("links", []))
     normalized_links = []
     for index, link_data in enumerate(links or []):
