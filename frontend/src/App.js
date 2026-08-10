@@ -148,6 +148,7 @@ const AdminDDEX = lazy(() => import("./pages/admin/DDEX"));
 const AdminDDEXTestCreator = lazy(() => import("./pages/admin/DDEXTestCreator"));
 const AdminSpecialAccess = lazy(() => import("./pages/admin/SpecialAccess"));
 const AdminStaff = lazy(() => import("./pages/admin/Staff"));
+const RocketChatStaff = lazy(() => import("./pages/admin/RocketChatStaff"));
 const AdminSiteStaff = lazy(() => import("./pages/admin/SiteStaff"));
 const AdminAccountManagers = lazy(() => import("./pages/admin/AccountManagers"));
 const AdminUsers = lazy(() => import("./pages/admin/Users"));
@@ -1063,6 +1064,11 @@ function CoreApp() {
           <Route path="/admin/staff" element={
             <AdminRoute requiredRoles={adminPanelRoles.staff}>
               <AdminStaff />
+            </AdminRoute>
+          } />
+          <Route path="/admin/staff-chat" element={
+            <AdminRoute requiredRoles={adminPanelRoles.staff}>
+              <RocketChatStaff />
             </AdminRoute>
           } />
           <Route path="/admin/site-staff" element={
