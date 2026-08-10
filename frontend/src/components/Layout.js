@@ -5,7 +5,7 @@ import { adminPanelRoles, getAdminLandingPath, getAdminHomeLabel, userCanAccessA
 import { Badge } from './ui/badge';
 import { 
   LayoutDashboard, Music, Wallet, Users,
-  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, ShieldCheck, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent, FileText, Video, Youtube, Sparkles, FileSearch, Phone, CalendarDays, UserRound, ShieldAlert, Search, AlertTriangle, Rocket, MessageSquare, Award, KeyRound, RefreshCw, Store, BadgeCheck, Loader2, AudioWaveform
+  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, ShieldCheck, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent, FileText, Video, Youtube, Sparkles, FileSearch, Phone, CalendarDays, UserRound, ShieldAlert, Search, AlertTriangle, Rocket, MessageSquare, Award, KeyRound, RefreshCw, Store, BadgeCheck, Loader2, AudioWaveform, Link2
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from './ui/button';
@@ -480,6 +480,7 @@ export function Layout({ children }) {
       { path: '/bank', label: 'Bank', icon: Wallet, requiresBank: true },
       { path: '/social', label: SOCIAL_PRODUCT_NAME, icon: MessageSquare },
       { path: '/artist-profile', label: 'Artist Profile', icon: BadgeCheck },
+      { path: '/bio-links', label: 'Bio Links', icon: Link2 },
       { path: '/fans', label: 'Fans', icon: Radio },
       { path: '/awards', label: 'Awards', icon: Award },
       { path: '/team', label: 'Team', icon: Users, requiresLabel: true },
@@ -498,6 +499,7 @@ export function Layout({ children }) {
     '/music',
     '/bank',
     '/awards',
+    '/bio-links',
   ]);
   const primaryNavItems = navItems.filter((item) => primaryNavPaths.has(item.path));
   const overflowNavItems = navItems.filter((item) => !primaryNavPaths.has(item.path));

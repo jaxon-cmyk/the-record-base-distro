@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
@@ -293,6 +293,7 @@ export default function AdminQueue({ sandboxMode = false }) {
   const [approvalChecklists, setApprovalChecklists] = useState({});
   const [assistantChats, setAssistantChats] = useState({});
   const [aiSummaryLoading, setAiSummaryLoading] = useState({});
+  const aiSummaryRequestedRef = useRef(new Set());
   const queueType = searchParams.get('type') === 'video' ? 'video' : 'music';
   const isVideoQueue = queueType === 'video';
 
@@ -301,6 +302,22 @@ export default function AdminQueue({ sandboxMode = false }) {
     try {
       const { data } = await adminAPI.getQueue(queueType, { sandbox: sandboxMode });
       setReleases(data);
+
+      // Start the reviewer-facing AI pre-review as soon as an item enters the
+      // queue. It summarizes evidence only; the deterministic moderation
+      // checks remain the gate for automatic approval.
+      const summaryCandidates = (Array.isArray(data) ? data : [])
+        .filter((release) => !isVideoQueue && !release.admin_ai_summary && !aiSummaryRequestedRef.current.has(release.id))
+        .slice(0, 50);
+      summaryCandidates.forEach((release) => aiSummaryRequestedRef.current.add(release.id));
+      if (summaryCandidates.length > 0) {
+        Promise.allSettled(summaryCandidates.map(async (release) => {
+          const { data: summary } = await adminAPI.generateQueueAiSummary(release.id, false);
+          setReleases((current) => current.map((item) => (
+            item.id === release.id ? { ...item, ...summary } : item
+          )));
+        }));
+      }
     } catch (err) {
       console.error('Failed to load queue:', err);
     } finally {
@@ -949,6 +966,45 @@ export default function AdminQueue({ sandboxMode = false }) {
     );
   };
 
+  const renderAutomatedReviewSummary = (release) => {
+    const checks = getModerationChecks(release);
+    const issues = checks.filter((check) => check.status !== 'passed');
+    const passedCount = checks.filter((check) => check.status === 'passed').length;
+    const scanDecision = release?.moderation_details?.scan_decision;
+    if (checks.length === 0 && !scanDecision) return null;
+
+    return (
+      <div className={`mb-4 rounded-lg border p-4 ${issues.length > 0 ? 'border-amber-400/25 bg-amber-400/5' : 'border-emerald-400/25 bg-emerald-400/5'}`}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Sparkles className={`h-4 w-4 ${issues.length > 0 ? 'text-amber-300' : 'text-emerald-300'}`} />
+            <p className="text-xs uppercase tracking-[0.2em] text-gray-300">Automated pre-review</p>
+          </div>
+          <span className={`text-xs font-semibold ${issues.length > 0 ? 'text-amber-200' : 'text-emerald-300'}`}>
+            {issues.length > 0 ? `${issues.length} item${issues.length === 1 ? '' : 's'} need attention` : `${passedCount} checks passed`}
+          </span>
+        </div>
+        {issues.length > 0 ? (
+          <div className="mt-3 space-y-2">
+            {issues.map((issue) => (
+              <div key={issue.key} className="rounded border border-amber-300/15 bg-black/20 px-3 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-medium text-white">{issue.label}</p>
+                  <span className={`text-[10px] uppercase tracking-[0.16em] ${issue.status === 'flagged' ? 'text-red-300' : 'text-amber-200'}`}>
+                    {issue.status === 'flagged' ? 'Flagged' : issue.status === 'unavailable' ? 'Unavailable' : 'Pending'}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs leading-5 text-gray-300">{issue.summary}</p>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-2 text-sm text-emerald-100">Audio, source-match, metadata, and file checks passed. This release can be auto-approved when all approval safeguards are satisfied.</p>
+        )}
+      </div>
+    );
+  };
+
   const selectedRejectTracks = useMemo(() => getQueueRejectTracks(selectedRelease), [selectedRelease]);
   const activeRejectTrack = selectedRejectTracks[rejectTrackIndex] || selectedRejectTracks[0] || null;
   const rejectReasonPresets = useMemo(
@@ -1188,6 +1244,7 @@ export default function AdminQueue({ sandboxMode = false }) {
                     )}
                   </div>
                 )}
+                {renderAutomatedReviewSummary(release)}
                 {renderAcoustIdInsight(release)}
                 {release.verification_status === 'responded' && release.verification_response_message && (
                   <div className="mb-4 rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-3">
