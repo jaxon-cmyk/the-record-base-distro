@@ -7,30 +7,35 @@ import { api } from '../lib/api';
 const socialIcons = { website: Globe2, spotify: Music2, instagram: Instagram, youtube: Youtube, apple_music: Music2, tiktok: Play, soundcloud: Music2 };
 
 export default function PublicBioLink() {
-  const { slug } = useParams();
+  const { slug, affiliateSlug } = useParams();
+  const bioSlug = String(slug || affiliateSlug || '').replace(/^@+/, '');
   const [profile, setProfile] = useState(null);
   const [email, setEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     let alive = true;
-    api.get(`/public/bio-links/${slug}`).then(({ data }) => {
+    if (!bioSlug) {
+      setProfile(false);
+      return () => { alive = false; };
+    }
+    api.get(`/public/bio-links/${bioSlug}`).then(({ data }) => {
       if (!alive) return;
       setProfile(data);
-      api.post(`/public/bio-links/${slug}/events`, {}).catch(() => {});
+      api.post(`/public/bio-links/${bioSlug}/events`, {}).catch(() => {});
     }).catch(() => alive && setProfile(false));
     return () => { alive = false; };
-  }, [slug]);
+  }, [bioSlug]);
 
   const submit = async (event) => {
     event.preventDefault();
     if (!email) return;
     setSubmitting(true);
-    try { await api.post(`/public/bio-links/${slug}/signups`, { email }); setEmail(''); toast.success('You are on the list.'); }
+    try { await api.post(`/public/bio-links/${bioSlug}/signups`, { email }); setEmail(''); toast.success('You are on the list.'); }
     catch (error) { toast.error(error.response?.data?.detail || 'Could not join the list.'); }
     finally { setSubmitting(false); }
   };
-  const track = (linkId) => api.post(`/public/bio-links/${slug}/events`, { link_id: linkId }).catch(() => {});
+  const track = (linkId) => api.post(`/public/bio-links/${bioSlug}/events`, { link_id: linkId }).catch(() => {});
 
   if (profile === null) return <div className="flex min-h-screen items-center justify-center bg-[#0b0d10]"><Loader2 className="h-7 w-7 animate-spin text-white" /></div>;
   if (profile === false) return <div className="flex min-h-screen items-center justify-center bg-[#0b0d10] px-6 text-center text-white"><div><Music2 className="mx-auto h-8 w-8 text-gray-500" /><h1 className="mt-4 font-unbounded text-2xl">This Bio Link is unavailable.</h1></div></div>;

@@ -8,6 +8,7 @@ import { useDocumentMeta } from '../components/useDocumentMeta';
 import { createBreadcrumbSchema, createProfileSchema } from '../lib/seo';
 import AffiliateLanding from './AffiliateLanding';
 import PublicNotFound from './PublicNotFound';
+import PublicBioLink from './PublicBioLink';
 import { useAuth } from '../contexts/AuthContext';
 import { isPortalSuperAdmin } from '../lib/entitlements';
 
@@ -433,6 +434,7 @@ function PublicArtistWebsite({ site, artistProfile }) {
 
 export default function PublicSlugLanding() {
   const { affiliateSlug } = useParams();
+  const isBioLinkSlug = String(affiliateSlug || '').startsWith('@');
   const { user, loading: authLoading } = useAuth();
   const [site, setSite] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -484,6 +486,12 @@ export default function PublicSlugLanding() {
 
   useEffect(() => {
     let active = true;
+    if (isBioLinkSlug) {
+      setLoading(false);
+      return () => {
+        active = false;
+      };
+    }
     const load = async () => {
       setLoading(true);
       setSite(null);
@@ -548,7 +556,11 @@ export default function PublicSlugLanding() {
     return () => {
       active = false;
     };
-  }, [affiliateSlug]);
+  }, [affiliateSlug, isBioLinkSlug]);
+
+  if (isBioLinkSlug) {
+    return <PublicBioLink />;
+  }
 
   if (loading) {
     return (

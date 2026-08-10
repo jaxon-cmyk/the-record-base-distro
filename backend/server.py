@@ -12626,6 +12626,28 @@ async def load_bio_link_profile_for_user(user: dict) -> dict:
     })
 
 
+async def load_bio_link_owner(profile: dict) -> Optional[dict]:
+    owner_refs = [
+        profile.get("owner_user_id"),
+        profile.get("owner_key"),
+    ]
+    candidates = []
+    seen = set()
+    for owner_ref in owner_refs:
+        resolved_ref = resolve_user_record_id(owner_ref)
+        for candidate in (owner_ref, resolved_ref, str(resolved_ref or "").strip()):
+            if candidate in (None, ""):
+                continue
+            marker = f"{type(candidate).__name__}:{candidate}"
+            if marker in seen:
+                continue
+            seen.add(marker)
+            candidates.append(candidate)
+    if not candidates:
+        return None
+    return await db.users.find_one({"_id": {"$in": candidates}})
+
+
 async def load_affiliate_pages(include_inactive: bool = False) -> List[dict]:
     pages = await db.affiliate_pages.find({}, {"_id": 0}).sort([("order_index", 1), ("updated_at", -1)]).to_list(500)
     serialized = [serialize_affiliate_page(page) for page in pages]
@@ -52459,7 +52481,7 @@ async def get_public_bio_link(slug: str):
     profile = await db.bio_links.find_one({"slug": normalize_bio_link_slug(slug)}, {"_id": 0})
     if not profile or not profile.get("active"):
         raise HTTPException(status_code=404, detail="Bio Link not found")
-    owner = await db.users.find_one({"_id": resolve_user_record_id(profile.get("owner_user_id"))})
+    owner = await load_bio_link_owner(profile)
     if not owner:
         raise HTTPException(status_code=404, detail="Bio Link not found")
     subscription = await get_active_paid_subscription_best_effort(owner)
