@@ -49701,6 +49701,25 @@ def normalize_payout_amount(value: Any) -> float:
         )
     return amount
 
+
+async def find_bank_adjustment_target_user(target_user_id: str) -> Optional[dict]:
+    normalized_id = str(target_user_id or "").strip()
+    if not normalized_id:
+        return None
+
+    queries = [{"_id": normalized_id}]
+    try:
+        object_id = ObjectId(normalized_id)
+        queries.insert(0, {"_id": object_id})
+    except Exception:
+        pass
+
+    for query in queries:
+        target_user = await db.users.find_one(query)
+        if target_user:
+            return target_user
+    return None
+
 @api_router.get("/bank/summary")
 async def get_bank_summary(request: Request):
     user = await get_current_user(request)
@@ -49815,12 +49834,7 @@ async def create_bank_adjustment(payload: BankAdjustmentRequest, request: Reques
     if user.get("role") not in INTERNAL_ROLES:
         raise HTTPException(status_code=403, detail="Only internal staff can adjust earnings")
 
-    try:
-        target_object_id = ObjectId(payload.target_user_id)
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid artist account")
-
-    target_user = await db.users.find_one({"_id": target_object_id})
+    target_user = await find_bank_adjustment_target_user(payload.target_user_id)
     if not target_user:
         raise HTTPException(status_code=404, detail="Artist account not found")
 
@@ -49836,14 +49850,14 @@ async def create_bank_adjustment(payload: BankAdjustmentRequest, request: Reques
         raise HTTPException(status_code=400, detail="A reason is required for earnings adjustments")
 
     await db.users.update_one(
-        {"_id": target_object_id},
+        {"_id": target_user["_id"]},
         {"$inc": {"wallet_balance": amount, "bank_balance": amount}},
     )
-    updated_target_user = await db.users.find_one({"_id": target_object_id}) or target_user
+    updated_target_user = await db.users.find_one({"_id": target_user["_id"]}) or target_user
     updated_balance = get_user_available_funds(updated_target_user)
     created_at = datetime.now(timezone.utc).isoformat()
     await create_transaction_entry(
-        user_id=str(target_object_id),
+        user_id=str(target_user["_id"]),
         release_id=None,
         amount=amount,
         source="Manual Adjustment",
@@ -49859,7 +49873,7 @@ async def create_bank_adjustment(payload: BankAdjustmentRequest, request: Reques
     )
 
     await create_user_notification(
-        user_id=str(target_object_id),
+        user_id=str(target_user["_id"]),
         user_email=target_user.get("email"),
         title="Earnings adjustment applied",
         body=f'{"Credit" if amount > 0 else "Debit"} of ${abs(amount):.2f} applied. Reason: {reason}',
@@ -70703,7 +70717,7 @@ FREELANCE_SERVICE_LABELS = {
     "custom": "Custom project",
 }
 
-FREELANCE_INQUIRY_RECIPIENT_EMAIL = "jaxon@jaxonwestmusic.com"
+FREELANCE_INQUIRY_RECIPIENT_EMAIL = "jaxonswest@gmail.com"
 FREELANCE_INQUIRY_SENDER_EMAIL = "freelance@therecordbase.com"
 
 

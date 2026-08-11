@@ -69,7 +69,7 @@ const sections = [
       { label: 'Billing', href: '/admin/billing', icon: BarChart3, tone: 'from-cyan-500/20 to-blue-400/10', roles: adminPanelRoles.billing },
       { label: 'Compliance', href: '/admin/compliance', icon: ShieldCheck, tone: 'from-slate-500/20 to-zinc-400/10', roles: adminPanelRoles.compliance },
       { label: 'Owner Vault', href: '/admin/owner-vault', icon: KeyRound, tone: 'from-stone-500/20 to-neutral-400/10', roles: adminPanelRoles.ownerVault },
-      { label: 'Owner Docs & Templates', href: '/admin/docs', icon: FileText, tone: 'from-cyan-500/20 to-blue-400/10', roles: adminPanelRoles.ownerDocs },
+      { label: 'Boardroom Documents', href: '/admin/boardroom/documents', icon: FileText, tone: 'from-cyan-500/20 to-blue-400/10', roles: adminPanelRoles.boardroom },
     ],
   },
   {

@@ -87,7 +87,7 @@ def test_freelance_inquiry_isolated_storage_and_email(monkeypatch):
     assert "ip_address" not in stored
     assert len(stored["ip_hash"]) == 64
     email_sender.assert_awaited_once()
-    assert email_sender.await_args.args[0] == "jaxon@jaxonwestmusic.com"
+    assert email_sender.await_args.args[0] == "jaxonswest@gmail.com"
     assert email_sender.await_args.kwargs["reply_to_email"] == "artist@example.com"
     assert email_sender.await_args.kwargs["include_standard_footer"] is False
     assert email_sender.await_args.kwargs["from_email"] == "freelance@therecordbase.com"
@@ -121,7 +121,7 @@ def test_notification_email_uses_custom_from_address_with_smtp(monkeypatch):
     monkeypatch.setattr(server.smtplib, "SMTP", FakeSMTP)
 
     result = asyncio.run(server.send_notification_email(
-        "jaxon@jaxonwestmusic.com",
+        "jaxonswest@gmail.com",
         "New inquiry",
         "<p>Project details</p>",
         reply_to_email="artist@example.com",
@@ -131,7 +131,7 @@ def test_notification_email_uses_custom_from_address_with_smtp(monkeypatch):
     assert result == {"sent": True, "provider": "smtp"}
     assert len(sent_messages) == 1
     assert sent_messages[0]["From"] == "freelance@therecordbase.com"
-    assert sent_messages[0]["To"] == "jaxon@jaxonwestmusic.com"
+    assert sent_messages[0]["To"] == "jaxonswest@gmail.com"
     assert sent_messages[0]["Reply-To"] == "artist@example.com"
 
 
@@ -149,7 +149,7 @@ def test_notification_email_uses_custom_from_address_with_resend(monkeypatch):
     monkeypatch.setattr(server.resend.Emails, "send", fake_resend_send)
 
     result = asyncio.run(server.send_notification_email(
-        "jaxon@jaxonwestmusic.com",
+        "jaxonswest@gmail.com",
         "New inquiry",
         "<p>Project details</p>",
         reply_to_email="artist@example.com",
@@ -159,7 +159,7 @@ def test_notification_email_uses_custom_from_address_with_resend(monkeypatch):
     assert result == {"id": "email-id"}
     assert sent_params == [{
         "from": "freelance@therecordbase.com",
-        "to": ["jaxon@jaxonwestmusic.com"],
+        "to": ["jaxonswest@gmail.com"],
         "subject": "New inquiry",
         "html": server.wrap_email_html("<p>Project details</p>"),
         "reply_to": "artist@example.com",

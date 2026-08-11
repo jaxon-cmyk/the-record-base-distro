@@ -68,6 +68,9 @@ chainlit.md
 agenthub/agents/youtube/db
 crm/data/
 crm/.runtime/
+uploads/
+secure_docs/compliance/
+backend/award_assets/custom/
 
 # Archive files and large assets
 **/*.zip

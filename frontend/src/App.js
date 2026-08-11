@@ -169,7 +169,6 @@ const AdminBoardroom = lazy(() => import("./pages/admin/Boardroom"));
 const AdminBoardroomDocuments = lazy(() => import("./pages/admin/BoardroomDocuments"));
 const AdminPresaves = lazy(() => import("./pages/admin/Presaves"));
 const AdminOwnerVault = lazy(() => import("./pages/admin/OwnerVault"));
-const AdminDocs = lazy(() => import("./pages/admin/Docs"));
 const AdminEnterpriseAccess = lazy(() => import("./pages/admin/EnterpriseAccess"));
 const AdminStaffMenu = lazy(() => import("./pages/admin/StaffMenu"));
 const AdminStaffHelper = lazy(() => import("./pages/admin/StaffHelper"));
@@ -1192,11 +1191,7 @@ function CoreApp() {
               <AdminOwnerVault />
             </AdminRoute>
           } />
-          <Route path="/admin/docs" element={
-            <AdminRoute requiredRoles={adminPanelRoles.ownerDocs}>
-              <AdminDocs />
-            </AdminRoute>
-          } />
+          <Route path="/admin/docs" element={<Navigate to="/admin/boardroom/documents" replace />} />
           <Route path="/admin/lyrics" element={
             <AdminRoute requiredRoles={adminPanelRoles.lyrics}>
               <AdminLyrics />

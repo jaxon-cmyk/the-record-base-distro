@@ -13302,3 +13302,45 @@ def test_catalog_migration_submission_requires_full_metadata_and_credits():
     release["tracks"][0]["credits"] = [{"name": "Legal Writer", "roles": ["Composer"]}]
 
     assert server.get_catalog_migration_submission_errors(release) == []
+
+
+def test_find_bank_adjustment_target_user_supports_string_ids(monkeypatch):
+    target = {"_id": "artist-string-id", "role": "artist", "email": "artist@example.com"}
+
+    class Users:
+        def __init__(self):
+            self.queries = []
+
+        async def find_one(self, query):
+            self.queries.append(query)
+            return target if query == {"_id": "artist-string-id"} else None
+
+    users = Users()
+    monkeypatch.setattr(server, "db", SimpleNamespace(users=users))
+
+    result = asyncio.run(server.find_bank_adjustment_target_user("artist-string-id"))
+
+    assert result == target
+    assert users.queries == [{"_id": "artist-string-id"}]
+
+
+def test_find_bank_adjustment_target_user_prefers_object_id_lookup(monkeypatch):
+    target_id = server.ObjectId()
+    target = {"_id": target_id, "role": "artist", "email": "artist@example.com"}
+
+    class Users:
+        def __init__(self):
+            self.queries = []
+
+        async def find_one(self, query):
+            self.queries.append(query)
+            return target if query == {"_id": target_id} else None
+
+    users = Users()
+    monkeypatch.setattr(server, "db", SimpleNamespace(users=users))
+
+    result = asyncio.run(server.find_bank_adjustment_target_user(str(target_id)))
+
+    assert result == target
+    assert users.queries == [{"_id": target_id}]
+
