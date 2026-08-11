@@ -80,6 +80,15 @@ export function hasPaidSubscription(user) {
   return Boolean(user?.has_paid_subscription && getEffectivePlan(user) && SELF_SERVE_PAID_PLANS.has(getEffectivePlan(user)));
 }
 
+export function hasChatAccess(user) {
+  if (INTERNAL_ROLES.has(user?.role) || isLabelTeamMember(user)) return true;
+  if (isWhiteLabelArtistPortalUser(user)) return false;
+  if (user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner) return true;
+  const plan = getEntitlementPlan(user);
+  if (['trb_core', 'trb_grow', 'trb_select'].includes(plan)) return true;
+  return hasPaidSubscription(user);
+}
+
 export function hasBioLinksAccess(user) {
   if (INTERNAL_ROLES.has(user?.role) || isLabelTeamMember(user)) return true;
   if (isWhiteLabelArtistPortalUser(user)) return false;

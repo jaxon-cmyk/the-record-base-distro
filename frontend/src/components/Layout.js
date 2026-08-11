@@ -31,7 +31,8 @@ import {
 import { AnnouncementBanner } from './AnnouncementBanner';
 import TrialOfferBanner from './TrialOfferBanner';
 import { SiteFooter } from './SiteFooter';
-import { formatPlanName, getEffectivePlan, hasApiPortalAccess, hasArtistRosterAccess as canAccessRoster, hasEnterprisePortalAccess, hasTeamAccess, isWhiteLabelArtistPortalUser } from '../lib/entitlements';
+import { formatPlanName, getEffectivePlan, hasApiPortalAccess, hasArtistRosterAccess as canAccessRoster, hasChatAccess, hasEnterprisePortalAccess, hasTeamAccess, isWhiteLabelArtistPortalUser } from '../lib/entitlements';
+import { ROCKETCHAT_STAFF_URL } from '../lib/rocketchat';
 import { getBackendBaseUrl } from '../lib/backendUrl';
 import { getCurrentHostname, isPortalSubdomain, shouldLookupWhiteLabelPortalByHost } from '../lib/portalHost';
 import { toast } from './ui/sonner';
@@ -480,6 +481,7 @@ export function Layout({ children }) {
       { path: '/content-id', label: 'Content ID', icon: Youtube },
       { path: '/bank', label: 'Bank', icon: Wallet, requiresBank: true },
       { path: '/social', label: SOCIAL_PRODUCT_NAME, icon: MessageSquare },
+      ...(hasChatAccess(user) ? [{ path: ROCKETCHAT_STAFF_URL, label: 'Chat', icon: MessageSquare, externalUrl: ROCKETCHAT_STAFF_URL }] : []),
       { path: '/artist-profile', label: 'Artist Profile', icon: BadgeCheck },
       { path: '/bio-links', label: 'Bio Links', icon: Link2 },
       { path: '/fans', label: 'Fans', icon: Radio },
@@ -489,7 +491,7 @@ export function Layout({ children }) {
       { path: '/support', label: 'Support', icon: HelpCircle, externalUrl: SUPPORT_CENTER_URL },
     ];
     return isViewer
-      ? baseItems.filter((item) => ['/dashboard', '/music', '/bank'].includes(item.path))
+      ? baseItems.filter((item) => ['/dashboard', '/music', '/bank', ROCKETCHAT_STAFF_URL].includes(item.path))
       : baseItems;
   };
 
@@ -501,6 +503,7 @@ export function Layout({ children }) {
     '/bank',
     '/awards',
     '/bio-links',
+    ROCKETCHAT_STAFF_URL,
   ]);
   const primaryNavItems = navItems.filter((item) => primaryNavPaths.has(item.path));
   const overflowNavItems = navItems.filter((item) => !primaryNavPaths.has(item.path));

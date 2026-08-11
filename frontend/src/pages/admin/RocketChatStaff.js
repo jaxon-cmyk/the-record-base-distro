@@ -1,7 +1,7 @@
 import { ExternalLink, MessageSquare, Settings2 } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { Button } from '../../components/ui/button';
-import { ROCKETCHAT_STAFF_URL } from '../../lib/rocketchat';
+import { ROCKETCHAT_STAFF_CONFIGURED, ROCKETCHAT_STAFF_URL } from '../../lib/rocketchat';
 
 export default function RocketChatStaff() {
   return (
@@ -20,7 +20,7 @@ export default function RocketChatStaff() {
           </div>
         </div>
 
-        {ROCKETCHAT_STAFF_URL ? (
+        {ROCKETCHAT_STAFF_CONFIGURED ? (
           <section className="mt-8 rounded-xl border border-white/10 bg-surface p-6">
             <h2 className="text-lg font-semibold text-white">Open staff chat</h2>
             <p className="mt-2 text-sm text-gray-400">Rocket.Chat is configured for this deployment. Staff authentication and permissions are still managed by the Rocket.Chat workspace.</p>
