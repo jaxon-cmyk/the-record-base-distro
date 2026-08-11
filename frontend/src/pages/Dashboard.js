@@ -18,7 +18,7 @@ import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as ChartTooltip
 } from 'recharts';
 import { formatPlanName, getEffectivePlan, hasArtistRosterAccess as canViewRoster, hasBrandingAccess, hasPaidSubscription, hasPrioritySupportAccess } from '../lib/entitlements';
-import { FAST_SUPPORT_SLACK_URL, PRIORITY_SUPPORT_SLACK_URL, SUPPORT_CENTER_URL } from '../lib/support';
+import { FAST_SUPPORT_SLACK_URL, PRIORITY_SUPPORT_CHAT_URL, SUPPORT_CENTER_URL } from '../lib/support';
 import ManualReviewNotice from '../components/ManualReviewNotice';
 import { isManualReviewActive } from '../lib/manualReview';
 
@@ -83,12 +83,12 @@ export default function Dashboard() {
   const canManageLabelBranding = hasBrandingAccess(user);
   const hasArtistRosterAccess = canViewRoster(user);
   const hasPrioritySupport = hasPrioritySupportAccess(user);
-  const slackSupportUrl = hasPrioritySupport ? PRIORITY_SUPPORT_SLACK_URL : FAST_SUPPORT_SLACK_URL;
-  const slackSupportTitle = hasPrioritySupport ? 'Priority support' : 'Fast support replies';
-  const slackSupportCopy = hasPrioritySupport
-    ? 'Your API+ account includes priority support in The Record Base Slack.'
+  const supportUrl = hasPrioritySupport ? PRIORITY_SUPPORT_CHAT_URL : FAST_SUPPORT_SLACK_URL;
+  const supportTitle = hasPrioritySupport ? 'Priority support' : 'Fast support replies';
+  const supportCopy = hasPrioritySupport
+    ? 'Your API+ account includes priority support in The Record Base Chat.'
     : 'Want super fast replies? Join the regular Record Base support Slack for quicker help.';
-  const slackSupportDisplayUrl = hasPrioritySupport ? 'therecordbase.slack.com' : 'therecordbasesupport Slack invite';
+  const supportDisplayUrl = hasPrioritySupport ? 'chat.therecordbase.com' : 'therecordbasesupport Slack invite';
   const hasW9 = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING')).toUpperCase() === 'VERIFIED';
   const effectivePlan = getEffectivePlan(user);
   const isFreeArtistPlan = effectivePlan === 'artist' && !hasPaidSubscription(user);
@@ -420,7 +420,7 @@ export default function Dashboard() {
         ) : (
           <>
             <motion.a
-              href={slackSupportUrl}
+              href={supportUrl}
               target="_blank"
               rel="noreferrer"
               initial={{ opacity: 0, y: 14 }}
@@ -435,14 +435,14 @@ export default function Dashboard() {
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <p className={`text-xs font-semibold uppercase tracking-[0.18em] ${hasPrioritySupport ? 'text-amber-200' : 'text-[#9cc7ff]'}`}>
-                    {slackSupportTitle}
+                    {supportTitle}
                   </p>
-                  <p className="mt-2 text-sm text-gray-200">{slackSupportCopy}</p>
+                  <p className="mt-2 text-sm text-gray-200">{supportCopy}</p>
                 </div>
                 <span className={`inline-flex min-h-10 items-center rounded-lg px-4 text-sm font-semibold ${
                   hasPrioritySupport ? 'bg-amber-400 text-black' : 'bg-[#0070f3] text-white'
                 }`}>
-                  {slackSupportDisplayUrl}
+                    {supportDisplayUrl}
                 </span>
               </div>
             </motion.a>

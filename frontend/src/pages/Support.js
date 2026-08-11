@@ -11,7 +11,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { createBreadcrumbSchema } from '../lib/seo';
 import { getDeskStatus, getSupportCategory, supportCategories } from '../lib/supportDesk';
 import { hasPrioritySupportAccess } from '../lib/entitlements';
-import { FAST_SUPPORT_SLACK_URL, PRIORITY_SUPPORT_SLACK_URL } from '../lib/support';
+import { FAST_SUPPORT_SLACK_URL, PRIORITY_SUPPORT_CHAT_URL } from '../lib/support';
 
 const SUPPORT_DESK_ROLES = new Set(['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin', 'support_agent']);
 
@@ -25,12 +25,12 @@ export default function Support() {
   const hasTicketAccess = Boolean(user && user !== false && user.role !== 'viewer');
   const hasDeskManagementAccess = SUPPORT_DESK_ROLES.has(user?.role);
   const hasPrioritySupport = hasPrioritySupportAccess(user);
-  const slackSupportUrl = hasPrioritySupport ? PRIORITY_SUPPORT_SLACK_URL : FAST_SUPPORT_SLACK_URL;
-  const slackSupportTitle = hasPrioritySupport ? 'Priority support' : 'Fast support replies';
-  const slackSupportCopy = hasPrioritySupport
-    ? 'Your API+ account includes priority support in The Record Base Slack.'
+  const supportUrl = hasPrioritySupport ? PRIORITY_SUPPORT_CHAT_URL : FAST_SUPPORT_SLACK_URL;
+  const supportTitle = hasPrioritySupport ? 'Priority support' : 'Fast support replies';
+  const supportCopy = hasPrioritySupport
+    ? 'Your API+ account includes priority support in The Record Base Chat.'
     : 'Want super fast replies? Join the regular Record Base support Slack for quicker help.';
-  const slackSupportDisplayUrl = hasPrioritySupport ? 'therecordbase.slack.com' : 'Join the support Slack';
+  const supportDisplayUrl = hasPrioritySupport ? 'chat.therecordbase.com' : 'Join the support Slack';
 
   useDocumentMeta({
     title: 'TRB Desk | The Record Base Support',
@@ -198,7 +198,7 @@ export default function Support() {
                 {overview.summary || 'Public status and help center data are checked regularly.'}
               </div>
               <a
-                href={slackSupportUrl}
+                href={supportUrl}
                 target="_blank"
                 rel="noreferrer"
                 className={`mt-4 block rounded-2xl border p-4 transition-colors ${
@@ -208,10 +208,10 @@ export default function Support() {
                 }`}
               >
                 <p className={`text-[11px] font-semibold uppercase tracking-[0.2em] ${hasPrioritySupport ? 'text-amber-200' : 'text-[#9cc7ff]'}`}>
-                  {slackSupportTitle}
+                  {supportTitle}
                 </p>
-                <p className="mt-2 text-sm leading-6 text-gray-200">{slackSupportCopy}</p>
-                <p className={`mt-2 text-sm font-semibold ${hasPrioritySupport ? 'text-amber-100' : 'text-[#c7ddff]'}`}>{slackSupportDisplayUrl}</p>
+                <p className="mt-2 text-sm leading-6 text-gray-200">{supportCopy}</p>
+                <p className={`mt-2 text-sm font-semibold ${hasPrioritySupport ? 'text-amber-100' : 'text-[#c7ddff]'}`}>{supportDisplayUrl}</p>
               </a>
             </div>
           </section>
