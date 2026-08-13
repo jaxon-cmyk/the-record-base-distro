@@ -70,6 +70,18 @@ const SERVICES = [
   {
     number: '01',
     owner: 'Jaxon West Creative',
+    serviceKey: 'jaxon_apple_digital_masters',
+    title: 'Apple Digital Masters mastering',
+    fit: 'I can prepare qualifying stereo masters for Apple Digital Masters delivery and provide the delivery-ready files for your distributor or label.',
+    price: 'Custom quote',
+    priceNote: 'Confirmed from the source files',
+    turnaround: '5–7 business days',
+    revisions: '1 QC revision',
+    deliverables: ['24-bit delivery-ready master', 'Apple Digital Masters compatibility checks', 'File delivery only; distributor submission is not included'],
+  },
+  {
+    number: '02',
+    owner: 'Jaxon West Creative',
     serviceKey: 'jaxon_dolby_atmos',
     title: 'Dolby Atmos mix + master',
     fit: 'Send me organized stems and I’ll create a Dolby Atmos version for supported streaming platforms.',
@@ -80,7 +92,7 @@ const SERVICES = [
     deliverables: ['ADM BWF master', 'Stereo reference downmix', 'File delivery only; distributor submission is not included'],
   },
   {
-    number: '02',
+    number: '03',
     owner: 'Jaxon West Creative',
     serviceKey: 'jaxon_feature',
     title: 'Jaxon feature',
@@ -92,7 +104,7 @@ const SERVICES = [
     deliverables: ['Lead vocal stems', 'Doubles or ad-libs when used', 'Credit and usage agreed before delivery'],
   },
   {
-    number: '03',
+    number: '04',
     owner: 'Jaxon West Creative',
     serviceKey: 'jaxon_company_ad',
     title: 'Short-form company ads',
@@ -104,7 +116,7 @@ const SERVICES = [
     deliverables: ['Music, voice, or mixed audio', 'Lengths agreed in the brief', 'Audio delivery; video editing is quoted separately'],
   },
   {
-    number: '04',
+    number: '05',
     owner: 'Jaxon West Creative',
     serviceKey: 'jaxon_brand_deal',
     title: 'Brand deals',
@@ -128,6 +140,7 @@ const PRICING_BUNDLES = [
 
 const SERVICE_OPTIONS = [
   { value: '', label: 'Choose a service' },
+  { value: 'jaxon_apple_digital_masters', label: 'Apple Digital Masters mastering' },
   { value: 'jaxon_dolby_atmos', label: 'Dolby Atmos mix and master' },
   { value: 'jaxon_feature', label: 'Vocal feature' },
   { value: 'jaxon_company_ad', label: 'Short-form company ad audio' },
@@ -591,6 +604,7 @@ function FreelanceHome() {
             <span>Starting prices listed</span>
             <span>Direct replies from me</span>
           </div>
+          <AppleDigitalMastersBadge />
         </div>
         <div className="freelance-hero-visual">
           <Link to="/freelance/jaxon" className="freelance-brand-card"><img src="/freelance/jaxon-west-creative.jpg" alt="Jaxon West Creative" /></Link>
@@ -681,11 +695,23 @@ function JaxonPage() {
       <PageMeta title="About Jaxon West | Jaxon West Creative" description="Meet Jaxon West, the artist behind Jaxon West Creative, offering independent music, Dolby Atmos, features, advertising audio, and brand work." path="/freelance/jaxon" />
       <section className="freelance-artist-hero freelance-artist-hero-jaxon">
         <div className="freelance-artist-hero-image"><img src="/freelance/jaxon-west.jpg" alt="Jaxon West" /><span>@hijaxonwest</span></div>
-        <div className="freelance-artist-hero-copy"><SectionLabel>Jaxon West Creative · @hijaxonwest</SectionLabel><h1>Jaxon West</h1><p>I’m Jaxon West, the artist behind Jaxon West Creative. I make my own music and take on Dolby Atmos mixes, selected features, company ads, and brand deals. If you send me a project, you’re talking directly to me.</p><VerifiedProfiles compact /><div className="freelance-social-links"><a href={APPLE_MUSIC_PROFILE} target="_blank" rel="noreferrer"><Music2 size={16} /> Listen on Apple Music</a></div><Link className="freelance-artist-cta" to="/freelance/contact">Ask me about a project <ArrowRight size={16} /></Link></div>
+        <div className="freelance-artist-hero-copy"><SectionLabel>Jaxon West Creative · @hijaxonwest</SectionLabel><h1>Jaxon West</h1><p>I’m Jaxon West, the artist behind Jaxon West Creative. I make my own music and take on Apple Digital Masters mastering, Dolby Atmos mixes, selected features, company ads, and brand deals. If you send me a project, you’re talking directly to me.</p><AppleDigitalMastersBadge /><VerifiedProfiles compact /><div className="freelance-social-links"><a href={APPLE_MUSIC_PROFILE} target="_blank" rel="noreferrer"><Music2 size={16} /> Listen on Apple Music</a></div><Link className="freelance-artist-cta" to="/freelance/contact">Ask me about a project <ArrowRight size={16} /></Link></div>
       </section>
       <section className="freelance-section freelance-artist-services"><div className="freelance-section-heading"><SectionLabel>Services</SectionLabel><h2>Dolby Atmos, features, ads + brand deals.</h2><p>These are the projects I’m taking on now. Starting prices and deliverables are listed below.</p></div><div className="freelance-service-list">{SERVICES.map((service) => <ServiceRow key={service.serviceKey} service={service} />)}</div></section>
       <section className="freelance-artist-bottom"><div className="freelance-section"><SectionLabel>Released music</SectionLabel><h2>Listen to my releases.</h2><ShowreelPlayer /></div></section>
     </>
+  );
+}
+
+function AppleDigitalMastersBadge() {
+  return (
+    <div className="freelance-adm-badge" aria-label="Apple Digital Masters provider">
+      <img src="/freelance/apple-digital-masters-badge.png" alt="Apple Digital Masters" />
+      <div>
+        <strong>Apple Digital Masters provider</strong>
+        <p>Jaxon West Music is approved by Apple as an Apple Digital Masters provider.</p>
+      </div>
+    </div>
   );
 }
 
