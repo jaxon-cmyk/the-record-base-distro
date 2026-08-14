@@ -9,7 +9,7 @@ import { toast } from "sonner";
 const DSPS = ["spotify", "apple_music", "youtube_music", "amazon_music", "tidal", "deezer", "tiktok", "soundcloud", "pandora", "audiomack", "boomplay", "beatport"];
 const GENRES = ["Afrobeats", "Pop", "Hip-Hop", "R&B", "Electronic", "Rock", "Indie", "Country", "Latin", "Classical", "Jazz", "Reggae"];
 const STEPS = ["Basics", "Tracks", "Artwork", "Distribution", "Review"];
-const MAX_AUDIO_BYTES = 200 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 1 * 1024 * 1024 * 1024;
 const MAX_ARTWORK_BYTES = 25 * 1024 * 1024;
 const AUDIO_EXTENSIONS = ["wav", "mp3", "flac", "m4a"];
 const ARTWORK_EXTENSIONS = ["jpg", "jpeg", "png", "webp"];
@@ -21,7 +21,7 @@ function getExtension(file) {
 function validateAudioFile(file) {
   if (!file) return "Choose an audio file.";
   if (!AUDIO_EXTENSIONS.includes(getExtension(file))) return "Audio must be WAV, MP3, FLAC, or M4A.";
-  if (file.size > MAX_AUDIO_BYTES) return "Audio file exceeds the 200MB upload limit.";
+  if (file.size > MAX_AUDIO_BYTES) return "Audio file exceeds the 1GB upload limit.";
   return "";
 }
 

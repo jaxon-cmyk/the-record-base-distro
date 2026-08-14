@@ -287,7 +287,7 @@ export default function AdminDDEXTestCreator() {
                             <Music2 className="h-5 w-5 text-blue-200" />
                             <div className="min-w-0 flex-1">
                               <p className="truncate text-sm font-medium text-white">{track.audioFile?.name || `No audio file selected for track ${index + 1}`}</p>
-                              <p className="text-xs text-white/40">Max 200MB per track</p>
+                              <p className="text-xs text-white/40">Max 1GB per track</p>
                             </div>
                           </div>
                           <Input

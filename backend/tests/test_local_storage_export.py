@@ -1953,8 +1953,8 @@ def test_upload_track_audio_streams_to_disk_and_queues_scan(monkeypatch, tmp_pat
     assert response["scan_status"] == "queued"
     assert response["message"] == "Track audio uploaded and queued for scanning"
     assert stream_call["chunk_size"] == server.UPLOAD_STREAM_CHUNK_SIZE_BYTES
-    assert stream_call["max_bytes"] == 200 * 1024 * 1024
-    assert stream_call["size_error_detail"] == "Audio file exceeds the 200MB upload limit"
+    assert stream_call["max_bytes"] == server.AUDIO_UPLOAD_MAX_BYTES
+    assert stream_call["size_error_detail"] == "Audio file exceeds the 1GB upload limit"
     assert saved_release["tracks"][0]["audio_size_bytes"] == len(b"chunked-audio")
     saved_path = Path(saved_release["tracks"][0]["audio_path"])
     assert saved_path.parent == target_path.parent

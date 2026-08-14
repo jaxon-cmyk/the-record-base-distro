@@ -89,6 +89,7 @@ SYSTEM_HEALTH_LOG_PATH = Path(
     )
 )
 UPLOAD_STREAM_CHUNK_SIZE_BYTES = 1024 * 1024
+AUDIO_UPLOAD_MAX_BYTES = 1 * 1024 * 1024 * 1024
 
 
 def read_int_env(name: str, default: int, *, minimum: Optional[int] = None, maximum: Optional[int] = None) -> int:
@@ -15249,8 +15250,8 @@ async def run_media_command(*args: str) -> dict:
 
 MASTERING_ALLOWED_EXTENSIONS = {"wav", "flac", "mp3", "m4a", "aif", "aiff"}
 MASTERING_LOSSLESS_EXTENSIONS = {"wav", "flac", "aif", "aiff"}
-MASTERING_MAX_LOSSLESS_BYTES = 250 * 1024 * 1024
-MASTERING_MAX_LOSSY_BYTES = 50 * 1024 * 1024
+MASTERING_MAX_LOSSLESS_BYTES = AUDIO_UPLOAD_MAX_BYTES
+MASTERING_MAX_LOSSY_BYTES = AUDIO_UPLOAD_MAX_BYTES
 MASTERING_PREVIEW_SECONDS = 30
 MASTERING_INTENSITIES = {"low", "medium", "high"}
 MASTERING_EQ_OPTIONS = {"brighter", "bright", "neutral", "warm", "warmer"}
@@ -33807,7 +33808,7 @@ async def create_mastering_job(
             extension=extension,
             label="Mastering audio",
             size_error_detail=(
-                "Lossless mastering files must be 250MB or smaller"
+                "Lossless mastering files must be 1GB or smaller"
                 if extension in MASTERING_LOSSLESS_EXTENSIONS
                 else "Compressed mastering files must be 50MB or smaller"
             ),
@@ -48939,7 +48940,7 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
         extension = validate_upload_file(
             file,
             allowed_extensions={"wav", "mp3", "flac", "m4a"},
-            max_bytes=200 * 1024 * 1024,
+            max_bytes=AUDIO_UPLOAD_MAX_BYTES,
             label="Audio file",
         )
 
@@ -48950,9 +48951,9 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
             bytes_written = await stream_upload_file_to_path(
                 file,
                 temp_path,
-                max_bytes=200 * 1024 * 1024,
+                max_bytes=AUDIO_UPLOAD_MAX_BYTES,
                 chunk_size=UPLOAD_STREAM_CHUNK_SIZE_BYTES,
-                size_error_detail="Audio file exceeds the 200MB upload limit",
+                size_error_detail="Audio file exceeds the 1GB upload limit",
                 extension=extension,
                 label="Audio file",
             )
@@ -49178,7 +49179,7 @@ TRACK_VARIANT_ASSET_CONFIG = {
         "size_field": "instrumental_alternate_size_bytes",
         "uploaded_at_field": "instrumental_alternate_uploaded_at",
         "allowed_extensions": {"wav", "mp3", "flac", "m4a", "aif", "aiff"},
-        "max_bytes": 200 * 1024 * 1024,
+        "max_bytes": AUDIO_UPLOAD_MAX_BYTES,
         "path_builder": get_track_instrumental_alternate_file_path,
         "candidate_builder": get_track_instrumental_alternate_file_candidates,
         "path_resolver": resolve_track_instrumental_alternate_path,
@@ -54985,7 +54986,7 @@ async def create_tools_content_id_application_with_audio(
         extension = validate_upload_file(
             file,
             allowed_extensions={"wav", "mp3", "flac", "m4a", "aiff", "aif"},
-            max_bytes=200 * 1024 * 1024,
+            max_bytes=AUDIO_UPLOAD_MAX_BYTES,
             label="Content ID audio file",
         )
         title = str(release.get("title") or "content-id-audio").strip()
@@ -54995,9 +54996,9 @@ async def create_tools_content_id_application_with_audio(
             content_id_audio_size_bytes = await stream_upload_file_to_path(
                 file,
                 temp_path,
-                max_bytes=200 * 1024 * 1024,
+                max_bytes=AUDIO_UPLOAD_MAX_BYTES,
                 chunk_size=UPLOAD_STREAM_CHUNK_SIZE_BYTES,
-                size_error_detail="Content ID audio file exceeds the 200MB upload limit",
+                size_error_detail="Content ID audio file exceeds the 1GB upload limit",
                 extension=extension,
                 label="Content ID audio file",
             )
@@ -55152,7 +55153,7 @@ async def create_tools_standalone_content_id_application(
 
     audio_extension = validate_upload_file(
         audio_file, allowed_extensions={"wav", "mp3", "flac", "m4a", "aiff", "aif"},
-        max_bytes=200 * 1024 * 1024, label="Content ID audio file",
+        max_bytes=AUDIO_UPLOAD_MAX_BYTES, label="Content ID audio file",
     )
     artwork_extension = validate_upload_file(
         artwork_file, allowed_extensions={"jpg", "jpeg", "png"},
@@ -55170,9 +55171,9 @@ async def create_tools_standalone_content_id_application(
     audio_temp_path = audio_path.with_name(f"{audio_path.name}.part")
     try:
         audio_size_bytes = await stream_upload_file_to_path(
-            audio_file, audio_temp_path, max_bytes=200 * 1024 * 1024,
+            audio_file, audio_temp_path, max_bytes=AUDIO_UPLOAD_MAX_BYTES,
             chunk_size=UPLOAD_STREAM_CHUNK_SIZE_BYTES,
-            size_error_detail="Content ID audio file exceeds the 200MB upload limit",
+            size_error_detail="Content ID audio file exceeds the 1GB upload limit",
             extension=audio_extension, label="Content ID audio file",
         )
         os.replace(audio_temp_path, audio_path)
@@ -56005,7 +56006,7 @@ async def create_acrcloud_scan_record(
     notes: str,
     user: dict,
     source: str,
-    max_bytes: int = 200 * 1024 * 1024,
+    max_bytes: int = AUDIO_UPLOAD_MAX_BYTES,
 ) -> dict:
     extension = validate_upload_file(
         file,
@@ -63135,7 +63136,7 @@ async def admin_create_full_ddex_test_release(request: Request):
             extension = validate_upload_file(
                 audio_file,
                 allowed_extensions={"wav", "mp3", "flac", "m4a"},
-                max_bytes=200 * 1024 * 1024,
+                max_bytes=AUDIO_UPLOAD_MAX_BYTES,
                 label=f"Track {index} audio file",
             )
             path = get_track_audio_file_path(release_id, index, extension)
@@ -63144,9 +63145,9 @@ async def admin_create_full_ddex_test_release(request: Request):
                 bytes_written = await stream_upload_file_to_path(
                     audio_file,
                     temp_path,
-                    max_bytes=200 * 1024 * 1024,
+                    max_bytes=AUDIO_UPLOAD_MAX_BYTES,
                     chunk_size=UPLOAD_STREAM_CHUNK_SIZE_BYTES,
-                    size_error_detail=f"Track {index} audio file exceeds the 200MB upload limit",
+                    size_error_detail=f"Track {index} audio file exceeds the 1GB upload limit",
                     extension=extension,
                     label=f"Track {index} audio file",
                 )

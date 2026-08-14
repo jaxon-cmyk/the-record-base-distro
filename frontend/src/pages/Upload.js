@@ -318,7 +318,7 @@ const uploadStepGuidance = {
     title: 'Build each track completely',
     description: 'Attach final assets, then review each track\'s audio, writers, artists, and production credits.',
     tips: [
-      'Upload WAV, MP3, FLAC, or M4A audio up to 200MB per track.',
+      'Upload WAV, MP3, FLAC, or M4A audio up to 1GB per track.',
       'Every track needs at least one legal songwriter name with Composer or Lyricist selected.',
       'Artwork is normalized to a square 3000x3000 delivery file while keeping your original release data.',
     ],
@@ -723,7 +723,7 @@ const buildArtistPrefill = (artist = {}, fallbackName = '') => ({
 
 const getDisplayTrackTitle = (track, index) => track.title?.trim() || `Track ${index + 1}`;
 const MAX_ARTWORK_BYTES = 15 * 1024 * 1024;
-const MAX_AUDIO_BYTES = 200 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 1 * 1024 * 1024 * 1024;
 const MAX_ATMOS_BYTES = 2 * 1024 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 5 * 1024 * 1024 * 1024;
 const MAX_AGREEMENT_BYTES = 20 * 1024 * 1024;
@@ -741,7 +741,7 @@ const validateAudioFile = (file) => {
   if (!file) return '';
   const extension = file.name.split('.').pop()?.toLowerCase();
   if (!['wav', 'mp3', 'flac', 'm4a'].includes(extension || '')) return 'Audio must be WAV, MP3, FLAC, or M4A.';
-  if (file.size > MAX_AUDIO_BYTES) return 'Audio must be 200MB or smaller.';
+  if (file.size > MAX_AUDIO_BYTES) return 'Audio must be 1GB or smaller.';
   return '';
 };
 
@@ -5348,7 +5348,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 <p className="text-xs text-gray-400 mt-1">
                   {primaryAssetFilesLocked
                     ? 'TRB must return it as Needs Fixes before masters can be replaced.'
-                    : 'Supported: WAV, MP3, FLAC, M4A up to 200MB each.'}
+                    : 'Supported: WAV, MP3, FLAC, M4A up to 1GB each.'}
                 </p>
               </div>
 
@@ -5895,7 +5895,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                           <p className="truncate text-sm font-medium text-white">
                             {track.instrumentalAlternateFile?.name || (track.existingInstrumentalAlternateUrl ? 'Existing instrumental alternate attached' : 'Choose instrumental alternate')}
                           </p>
-                          <p className="mt-1 text-xs text-gray-400">WAV, MP3, FLAC, or M4A up to 200MB.</p>
+                          <p className="mt-1 text-xs text-gray-400">WAV, MP3, FLAC, or M4A up to 1GB.</p>
                         </div>
                       </div>
                     </label>

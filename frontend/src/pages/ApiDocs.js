@@ -297,7 +297,7 @@ curl -X POST ${API_BASE_URL}/v1/releases/{release_id}/tracks/1/audio \\
         </div>
 
         <div className="mt-6 rounded-2xl border border-white/10 bg-surface p-5 text-sm leading-7 text-gray-300">
-          Artwork accepts JPG, JPEG, PNG, or WebP up to 15MB. Audio accepts WAV, MP3, FLAC, or M4A up to 200MB per track.
+            Artwork accepts JPG, JPEG, PNG, or WebP up to 15MB. Audio accepts WAV, MP3, FLAC, or M4A up to 1GB per track.
         </div>
       </section>
 

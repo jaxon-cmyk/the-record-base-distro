@@ -2127,7 +2127,7 @@ async def get_analytics(user=Depends(get_current_user)):
 @api.post("/upload")
 async def upload(file: UploadFile = File(...), kind: str = Form("any"), user=Depends(get_current_user)):
     normalized_kind = (kind or "any").strip().lower().replace(" ", "_")
-    max_bytes = 200 * 1024 * 1024 if normalized_kind == "audio" else 25 * 1024 * 1024 if normalized_kind in {"cover_art", "artwork", "image"} else 100 * 1024 * 1024
+    max_bytes = 1 * 1024 * 1024 * 1024 if normalized_kind == "audio" else 25 * 1024 * 1024 if normalized_kind in {"cover_art", "artwork", "image"} else 100 * 1024 * 1024
     data = await file.read()
     if len(data) > max_bytes:
         max_mb = max_bytes // (1024 * 1024)
