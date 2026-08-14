@@ -6,6 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../..
 import {
   ArrowRight,
   AlertTriangle,
+  Activity,
   Bot,
   Award,
   Banknote,
@@ -91,6 +92,7 @@ const sections = [
       { label: 'News', href: '/admin/news', icon: Megaphone, tone: 'from-orange-500/20 to-amber-400/10', roles: adminPanelRoles.news },
       { label: SOCIAL_PRODUCT_NAME, href: '/admin/social', icon: MessageSquare, tone: 'from-violet-500/20 to-blue-400/10', roles: adminPanelRoles.social },
       { label: 'Added Updates', href: '/admin/added-updates', icon: RefreshCw, tone: 'from-[#0070f3]/20 to-cyan-400/10', roles: adminPanelRoles.news },
+      { label: 'Status Page', href: '/admin/status', icon: Activity, tone: 'from-emerald-500/20 to-cyan-400/10', roles: adminPanelRoles.news },
       { label: 'Roadmap', href: '/admin/roadmap', icon: Rocket, tone: 'from-cyan-500/20 to-indigo-400/10', roles: adminPanelRoles.roadmap },
       { label: 'Marketing', href: '/admin/marketing', icon: Megaphone, tone: 'from-rose-500/20 to-pink-400/10', roles: adminPanelRoles.marketing },
       { label: 'Booking Calendar', href: '/admin/calendar', icon: CalendarDays, tone: 'from-blue-500/20 to-cyan-400/10', roles: adminPanelRoles.calendar },

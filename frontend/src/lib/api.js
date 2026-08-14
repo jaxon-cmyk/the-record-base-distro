@@ -1207,6 +1207,8 @@ export const adminAPI = {
   updateSiteAnnouncement: (data) => api.patch('/admin/site-announcement', data),
   getSiteUpdateNotice: () => api.get('/admin/site-update-notice'),
   updateSiteUpdateNotice: (data) => api.patch('/admin/site-update-notice', data),
+  getStatusComponents: () => api.get('/admin/status-components'),
+  updateStatusComponents: (data) => api.patch('/admin/status-components', data),
   getSocialModerationQueue: (status = 'pending_review', params = {}) => api.get('/admin/social/moderation-queue', { params: { status, ...params } }),
   getSocialPosts: (params = {}) => api.get('/admin/social/posts', { params }),
   reviewSocialPost: (id, data) => api.patch(`/admin/social/posts/${id}/review`, data),

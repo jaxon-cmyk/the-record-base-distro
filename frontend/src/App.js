@@ -161,6 +161,7 @@ const AdminMfeb = lazy(() => import("./pages/admin/Mafa"));
 const AdminAffiliates = lazy(() => import("./pages/admin/Affiliates"));
 const AdminNews = lazy(() => import("./pages/admin/News"));
 const AdminAddedUpdates = lazy(() => import("./pages/admin/AddedUpdates"));
+const AdminStatusComponents = lazy(() => import("./pages/admin/StatusComponents"));
 const AdminRoadmap = lazy(() => import("./pages/admin/Roadmap"));
 const AdminLegal = lazy(() => import("./pages/admin/Legal"));
 const AdminCompanyPolicies = lazy(() => import("./pages/admin/CompanyPolicies"));
@@ -1139,6 +1140,11 @@ function CoreApp() {
           <Route path="/admin/added-updates" element={
             <AdminRoute requiredRoles={adminPanelRoles.news}>
               <AdminAddedUpdates />
+            </AdminRoute>
+          } />
+          <Route path="/admin/status" element={
+            <AdminRoute requiredRoles={adminPanelRoles.news}>
+              <AdminStatusComponents />
             </AdminRoute>
           } />
           <Route path="/admin/roadmap" element={

@@ -5015,8 +5015,10 @@ def test_public_site_status_route_includes_overview_data(monkeypatch):
 
     class FakeSiteSettings:
         async def find_one(self, query, projection):
-            assert query == {"key": "global_announcement"}
             assert projection == {"_id": 0}
+            if query == {"key": "public_status_components"}:
+                return None
+            assert query == {"key": "global_announcement"}
             return {
                 "enabled": True,
                 "title": "Scheduled maintenance",
@@ -5043,6 +5045,46 @@ def test_public_site_status_route_includes_overview_data(monkeypatch):
     assert result["announcement"]["enabled"] is True
     assert "overview" in result
     assert result["overview"]["components"]
+
+
+def test_status_component_config_adds_adm_and_overrides_live_metadata():
+    live = [{
+        "key": "api-database",
+        "label": "API & Database",
+        "status": "operational",
+        "description": "Live check passed.",
+        "latency_ms": 12,
+        "checked_at": "2026-07-24T12:00:00+00:00",
+    }]
+    configured = [{
+        "key": "api-database",
+        "label": "Core API",
+        "status": "degraded",
+        "description": "Admin override.",
+    }]
+
+    merged = server.merge_status_component_configs(live, configured + server.DEFAULT_STATUS_COMPONENTS)
+
+    assert merged[0]["label"] == "Core API"
+    assert merged[0]["status"] == "degraded"
+    assert merged[0]["manual_override"] is True
+    assert any(component["key"] == "apple-digital-masters" for component in merged)
+
+
+def test_status_component_config_normalizes_unknown_status():
+    normalized = server.normalize_status_component_config({
+        "key": "  My New Service! ",
+        "label": " My New Service ",
+        "status": "unknown",
+        "description": " Details ",
+    })
+
+    assert normalized == {
+        "key": "my-new-service",
+        "label": "My New Service",
+        "status": "not_monitored",
+        "description": "Details",
+    }
 
 
 def test_totp_generation_matches_standard_six_digit_vector():
@@ -13343,4 +13385,3 @@ def test_find_bank_adjustment_target_user_prefers_object_id_lookup(monkeypatch):
 
     assert result == target
     assert users.queries == [{"_id": target_id}]
-

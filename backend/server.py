@@ -6185,6 +6185,90 @@ def serialize_site_update_notice(notice: Optional[dict]) -> dict:
     return serialized
 
 
+STATUS_COMPONENT_CONFIG_KEY = "public_status_components"
+STATUS_COMPONENT_STATUSES = {"operational", "degraded", "outage", "not_configured", "not_monitored"}
+DEFAULT_STATUS_COMPONENTS = [
+    {
+        "key": "apple-digital-masters",
+        "label": "Apple Digital Masters",
+        "status": "operational",
+        "description": "Apple Digital Masters mastering is available through an Apple-approved provider.",
+    },
+]
+
+
+class StatusComponentConfig(BaseModel):
+    key: str = Field(min_length=1, max_length=80)
+    label: str = Field(min_length=1, max_length=120)
+    status: str = Field(default="operational", max_length=32)
+    description: str = Field(default="", max_length=500)
+
+
+class AdminStatusComponentsUpdate(BaseModel):
+    components: List[StatusComponentConfig] = Field(default_factory=list)
+
+
+def normalize_status_component_config(component: dict) -> dict:
+    key = re.sub(r"[^a-z0-9-]+", "-", str(component.get("key") or "").strip().lower()).strip("-")
+    label = str(component.get("label") or key.replace("-", " ").title()).strip()
+    status = str(component.get("status") or "operational").strip().lower()
+    if status not in STATUS_COMPONENT_STATUSES:
+        status = "not_monitored"
+    return {
+        "key": key[:80],
+        "label": label[:120],
+        "status": status,
+        "description": str(component.get("description") or "").strip()[:500],
+    }
+
+
+def merge_status_component_configs(live_components: list[dict], configured_components: list[dict]) -> list[dict]:
+    configured = {
+        component["key"]: component
+        for component in (normalize_status_component_config(item) for item in configured_components)
+        if component.get("key")
+    }
+    merged = []
+    for live_component in live_components:
+        override = configured.pop(live_component.get("key"), None)
+        if not override:
+            merged.append(live_component)
+            continue
+        merged.append({
+            **live_component,
+            "label": override["label"],
+            "status": override["status"],
+            "description": override["description"] or live_component.get("description") or "",
+            "manual_override": True,
+        })
+    for component in configured.values():
+        merged.append({
+            **component,
+            "latency_ms": None,
+            "checked_at": None,
+            "manual_override": True,
+        })
+    return merged
+
+
+async def load_status_component_configs() -> list[dict]:
+    try:
+        stored = await db.site_settings.find_one({"key": STATUS_COMPONENT_CONFIG_KEY}, {"_id": 0, "components": 1})
+        configured = stored.get("components") if stored else None
+    except Exception:
+        logger.warning("Could not load public status component configuration", exc_info=True)
+        configured = None
+    configured = configured if isinstance(configured, list) else []
+    configured_by_key = {
+        component["key"]: component
+        for component in (normalize_status_component_config(item) for item in configured)
+        if component.get("key")
+    }
+    for default_component in DEFAULT_STATUS_COMPONENTS:
+        configured_by_key.setdefault(default_component["key"], default_component)
+    return list(configured_by_key.values())
+
+
 def build_public_status_components(*, maintenance_mode: bool, help_articles_count: int) -> list[dict]:
     return [
         {
@@ -53829,6 +53913,61 @@ async def admin_update_site_update_notice(payload: SiteUpdateNoticeUpdate, reque
     return serialize_site_update_notice(notice_doc)
 
 
+@api_router.get("/admin/status-components")
+async def admin_get_status_components(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "news")
+    try:
+        help_articles_count = await db.help_articles.count_documents({"published": True})
+        live_components = await get_live_status_components(help_articles_count=help_articles_count)
+    except Exception:
+        live_components = build_public_status_components(
+            maintenance_mode=MAINTENANCE_MODE,
+            help_articles_count=0,
+        )
+        logger.exception("Failed to refresh live status components for admin editor")
+    configured = await load_status_component_configs()
+    return {"components": merge_status_component_configs(live_components, configured)}
+
+
+@api_router.patch("/admin/status-components")
+async def admin_update_status_components(payload: AdminStatusComponentsUpdate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "news")
+
+    normalized = []
+    seen_keys = set()
+    for item in payload.components:
+        component = normalize_status_component_config(item.model_dump())
+        if not component["key"]:
+            raise HTTPException(status_code=400, detail="Each status service needs a key.")
+        if component["key"] in seen_keys:
+            raise HTTPException(status_code=400, detail=f"Duplicate status service key: {component['key']}")
+        seen_keys.add(component["key"])
+        normalized.append(component)
+
+    if "apple-digital-masters" not in seen_keys:
+        normalized.append(DEFAULT_STATUS_COMPONENTS[0])
+
+    now = utc_now().isoformat()
+    status_config = {
+        "key": STATUS_COMPONENT_CONFIG_KEY,
+        "components": normalized,
+        "updated_at": now,
+        "updated_by": user.get("email"),
+    }
+    await db.site_settings.update_one(
+        {"key": STATUS_COMPONENT_CONFIG_KEY},
+        {"$set": status_config},
+        upsert=True,
+    )
+    return {
+        "components": normalized,
+        "updated_at": now,
+        "updated_by": user.get("email"),
+    }
+
+
 @api_router.get("/public/legal-pages/{slug}")
 async def get_public_legal_page(slug: str):
     normalized_slug = slug.strip().lower()
@@ -70997,6 +71136,15 @@ async def get_public_site_status():
         )
         status_warnings.append("Live system probes could not be refreshed and fallback status data is being shown.")
         logger.exception("Failed to refresh live public status probes")
+
+    try:
+        live_components = merge_status_component_configs(
+            live_components,
+            await load_status_component_configs(),
+        )
+    except Exception:
+        status_warnings.append("Configured status service metadata could not be refreshed and may be temporarily stale.")
+        logger.exception("Failed to apply public status component configuration")
 
     overview = build_public_status_overview(
         maintenance_mode=MAINTENANCE_MODE,

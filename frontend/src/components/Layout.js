@@ -4,7 +4,7 @@ import { adminAPI, authAPI, labelSiteAPI, notificationsAPI, paymentsAPI, publicA
 import { adminPanelRoles, getAdminLandingPath, getAdminHomeLabel, userCanAccessAdminRoles } from './ProtectedRoute';
 import { Badge } from './ui/badge';
 import { 
-  LayoutDashboard, Music, Wallet, Users,
+  LayoutDashboard, Music, Wallet, Users, Activity,
   HelpCircle, LogOut, Menu, X, ChevronDown, Shield, ShieldCheck, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent, FileText, Video, Youtube, Sparkles, FileSearch, Phone, CalendarDays, UserRound, ShieldAlert, Search, AlertTriangle, Rocket, MessageSquare, Award, KeyRound, RefreshCw, Store, BadgeCheck, Loader2, AudioWaveform, Link2
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -62,6 +62,7 @@ const adminNavItems = [
   { path: '/admin/news', label: 'News', roles: adminPanelRoles.news, icon: Newspaper, group: 'Publishing' },
   { path: '/admin/social', label: SOCIAL_PRODUCT_NAME, roles: adminPanelRoles.social, icon: MessageSquare, group: 'Publishing' },
   { path: '/admin/added-updates', label: 'Added Updates', roles: adminPanelRoles.news, icon: RefreshCw, group: 'Publishing' },
+  { path: '/admin/status', label: 'Status Page', roles: adminPanelRoles.news, icon: Activity, group: 'Publishing' },
   { path: '/admin/roadmap', label: 'Roadmap', roles: adminPanelRoles.roadmap, icon: Rocket, group: 'Publishing' },
   { path: '/admin/marketing', label: 'Marketing', roles: adminPanelRoles.marketing, icon: Mail, group: 'Publishing' },
   { path: '/admin/calendar', label: 'Booking Calendar', roles: adminPanelRoles.calendar, icon: CalendarDays, group: 'Publishing' },
