@@ -73,8 +73,8 @@ const SERVICES = [
     serviceKey: 'jaxon_apple_digital_masters',
     title: 'Apple Digital Masters mastering',
     fit: 'I can prepare qualifying stereo masters for Apple Digital Masters delivery and provide the delivery-ready files for your distributor or label.',
-    price: 'Custom quote',
-    priceNote: 'Confirmed from the source files',
+    price: '$50–$100 / song',
+    priceNote: 'Typical range; final quote from the source files',
     turnaround: '5–7 business days',
     revisions: '1 QC revision',
     deliverables: ['24-bit delivery-ready master', 'Apple Digital Masters compatibility checks', 'File delivery only; distributor submission is not included'],
@@ -594,7 +594,7 @@ function FreelanceHome() {
         <div className="freelance-hero-copy">
           <SectionLabel>Jaxon West Creative · @hijaxonwest</SectionLabel>
           <h1>I make music.<br />I can help with yours.</h1>
-          <p>I take on Dolby Atmos mixes, selected features, company ads, and brand deals. If you send me a project, you’ll work directly with me.</p>
+          <p>I take on Apple Digital Masters mastering, Dolby Atmos mixes, selected features, company ads, and brand deals. ADM mastering is typically around $50–$100 per song, depending on the source files.</p>
           <div className="freelance-hero-actions">
             <Link to="/freelance/services">See what I do <ArrowRight size={18} /></Link>
             <Link to="/freelance/work"><Play size={16} fill="currentColor" /> Hear my music</Link>
@@ -710,6 +710,8 @@ function AppleDigitalMastersBadge() {
       <div>
         <strong>Apple Digital Masters provider</strong>
         <p>Jaxon West Music is approved by Apple as an Apple Digital Masters provider.</p>
+        <p className="freelance-adm-explainer">An Apple Digital Master is a high-resolution master prepared to preserve the recording’s detail through Apple’s encoding and delivery requirements.</p>
+        <p className="freelance-adm-price">Typical ADM mastering: $50–$100 per song.</p>
       </div>
     </div>
   );

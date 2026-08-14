@@ -97,14 +97,16 @@
 .freelance-hero-actions a:last-child:hover { border-color: var(--freelance-blue-soft); }
 .freelance-hero-note { display: flex; flex-wrap: wrap; margin-top: 28px; color: rgba(245, 247, 251, 0.5); font-size: 12px; }
 .freelance-hero-note span + span::before { margin: 0 11px; content: "/"; color: var(--freelance-blue); }
-.freelance-adm-badge { display: flex; width: min(560px, 100%); flex-direction: column; align-items: stretch; gap: 18px; margin-top: 30px; border: 1px solid var(--freelance-rule); background: rgba(13, 23, 34, 0.78); padding: clamp(24px, 4vw, 40px); }
-.freelance-adm-badge img { display: block; width: 1667px; max-width: 100%; height: auto; }
-.freelance-adm-badge strong { display: block; color: var(--freelance-white); font-size: 12px; font-weight: 800; letter-spacing: 0.02em; }
-.freelance-adm-badge p { margin-top: 5px; color: var(--freelance-slate); font-size: 11px; line-height: 1.45; }
-.freelance-adm-badge small { display: block; margin-top: 6px; color: var(--freelance-blue-soft); font-size: 10px; line-height: 1.35; }
-.freelance-hero-visual { display: grid; width: min(470px, 100%); min-width: 0; justify-self: end; grid-template-columns: 1fr; }
+.freelance-adm-badge { display: flex; width: min(340px, 100%); flex-direction: column; align-items: flex-start; gap: 12px; margin-top: 30px; border: 1px solid var(--freelance-rule); background: rgba(13, 23, 34, 0.72); padding: 18px; }
+.freelance-adm-badge img { display: block; width: 230px; max-width: 100%; height: auto; }
+.freelance-adm-badge strong { display: block; color: var(--freelance-white); font-size: 11px; font-weight: 800; letter-spacing: 0.02em; }
+.freelance-adm-badge p { margin-top: 4px; color: var(--freelance-slate); font-size: 10px; line-height: 1.45; }
+.freelance-adm-explainer { color: rgba(245, 247, 251, 0.62) !important; }
+.freelance-adm-price { color: var(--freelance-blue-soft) !important; }
+.freelance-hero-visual { display: grid; width: 100%; min-width: 0; align-self: start; justify-self: end; margin-top: 16px; grid-template-columns: 1fr; }
 .freelance-brand-card { display: block; overflow: hidden; border: 1px solid var(--freelance-rule); background: #fff; box-shadow: 0 28px 70px rgba(0, 0, 0, 0.34); }
 .freelance-brand-card img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: contain; }
+
 .freelance-portrait { position: relative; display: block; overflow: hidden; border: 1px solid var(--freelance-rule); background: var(--freelance-night); }
 .freelance-portrait-jaxon { align-self: start; }
 .freelance-portrait img { display: block; width: 100%; aspect-ratio: 4 / 5.2; object-fit: cover; filter: saturate(0.88) contrast(1.03); transition: filter 220ms ease; }
@@ -361,7 +363,7 @@
   .freelance-hero-copy > p { font-size: 16px; }
   .freelance-hero-note { display: grid; gap: 8px; }
   .freelance-hero-note span + span::before { display: none; }
-  .freelance-adm-badge { gap: 14px; }
+  .freelance-adm-badge { gap: 10px; padding: 14px; }
   .freelance-hero-visual { gap: 8px; }
   .freelance-portrait > span { padding: 10px; }
   .freelance-portrait > span small { display: none; }
