@@ -1,5 +1,9 @@
 # The Record Base
 
+## Jaxon West Music Admin
+
+`https://jaxonwestmusic.com/admin` is a separate owner-only project inbox for Jaxon West Music. Its owner-requested first-run password is stored only in the backend source. The server hashes it in MongoDB, burns it after its first successful login, and requires a new password before contact or email controls are available. Keep the first password private and do not reuse it anywhere else.
+
 ## Compliance Storage
 
 Tax forms are stored locally on the server under:

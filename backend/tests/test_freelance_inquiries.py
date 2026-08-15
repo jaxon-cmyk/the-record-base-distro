@@ -34,6 +34,73 @@ def test_freelance_inquiry_is_available_during_site_maintenance():
     assert "/api/public/freelance/inquiries" in server.MAINTENANCE_ALLOWED_API_PATHS
 
 
+def test_jaxon_west_music_admin_routes_are_first_party_and_available_during_maintenance():
+    assert "https://jaxonwestmusic.com" in server.build_cors_allow_origins()
+    assert "https://www.jaxonwestmusic.com" in server.build_cors_allow_origins()
+    assert {
+        "/api/freelance/admin/login",
+        "/api/freelance/admin/change-password",
+        "/api/freelance/admin/logout",
+        "/api/freelance/admin/session",
+        "/api/freelance/admin/inquiries",
+        "/api/freelance/admin/email",
+    }.issubset(server.MAINTENANCE_ALLOWED_API_PATHS)
+
+
+def test_jaxon_west_music_temporary_password_is_burned_after_first_login(monkeypatch):
+    credential = {
+        "key": server.FREELANCE_ADMIN_CREDENTIAL_KEY,
+        "password_hash": "test-hash",
+        "must_change_password": True,
+    }
+
+    class FakeCredentials:
+        def __init__(self, modified_count):
+            self.modified_count = modified_count
+
+        async def find_one(self, query, projection=None):
+            return credential
+
+        async def update_one(self, query, update, upsert=False):
+            return SimpleNamespace(modified_count=self.modified_count)
+
+    class FakeAttempts:
+        async def count_documents(self, query):
+            return 0
+
+        async def delete_many(self, query):
+            return SimpleNamespace(deleted_count=0)
+
+    request = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"))
+    payload = server.FreelanceAdminLoginRequest(password=server.FREELANCE_ADMIN_ONE_TIME_PASSWORD)
+    monkeypatch.setattr(server, "verify_password", lambda password, password_hash: True)
+
+    monkeypatch.setattr(
+        server,
+        "db",
+        SimpleNamespace(
+            freelance_admin_credentials=FakeCredentials(modified_count=1),
+            freelance_admin_login_attempts=FakeAttempts(),
+        ),
+    )
+    response = server.Response()
+    result = asyncio.run(server.login_freelance_admin(payload, request, response))
+    assert result == {"authenticated": False, "must_change_password": True}
+    assert server.FREELANCE_ADMIN_SETUP_COOKIE in response.headers["set-cookie"]
+
+    monkeypatch.setattr(
+        server,
+        "db",
+        SimpleNamespace(
+            freelance_admin_credentials=FakeCredentials(modified_count=0),
+            freelance_admin_login_attempts=FakeAttempts(),
+        ),
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(server.login_freelance_admin(payload, request, server.Response()))
+    assert exc_info.value.status_code == 403
+
+
 @pytest.mark.parametrize(
     "service_key",
     [

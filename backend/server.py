@@ -1230,6 +1230,8 @@ DEFAULT_CORS_ORIGINS = (
     "https://status.therecordbase.com",
     "https://store.therecordbase.com",
     "https://admin.therecordbase.com",
+    "https://jaxonwestmusic.com",
+    "https://www.jaxonwestmusic.com",
     "http://localhost:3000",
     "http://127.0.0.1:3000",
 )
@@ -32039,6 +32041,9 @@ STARTUP_INDEX_SPECS = [
     ("calendar_bookings", "created_at", {}),
     ("freelance_inquiries", [("ip_hash", 1), ("created_at", -1)], {}),
     ("freelance_inquiries", [("email", 1), ("created_at", -1)], {}),
+    ("freelance_admin_credentials", "key", {"unique": True}),
+    ("freelance_admin_login_attempts", [("ip_hash", 1), ("created_at", -1)], {}),
+    ("freelance_admin_email_campaigns", [("created_at", -1)], {}),
     ("artist_awards", [("award_key", 1), ("user_id", 1), ("release_id", 1)], {}),
     ("artist_awards", [("award_key", 1), ("user_id", 1)], {}),
     ("artist_awards", "created_at", {}),
@@ -32343,9 +32348,11 @@ async def csrf_protection_middleware(request: Request, call_next):
         auth_cookie_names = {
             "access_token",
             "refresh_token",
-            "alarm_access_token",
-            OWNER_VAULT_ACCESS_COOKIE,
-            OWNER_VAULT_FILE_ACCESS_COOKIE,
+        "alarm_access_token",
+        OWNER_VAULT_ACCESS_COOKIE,
+        OWNER_VAULT_FILE_ACCESS_COOKIE,
+        FREELANCE_ADMIN_ACCESS_COOKIE,
+        FREELANCE_ADMIN_SETUP_COOKIE,
         }
         if any(request.cookies.get(cookie_name) for cookie_name in auth_cookie_names):
             origin = (request.headers.get("origin") or "").strip()
@@ -32363,6 +32370,12 @@ async def csrf_protection_middleware(request: Request, call_next):
 MAINTENANCE_ALLOWED_API_PATHS = frozenset(
     {
         "/api/public/freelance/inquiries",
+        "/api/freelance/admin/login",
+        "/api/freelance/admin/change-password",
+        "/api/freelance/admin/logout",
+        "/api/freelance/admin/session",
+        "/api/freelance/admin/inquiries",
+        "/api/freelance/admin/email",
         "/api/public/site-status",
         "/api/public/music-note-badge-check",
     }
@@ -70660,6 +70673,24 @@ class FreelanceInquiryCreate(BaseModel):
     company_website: Optional[str] = Field(default=None, max_length=200)
 
 
+class FreelanceAdminLoginRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=512)
+
+
+class FreelanceAdminPasswordChangeRequest(BaseModel):
+    new_password: str = Field(min_length=12, max_length=512)
+
+
+class FreelanceAdminInquiryStatusUpdate(BaseModel):
+    status: Literal["new", "contacted", "in_progress", "completed", "closed"]
+
+
+class FreelanceAdminEmailRequest(BaseModel):
+    inquiry_ids: List[str] = Field(min_length=1, max_length=200)
+    subject: str = Field(min_length=3, max_length=180)
+    message: str = Field(min_length=3, max_length=6000)
+
+
 def _calendar_token_key() -> bytes:
     secret = os.environ.get("GOOGLE_CALENDAR_TOKEN_ENCRYPTION_SECRET", "").strip() or get_jwt_secret()
     return hashlib.sha256(secret.encode("utf-8")).digest()
@@ -70988,6 +71019,87 @@ FREELANCE_SERVICE_LABELS = {
 
 FREELANCE_INQUIRY_RECIPIENT_EMAIL = "jaxonswest@gmail.com"
 FREELANCE_INQUIRY_SENDER_EMAIL = "freelance@therecordbase.com"
+FREELANCE_ADMIN_CREDENTIAL_KEY = "jaxonwestmusic_owner"
+# Owner-requested first-run credential. It is only used to create the MongoDB
+# credential once, then the first successful login burns it and requires a new password.
+FREELANCE_ADMIN_ONE_TIME_PASSWORD = "jaxonwestmusic123"
+FREELANCE_ADMIN_ACCESS_COOKIE = "jwm_admin_access"
+FREELANCE_ADMIN_SETUP_COOKIE = "jwm_admin_setup"
+FREELANCE_ADMIN_ACCESS_TTL_SECONDS = 60 * 60 * 8
+FREELANCE_ADMIN_SETUP_TTL_SECONDS = 15 * 60
+
+
+def _freelance_admin_client_ip_hash(request: Request) -> str:
+    ip_address = request.client.host if request.client else "unknown"
+    return hmac.new(get_jwt_secret().encode("utf-8"), ip_address.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+async def _get_or_bootstrap_freelance_admin_credential() -> dict:
+    credential = await db.freelance_admin_credentials.find_one({"key": FREELANCE_ADMIN_CREDENTIAL_KEY}, {"_id": 0})
+    if credential:
+        return credential
+    now = utc_now().isoformat()
+    credential = {
+        "key": FREELANCE_ADMIN_CREDENTIAL_KEY,
+        "password_hash": hash_password(FREELANCE_ADMIN_ONE_TIME_PASSWORD),
+        "must_change_password": True,
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.freelance_admin_credentials.update_one(
+        {"key": FREELANCE_ADMIN_CREDENTIAL_KEY},
+        {"$setOnInsert": credential},
+        upsert=True,
+    )
+    return await db.freelance_admin_credentials.find_one({"key": FREELANCE_ADMIN_CREDENTIAL_KEY}, {"_id": 0}) or credential
+
+
+def _create_freelance_admin_token(token_type: str, ttl_seconds: int) -> str:
+    return create_signed_token({"type": token_type, "scope": "jaxonwestmusic_admin"}, ttl_seconds=ttl_seconds)
+
+
+def _set_freelance_admin_cookie(response: Response, key: str, token: str, max_age: int) -> None:
+    response.set_cookie(
+        key=key,
+        value=token,
+        httponly=True,
+        secure=COOKIE_SECURE,
+        samesite="strict",
+        path="/",
+        max_age=max_age,
+    )
+
+
+async def require_freelance_admin(request: Request) -> dict:
+    token = request.cookies.get(FREELANCE_ADMIN_ACCESS_COOKIE)
+    if not token:
+        raise HTTPException(status_code=401, detail="JaxonWestMusic admin login required")
+    try:
+        payload = jwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
+    except jwt.InvalidTokenError as exc:
+        raise HTTPException(status_code=401, detail="JaxonWestMusic admin login required") from exc
+    if payload.get("type") != "jaxonwestmusic_admin" or payload.get("scope") != "jaxonwestmusic_admin":
+        raise HTTPException(status_code=401, detail="Invalid JaxonWestMusic admin session")
+    credential = await _get_or_bootstrap_freelance_admin_credential()
+    if credential.get("must_change_password"):
+        raise HTTPException(status_code=401, detail="Change the temporary password before continuing")
+    return credential
+
+
+async def require_freelance_admin_setup(request: Request) -> dict:
+    token = request.cookies.get(FREELANCE_ADMIN_SETUP_COOKIE)
+    if not token:
+        raise HTTPException(status_code=401, detail="Temporary password confirmation required")
+    try:
+        payload = jwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
+    except jwt.InvalidTokenError as exc:
+        raise HTTPException(status_code=401, detail="Temporary password confirmation required") from exc
+    if payload.get("type") != "jaxonwestmusic_admin_setup" or payload.get("scope") != "jaxonwestmusic_admin":
+        raise HTTPException(status_code=401, detail="Invalid password setup session")
+    credential = await _get_or_bootstrap_freelance_admin_credential()
+    if not credential.get("must_change_password"):
+        raise HTTPException(status_code=400, detail="A permanent password is already configured")
+    return credential
 
 
 @api_router.post("/public/freelance/inquiries", status_code=201)
@@ -71078,6 +71190,115 @@ async def create_freelance_inquiry(payload: FreelanceInquiryCreate, request: Req
         "message": "Thanks — your project request was received.",
         "inquiry_id": inquiry_id,
     }
+
+
+@api_router.post("/freelance/admin/login")
+async def login_freelance_admin(payload: FreelanceAdminLoginRequest, request: Request, response: Response):
+    ip_hash = _freelance_admin_client_ip_hash(request)
+    cutoff = (utc_now() - timedelta(minutes=15)).isoformat()
+    attempts = await db.freelance_admin_login_attempts.count_documents({"ip_hash": ip_hash, "created_at": {"$gte": cutoff}})
+    if attempts >= 8:
+        raise HTTPException(status_code=429, detail="Too many login attempts. Please wait 15 minutes.")
+    credential = await _get_or_bootstrap_freelance_admin_credential()
+    if not verify_password(payload.password, credential.get("password_hash") or ""):
+        await db.freelance_admin_login_attempts.insert_one({"id": str(uuid.uuid4()), "ip_hash": ip_hash, "created_at": utc_now().isoformat()})
+        raise HTTPException(status_code=401, detail="Incorrect password")
+    await db.freelance_admin_login_attempts.delete_many({"ip_hash": ip_hash})
+    if credential.get("must_change_password"):
+        consumed = await db.freelance_admin_credentials.update_one(
+            {
+                "key": FREELANCE_ADMIN_CREDENTIAL_KEY,
+                "must_change_password": True,
+                "temporary_password_consumed_at": {"$exists": False},
+            },
+            {"$set": {"temporary_password_consumed_at": utc_now().isoformat()}},
+        )
+        if not consumed.modified_count:
+            raise HTTPException(
+                status_code=403,
+                detail="The temporary password has already been used. Complete password setup in the original browser session.",
+            )
+        _set_freelance_admin_cookie(response, FREELANCE_ADMIN_SETUP_COOKIE, _create_freelance_admin_token("jaxonwestmusic_admin_setup", FREELANCE_ADMIN_SETUP_TTL_SECONDS), FREELANCE_ADMIN_SETUP_TTL_SECONDS)
+        return {"authenticated": False, "must_change_password": True}
+    _set_freelance_admin_cookie(response, FREELANCE_ADMIN_ACCESS_COOKIE, _create_freelance_admin_token("jaxonwestmusic_admin", FREELANCE_ADMIN_ACCESS_TTL_SECONDS), FREELANCE_ADMIN_ACCESS_TTL_SECONDS)
+    return {"authenticated": True, "must_change_password": False}
+
+
+@api_router.post("/freelance/admin/change-password")
+async def change_freelance_admin_password(payload: FreelanceAdminPasswordChangeRequest, request: Request, response: Response):
+    await require_freelance_admin_setup(request)
+    await db.freelance_admin_credentials.update_one(
+        {"key": FREELANCE_ADMIN_CREDENTIAL_KEY},
+        {"$set": {"password_hash": hash_password(payload.new_password), "must_change_password": False, "updated_at": utc_now().isoformat()}},
+    )
+    response.delete_cookie(FREELANCE_ADMIN_SETUP_COOKIE, path="/", secure=COOKIE_SECURE, samesite="strict")
+    _set_freelance_admin_cookie(response, FREELANCE_ADMIN_ACCESS_COOKIE, _create_freelance_admin_token("jaxonwestmusic_admin", FREELANCE_ADMIN_ACCESS_TTL_SECONDS), FREELANCE_ADMIN_ACCESS_TTL_SECONDS)
+    return {"authenticated": True, "must_change_password": False}
+
+
+@api_router.post("/freelance/admin/logout")
+async def logout_freelance_admin(response: Response):
+    response.delete_cookie(FREELANCE_ADMIN_ACCESS_COOKIE, path="/", secure=COOKIE_SECURE, samesite="strict")
+    response.delete_cookie(FREELANCE_ADMIN_SETUP_COOKIE, path="/", secure=COOKIE_SECURE, samesite="strict")
+    return {"ok": True}
+
+
+@api_router.get("/freelance/admin/session")
+async def get_freelance_admin_session(request: Request):
+    await require_freelance_admin(request)
+    return {"authenticated": True}
+
+
+@api_router.get("/freelance/admin/inquiries")
+async def get_freelance_admin_inquiries(request: Request):
+    await require_freelance_admin(request)
+    inquiries = await db.freelance_inquiries.find({}, {"_id": 0, "ip_hash": 0}).sort("created_at", -1).to_list(1000)
+    return {"items": inquiries, "total": len(inquiries)}
+
+
+@api_router.patch("/freelance/admin/inquiries/{inquiry_id}")
+async def update_freelance_admin_inquiry(inquiry_id: str, payload: FreelanceAdminInquiryStatusUpdate, request: Request):
+    await require_freelance_admin(request)
+    result = await db.freelance_inquiries.update_one({"id": inquiry_id}, {"$set": {"status": payload.status, "updated_at": utc_now().isoformat()}})
+    if not result.matched_count:
+        raise HTTPException(status_code=404, detail="Inquiry not found")
+    return {"ok": True, "status": payload.status}
+
+
+@api_router.post("/freelance/admin/email")
+async def email_freelance_inquirers(payload: FreelanceAdminEmailRequest, request: Request):
+    await require_freelance_admin(request)
+    inquiry_ids = list(dict.fromkeys(item.strip() for item in payload.inquiry_ids if item.strip()))
+    inquiries = await db.freelance_inquiries.find({"id": {"$in": inquiry_ids}}, {"_id": 0, "email": 1, "name": 1}).to_list(len(inquiry_ids))
+    recipients = {}
+    for inquiry in inquiries:
+        email = str(inquiry.get("email") or "").strip().lower()
+        if email:
+            recipients[email] = inquiry.get("name") or "there"
+    if not recipients:
+        raise HTTPException(status_code=400, detail="Choose at least one valid inquiry recipient")
+    subject = re.sub(r"[\r\n]+", " ", payload.subject).strip()
+    body = escape(payload.message.strip()).replace("\n", "<br />")
+    sent, failed = 0, []
+    for email, name in recipients.items():
+        html = f"""
+        <div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 620px; margin: 0 auto; background: #101114; color: #f7f2e8; padding: 32px; border-radius: 18px;\">
+            <p style=\"margin: 0 0 8px; color: #8fb9ff; font-size: 12px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;\">Jaxon West Music</p>
+            <h2 style=\"margin: 0 0 20px; font-size: 24px;\">Hi {escape(str(name))},</h2>
+            <div style=\"color: #d9e1ee; font-size: 15px; line-height: 1.7;\">{body}</div>
+        </div>
+        """
+        try:
+            result = await send_notification_email(email, subject, html, include_standard_footer=False, from_email=FREELANCE_INQUIRY_SENDER_EMAIL)
+            if result is None:
+                failed.append(email)
+            else:
+                sent += 1
+        except Exception:
+            logger.exception("JaxonWestMusic admin email failed for %s", email)
+            failed.append(email)
+    await db.freelance_admin_email_campaigns.insert_one({"id": str(uuid.uuid4()), "subject": subject, "message": payload.message.strip(), "inquiry_ids": inquiry_ids, "recipient_count": len(recipients), "sent_count": sent, "failed_emails": failed, "created_at": utc_now().isoformat()})
+    return {"sent": sent, "failed": len(failed), "recipients": len(recipients)}
 
 
 @api_router.get("/public/calendar/availability")

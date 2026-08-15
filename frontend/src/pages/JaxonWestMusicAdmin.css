@@ -1,0 +1,148 @@
+.jwm-admin-auth,
+.jwm-admin {
+  min-height: 100vh;
+  background: #111318;
+  color: #f5f7fb;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.jwm-admin-auth {
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.jwm-admin-auth section {
+  width: min(100%, 420px);
+  padding: 34px;
+  background: #1a1d24;
+  border: 1px solid #303641;
+  border-radius: 8px;
+}
+
+.jwm-admin-auth p,
+.jwm-admin header p,
+.jwm-admin-heading p,
+.jwm-admin-compose > div p {
+  margin: 0 0 8px;
+  color: #82aefc;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+.jwm-admin-auth h1,
+.jwm-admin header h1,
+.jwm-admin h2 {
+  margin: 0;
+  color: #f8fafc;
+  letter-spacing: 0;
+}
+
+.jwm-admin-auth h1 { font-size: 30px; }
+.jwm-admin-auth span { display: block; margin-top: 12px; color: #aeb7c6; line-height: 1.5; }
+.jwm-admin-auth form { display: grid; gap: 16px; margin-top: 26px; }
+
+.jwm-admin label,
+.jwm-admin-auth label {
+  display: grid;
+  gap: 7px;
+  color: #cbd3df;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.jwm-admin input,
+.jwm-admin textarea,
+.jwm-admin select,
+.jwm-admin-auth input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid #3b4350;
+  border-radius: 5px;
+  background: #101217;
+  color: #f7f9fc;
+  font: inherit;
+}
+
+.jwm-admin input,
+.jwm-admin-auth input,
+.jwm-admin select { min-height: 42px; padding: 9px 11px; }
+.jwm-admin textarea { min-height: 210px; padding: 12px; line-height: 1.5; resize: vertical; }
+.jwm-admin input:focus,
+.jwm-admin textarea:focus,
+.jwm-admin select:focus,
+.jwm-admin-auth input:focus { outline: 2px solid #73a6ff; outline-offset: 1px; }
+
+.jwm-admin button,
+.jwm-admin-auth button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: #77a9ff;
+  color: #0c1320;
+  font: inherit;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.jwm-admin button:hover:not(:disabled),
+.jwm-admin-auth button:hover:not(:disabled) { background: #9bbfff; }
+.jwm-admin button:disabled,
+.jwm-admin-auth button:disabled { cursor: not-allowed; opacity: .48; }
+.jwm-admin-auth [role="alert"], .jwm-admin-error { margin: 0; color: #ff9a9a; line-height: 1.45; }
+
+.jwm-admin { padding: 32px clamp(20px, 5vw, 80px) 56px; }
+.jwm-admin header,
+.jwm-admin-grid { max-width: 1180px; margin: 0 auto; }
+.jwm-admin header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; padding-bottom: 26px; border-bottom: 1px solid #2d333d; }
+.jwm-admin header h1 { font-size: 30px; }
+.jwm-admin header > div:last-child { display: flex; gap: 9px; }
+.jwm-admin-icon { width: 40px; padding: 0; }
+.jwm-admin-logout { padding: 0 12px; background: transparent !important; color: #d4dbe5 !important; border-color: #46505f !important; }
+
+.jwm-admin-summary { display: flex; flex-wrap: wrap; gap: 10px; max-width: 1180px; margin: 22px auto; }
+.jwm-admin-summary > div { display: inline-flex; align-items: center; gap: 8px; min-height: 39px; padding: 0 12px; border: 1px solid #303641; border-radius: 5px; background: #191c22; color: #bbc5d3; font-size: 13px; }
+.jwm-admin-summary svg { color: #87b2ff; }
+.jwm-admin-summary strong { color: #fff; }
+
+.jwm-admin-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(330px, .9fr); gap: 20px; align-items: start; }
+.jwm-admin-inbox, .jwm-admin-compose { border: 1px solid #303641; border-radius: 7px; background: #191c22; }
+.jwm-admin-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px; border-bottom: 1px solid #303641; }
+.jwm-admin h2 { font-size: 18px; }
+.jwm-admin-heading button { min-height: 32px; padding: 0 10px; background: transparent; color: #b8cdfb; border-color: #435272; font-size: 12px; }
+
+.jwm-admin-inbox article { display: grid; grid-template-columns: 20px minmax(0, 1fr) 118px; align-items: center; gap: 12px; padding: 15px 17px; border-bottom: 1px solid #2b3039; }
+.jwm-admin-inbox article:last-of-type { border-bottom: 0; }
+.jwm-admin-inbox article.is-selected { background: #202a3b; }
+.jwm-admin-inbox article > input { width: 16px; height: 16px; min-height: 0; accent-color: #7aaaff; }
+.jwm-admin-contact { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.jwm-admin-contact strong { color: #f6f8fb; overflow-wrap: anywhere; }
+.jwm-admin-contact span { color: #9eacc1; font-size: 12px; overflow-wrap: anywhere; text-align: right; }
+.jwm-admin-inbox article p, .jwm-admin-inbox article small { display: block; margin: 5px 0 0; color: #aeb9ca; font-size: 13px; }
+.jwm-admin-inbox article small { color: #7f8c9e; font-size: 12px; }
+.jwm-admin-inbox select { min-height: 34px; padding: 5px 7px; font-size: 12px; }
+.jwm-admin-empty { padding: 26px 18px; color: #aab4c3; }
+
+.jwm-admin-compose { display: grid; gap: 16px; padding: 20px; }
+.jwm-admin-compose > div { padding-bottom: 14px; border-bottom: 1px solid #303641; }
+.jwm-admin-compose h2 { display: flex; align-items: center; gap: 8px; }
+.jwm-admin-compose h2 svg { color: #87b2ff; }
+.jwm-admin-notice { margin: 0; color: #82e7b4; line-height: 1.45; }
+.jwm-admin-compose > button { width: 100%; }
+
+@media (max-width: 820px) {
+  .jwm-admin { padding: 22px 14px 40px; }
+  .jwm-admin header { align-items: center; }
+  .jwm-admin header h1 { font-size: 25px; }
+  .jwm-admin-grid { grid-template-columns: 1fr; }
+  .jwm-admin-inbox article { grid-template-columns: 20px minmax(0, 1fr); }
+  .jwm-admin-inbox select { grid-column: 2; width: 100%; }
+  .jwm-admin-contact { display: grid; gap: 3px; }
+  .jwm-admin-contact span { text-align: left; }
+}

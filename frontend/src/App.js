@@ -67,6 +67,7 @@ const CMGAdmin = lazy(() => import("./pages/CMGAdmin"));
 const OurDesigns = lazy(() => import("./pages/OurDesigns"));
 const PublicDemo = lazy(() => import("./pages/PublicDemo"));
 const Freelance = lazy(() => import("./pages/Freelance"));
+const JaxonWestMusicAdmin = lazy(() => import("./pages/JaxonWestMusicAdmin"));
 const CaseStudies = lazy(() => import("./pages/CaseStudies"));
 const BookDemo = lazy(() => import("./pages/BookDemo"));
 const BookCalendar = lazy(() => import("./pages/BookCalendar"));
@@ -1241,11 +1242,13 @@ function CoreApp() {
 }
 
 function App() {
-  const isFreelancePath =
-    typeof window !== 'undefined' &&
-    (window.location.pathname === '/freelance' || window.location.pathname.startsWith('/freelance/'));
+  const isBrowser = typeof window !== 'undefined';
+  const pathname = isBrowser ? window.location.pathname : '';
+  const isJaxonWestMusicHost = isBrowser && ['jaxonwestmusic.com', 'www.jaxonwestmusic.com'].includes(window.location.hostname.toLowerCase());
+  const isFreelancePath = pathname === '/freelance' || pathname.startsWith('/freelance/');
+  const isJaxonWestMusicAdminPath = isJaxonWestMusicHost && (pathname === '/admin' || pathname.startsWith('/admin/'));
 
-  if (isFreelancePath) {
+  if (isFreelancePath || isJaxonWestMusicAdminPath) {
     return (
       <AppErrorBoundary>
         <BrowserRouter>
@@ -1253,6 +1256,7 @@ function App() {
           <Suspense fallback={<RouteLoadingFallback />}>
             <Routes>
               <Route path="/freelance/*" element={<Freelance />} />
+              <Route path="/admin/*" element={<JaxonWestMusicAdmin />} />
             </Routes>
           </Suspense>
         </BrowserRouter>
