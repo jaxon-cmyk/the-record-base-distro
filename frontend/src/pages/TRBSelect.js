@@ -14,6 +14,7 @@ import { toast } from '../components/ui/sonner';
 const navLinks = [
   { to: '/pricing', label: 'Pricing' },
   { to: '/compare', label: 'Compare' },
+  { to: '/trb-music-group', label: 'TRB Music Group' },
   { to: '/contact', label: 'Contact' },
 ];
 
@@ -21,10 +22,10 @@ const levels = [
   {
     id: 'trb_core',
     name: 'TRB Core',
-    eyebrow: 'Imprint access',
+    eyebrow: 'Partnership access',
     accent: 'from-[#0070f3] to-teal-300',
-    summary: 'For independent artists and emerging labels that fit the TRB Select imprint and need clean all-store delivery.',
-    features: ['Independent artists or labels', 'Unlimited artists', 'All-store distribution', 'TRB Select label line', '100% royalties'],
+    summary: 'For independent artists and emerging labels that want a higher-touch partnership while staying independent.',
+    features: ['Independent artists or labels', 'Unlimited artists', 'All-store distribution', 'Artist/label release identity', '100% royalties'],
   },
   {
     id: 'trb_grow',
@@ -39,14 +40,14 @@ const levels = [
     name: 'TRB Select',
     eyebrow: 'Roster support',
     accent: 'from-[#0070f3] to-[#9fc8ff]',
-    summary: 'For stronger independent artists, labels, and rosters with clear catalog activity, audience traction, or operational needs.',
+    summary: 'For stronger independent artists, labels, and rosters with clear catalog activity, audience traction, or operational needs. A separate TRB Music Group signing is only by agreement.',
     features: ['Everything in Grow', 'Independent artist or label roster support', 'Team workflow', 'Catalog visibility', 'Shared release process'],
   },
 ];
 
 const services = [
   'Distribution',
-  'TRB Select analytics',
+  'TRB Select partnership analytics',
   'A&R discovery',
   'Artist rep',
   'Campaign prep',
@@ -60,7 +61,7 @@ const reviewSignals = [
   'Release quality and metadata readiness',
   'Monthly listeners and audience momentum',
   'Independent artist or label roster activity',
-  'Catalog fit for the TRB Select imprint',
+  'Catalog fit for the TRB Select partnership',
   'Roster size and release frequency',
   'Rights clarity and account standing',
   'How much support the workflow needs',
@@ -72,11 +73,11 @@ const stageDetails = [
     planId: 'trb_core',
     level: 'Core',
     headline: 'For independent artists and labels with a clear trajectory.',
-    body: 'Core is the entry lane into TRB Select. It is for artists or labels building listeners, catalog quality, and a story that fits the Select imprint.',
+    body: 'Core is the entry lane into TRB Select. It is for artists or labels building listeners, catalog quality, and a story that fits the partnership.',
     determines: 'Release quality, clean rights, listener growth, metadata readiness, and whether the project fits TRB Select.',
     support: [
-      { title: 'Distribution', body: 'All-store delivery under the TRB Select imprint, with releases credited through the Select lane.' },
-      { title: 'TRB Select analytics', body: 'Streaming, store, and catalog signals help us understand what is gaining traction.' },
+      { title: 'Distribution', body: 'All-store delivery through The Record Base while the artist or label keeps its own release identity.' },
+      { title: 'TRB Select partnership analytics', body: 'Streaming, store, and catalog signals help us understand what is gaining traction.' },
       { title: 'A&R discovery', body: 'We watch for artists and labels that are building fans in interesting ways.' },
     ],
   },
@@ -102,7 +103,7 @@ const stageDetails = [
     determines: 'Audience scale, listener consistency, roster size, catalog performance, release cadence, team needs, and overall fit for deeper support.',
     support: [
       { title: 'Roster workflow', body: 'Team and catalog structure for artists, labels, managers, and operators running multiple releases.' },
-      { title: 'Catalog strategy', body: 'A broader look at releases, timing, metadata, and how the account should grow inside TRB Select.' },
+      { title: 'Catalog strategy', body: 'A broader look at releases, timing, metadata, and how the account should grow through TRB Select.' },
       { title: 'Marketing support', body: 'More hands-on campaign direction when the project has the momentum to justify it.' },
     ],
   },
@@ -182,7 +183,7 @@ export default function TRBSelect() {
 
   useDocumentMeta({
     title: 'TRB Select | The Record Base',
-    description: 'Learn how the paid TRB Select program works for independent artists and labels, including Core, Grow, and Select levels assigned after application review.',
+    description: 'Learn how TRB Select works as an independent artist partnership operated by TRB Music Group, with Core, Grow, and roster-support levels assigned after review.',
     canonicalPath: '/trb-select',
     structuredData: createBreadcrumbSchema([
       { name: 'Home', path: '/' },
@@ -227,13 +228,36 @@ export default function TRBSelect() {
   return (
     <PublicPageShell
       eyebrow="TRB Select"
-      title={<>A paid imprint program with Core, Grow, and Select levels.</>}
-      description="TRB Select is a paid application program for independent artists and labels that should release under the TRB Select imprint. Fit, level, and pricing are confirmed after review based on listener signals, roster activity, release momentum, and support needs."
+      title={<>A selective partnership with a real path to TRB Music Group.</>}
+      description="TRB Select is the higher-touch partnership program operated by TRB Music Group. Artists and labels can receive enhanced distribution, marketing assistance, release strategy, playlist pitching, and priority support while retaining their independence. A TRB Music Group signing is a separate label agreement."
       primaryCta={{ to: '#request', label: 'Apply to TRB Select' }}
       secondaryCta={{ to: '/pricing', label: 'Back to Pricing' }}
       navLinks={navLinks}
       heroAside={<TRBSelectMap selectedLevel={selectedLevel} onSelectLevel={selectLevel} />}
     >
+      <section className="border-y border-white/10 bg-background text-white">
+        <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+          <div className="mx-auto max-w-3xl text-center">
+            <p className="text-sm uppercase tracking-[0.28em] text-teal-200">Three clear relationships</p>
+            <h2 className="mt-4 font-unbounded text-3xl font-black sm:text-4xl">One path, three meanings.</h2>
+            <p className="mt-5 text-lg leading-8 text-gray-300">TRB Select is a partnership step—not an automatic record deal. TRB Music Group is reserved for artists who receive a separate label agreement.</p>
+          </div>
+          <div className="mt-10 grid gap-4 md:grid-cols-3">
+            {[
+              { name: 'The Record Base Artist', eyebrow: 'Distribution platform', body: 'Uses The Record Base to distribute music without being signed to or represented by TRB Music Group.', tone: 'border-white/10 bg-white/[0.03]' },
+              { name: 'TRB Select Artist', eyebrow: 'Selective partnership', body: 'Receives higher-touch services such as release strategy, marketing assistance, playlist pitching, and priority support while retaining independence.', tone: 'border-teal-300/30 bg-teal-300/[0.06]' },
+              { name: 'TRB Music Group Artist', eyebrow: 'Record label relationship', body: 'Has an actual TRB Music Group label agreement and a deeper investment in artist development, A&R, marketing, and releases.', tone: 'border-[#9fc8ff]/30 bg-[#9fc8ff]/[0.06]' },
+            ].map((relationship, index) => (
+              <div key={relationship.name} className={`rounded-3xl border p-6 ${relationship.tone}`}>
+                <p className="text-xs uppercase tracking-[0.2em] text-[#9fc8ff]">0{index + 1} · {relationship.eyebrow}</p>
+                <h3 className="mt-4 font-unbounded text-xl font-black text-white">{relationship.name}</h3>
+                <p className="mt-4 text-sm leading-7 text-gray-300">{relationship.body}</p>
+              </div>
+            ))}
+          </div>
+          <p className="mt-8 text-center font-unbounded text-lg font-black text-white sm:text-xl">The Record Base → TRB Select → TRB Music Group</p>
+        </div>
+      </section>
       <section className="relative overflow-hidden border-y border-white/10 bg-[#06080d] text-white">
         <div className="absolute inset-0 opacity-60 [background-image:radial-gradient(circle_at_50%_0%,rgba(0,112,243,0.22),transparent_34%),radial-gradient(circle_at_80%_80%,rgba(20,184,166,0.16),transparent_28%)]" />
         <div className="relative mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8">
@@ -241,7 +265,7 @@ export default function TRBSelect() {
             <p className="text-sm uppercase tracking-[0.28em] text-[#9fc8ff]">How It Works</p>
             <h2 className="mt-4 font-unbounded text-4xl font-black sm:text-5xl">No size fits all.</h2>
             <p className="mt-6 text-lg leading-9 text-gray-300">
-              TRB Select is designed to build long-term careers for independent artists and labels, with different levels at different stages.
+              TRB Select is designed to build long-term careers for independent artists and labels without treating partnership support as an automatic signing.
             </p>
           </div>
 
@@ -301,7 +325,7 @@ export default function TRBSelect() {
               ))}
             </div>
             <p className="mx-auto mt-20 max-w-4xl font-unbounded text-3xl font-black leading-tight text-white sm:text-4xl">
-              At every stage, TRB Select artists and labels keep ownership, creative control, flexible support, and a real path to move up when the signals are there.
+              The relationship can progress from The Record Base distribution, to TRB Select partnership, to a separate TRB Music Group label agreement when both sides want that deeper commitment.
             </p>
           </div>
         </div>
@@ -360,9 +384,10 @@ export default function TRBSelect() {
             <Music className="h-8 w-8 text-[#9fc8ff]" />
             <h2 className="mt-5 font-unbounded text-3xl font-black">Release identity</h2>
             <p className="mt-4 text-lg leading-8 text-gray-300">
-              TRB Select releases are meant to read as part of the Select imprint. That means release metadata can use TRB Select as the locked imprint line instead of a custom label name.
+              TRB Select releases keep the artist or label’s release identity. The Record Base handles distribution, while TRB Music Group is reserved for artists who sign a separate label agreement.
             </p>
-            <p className="mt-8 font-unbounded text-3xl font-black">Provided to YouTube by TRB Select</p>
+            <p className="mt-8 font-unbounded text-3xl font-black">℗ 2026 [Artist or Artist Label]</p>
+            <p className="mt-3 text-sm text-gray-400">Distributed by The Record Base · TRB Select partnership</p>
           </div>
           <div className="rounded-3xl border border-white/10 bg-surface p-8">
             <ShieldCheck className="h-8 w-8 text-teal-300" />

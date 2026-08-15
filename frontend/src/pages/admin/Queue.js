@@ -1421,6 +1421,9 @@ export default function AdminQueue({ sandboxMode = false }) {
                       <p className="text-sm text-white font-mono">
                         Provided to YouTube by {release.label_name}
                       </p>
+                      {release.relationship_display_name && (
+                        <p className="mt-1 text-xs text-teal-200">Relationship preset: {release.relationship_display_name}</p>
+                      )}
                       <p className="text-xs text-gray-400 mt-1">
                         {release.p_line} • {release.c_line}
                       </p>

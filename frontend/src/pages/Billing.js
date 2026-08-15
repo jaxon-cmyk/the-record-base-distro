@@ -12,9 +12,9 @@ import { isManualReviewActive } from '../lib/manualReview';
 const PAID_PLAN_ORDER = ['musician', 'trb_core', 'trb_grow', 'trb_select', 'musician_pro', 'label', 'api_portal'];
 const PLAN_DESCRIPTIONS = {
   musician: '1 artist, all stores, 100% royalties, and The Record Base label line.',
-  trb_core: 'TRB Select Core level with unlimited artists, all stores, 100% royalties, and the TRB Select label line.',
-  trb_grow: 'TRB Select Grow level with unlimited artists, priority handling, and growth prep.',
-  trb_select: 'TRB Select level with unlimited artists, priority handling, and roster support.',
+  trb_core: 'TRB Select Core partnership with unlimited artists, all stores, 100% royalties, and independent release identity.',
+  trb_grow: 'TRB Select Grow partnership with unlimited artists, priority handling, and growth prep.',
+  trb_select: 'TRB Select roster-support partnership with unlimited artists, priority handling, and team workflow.',
   musician_pro: '5 roster artists, custom label branding, all stores, and 100% royalties.',
   label: 'Unlimited roster artists, custom branding, team tools, split tools, and all stores.',
   api_portal: '5 roster artists, 1 primary label node, direct API keys, and ingestion rails.',

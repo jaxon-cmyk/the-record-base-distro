@@ -52,7 +52,7 @@ const audienceGuides = [
   {
     eyebrow: 'Growing creators',
     title: 'Apply to TRB Select',
-    body: 'Apply to the paid TRB Select program when you want a selective imprint lane. The accepted level depends on listeners, roster activity, release momentum, and support needs.',
+    body: 'Apply to TRB Select when you want a higher-touch partnership while keeping your independent artist or label identity. The accepted level depends on listeners, roster activity, release momentum, and support needs.',
     planId: 'trb_select',
     cta: 'Jump to TRB Select',
   },
@@ -103,9 +103,9 @@ const planPerks = {
     'Unlimited artists',
     'All-store distribution',
     '100% royalties',
-    'TRB Select imprint',
-    'Provided to YouTube by TRB Select',
-    'Locked P-Line and C-Line under TRB Select',
+    'Independent artist/label release identity',
+    'Distributed by The Record Base',
+    'Selective partnership support',
     'Paid program access',
     'Unlimited releases',
     'Unlimited lyrics',
@@ -122,8 +122,8 @@ const planPerks = {
     'Unlimited artists',
     'All-store distribution',
     '100% royalties',
-    'TRB Select imprint',
-    'Provided to YouTube by TRB Select',
+    'Independent artist/label release identity',
+    'Distributed by The Record Base',
     'Paid program access',
     'Priority release handling',
     'Growth checklist and campaign prep',
@@ -140,8 +140,8 @@ const planPerks = {
     'Unlimited artists',
     'All-store distribution',
     '100% royalties',
-    'TRB Select imprint',
-    'Provided to YouTube by TRB Select',
+    'Independent artist/label release identity',
+    'Distributed by The Record Base',
     'Paid program access',
     'Select roster support',
     'Priority release handling',
@@ -279,16 +279,16 @@ const allPricingShowcasePlans = [
     badgeTone: 'border-teal-400/30 text-teal-200 bg-teal-400/10',
     surface: 'bg-[#0b1b1a]',
     buttonClass: 'bg-teal-400 hover:bg-teal-300 text-black',
-    description: 'A paid selective-imprint program for independent artists and labels. Pricing and level are confirmed after application review.',
+    description: 'A selective partnership program operated by TRB Music Group for independent artists and labels. Artists keep their identity unless they separately sign a TRB Music Group label agreement.',
     cta: 'Apply to TRB Select',
     ctaAction: 'trb_select',
     layer: 'team',
-    bestFor: 'Artists, managers, labels, and rosters that want to release under the TRB Select imprint',
-    solves: 'Provides a paid TRB Select relationship with the support level matched during review.',
+    bestFor: 'Artists, managers, labels, and rosters ready for higher-touch partnership support',
+    solves: 'Provides enhanced distribution, campaign support, release strategy, and priority handling without automatically making the artist a signed label artist.',
     levels: [
-      { name: 'TRB Core', text: 'TRB Select imprint, all-store delivery, unlimited artists.' },
+      { name: 'TRB Core', text: 'Entry partnership with all-store delivery and independent release identity.' },
       { name: 'TRB Grow', text: 'Core plus priority release handling and growth prep.' },
-      { name: 'Select', text: 'Grow plus deeper roster support, team workflow, and catalog visibility.' },
+      { name: 'TRB Music Group', text: 'Separate record-label relationship for artists who receive an actual signing agreement.' },
     ],
     features: planPerks.trb_select,
   },
@@ -383,7 +383,7 @@ const suiteLayerMeta = {
 const inquiryContent = {
   trb_core: {
     title: 'Apply to Paid TRB Select',
-    intro: 'TRB Core is the entry level of the paid TRB Select program. Fit and pricing are confirmed after review.',
+    intro: 'TRB Core is the entry level of the TRB Select partnership. Fit and pricing are confirmed after review.',
     icon: Music,
     submitLabel: 'Apply to TRB Select',
     successTitle: 'TRB Select Application Sent',
@@ -391,7 +391,7 @@ const inquiryContent = {
   },
   trb_grow: {
     title: 'Apply to Paid TRB Select',
-    intro: 'TRB Grow is the campaign-support level of the paid TRB Select program. Fit and pricing are confirmed after review.',
+    intro: 'TRB Grow is the campaign-support level of the TRB Select partnership. Fit and pricing are confirmed after review.',
     icon: ArrowRight,
     submitLabel: 'Apply to TRB Select',
     successTitle: 'TRB Select Application Sent',
@@ -399,7 +399,7 @@ const inquiryContent = {
   },
   trb_select: {
     title: 'Apply to Paid TRB Select',
-    intro: 'TRB Select is a paid selective program with Core, Grow, and Select levels. Tell us about your music, roster, and momentum so we can review fit, level, and pricing with you.',
+    intro: 'TRB Select is a selective partnership with Core, Grow, and deeper roster-support levels. TRB Music Group is a separate signing path, not an automatic result of applying.',
     icon: Building2,
     submitLabel: 'Apply to TRB Select',
     successTitle: 'TRB Select Application Sent',
@@ -441,7 +441,7 @@ const pricingShowcaseFeatures = [
     values: { artist: true, musician: true, trb_core: false, trb_grow: false, trb_select: false, musician_pro: false, label: false, api_portal: false, enterprise: false },
   },
   {
-    label: 'TRB Select label line',
+    label: 'Independent release identity under TRB Select',
     values: { artist: false, musician: false, trb_core: true, trb_grow: true, trb_select: true, musician_pro: false, label: false, api_portal: false, enterprise: false },
   },
   {
@@ -851,7 +851,7 @@ export default function Pricing() {
               Pick the plan that matches your workload.
             </h1>
             <p className="text-lg text-gray-400 max-w-3xl mx-auto">
-              Start free, move up as your release work grows, or choose Label when you need a roster, team tools, and API access. TRB Select is a separate paid application program.
+                Start free, move up as your release work grows, or choose Label when you need a roster, team tools, and API access. TRB Select is a separate paid partnership program, while TRB Music Group is the label relationship.
             </p>
             <div className="mx-auto mt-8 flex max-w-3xl flex-col items-center justify-between gap-4 rounded-lg border border-[#0070f3]/25 bg-[#0070f3]/10 px-5 py-4 text-left sm:flex-row">
               <div>
@@ -899,7 +899,7 @@ export default function Pricing() {
               <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">Plan logic</p>
               <h2 className="mt-2 font-unbounded text-3xl font-bold text-white">Each upgrade should solve a more serious release problem.</h2>
               <p className="mt-4 text-sm leading-7 text-gray-400">
-                Artist keeps free releases limited. Musician opens all stores. Musician Pro adds a small roster and custom label identity. Label adds unlimited artists, team tools, splits, and API access. TRB Select stays a separate paid program with Core, Grow, and Select levels under one imprint.
+                Artist keeps free releases limited. Musician opens all stores. Musician Pro adds a small roster and custom label identity. Label adds unlimited artists, team tools, splits, and API access. TRB Select stays a separate paid partnership program with Core, Grow, and deeper roster-support levels, while TRB Music Group is the separate label relationship.
               </p>
               <div className="mt-6">
                 <Link to="/product-suite">
@@ -1147,10 +1147,10 @@ export default function Pricing() {
                 Built for growth
               </div>
               <h3 className="mt-5 font-unbounded text-2xl font-bold text-white">
-                Label carries the operational load, while TRB Select remains its own paid program.
+                Label carries the operational load, TRB Select adds selective partnership support, and TRB Music Group is the separate record-label relationship.
               </h3>
               <p className="mt-4 text-sm leading-7 text-gray-400">
-                Artist stays free and limited, Musician opens all stores, Musician Pro adds custom label control, and Label adds unlimited artists, team workflow, splits, and API ingestion. Enterprise white-label and QC access can be added to a Label account, while TRB Select has its own paid application path.
+                Artist stays free and limited, Musician opens all stores, Musician Pro adds custom label control, and Label adds unlimited artists, team workflow, splits, and API ingestion. Enterprise white-label and QC access can be added to a Label account, while TRB Select has its own paid partnership path and TRB Music Group handles actual label signings.
               </p>
               <div className="mt-6 space-y-3">
                 {[
@@ -1250,7 +1250,7 @@ export default function Pricing() {
               },
               {
                 q: "What's the difference between Musician, Musician Pro, Label, and TRB Select?",
-                a: 'Musician keeps one artist but unlocks all stores and 100% royalties. Musician Pro adds five artist profiles with custom label branding. Label adds unlimited artists, team workflow, royalty splits, and API access. TRB Select is a separate paid application program with Core, Grow, and Select support levels under the TRB Select imprint.',
+                a: 'Musician keeps one artist but unlocks all stores and 100% royalties. Musician Pro adds five artist profiles with custom label branding. Label adds unlimited artists, team workflow, royalty splits, and API access. TRB Select is a separate paid partnership with Core, Grow, and deeper roster-support levels. TRB Music Group is the separate record-label path for artists who receive a signing agreement.',
               },
               {
                 q: 'What does the Label plan include?',

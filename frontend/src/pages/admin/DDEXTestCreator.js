@@ -15,6 +15,30 @@ const defaultTrack = {
   explicit: false,
 };
 
+const relationshipPresets = {
+  the_record_base: {
+    label: 'The Record Base — distribution platform',
+    provider: 'The Record Base',
+    pLine: (year) => `${year} [Artist or Artist Label]`,
+    cLine: (year) => `${year} [Artist or Artist Label]`,
+    helper: 'Distribution-only relationship. The artist or label retains release ownership identity.',
+  },
+  trb_select: {
+    label: 'TRB Select — partnership program',
+    provider: 'TRB Select',
+    pLine: (year) => `${year} [Artist or Artist Label]`,
+    cLine: (year) => `${year} [Artist or Artist Label]`,
+    helper: 'Higher-touch partnership. This does not represent an automatic record-label signing.',
+  },
+  trb_music_group: {
+    label: 'TRB Music Group — record label',
+    provider: 'TRB Music Group',
+    pLine: (year) => `${year} TRB Music Group`,
+    cLine: (year) => `${year} TRB Music Group`,
+    helper: 'Use only for an artist with an actual TRB Music Group label agreement.',
+  },
+};
+
 const initialForm = {
   title: 'DDEX Test Release',
   artist_name: 'TRB Test Artist',
@@ -24,6 +48,7 @@ const initialForm = {
   release_date: new Date().toISOString().slice(0, 10),
   upc: '123456789012',
   artwork_url: 'https://picsum.photos/seed/trb-ddex-test/3000/3000',
+  relationship_preset: 'the_record_base',
   label_name: 'The Record Base',
   p_line: `${new Date().getFullYear()} The Record Base`,
   c_line: `${new Date().getFullYear()} The Record Base`,
@@ -63,6 +88,18 @@ export default function AdminDDEXTestCreator() {
 
   const updateField = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }));
+  };
+
+  const applyRelationshipPreset = (preset) => {
+    const nextPreset = relationshipPresets[preset] || relationshipPresets.the_record_base;
+    const year = new Date().getFullYear();
+    setForm((current) => ({
+      ...current,
+      relationship_preset: preset,
+      label_name: nextPreset.provider,
+      p_line: nextPreset.pLine(year),
+      c_line: nextPreset.cLine(year),
+    }));
   };
 
   const updateTrack = (index, field, value) => {
@@ -241,6 +278,14 @@ export default function AdminDDEXTestCreator() {
                 </Field>
               </div>
               <div className="mt-4 grid gap-4 md:grid-cols-2">
+                <Field label="Relationship preset" helper={relationshipPresets[form.relationship_preset]?.helper}>
+                  <select value={form.relationship_preset} onChange={(event) => applyRelationshipPreset(event.target.value)} className="h-10 w-full rounded-md border border-white/10 bg-black/30 px-3 text-sm text-white">
+                    {Object.entries(relationshipPresets).map(([value, preset]) => <option key={value} value={value}>{preset.label}</option>)}
+                  </select>
+                </Field>
+                <Field label="Provided to YouTube by">
+                  <Input value={relationshipPresets[form.relationship_preset]?.provider || form.label_name} readOnly className="border-white/10 bg-black/30 text-white/70" />
+                </Field>
                 <Field label="P-line">
                   <Input value={form.p_line} onChange={(event) => updateField('p_line', event.target.value)} className="border-white/10 bg-black/30 text-white" required />
                 </Field>

@@ -361,6 +361,10 @@ export const planInquiryAPI = {
   getAll: () => api.get('/plans/inquiries'),
 };
 
+export const trbMusicGroupAPI = {
+  submit: (data) => api.post('/public/trb-music-group/submissions', data),
+};
+
 export const publicAPI = {
   submitTakedownRequest: (data) => api.post('/public/takedown-request', data),
   preSave: (releaseId, data) => api.post(`/public/releases/${releaseId}/pre-save`, data),

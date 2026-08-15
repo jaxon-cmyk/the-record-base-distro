@@ -16,6 +16,7 @@ import { getCurrentHostname, isPortalSubdomain, shouldLookupWhiteLabelPortalByHo
 const Home = lazy(() => import("./pages/Home"));
 const Pricing = lazy(() => import("./pages/Pricing"));
 const TRBSelect = lazy(() => import("./pages/TRBSelect"));
+const TRBMusicGroup = lazy(() => import("./pages/TRBMusicGroup"));
 const Giveaway = lazy(() => import("./pages/Giveaway"));
 const MusicNoteBadge = lazy(() => import("./pages/MusicNoteBadge"));
 const Compare = lazy(() => import("./pages/Compare"));
@@ -618,6 +619,7 @@ function CoreApp() {
           <Route path="/" element={<HomeRoute />} />
           <Route path="/pricing" element={<Pricing />} />
           <Route path="/trb-select" element={<TRBSelect />} />
+          <Route path="/trb-music-group" element={<TRBMusicGroup />} />
           <Route path="/select" element={<Navigate to="/trb-select" replace />} />
           <Route path="/giveaway" element={<Giveaway />} />
           <Route path="/compare" element={<Compare />} />

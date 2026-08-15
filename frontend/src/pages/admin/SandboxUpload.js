@@ -38,9 +38,34 @@ const initialForm = {
   upc: '',
   pLine: `${new Date().getFullYear()} The Record Base`,
   cLine: `${new Date().getFullYear()} The Record Base`,
+  relationshipPreset: 'the_record_base',
   notes: 'Delivery API sandbox API test release. Hidden from public catalog.',
   submitToQueue: true,
   tracks: [defaultTrack()],
+};
+
+const relationshipPresets = {
+  the_record_base: {
+    label: 'The Record Base — distribution platform',
+    provider: 'The Record Base',
+    pLine: (year) => `${year} [Artist or Artist Label]`,
+    cLine: (year) => `${year} [Artist or Artist Label]`,
+    helper: 'Distribution-only relationship. The artist or label retains release ownership identity.',
+  },
+  trb_select: {
+    label: 'TRB Select — partnership program',
+    provider: 'TRB Select',
+    pLine: (year) => `${year} [Artist or Artist Label]`,
+    cLine: (year) => `${year} [Artist or Artist Label]`,
+    helper: 'Higher-touch partnership. This does not represent an automatic record-label signing.',
+  },
+  trb_music_group: {
+    label: 'TRB Music Group — record label',
+    provider: 'TRB Music Group',
+    pLine: (year) => `${year} TRB Music Group`,
+    cLine: (year) => `${year} TRB Music Group`,
+    helper: 'Use only for an artist with an actual TRB Music Group label agreement.',
+  },
 };
 
 function Field({ label, children, helper }) {
@@ -109,6 +134,17 @@ export default function AdminSandboxUpload() {
 
   const updateField = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }));
+  };
+
+  const applyRelationshipPreset = (preset) => {
+    const nextPreset = relationshipPresets[preset] || relationshipPresets.the_record_base;
+    const year = new Date().getFullYear();
+    setForm((current) => ({
+      ...current,
+      relationshipPreset: preset,
+      pLine: nextPreset.pLine(year),
+      cLine: nextPreset.cLine(year),
+    }));
   };
 
   const updateTrack = (index, field, value) => {
@@ -185,6 +221,7 @@ export default function AdminSandboxUpload() {
       const { data } = await adminAPI.createSandboxRelease({
         release: releasePayload,
         notes: form.notes,
+        relationship_preset: form.relationshipPreset,
       });
       const releaseId = data.id;
 
@@ -481,6 +518,14 @@ export default function AdminSandboxUpload() {
           </div>
 
           <div className="grid gap-4 md:grid-cols-2">
+            <Field label="Relationship preset" helper={relationshipPresets[form.relationshipPreset]?.helper}>
+              <select value={form.relationshipPreset} onChange={(event) => applyRelationshipPreset(event.target.value)} className="flex h-10 w-full rounded-md border border-white/10 bg-surface px-3 py-2 text-sm text-white focus:outline-none focus:ring-1 focus:ring-[#0070f3]">
+                {Object.entries(relationshipPresets).map(([value, preset]) => <option key={value} value={value}>{preset.label}</option>)}
+              </select>
+            </Field>
+            <Field label="Provided to YouTube by">
+              <Input value={relationshipPresets[form.relationshipPreset]?.provider || 'The Record Base'} readOnly className="bg-surface border-white/10 text-white/70" />
+            </Field>
             <Field label="P line">
               <Input value={form.pLine} onChange={(event) => updateField('pLine', event.target.value)} className="bg-surface border-white/10 text-white" />
             </Field>

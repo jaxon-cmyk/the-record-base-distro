@@ -138,11 +138,11 @@ def test_plan_compliance_rules_match_new_catalog():
     assert trb_core_rules["royalty_split"] == 100
     assert trb_core_rules["artist_limit"] is None
     assert trb_core_rules["distribution_target"] == "all_stores"
-    assert trb_core_rules["custom_pline_cline"] is False
+    assert trb_core_rules["custom_pline_cline"] is True
 
     trb_select_rules = server.get_plan_compliance_rules("trb_select")
     assert trb_select_rules["artist_limit"] is None
-    assert trb_select_rules["custom_pline_cline"] is False
+    assert trb_select_rules["custom_pline_cline"] is True
 
     musician_pro_rules = server.get_plan_compliance_rules("musician_pro")
     assert musician_pro_rules["artist_limit"] == 5
@@ -252,7 +252,7 @@ def test_branding_access_forced_for_artist_and_musician_allowed_pro_plus():
         "active_paid_plan": "trb_core",
         "has_paid_subscription": True,
         "label_name": "Ignored Label",
-    }) == "TRB Select"
+    }) == "The Record Base"
     assert server.has_branding_access({
         "role": "artist",
         "plan": "musician_pro",

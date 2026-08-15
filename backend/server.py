@@ -195,7 +195,6 @@ PLAN_CATALOG = {
         "custom_branding": False,
         "distribution_target": "all_stores",
         "self_serve_checkout": False,
-        "imprint_name": "TRB Select",
     },
     "trb_grow": {
         "display_name": "TRB Grow",
@@ -205,7 +204,6 @@ PLAN_CATALOG = {
         "custom_branding": False,
         "distribution_target": "all_stores",
         "self_serve_checkout": False,
-        "imprint_name": "TRB Select",
     },
     "trb_select": {
         "display_name": "TRB Select",
@@ -215,7 +213,6 @@ PLAN_CATALOG = {
         "custom_branding": False,
         "distribution_target": "all_stores",
         "self_serve_checkout": False,
-        "imprint_name": "TRB Select",
     },
     "musician_pro": {
         "display_name": "Musician Pro",
@@ -4557,6 +4554,91 @@ async def create_plan_inquiry(user: Optional[dict], inquiry: "PlanInquiryCreate"
     return serialize_partner_application(app_doc)
 
 
+def normalize_public_submission_url(value: Optional[str], field_name: str, required: bool = False) -> Optional[str]:
+    normalized = (value or "").strip()
+    if not normalized:
+        if required:
+            raise HTTPException(status_code=400, detail=f"{field_name} is required")
+        return None
+    parsed = urlparse(normalized)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise HTTPException(status_code=400, detail=f"{field_name} must be a valid http or https link")
+    return normalized
+
+
+async def create_trb_music_group_submission(submission: "TRBMusicGroupSubmissionCreate", request: Request):
+    if submission.website_trap:
+        # Quietly accept the honeypot path so simple bots do not learn the field exists.
+        return {"message": "Submission received"}
+    if not submission.rights_confirmed:
+        raise HTTPException(status_code=400, detail="Please confirm that you have the right to submit this music.")
+
+    submitted = {
+        "id": str(uuid.uuid4()),
+        "artist_name": submission.artist_name.strip(),
+        "contact_name": (submission.contact_name or "").strip() or None,
+        "contact_email": str(submission.contact_email).strip().lower(),
+        "location": (submission.location or "").strip() or None,
+        "genre": (submission.genre or "").strip() or None,
+        "music_link": normalize_public_submission_url(submission.music_link, "Music link", required=True),
+        "spotify_url": normalize_public_submission_url(submission.spotify_url, "Spotify link"),
+        "apple_music_url": normalize_public_submission_url(submission.apple_music_url, "Apple Music link"),
+        "instagram_url": normalize_public_submission_url(submission.instagram_url, "Instagram link"),
+        "tiktok_url": normalize_public_submission_url(submission.tiktok_url, "TikTok link"),
+        "youtube_url": normalize_public_submission_url(submission.youtube_url, "YouTube link"),
+        "website_url": normalize_public_submission_url(submission.website_url, "Website link"),
+        "artist_bio": (submission.artist_bio or "").strip() or None,
+        "submission_notes": (submission.submission_notes or "").strip() or None,
+        "status": "new",
+        "source": "public_trb_music_group",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.trb_music_group_submissions.insert_one(submitted)
+
+    def email_value(value: Optional[str]) -> str:
+        return escape(value or "Not provided")
+
+    profile_links = [
+        ("Music link", submitted["music_link"]),
+        ("Spotify", submitted.get("spotify_url")),
+        ("Apple Music", submitted.get("apple_music_url")),
+        ("Instagram", submitted.get("instagram_url")),
+        ("TikTok", submitted.get("tiktok_url")),
+        ("YouTube", submitted.get("youtube_url")),
+        ("Website", submitted.get("website_url")),
+    ]
+    profile_rows = "".join(
+        f'<tr><td style="padding:8px 12px;color:#667085;white-space:nowrap;">{escape(label)}</td>'
+        f'<td style="padding:8px 12px;"><a href="{escape(url)}" style="color:#1677ff;">{escape(url)}</a></td></tr>'
+        for label, url in profile_links if url
+    )
+    email_html = f"""
+    <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#101828;line-height:1.6;">
+      <h2 style="margin-bottom:4px;">New TRB Music Group submission</h2>
+      <p style="margin-top:0;color:#667085;">An artist submitted their profile for consideration.</p>
+      <table style="border-collapse:collapse;margin:20px 0;">
+        <tr><td style="padding:8px 12px;color:#667085;">Artist</td><td style="padding:8px 12px;"><strong>{email_value(submitted['artist_name'])}</strong></td></tr>
+        <tr><td style="padding:8px 12px;color:#667085;">Contact</td><td style="padding:8px 12px;">{email_value(submitted.get('contact_name'))} · <a href="mailto:{email_value(submitted['contact_email'])}">{email_value(submitted['contact_email'])}</a></td></tr>
+        <tr><td style="padding:8px 12px;color:#667085;">Location</td><td style="padding:8px 12px;">{email_value(submitted.get('location'))}</td></tr>
+        <tr><td style="padding:8px 12px;color:#667085;">Genre</td><td style="padding:8px 12px;">{email_value(submitted.get('genre'))}</td></tr>
+      </table>
+      <h3>Profile and music links</h3>
+      <table style="border-collapse:collapse;border:1px solid #e4e7ec;">{profile_rows}</table>
+      <h3>Artist bio</h3>
+      <p>{email_value(submitted.get('artist_bio'))}</p>
+      <h3>Submission notes</h3>
+      <p>{email_value(submitted.get('submission_notes'))}</p>
+    </div>
+    """
+    await send_notification_email(
+        os.environ.get("TRB_MUSIC_GROUP_SUBMISSION_EMAIL", "jaxonswest@gmail.com"),
+        f"TRB Music Group submission · {submitted['artist_name']}",
+        email_html,
+        reply_to_email=submitted["contact_email"],
+    )
+    return {"message": "Submission received"}
+
+
 async def get_approved_enterprise_application_for_user(user: dict, application_id: Optional[str] = None) -> Optional[dict]:
     user_id = user.get("_id")
     user_email = (user.get("email") or "").lower().strip()
@@ -6046,6 +6128,7 @@ async def build_public_sitemap_entries() -> list[dict]:
         build_sitemap_url_entry("/news", changefreq="daily", priority="0.8"),
         build_sitemap_url_entry("/careers", changefreq="weekly", priority="0.7"),
         build_sitemap_url_entry("/contact", changefreq="monthly", priority="0.6"),
+        build_sitemap_url_entry("/trb-music-group", changefreq="monthly", priority="0.7"),
         build_sitemap_url_entry("/takedown", changefreq="monthly", priority="0.4"),
         build_sitemap_url_entry("/privacy-policy", changefreq="yearly", priority="0.3"),
         build_sitemap_url_entry("/terms-of-service", changefreq="yearly", priority="0.3"),
@@ -6552,7 +6635,7 @@ def get_plan_terms_body() -> str:
     return "\n".join([
         f"{PLAN_CATALOG['artist']['display_name']} ({PLAN_CATALOG['artist']['price']}): 90% royalties, 1 artist, The Record Base label line, limited TikTok, Instagram, Facebook, and YouTube/YouTube Music delivery.",
         f"{PLAN_CATALOG['musician']['display_name']} ({PLAN_CATALOG['musician']['price']}): 100% royalties, 1 artist, The Record Base label line, all-store delivery.",
-        f"{PLAN_CATALOG['trb_select']['display_name']} ({PLAN_CATALOG['trb_select']['price']}): selective Core, Grow, and Select levels with 100% royalties, unlimited artists, TRB Select label line, all-store delivery, priority options, and roster support.",
+        f"{PLAN_CATALOG['trb_select']['display_name']} ({PLAN_CATALOG['trb_select']['price']}): selective Core, Grow, and deeper roster-support partnership levels with 100% royalties, unlimited artists, independent release identity, all-store delivery, priority options, and roster support. TRB Music Group is the separate label relationship.",
         f"{PLAN_CATALOG['musician_pro']['display_name']} ({PLAN_CATALOG['musician_pro']['price']}): 100% royalties, 5 artists, custom label name, all-store delivery.",
         f"{PLAN_CATALOG['label']['display_name']} ({PLAN_CATALOG['label']['price']}): 100% royalties, unlimited artists, custom label name, all-store delivery, API keys, and ingestion access.",
         f"{PLAN_CATALOG['api_portal']['display_name']} ({PLAN_CATALOG['api_portal']['price']}): 100% royalties, 5 artists, 1 primary label node, API keys, and ingestion rails.",
@@ -28114,7 +28197,9 @@ def get_plan_compliance_rules(plan: Optional[str]) -> dict:
         "royalty_split": catalog.get("royalty_split", 90),
         "priority_upload_queue": normalized in {"partner", "api_portal", "enterprise"},
         "multi_artist_profiles": get_plan_artist_limit(normalized) != 1,
-        "custom_pline_cline": plan_has_custom_branding(normalized),
+        # TRB Select is a partnership, not a signing. Let the artist or label
+        # retain its own P-Line/C-Line while The Record Base handles delivery.
+        "custom_pline_cline": normalized in TRB_SELECT_PROGRAM_PLANS or plan_has_custom_branding(normalized),
         "artist_limit": get_plan_artist_limit(normalized),
         "distribution_target": catalog.get("distribution_target", "all_stores"),
     }
@@ -28374,6 +28459,7 @@ class CatalogMigrationCreate(BaseModel):
 class AdminSandboxReleaseCreate(BaseModel):
     release: ReleaseCreate
     notes: Optional[str] = None
+    relationship_preset: Optional[str] = "the_record_base"
 
 
 class ReleaseUpdate(BaseModel):
@@ -28597,6 +28683,7 @@ class AdminDdexTestReleaseCreate(BaseModel):
     label_name: Optional[str] = Field(default="The Record Base", max_length=160)
     p_line: Optional[str] = Field(default=None, max_length=240)
     c_line: Optional[str] = Field(default=None, max_length=240)
+    relationship_preset: Optional[str] = Field(default="the_record_base", max_length=40)
     explicit: Optional[bool] = False
     tracks: List[AdminDdexTestTrackCreate] = []
 
@@ -31406,6 +31493,25 @@ class PlanInquiryCreate(BaseModel):
     admin_3_email: Optional[EmailStr] = None
     terms_accepted: Optional[bool] = None
     description: str
+
+
+class TRBMusicGroupSubmissionCreate(BaseModel):
+    artist_name: str = Field(min_length=1, max_length=160)
+    contact_name: Optional[str] = Field(default=None, max_length=160)
+    contact_email: EmailStr
+    location: Optional[str] = Field(default=None, max_length=160)
+    genre: Optional[str] = Field(default=None, max_length=160)
+    music_link: str = Field(min_length=1, max_length=2000)
+    spotify_url: Optional[str] = Field(default=None, max_length=2000)
+    apple_music_url: Optional[str] = Field(default=None, max_length=2000)
+    instagram_url: Optional[str] = Field(default=None, max_length=2000)
+    tiktok_url: Optional[str] = Field(default=None, max_length=2000)
+    youtube_url: Optional[str] = Field(default=None, max_length=2000)
+    website_url: Optional[str] = Field(default=None, max_length=2000)
+    artist_bio: Optional[str] = Field(default=None, max_length=4000)
+    submission_notes: Optional[str] = Field(default=None, max_length=4000)
+    rights_confirmed: bool = False
+    website_trap: Optional[str] = Field(default=None, max_length=200)
 
 
 DEVELOPER_API_ALLOWED_SCOPES = {
@@ -36172,6 +36278,9 @@ async def create_plan_inquiry_endpoint(inquiry: PlanInquiryCreate, request: Requ
     return {"message": "Inquiry submitted", "inquiry": created}
 
 
+api_router.add_api_route("/public/trb-music-group/submissions", create_trb_music_group_submission, methods=["POST"])
+
+
 @api_router.get("/plans/inquiries")
 async def get_plan_inquiry_history(request: Request):
     user = await get_current_user(request)
@@ -37253,11 +37362,21 @@ async def create_admin_sandbox_release(payload: AdminSandboxReleaseCreate, reque
     user = await get_current_user(request)
     require_admin_panel_access(user, "queue")
 
+    relationship_presets = {
+        "the_record_base": "The Record Base",
+        "trb_select": "TRB Select",
+        "trb_music_group": "TRB Music Group",
+    }
+    relationship_preset = (payload.relationship_preset or "the_record_base").strip().lower()
+    if relationship_preset not in relationship_presets:
+        raise HTTPException(status_code=400, detail="Invalid relationship preset.")
+
     now = datetime.now(timezone.utc).isoformat()
     result = await create_release_for_user(
         payload.release,
         request,
         user,
+        label_context={"brand_name": relationship_presets[relationship_preset]},
         extra_fields={
             "toolost_sandbox_test": True,
             "sandbox_test_release": True,
@@ -37268,6 +37387,8 @@ async def create_admin_sandbox_release(payload: AdminSandboxReleaseCreate, reque
             "hidden_from_catalog": True,
             "catalog_hidden_at": now,
             "catalog_hidden_by": str(user.get("_id") or ""),
+            "relationship_preset": relationship_preset,
+            "relationship_display_name": relationship_presets[relationship_preset],
             "admin_internal_notes": (payload.notes or "").strip() or "delivery API sandbox API test release.",
         },
         notify_owner=False,
@@ -62977,6 +63098,7 @@ async def admin_create_ddex_test_release(payload: AdminDdexTestReleaseCreate, re
         "title": payload.title.strip(),
         "distribution_mode": "ddex_test",
         "ddex_test_release": True,
+        "relationship_preset": (payload.relationship_preset or "the_record_base").strip().lower(),
         "ddex_test_created_by": str(user.get("_id") or ""),
         "ddex_test_created_at": now_iso,
         "genre": payload.genre.strip(),
@@ -63200,6 +63322,7 @@ async def admin_create_full_ddex_test_release(request: Request):
         "title": payload.title.strip(),
         "distribution_mode": "ddex_test",
         "ddex_test_release": True,
+        "relationship_preset": (payload.relationship_preset or "the_record_base").strip().lower(),
         "ddex_test_created_by": str(user.get("_id") or ""),
         "ddex_test_created_at": now_iso,
         "genre": payload.genre.strip(),
