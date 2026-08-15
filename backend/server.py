@@ -71146,6 +71146,7 @@ FREELANCE_SERVICE_LABELS = {
 
 FREELANCE_INQUIRY_RECIPIENT_EMAIL = "jaxonswest@gmail.com"
 FREELANCE_INQUIRY_SENDER_EMAIL = (os.environ.get("JAXONWESTMUSIC_EMAIL_FROM") or "Jaxon West Music <hello@jaxonwestmusic.com>").strip()
+FREELANCE_INQUIRY_REPLY_TO_EMAIL = (os.environ.get("JAXONWESTMUSIC_REPLY_TO_EMAIL") or "jaxonswest@gmail.com").strip()
 FREELANCE_ADMIN_CREDENTIAL_KEY = "jaxonwestmusic_owner"
 # Owner-requested first-run credential. It is only used to create the MongoDB
 # credential once, then the first successful login burns it and requires a new password.
@@ -71188,7 +71189,7 @@ async def send_jaxonwestmusic_email(
         to_email,
         subject,
         html,
-        reply_to_email=reply_to_email,
+        reply_to_email=reply_to_email or FREELANCE_INQUIRY_REPLY_TO_EMAIL,
         include_standard_footer=False,
         from_email=FREELANCE_INQUIRY_SENDER_EMAIL,
         resend_api_key=JAXONWESTMUSIC_RESEND_API_KEY,

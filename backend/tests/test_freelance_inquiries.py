@@ -391,7 +391,6 @@ def test_jaxonwestmusic_email_uses_its_own_resend_key(monkeypatch):
         "client@example.com",
         "Invoice ready",
         "<p>Your invoice is ready.</p>",
-        reply_to_email="hello@jaxonwestmusic.com",
     ))
 
     assert result == {"id": "jwm-email-id"}
@@ -403,7 +402,7 @@ def test_jaxonwestmusic_email_uses_its_own_resend_key(monkeypatch):
             "to": ["client@example.com"],
             "subject": "Invoice ready",
             "html": "<p>Your invoice is ready.</p>",
-            "reply_to": "hello@jaxonwestmusic.com",
+            "reply_to": "jaxonswest@gmail.com",
         },
         "timeout": 30,
     }]
