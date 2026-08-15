@@ -42,11 +42,13 @@ def test_jaxon_west_music_admin_routes_are_first_party_and_available_during_main
         "/api/freelance/admin/change-password",
         "/api/freelance/admin/logout",
         "/api/freelance/admin/session",
+        "/api/freelance/admin/contacts",
         "/api/freelance/admin/inquiries",
         "/api/freelance/admin/email",
         "/api/freelance/admin/email-campaigns",
         "/api/freelance/admin/invoices",
     }.issubset(server.MAINTENANCE_ALLOWED_API_PATHS)
+    assert "/api/freelance/admin/contacts/" in server.MAINTENANCE_ALLOWED_API_PREFIXES
     assert "/api/freelance/admin/inquiries/" in server.MAINTENANCE_ALLOWED_API_PREFIXES
 
 
@@ -147,7 +149,7 @@ def test_jaxon_west_music_invoice_creates_itemized_stripe_invoice_and_emails_con
         assert invoice_id == "in_jwm_draft"
         return SimpleNamespace(id="in_jwm_final", hosted_invoice_url="https://invoice.stripe.test/pay", invoice_pdf="https://invoice.stripe.test/pdf", status="open")
 
-    monkeypatch.setattr(server, "STRIPE_API_KEY", "sk_test")
+    monkeypatch.setattr(server, "JAXONWESTMUSIC_STRIPE_API_KEY", "sk_jwm_test")
     monkeypatch.setattr(server, "require_freelance_admin", AsyncMock())
     monkeypatch.setattr(server, "send_notification_email", AsyncMock(return_value={"sent": True}))
     monkeypatch.setattr(server, "db", SimpleNamespace(freelance_inquiries=FakeInquiries(), freelance_admin_invoices=FakeInvoices()))
@@ -172,8 +174,70 @@ def test_jaxon_west_music_invoice_creates_itemized_stripe_invoice_and_emails_con
     assert result["invoice"]["total_cents"] == 25000
     assert len(created_items) == 2
     assert created_items[1]["amount"] == 10000
+    assert created_items[0]["api_key"] == "sk_jwm_test"
     assert stored_invoices[0]["stripe_invoice_id"] == "in_jwm_final"
     assert stored_invoices[0]["hosted_invoice_url"] == "https://invoice.stripe.test/pay"
+
+
+def test_jaxon_west_music_webhook_only_updates_jwm_invoice_records(monkeypatch):
+    updates = []
+
+    class FakeInvoices:
+        async def update_one(self, query, update):
+            updates.append((query, update))
+            return SimpleNamespace(matched_count=1)
+
+    async def body():
+        return b"{}"
+
+    request = SimpleNamespace(body=body, headers={"Stripe-Signature": "sig_test"})
+    monkeypatch.setattr(server, "JAXONWESTMUSIC_STRIPE_API_KEY", "sk_jwm_test")
+    monkeypatch.setattr(server, "JAXONWESTMUSIC_STRIPE_WEBHOOK_SECRET", "whsec_jwm_test")
+    monkeypatch.setattr(server, "db", SimpleNamespace(freelance_admin_invoices=FakeInvoices()))
+    monkeypatch.setattr(
+        server.stripe.Webhook,
+        "construct_event",
+        lambda body, signature, secret: {
+            "type": "invoice.paid",
+            "data": {"object": {"status": "paid", "metadata": {"source": "jaxonwestmusic_admin", "freelance_invoice_id": "invoice-1"}}},
+        },
+    )
+
+    result = asyncio.run(server.jaxonwestmusic_stripe_webhook(request))
+
+    assert result == {"received": True}
+    assert updates[0][0] == {"id": "invoice-1"}
+    assert updates[0][1]["$set"]["status"] == "paid"
+
+
+def test_jaxon_west_music_admin_can_create_manual_crm_contact(monkeypatch):
+    inserted = []
+
+    class FakeContacts:
+        async def find_one(self, query, projection=None):
+            return None
+
+        async def insert_one(self, document):
+            inserted.append(dict(document))
+            return SimpleNamespace(inserted_id="contact-1")
+
+    monkeypatch.setattr(server, "require_freelance_admin", AsyncMock())
+    monkeypatch.setattr(server, "db", SimpleNamespace(freelance_inquiries=FakeContacts()))
+    payload = server.FreelanceAdminContactCreate(
+        name="Jordan Lee",
+        email="Jordan@Example.com",
+        company="North Star Records",
+        phone="555-0100",
+        project_title="Album mix",
+        service="Mixing",
+        project_notes="Referral from an existing client.",
+    )
+
+    result = asyncio.run(server.create_freelance_admin_contact(payload, SimpleNamespace()))
+
+    assert result["contact"]["source"] == "manual_crm_contact"
+    assert inserted[0]["email"] == "jordan@example.com"
+    assert inserted[0]["service_label"] == "Mixing"
 
 
 @pytest.mark.parametrize(
@@ -232,7 +296,7 @@ def test_freelance_inquiry_isolated_storage_and_email(monkeypatch):
     assert email_sender.await_args.args[0] == "jaxonswest@gmail.com"
     assert email_sender.await_args.kwargs["reply_to_email"] == "artist@example.com"
     assert email_sender.await_args.kwargs["include_standard_footer"] is False
-    assert email_sender.await_args.kwargs["from_email"] == "freelance@therecordbase.com"
+    assert email_sender.await_args.kwargs["from_email"] == "Jaxon West Music <hello@jaxonwestmusic.com>"
 
 
 def test_notification_email_uses_custom_from_address_with_smtp(monkeypatch):

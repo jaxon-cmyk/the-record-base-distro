@@ -4,6 +4,14 @@
 
 `https://jaxonwestmusic.com/admin` is a separate owner-only project inbox for Jaxon West Music. Its owner-requested first-run password is stored only in the backend source. The server hashes it in MongoDB, burns it after its first successful login, and requires a new password before contact or email controls are available. Keep the first password private and do not reuse it anywhere else.
 
+Jaxon West Music invoicing is isolated from The Record Base billing. Configure these production variables with credentials from the Jaxon West Music Stripe account only:
+
+- `JAXONWESTMUSIC_STRIPE_API_KEY`
+- `JAXONWESTMUSIC_STRIPE_WEBHOOK_SECRET` for `https://jaxonwestmusic.com/api/webhook/jaxonwestmusic-stripe`
+- `JAXONWESTMUSIC_EMAIL_FROM` (defaults to `Jaxon West Music <hello@jaxonwestmusic.com>`; the sending domain must be verified with the email provider)
+
+Subscribe that Stripe webhook to `invoice.paid`, `invoice.payment_failed`, `invoice.voided`, and `invoice.marked_uncollectible`. The Jaxon West Music invoice endpoint never falls back to `STRIPE_API_KEY`, which remains reserved for The Record Base.
+
 ## Compliance Storage
 
 Tax forms are stored locally on the server under:

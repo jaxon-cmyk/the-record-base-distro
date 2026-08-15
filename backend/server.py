@@ -77,6 +77,8 @@ SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "noreply@therecordbase.com")
 # Configure Stripe  
 STRIPE_API_KEY = os.environ.get("STRIPE_API_KEY")
 stripe.api_key = STRIPE_API_KEY
+JAXONWESTMUSIC_STRIPE_API_KEY = (os.environ.get("JAXONWESTMUSIC_STRIPE_API_KEY") or "").strip()
+JAXONWESTMUSIC_STRIPE_WEBHOOK_SECRET = (os.environ.get("JAXONWESTMUSIC_STRIPE_WEBHOOK_SECRET") or "").strip()
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
@@ -32378,15 +32380,18 @@ MAINTENANCE_ALLOWED_API_PATHS = frozenset(
         "/api/freelance/admin/change-password",
         "/api/freelance/admin/logout",
         "/api/freelance/admin/session",
+        "/api/freelance/admin/contacts",
         "/api/freelance/admin/inquiries",
         "/api/freelance/admin/email",
         "/api/freelance/admin/invoices",
         "/api/freelance/admin/email-campaigns",
+        "/api/webhook/jaxonwestmusic-stripe",
         "/api/public/site-status",
         "/api/public/music-note-badge-check",
     }
 )
 MAINTENANCE_ALLOWED_API_PREFIXES = (
+    "/api/freelance/admin/contacts/",
     "/api/freelance/admin/inquiries/",
 )
 
@@ -35872,6 +35877,51 @@ async def dismiss_trial_offer(request: Request):
         "dismissed_for_date": today,
     }
 
+async def _apply_jaxonwestmusic_invoice_webhook(stripe_event: dict[str, Any]) -> None:
+    event_type = str(stripe_event.get("type") or "").strip().lower()
+    raw_invoice = ((stripe_event.get("data") or {}).get("object") or {})
+    if not isinstance(raw_invoice, dict):
+        return
+    metadata = raw_invoice.get("metadata") or {}
+    if not isinstance(metadata, dict) or metadata.get("source") != "jaxonwestmusic_admin":
+        return
+    invoice_id = str(metadata.get("freelance_invoice_id") or "").strip()
+    invoice_status = {
+        "invoice.paid": "paid",
+        "invoice.payment_failed": "payment_failed",
+        "invoice.voided": "void",
+        "invoice.marked_uncollectible": "uncollectible",
+    }.get(event_type)
+    if not invoice_id or not invoice_status:
+        return
+    now = utc_now().isoformat()
+    await db.freelance_admin_invoices.update_one(
+        {"id": invoice_id},
+        {"$set": {
+            "status": invoice_status,
+            "stripe_status": raw_invoice.get("status"),
+            "paid_at": now if invoice_status == "paid" else None,
+            "updated_at": now,
+        }},
+    )
+
+
+@app.post("/api/webhook/jaxonwestmusic-stripe")
+async def jaxonwestmusic_stripe_webhook(request: Request):
+    """Accept only Jaxon West Music Stripe events; TRB events stay on their own webhook."""
+    if not JAXONWESTMUSIC_STRIPE_API_KEY or not JAXONWESTMUSIC_STRIPE_WEBHOOK_SECRET:
+        return JSONResponse(status_code=503, content={"status": "error", "message": "Jaxon West Music Stripe webhook is not configured"})
+    body = await request.body()
+    signature = request.headers.get("Stripe-Signature", "")
+    try:
+        stripe_event = stripe.Webhook.construct_event(body, signature, JAXONWESTMUSIC_STRIPE_WEBHOOK_SECRET)
+    except (ValueError, stripe.error.SignatureVerificationError):
+        return JSONResponse(status_code=400, content={"status": "error", "message": "Invalid Stripe signature"})
+    event_payload = stripe_event.to_dict_recursive() if hasattr(stripe_event, "to_dict_recursive") else dict(stripe_event)
+    await _apply_jaxonwestmusic_invoice_webhook(event_payload)
+    return {"received": True}
+
+
 @app.post("/api/webhook/stripe")
 async def stripe_webhook(request: Request, background_tasks: BackgroundTasks):
     body = await request.body()
@@ -35890,26 +35940,6 @@ async def stripe_webhook(request: Request, background_tasks: BackgroundTasks):
         except Exception:
             stripe_event = {}
         raw_event_type = (stripe_event.get("type") or "").strip().lower() if isinstance(stripe_event, dict) else ""
-        raw_invoice = ((stripe_event.get("data") or {}).get("object") or {}) if isinstance(stripe_event, dict) else {}
-        raw_invoice_metadata = raw_invoice.get("metadata") or {} if isinstance(raw_invoice, dict) else {}
-        freelance_invoice_id = str(raw_invoice_metadata.get("freelance_invoice_id") or "").strip()
-        if freelance_invoice_id and raw_invoice_metadata.get("source") == "jaxonwestmusic_admin":
-            invoice_status = {
-                "invoice.paid": "paid",
-                "invoice.payment_failed": "payment_failed",
-                "invoice.voided": "void",
-                "invoice.marked_uncollectible": "uncollectible",
-            }.get(raw_event_type)
-            if invoice_status:
-                await db.freelance_admin_invoices.update_one(
-                    {"id": freelance_invoice_id},
-                    {"$set": {
-                        "status": invoice_status,
-                        "stripe_status": raw_invoice.get("status"),
-                        "paid_at": utc_now().isoformat() if invoice_status == "paid" else None,
-                        "updated_at": utc_now().isoformat(),
-                    }},
-                )
         is_checkout_session_event = raw_event_type.startswith("checkout.session.")
         metadata = webhook_response.metadata or {}
         normalized_webhook_promo = (metadata.get("promo_code") or metadata.get("giveaway_code") or "").strip().upper()
@@ -70715,6 +70745,28 @@ class FreelanceAdminInquiryStatusUpdate(BaseModel):
     status: Literal["new", "contacted", "in_progress", "completed", "closed"]
 
 
+class FreelanceAdminContactCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    email: EmailStr
+    company: str = Field(default="", max_length=120)
+    phone: str = Field(default="", max_length=40)
+    project_title: str = Field(default="", max_length=120)
+    service: str = Field(default="", max_length=80)
+    project_notes: str = Field(default="", max_length=4000)
+    status: Literal["new", "contacted", "in_progress", "completed", "closed"] = "new"
+
+
+class FreelanceAdminContactUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=100)
+    email: Optional[EmailStr] = None
+    company: Optional[str] = Field(default=None, max_length=120)
+    phone: Optional[str] = Field(default=None, max_length=40)
+    project_title: Optional[str] = Field(default=None, max_length=120)
+    service: Optional[str] = Field(default=None, max_length=80)
+    project_notes: Optional[str] = Field(default=None, max_length=4000)
+    status: Optional[Literal["new", "contacted", "in_progress", "completed", "closed"]] = None
+
+
 class FreelanceAdminEmailRequest(BaseModel):
     inquiry_ids: List[str] = Field(min_length=1, max_length=200)
     subject: str = Field(min_length=3, max_length=180)
@@ -71062,7 +71114,7 @@ FREELANCE_SERVICE_LABELS = {
 }
 
 FREELANCE_INQUIRY_RECIPIENT_EMAIL = "jaxonswest@gmail.com"
-FREELANCE_INQUIRY_SENDER_EMAIL = "freelance@therecordbase.com"
+FREELANCE_INQUIRY_SENDER_EMAIL = (os.environ.get("JAXONWESTMUSIC_EMAIL_FROM") or "Jaxon West Music <hello@jaxonwestmusic.com>").strip()
 FREELANCE_ADMIN_CREDENTIAL_KEY = "jaxonwestmusic_owner"
 # Owner-requested first-run credential. It is only used to create the MongoDB
 # credential once, then the first successful login burns it and requires a new password.
@@ -71071,6 +71123,23 @@ FREELANCE_ADMIN_ACCESS_COOKIE = "jwm_admin_access"
 FREELANCE_ADMIN_SETUP_COOKIE = "jwm_admin_setup"
 FREELANCE_ADMIN_ACCESS_TTL_SECONDS = 60 * 60 * 8
 FREELANCE_ADMIN_SETUP_TTL_SECONDS = 15 * 60
+
+
+def _render_jaxonwestmusic_email(*, label: str, title: str, content: str, footer: str = "Questions? Reply to this email and we'll be glad to help.") -> str:
+    """Render a consistent, inbox-friendly Jaxon West Music email shell."""
+    return f"""
+    <div style="margin:0;padding:32px 16px;background:#f4f6f8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;color:#182230;">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:640px;margin:0 auto;border-collapse:collapse;">
+        <tr><td style="padding:0 0 16px;font-size:19px;font-weight:700;letter-spacing:0;color:#182230;">Jaxon West Music</td></tr>
+        <tr><td style="background:#172033;padding:15px 28px;color:#dbe7ff;font-size:11px;font-weight:700;letter-spacing:1.4px;text-transform:uppercase;">{label}</td></tr>
+        <tr><td style="background:#ffffff;padding:32px 28px 28px;border:1px solid #e5e9ef;border-top:0;">
+          <h1 style="margin:0 0 18px;font-size:25px;line-height:1.25;font-weight:700;color:#182230;">{title}</h1>
+          {content}
+        </td></tr>
+        <tr><td style="padding:18px 10px 0;font-size:12px;line-height:1.6;color:#667085;">{footer}<br />Jaxon West Music</td></tr>
+      </table>
+    </div>
+    """
 
 
 def _freelance_admin_client_ip_hash(request: Request) -> str:
@@ -71204,19 +71273,27 @@ async def create_freelance_inquiry(payload: FreelanceInquiryCreate, request: Req
     def safe(value: Any) -> str:
         return escape(str(value or "Not provided"))
 
-    email_html = f"""
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 620px; margin: 0 auto; background: #101114; color: #f7f2e8; padding: 32px; border-radius: 18px;">
-        <p style="margin: 0 0 8px; color: #f7a85a; font-size: 12px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase;">New project inquiry</p>
-        <h2 style="margin: 0 0 24px; font-size: 24px;">{safe(service_label)}</h2>
-        <p><strong>Name:</strong> {safe(inquiry['name'])}</p>
-        <p><strong>Email:</strong> {safe(email)}</p>
-        <p><strong>Project:</strong> {safe(inquiry['project_title'])}</p>
-        <p><strong>Target deadline:</strong> {safe(inquiry['target_deadline'])}</p>
-        <p><strong>Budget:</strong> {safe(inquiry['budget'])}</p>
-        <p><strong>Demo:</strong> {safe(demo_url)}</p>
-        <div style="margin-top: 20px; border-top: 1px solid #2b2d32; padding-top: 18px; white-space: pre-wrap; line-height: 1.6;">{safe(inquiry['project_notes'])}</div>
-    </div>
-    """
+    demo_markup = (
+        f'<a href="{escape(demo_url, quote=True)}" style="color:#2563eb;">Open demo</a>'
+        if demo_url
+        else "Not provided"
+    )
+    email_html = _render_jaxonwestmusic_email(
+        label="New project inquiry",
+        title=safe(service_label),
+        content=f"""
+          <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;font-size:14px;line-height:1.55;">
+            <tr><td style="padding:7px 0;color:#667085;width:38%;">Name</td><td style="padding:7px 0;font-weight:600;">{safe(inquiry['name'])}</td></tr>
+            <tr><td style="padding:7px 0;color:#667085;">Email</td><td style="padding:7px 0;"><a href="mailto:{escape(email, quote=True)}" style="color:#2563eb;">{safe(email)}</a></td></tr>
+            <tr><td style="padding:7px 0;color:#667085;">Project</td><td style="padding:7px 0;font-weight:600;">{safe(inquiry['project_title'])}</td></tr>
+            <tr><td style="padding:7px 0;color:#667085;">Target deadline</td><td style="padding:7px 0;">{safe(inquiry['target_deadline'])}</td></tr>
+            <tr><td style="padding:7px 0;color:#667085;">Budget</td><td style="padding:7px 0;">{safe(inquiry['budget'])}</td></tr>
+            <tr><td style="padding:7px 0;color:#667085;">Demo</td><td style="padding:7px 0;">{demo_markup}</td></tr>
+          </table>
+          <div style="margin-top:22px;padding-top:20px;border-top:1px solid #e5e9ef;font-size:14px;line-height:1.65;white-space:pre-wrap;">{safe(inquiry['project_notes'])}</div>
+        """,
+        footer="This request was submitted through jaxonwestmusic.com.",
+    )
     safe_subject_name = re.sub(r"[\r\n]+", " ", inquiry["name"])
     try:
         await send_notification_email(
@@ -71293,6 +71370,75 @@ async def get_freelance_admin_session(request: Request):
     return {"authenticated": True}
 
 
+@api_router.get("/freelance/admin/contacts")
+async def get_freelance_admin_contacts(request: Request):
+    await require_freelance_admin(request)
+    contacts = await db.freelance_inquiries.find({}, {"_id": 0, "ip_hash": 0}).sort("created_at", -1).to_list(1000)
+    return {"items": contacts, "total": len(contacts)}
+
+
+@api_router.post("/freelance/admin/contacts", status_code=201)
+async def create_freelance_admin_contact(payload: FreelanceAdminContactCreate, request: Request):
+    await require_freelance_admin(request)
+    email = str(payload.email).strip().lower()
+    existing = await db.freelance_inquiries.find_one({"email": email}, {"_id": 0, "id": 1})
+    if existing:
+        raise HTTPException(status_code=409, detail="A contact with this email already exists")
+    now = utc_now().isoformat()
+    contact = {
+        "id": str(uuid.uuid4()),
+        "name": payload.name.strip(),
+        "email": email,
+        "company": payload.company.strip() or None,
+        "phone": payload.phone.strip() or None,
+        "project_title": payload.project_title.strip() or None,
+        "service": payload.service.strip() or "manual_contact",
+        "service_label": payload.service.strip() or "Manual CRM contact",
+        "project_notes": payload.project_notes.strip() or None,
+        "status": payload.status,
+        "source": "manual_crm_contact",
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.freelance_inquiries.insert_one(contact)
+    return {"contact": contact}
+
+
+@api_router.get("/freelance/admin/contacts/{contact_id}")
+async def get_freelance_admin_contact(contact_id: str, request: Request):
+    await require_freelance_admin(request)
+    contact = await db.freelance_inquiries.find_one({"id": contact_id}, {"_id": 0, "ip_hash": 0})
+    if not contact:
+        raise HTTPException(status_code=404, detail="Contact not found")
+    invoices = await db.freelance_admin_invoices.find({"inquiry_id": contact_id}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    emails = await db.freelance_admin_email_campaigns.find({"inquiry_ids": contact_id}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    return {"inquiry": contact, "invoices": invoices, "emails": emails}
+
+
+@api_router.patch("/freelance/admin/contacts/{contact_id}")
+async def update_freelance_admin_contact(contact_id: str, payload: FreelanceAdminContactUpdate, request: Request):
+    await require_freelance_admin(request)
+    updates = payload.model_dump(exclude_none=True)
+    if not updates:
+        raise HTTPException(status_code=400, detail="Choose at least one contact field to update")
+    if "email" in updates:
+        updates["email"] = str(updates["email"]).strip().lower()
+        existing = await db.freelance_inquiries.find_one({"email": updates["email"], "id": {"$ne": contact_id}}, {"_id": 0, "id": 1})
+        if existing:
+            raise HTTPException(status_code=409, detail="A contact with this email already exists")
+    for field in ("name", "company", "phone", "project_title", "service", "project_notes"):
+        if field in updates:
+            updates[field] = updates[field].strip()
+    if "service" in updates:
+        updates["service_label"] = updates["service"] or "Manual CRM contact"
+        updates["service"] = updates["service"] or "manual_contact"
+    updates["updated_at"] = utc_now().isoformat()
+    result = await db.freelance_inquiries.update_one({"id": contact_id}, {"$set": updates})
+    if not result.matched_count:
+        raise HTTPException(status_code=404, detail="Contact not found")
+    return {"ok": True}
+
+
 @api_router.get("/freelance/admin/inquiries")
 async def get_freelance_admin_inquiries(request: Request):
     await require_freelance_admin(request)
@@ -71356,13 +71502,11 @@ async def email_freelance_inquirers(payload: FreelanceAdminEmailRequest, request
     body = escape(payload.message.strip()).replace("\n", "<br />")
     sent, failed = 0, []
     for email, name in recipients.items():
-        html = f"""
-        <div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 620px; margin: 0 auto; background: #101114; color: #f7f2e8; padding: 32px; border-radius: 18px;\">
-            <p style=\"margin: 0 0 8px; color: #8fb9ff; font-size: 12px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;\">Jaxon West Music</p>
-            <h2 style=\"margin: 0 0 20px; font-size: 24px;\">Hi {escape(str(name))},</h2>
-            <div style=\"color: #d9e1ee; font-size: 15px; line-height: 1.7;\">{body}</div>
-        </div>
-        """
+        html = _render_jaxonwestmusic_email(
+            label="Jaxon West Music",
+            title=f"Hi {escape(str(name))},",
+            content=f'<div style="font-size:15px;line-height:1.7;color:#344054;">{body}</div>',
+        )
         try:
             result = await send_notification_email(email, subject, html, include_standard_footer=False, from_email=FREELANCE_INQUIRY_SENDER_EMAIL)
             if result is None:
@@ -71379,8 +71523,8 @@ async def email_freelance_inquirers(payload: FreelanceAdminEmailRequest, request
 @api_router.post("/freelance/admin/invoices")
 async def create_freelance_admin_invoice(payload: FreelanceAdminInvoiceCreate, request: Request):
     await require_freelance_admin(request)
-    if not STRIPE_API_KEY:
-        raise HTTPException(status_code=503, detail="Stripe invoicing is not configured")
+    if not JAXONWESTMUSIC_STRIPE_API_KEY:
+        raise HTTPException(status_code=503, detail="Jaxon West Music Stripe invoicing is not configured")
     inquiry = await db.freelance_inquiries.find_one({"id": payload.inquiry_id}, {"_id": 0, "ip_hash": 0})
     if not inquiry or not inquiry.get("email"):
         raise HTTPException(status_code=404, detail="Inquiry recipient not found")
@@ -71392,6 +71536,7 @@ async def create_freelance_admin_invoice(payload: FreelanceAdminInvoiceCreate, r
             email=str(inquiry["email"]).strip().lower(),
             name=str(inquiry.get("name") or "Project contact").strip(),
             metadata={"source": "jaxonwestmusic_admin", "freelance_inquiry_id": inquiry["id"]},
+            api_key=JAXONWESTMUSIC_STRIPE_API_KEY,
         )
         customer_id = customer.id
         await db.freelance_inquiries.update_one(
@@ -71415,6 +71560,7 @@ async def create_freelance_admin_invoice(payload: FreelanceAdminInvoiceCreate, r
         pending_invoice_items_behavior="exclude",
         metadata=metadata,
         description=(payload.memo or "").strip() or None,
+        api_key=JAXONWESTMUSIC_STRIPE_API_KEY,
     )
     try:
         for item in payload.items:
@@ -71426,12 +71572,18 @@ async def create_freelance_admin_invoice(payload: FreelanceAdminInvoiceCreate, r
                 amount=item.quantity * item.unit_amount_cents,
                 description=item.description.strip(),
                 metadata=metadata,
+                api_key=JAXONWESTMUSIC_STRIPE_API_KEY,
             )
-        stripe_invoice = await asyncio.to_thread(stripe.Invoice.finalize_invoice, draft.id, auto_advance=False)
+        stripe_invoice = await asyncio.to_thread(
+            stripe.Invoice.finalize_invoice,
+            draft.id,
+            auto_advance=False,
+            api_key=JAXONWESTMUSIC_STRIPE_API_KEY,
+        )
     except Exception:
         logger.exception("JaxonWestMusic invoice creation failed for inquiry %s", inquiry["id"])
         try:
-            await asyncio.to_thread(stripe.Invoice.void_invoice, draft.id)
+            await asyncio.to_thread(stripe.Invoice.void_invoice, draft.id, api_key=JAXONWESTMUSIC_STRIPE_API_KEY)
         except Exception:
             logger.exception("Could not void failed JaxonWestMusic draft invoice %s", draft.id)
         raise HTTPException(status_code=502, detail="Stripe could not create this invoice")
@@ -71462,19 +71614,27 @@ async def create_freelance_admin_invoice(payload: FreelanceAdminInvoiceCreate, r
     await db.freelance_admin_invoices.insert_one(invoice)
 
     rows = "".join(
-        f"<tr><td style='padding: 8px 0; color: #d9e1ee;'>{escape(item.description.strip())}</td><td style='padding: 8px 0; text-align: right; color: #d9e1ee;'>{item.quantity}</td><td style='padding: 8px 0; text-align: right; color: #d9e1ee;'>${item.quantity * item.unit_amount_cents / 100:,.2f}</td></tr>"
+        f"<tr><td style='padding:11px 0;border-bottom:1px solid #edf0f4;color:#344054;'>{escape(item.description.strip())}</td><td style='padding:11px 0;border-bottom:1px solid #edf0f4;text-align:center;color:#667085;'>{item.quantity}</td><td style='padding:11px 0;border-bottom:1px solid #edf0f4;text-align:right;color:#182230;font-weight:600;'>${item.quantity * item.unit_amount_cents / 100:,.2f}</td></tr>"
         for item in payload.items
     )
     message = escape(payload.email_message.strip()).replace("\n", "<br />")
-    email_html = f"""
-    <div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 620px; margin: 0 auto; background: #101114; color: #f7f2e8; padding: 32px; border-radius: 18px;\">
-        <p style=\"margin: 0 0 8px; color: #8fb9ff; font-size: 12px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;\">Jaxon West Music</p>
-        <h2 style=\"margin: 0 0 20px; font-size: 24px;\">Invoice for {escape(str(inquiry.get('project_title') or inquiry.get('service_label') or 'your project'))}</h2>
-        {f'<p style="line-height: 1.7; color: #d9e1ee;">{message}</p>' if message else ''}
-        <table style=\"width: 100%; border-collapse: collapse; margin: 20px 0;\"><tbody>{rows}<tr><td colspan=\"2\" style=\"border-top: 1px solid #3b4350; padding-top: 12px; font-weight: 700;\">Total</td><td style=\"border-top: 1px solid #3b4350; padding-top: 12px; text-align: right; font-weight: 700;\">${total_cents / 100:,.2f}</td></tr></tbody></table>
-        <p style=\"margin: 24px 0 0;\"><a href=\"{escape(hosted_invoice_url, quote=True)}\" style=\"display: inline-block; padding: 12px 18px; border-radius: 6px; background: #8fb9ff; color: #101114; text-decoration: none; font-weight: 700;\">View and pay invoice</a></p>
-    </div>
-    """
+    project_title = escape(str(inquiry.get("project_title") or inquiry.get("service_label") or "your project"))
+    email_html = _render_jaxonwestmusic_email(
+        label="Invoice",
+        title="Your invoice is ready",
+        content=f"""
+          <p style="margin:0 0 18px;font-size:15px;line-height:1.7;color:#344054;">Hi {escape(str(inquiry.get('name') or 'there'))},</p>
+          {f'<p style="margin:0 0 18px;font-size:15px;line-height:1.7;color:#344054;">{message}</p>' if message else ''}
+          <p style="margin:0 0 22px;font-size:15px;line-height:1.7;color:#344054;">Here is the invoice for <strong>{project_title}</strong>. Payment is due within {payload.due_days} days.</p>
+          <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;font-size:14px;margin:0 0 22px;">
+            <thead><tr><th align="left" style="padding:0 0 9px;color:#667085;font-size:11px;letter-spacing:.8px;text-transform:uppercase;border-bottom:1px solid #dfe4ea;">Description</th><th align="center" style="padding:0 0 9px;color:#667085;font-size:11px;letter-spacing:.8px;text-transform:uppercase;border-bottom:1px solid #dfe4ea;">Qty</th><th align="right" style="padding:0 0 9px;color:#667085;font-size:11px;letter-spacing:.8px;text-transform:uppercase;border-bottom:1px solid #dfe4ea;">Amount</th></tr></thead>
+            <tbody>{rows}<tr><td colspan="2" style="padding:16px 0 0;font-size:16px;font-weight:700;color:#182230;">Total due</td><td style="padding:16px 0 0;text-align:right;font-size:16px;font-weight:700;color:#182230;">${total_cents / 100:,.2f}</td></tr></tbody>
+          </table>
+          <p style="margin:0 0 22px;"><a href="{escape(hosted_invoice_url, quote=True)}" style="display:inline-block;padding:13px 20px;background:#2563eb;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;border-radius:4px;">View and pay invoice</a></p>
+          <p style="margin:0;font-size:12px;line-height:1.6;color:#667085;">For your records, the secure Stripe invoice link is: <a href="{escape(hosted_invoice_url, quote=True)}" style="color:#2563eb;word-break:break-all;">{escape(hosted_invoice_url)}</a></p>
+        """,
+        footer="This invoice was issued by Jaxon West Music. Questions about the scope or billing? Reply to this email.",
+    )
     try:
         delivery = await send_notification_email(
             invoice["recipient_email"],
