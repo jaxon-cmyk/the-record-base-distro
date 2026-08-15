@@ -73,6 +73,7 @@ except ImportError:
 # Configure Resend
 resend.api_key = os.environ.get("RESEND_API_KEY")
 SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "noreply@therecordbase.com")
+JAXONWESTMUSIC_RESEND_API_KEY = (os.environ.get("JAXONWESTMUSIC_RESEND_API_KEY") or "").strip()
 
 # Configure Stripe  
 STRIPE_API_KEY = os.environ.get("STRIPE_API_KEY")
@@ -19167,6 +19168,7 @@ async def send_notification_email(
     reply_to_email: Optional[str] = None,
     include_standard_footer: bool = True,
     from_email: Optional[str] = None,
+    resend_api_key: Optional[str] = None,
 ):
     smtp_host = os.environ.get("SMTP_HOST")
     smtp_port = int(os.environ.get("SMTP_PORT", "587"))
@@ -19180,6 +19182,35 @@ async def send_notification_email(
         raise ValueError("Reply-To email must not contain line breaks")
     if "\r" in normalized_from_email or "\n" in normalized_from_email:
         raise ValueError("From email must not contain line breaks")
+
+    # A caller-specific key must not fall through to shared mail credentials.
+    if resend_api_key:
+        params = {
+            "from": normalized_from_email,
+            "to": [to_email],
+            "subject": subject,
+            "html": full_html,
+        }
+        if normalized_reply_to:
+            params["reply_to"] = normalized_reply_to
+
+        def _send_with_resend_key():
+            response = requests.post(
+                "https://api.resend.com/emails",
+                headers={"Authorization": f"Bearer {resend_api_key}"},
+                json=params,
+                timeout=30,
+            )
+            response.raise_for_status()
+            return response.json()
+
+        try:
+            result = await asyncio.to_thread(_send_with_resend_key)
+            logger.info("Email sent to %s via dedicated Resend account", to_email)
+            return result
+        except Exception as exc:
+            logger.error("Dedicated Resend email failed for %s: %s", to_email, exc)
+            return None
 
     if smtp_host and smtp_username and smtp_password:
         message = EmailMessage()
@@ -71142,6 +71173,28 @@ def _render_jaxonwestmusic_email(*, label: str, title: str, content: str, footer
     """
 
 
+async def send_jaxonwestmusic_email(
+    to_email: str,
+    subject: str,
+    html: str,
+    *,
+    reply_to_email: Optional[str] = None,
+) -> Optional[dict]:
+    """Send Jaxon West Music CRM mail through its isolated Resend account."""
+    if not JAXONWESTMUSIC_RESEND_API_KEY:
+        logger.warning("Jaxon West Music Resend API key is not configured; skipping email to %s", to_email)
+        return None
+    return await send_notification_email(
+        to_email,
+        subject,
+        html,
+        reply_to_email=reply_to_email,
+        include_standard_footer=False,
+        from_email=FREELANCE_INQUIRY_SENDER_EMAIL,
+        resend_api_key=JAXONWESTMUSIC_RESEND_API_KEY,
+    )
+
+
 def _freelance_admin_client_ip_hash(request: Request) -> str:
     ip_address = request.client.host if request.client else "unknown"
     return hmac.new(get_jwt_secret().encode("utf-8"), ip_address.encode("utf-8"), hashlib.sha256).hexdigest()
@@ -71296,13 +71349,11 @@ async def create_freelance_inquiry(payload: FreelanceInquiryCreate, request: Req
     )
     safe_subject_name = re.sub(r"[\r\n]+", " ", inquiry["name"])
     try:
-        await send_notification_email(
+        await send_jaxonwestmusic_email(
             FREELANCE_INQUIRY_RECIPIENT_EMAIL,
             f"Freelance inquiry: {service_label} — {safe_subject_name}",
             email_html,
             reply_to_email=email,
-            include_standard_footer=False,
-            from_email=FREELANCE_INQUIRY_SENDER_EMAIL,
         )
     except Exception:
         logger.exception("Freelance inquiry %s was stored, but its email alert failed", inquiry_id)
@@ -71508,7 +71559,7 @@ async def email_freelance_inquirers(payload: FreelanceAdminEmailRequest, request
             content=f'<div style="font-size:15px;line-height:1.7;color:#344054;">{body}</div>',
         )
         try:
-            result = await send_notification_email(email, subject, html, include_standard_footer=False, from_email=FREELANCE_INQUIRY_SENDER_EMAIL)
+            result = await send_jaxonwestmusic_email(email, subject, html)
             if result is None:
                 failed.append(email)
             else:
@@ -71636,12 +71687,10 @@ async def create_freelance_admin_invoice(payload: FreelanceAdminInvoiceCreate, r
         footer="This invoice was issued by Jaxon West Music. Questions about the scope or billing? Reply to this email.",
     )
     try:
-        delivery = await send_notification_email(
+        delivery = await send_jaxonwestmusic_email(
             invoice["recipient_email"],
             f"Invoice from Jaxon West Music - ${total_cents / 100:,.2f}",
             email_html,
-            include_standard_footer=False,
-            from_email=FREELANCE_INQUIRY_SENDER_EMAIL,
         )
     except Exception:
         logger.exception("JaxonWestMusic invoice email failed for %s", invoice["recipient_email"])

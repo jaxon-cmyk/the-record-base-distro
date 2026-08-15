@@ -151,7 +151,7 @@ def test_jaxon_west_music_invoice_creates_itemized_stripe_invoice_and_emails_con
 
     monkeypatch.setattr(server, "JAXONWESTMUSIC_STRIPE_API_KEY", "sk_jwm_test")
     monkeypatch.setattr(server, "require_freelance_admin", AsyncMock())
-    monkeypatch.setattr(server, "send_notification_email", AsyncMock(return_value={"sent": True}))
+    monkeypatch.setattr(server, "send_jaxonwestmusic_email", AsyncMock(return_value={"sent": True}))
     monkeypatch.setattr(server, "db", SimpleNamespace(freelance_inquiries=FakeInquiries(), freelance_admin_invoices=FakeInvoices()))
     monkeypatch.setattr(server.stripe.Customer, "create", create_customer)
     monkeypatch.setattr(server.stripe.Invoice, "create", create_invoice)
@@ -280,7 +280,7 @@ def test_freelance_inquiry_isolated_storage_and_email(monkeypatch):
     collection = FakeFreelanceInquiries()
     email_sender = AsyncMock(return_value={"sent": True})
     monkeypatch.setattr(server.db, "freelance_inquiries", collection, raising=False)
-    monkeypatch.setattr(server, "send_notification_email", email_sender)
+    monkeypatch.setattr(server, "send_jaxonwestmusic_email", email_sender)
 
     result = asyncio.run(server.create_freelance_inquiry(build_payload(), build_request()))
 
@@ -295,8 +295,6 @@ def test_freelance_inquiry_isolated_storage_and_email(monkeypatch):
     email_sender.assert_awaited_once()
     assert email_sender.await_args.args[0] == "jaxonswest@gmail.com"
     assert email_sender.await_args.kwargs["reply_to_email"] == "artist@example.com"
-    assert email_sender.await_args.kwargs["include_standard_footer"] is False
-    assert email_sender.await_args.kwargs["from_email"] == "Jaxon West Music <hello@jaxonwestmusic.com>"
 
 
 def test_notification_email_uses_custom_from_address_with_smtp(monkeypatch):
@@ -372,11 +370,50 @@ def test_notification_email_uses_custom_from_address_with_resend(monkeypatch):
     }]
 
 
+def test_jaxonwestmusic_email_uses_its_own_resend_key(monkeypatch):
+    requests_made = []
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"id": "jwm-email-id"}
+
+    def fake_post(url, *, headers, json, timeout):
+        requests_made.append({"url": url, "headers": headers, "json": json, "timeout": timeout})
+        return FakeResponse()
+
+    monkeypatch.setattr(server, "JAXONWESTMUSIC_RESEND_API_KEY", "re_jwm_test")
+    monkeypatch.setattr(server.requests, "post", fake_post)
+
+    result = asyncio.run(server.send_jaxonwestmusic_email(
+        "client@example.com",
+        "Invoice ready",
+        "<p>Your invoice is ready.</p>",
+        reply_to_email="hello@jaxonwestmusic.com",
+    ))
+
+    assert result == {"id": "jwm-email-id"}
+    assert requests_made == [{
+        "url": "https://api.resend.com/emails",
+        "headers": {"Authorization": "Bearer re_jwm_test"},
+        "json": {
+            "from": server.FREELANCE_INQUIRY_SENDER_EMAIL,
+            "to": ["client@example.com"],
+            "subject": "Invoice ready",
+            "html": "<p>Your invoice is ready.</p>",
+            "reply_to": "hello@jaxonwestmusic.com",
+        },
+        "timeout": 30,
+    }]
+
+
 def test_freelance_inquiry_honeypot_is_a_noop(monkeypatch):
     collection = FakeFreelanceInquiries()
     email_sender = AsyncMock()
     monkeypatch.setattr(server.db, "freelance_inquiries", collection, raising=False)
-    monkeypatch.setattr(server, "send_notification_email", email_sender)
+    monkeypatch.setattr(server, "send_jaxonwestmusic_email", email_sender)
 
     result = asyncio.run(
         server.create_freelance_inquiry(
@@ -394,7 +431,7 @@ def test_freelance_inquiry_without_project_link_does_not_require_rights_confirma
     collection = FakeFreelanceInquiries()
     email_sender = AsyncMock(return_value={"sent": True})
     monkeypatch.setattr(server.db, "freelance_inquiries", collection, raising=False)
-    monkeypatch.setattr(server, "send_notification_email", email_sender)
+    monkeypatch.setattr(server, "send_jaxonwestmusic_email", email_sender)
 
     result = asyncio.run(
         server.create_freelance_inquiry(
