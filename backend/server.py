@@ -4576,6 +4576,8 @@ async def create_trb_music_group_submission(submission: "TRBMusicGroupSubmission
     submitted = {
         "id": str(uuid.uuid4()),
         "artist_name": submission.artist_name.strip(),
+        "submission_role": submission.submission_role.strip() or "artist",
+        "project_stage": (submission.project_stage or "").strip() or None,
         "contact_name": (submission.contact_name or "").strip() or None,
         "contact_email": str(submission.contact_email).strip().lower(),
         "location": (submission.location or "").strip() or None,
@@ -4618,6 +4620,8 @@ async def create_trb_music_group_submission(submission: "TRBMusicGroupSubmission
       <p style="margin-top:0;color:#667085;">An artist submitted their profile for consideration.</p>
       <table style="border-collapse:collapse;margin:20px 0;">
         <tr><td style="padding:8px 12px;color:#667085;">Artist</td><td style="padding:8px 12px;"><strong>{email_value(submitted['artist_name'])}</strong></td></tr>
+        <tr><td style="padding:8px 12px;color:#667085;">Submitting as</td><td style="padding:8px 12px;">{email_value(submitted.get('submission_role'))}</td></tr>
+        <tr><td style="padding:8px 12px;color:#667085;">Project stage</td><td style="padding:8px 12px;">{email_value(submitted.get('project_stage'))}</td></tr>
         <tr><td style="padding:8px 12px;color:#667085;">Contact</td><td style="padding:8px 12px;">{email_value(submitted.get('contact_name'))} · <a href="mailto:{email_value(submitted['contact_email'])}">{email_value(submitted['contact_email'])}</a></td></tr>
         <tr><td style="padding:8px 12px;color:#667085;">Location</td><td style="padding:8px 12px;">{email_value(submitted.get('location'))}</td></tr>
         <tr><td style="padding:8px 12px;color:#667085;">Genre</td><td style="padding:8px 12px;">{email_value(submitted.get('genre'))}</td></tr>
@@ -31497,6 +31501,8 @@ class PlanInquiryCreate(BaseModel):
 
 class TRBMusicGroupSubmissionCreate(BaseModel):
     artist_name: str = Field(min_length=1, max_length=160)
+    submission_role: str = Field(default="artist", max_length=40)
+    project_stage: Optional[str] = Field(default=None, max_length=80)
     contact_name: Optional[str] = Field(default=None, max_length=160)
     contact_email: EmailStr
     location: Optional[str] = Field(default=None, max_length=160)

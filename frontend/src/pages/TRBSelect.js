@@ -228,7 +228,7 @@ export default function TRBSelect() {
   return (
     <PublicPageShell
       eyebrow="TRB Select"
-      title={<>A selective partnership with a real path to TRB Music Group.</>}
+      title={<>Selective artist services for artists we choose to support.</>}
       description="TRB Select is the higher-touch partnership program operated by TRB Music Group. Artists and labels can receive enhanced distribution, marketing assistance, release strategy, playlist pitching, and priority support while retaining their independence. A TRB Music Group signing is a separate label agreement."
       primaryCta={{ to: '#request', label: 'Apply to TRB Select' }}
       secondaryCta={{ to: '/pricing', label: 'Back to Pricing' }}
@@ -239,8 +239,8 @@ export default function TRBSelect() {
         <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
           <div className="mx-auto max-w-3xl text-center">
             <p className="text-sm uppercase tracking-[0.28em] text-teal-200">Three clear relationships</p>
-            <h2 className="mt-4 font-unbounded text-3xl font-black sm:text-4xl">One path, three meanings.</h2>
-            <p className="mt-5 text-lg leading-8 text-gray-300">TRB Select is a partnership step—not an automatic record deal. TRB Music Group is reserved for artists who receive a separate label agreement.</p>
+            <h2 className="mt-4 font-unbounded text-3xl font-black sm:text-4xl">Three separate relationships.</h2>
+            <p className="mt-5 text-lg leading-8 text-gray-300">The Record Base, TRB Select, and TRB Music Group serve different purposes. Using distribution or applying to TRB Select does not make an artist a signed TRB Music Group artist.</p>
           </div>
           <div className="mt-10 grid gap-4 md:grid-cols-3">
             {[
@@ -255,7 +255,7 @@ export default function TRBSelect() {
               </div>
             ))}
           </div>
-          <p className="mt-8 text-center font-unbounded text-lg font-black text-white sm:text-xl">The Record Base → TRB Select → TRB Music Group</p>
+          <p className="mt-8 text-center font-unbounded text-lg font-black text-white sm:text-xl">Distribute your music · Partner to grow · Sign with the label</p>
         </div>
       </section>
       <section className="relative overflow-hidden border-y border-white/10 bg-[#06080d] text-white">
@@ -325,7 +325,7 @@ export default function TRBSelect() {
               ))}
             </div>
             <p className="mx-auto mt-20 max-w-4xl font-unbounded text-3xl font-black leading-tight text-white sm:text-4xl">
-              The relationship can progress from The Record Base distribution, to TRB Select partnership, to a separate TRB Music Group label agreement when both sides want that deeper commitment.
+              These are separate relationship options. An artist can use The Record Base for distribution, apply to TRB Select for selective services, or enter a separate TRB Music Group label agreement if invited and mutually agreed.
             </p>
           </div>
         </div>

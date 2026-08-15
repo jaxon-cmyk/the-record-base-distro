@@ -399,7 +399,7 @@ const inquiryContent = {
   },
   trb_select: {
     title: 'Apply to Paid TRB Select',
-    intro: 'TRB Select is a selective partnership with Core, Grow, and deeper roster-support levels. TRB Music Group is a separate signing path, not an automatic result of applying.',
+    intro: 'TRB Select is a selective partnership with Core, Grow, and deeper roster-support levels. TRB Music Group is a separate record-label relationship, not an automatic result of applying or distributing.',
     icon: Building2,
     submitLabel: 'Apply to TRB Select',
     successTitle: 'TRB Select Application Sent',
@@ -851,7 +851,7 @@ export default function Pricing() {
               Pick the plan that matches your workload.
             </h1>
             <p className="text-lg text-gray-400 max-w-3xl mx-auto">
-                Start free, move up as your release work grows, or choose Label when you need a roster, team tools, and API access. TRB Select is a separate paid partnership program, while TRB Music Group is the label relationship.
+                Start with The Record Base for distribution, apply to TRB Select for selective artist services, or pursue a separate TRB Music Group label agreement if invited. These are different relationships, not automatic steps.
             </p>
             <div className="mx-auto mt-8 flex max-w-3xl flex-col items-center justify-between gap-4 rounded-lg border border-[#0070f3]/25 bg-[#0070f3]/10 px-5 py-4 text-left sm:flex-row">
               <div>
@@ -899,7 +899,7 @@ export default function Pricing() {
               <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">Plan logic</p>
               <h2 className="mt-2 font-unbounded text-3xl font-bold text-white">Each upgrade should solve a more serious release problem.</h2>
               <p className="mt-4 text-sm leading-7 text-gray-400">
-                Artist keeps free releases limited. Musician opens all stores. Musician Pro adds a small roster and custom label identity. Label adds unlimited artists, team tools, splits, and API access. TRB Select stays a separate paid partnership program with Core, Grow, and deeper roster-support levels, while TRB Music Group is the separate label relationship.
+                Artist keeps free releases limited. Musician opens all stores. Musician Pro adds a small roster and custom label identity. Label adds unlimited artists, team tools, splits, and API access. TRB Select is a separate selective artist-services program, while TRB Music Group is the separate record label.
               </p>
               <div className="mt-6">
                 <Link to="/product-suite">
@@ -1150,7 +1150,7 @@ export default function Pricing() {
                 Label carries the operational load, TRB Select adds selective partnership support, and TRB Music Group is the separate record-label relationship.
               </h3>
               <p className="mt-4 text-sm leading-7 text-gray-400">
-                Artist stays free and limited, Musician opens all stores, Musician Pro adds custom label control, and Label adds unlimited artists, team workflow, splits, and API ingestion. Enterprise white-label and QC access can be added to a Label account, while TRB Select has its own paid partnership path and TRB Music Group handles actual label signings.
+                Artist stays free and limited, Musician opens all stores, Musician Pro adds custom label control, and Label adds unlimited artists, team workflow, splits, and API ingestion. Enterprise white-label and QC access can be added to a Label account, while TRB Select is a separate paid partnership program and TRB Music Group handles actual label signings.
               </p>
               <div className="mt-6 space-y-3">
                 {[
@@ -1249,8 +1249,12 @@ export default function Pricing() {
                 a: 'Yes. Artist is completely free for one artist, pays 90% royalties, and routes new releases to TikTok, Instagram, Facebook, and YouTube/YouTube Music with The Record Base as the label.',
               },
               {
+                q: 'Does distributing with The Record Base mean I\'m signed to TRB?',
+                a: 'No. The Record Base is an independent music distribution service. Using our Free or paid distribution plans does not constitute a recording or label agreement. TRB Select and TRB Music Group are separate, selective programs.',
+              },
+              {
                 q: "What's the difference between Musician, Musician Pro, Label, and TRB Select?",
-                a: 'Musician keeps one artist but unlocks all stores and 100% royalties. Musician Pro adds five artist profiles with custom label branding. Label adds unlimited artists, team workflow, royalty splits, and API access. TRB Select is a separate paid partnership with Core, Grow, and deeper roster-support levels. TRB Music Group is the separate record-label path for artists who receive a signing agreement.',
+                a: 'Musician keeps one artist but unlocks all stores and 100% royalties. Musician Pro adds five artist profiles with custom label branding. Label adds unlimited artists, team workflow, royalty splits, and API access. TRB Select is a separate paid partnership with Core, Grow, and deeper roster-support levels. TRB Music Group is the separate record label for artists who receive a signing agreement.',
               },
               {
                 q: 'What does the Label plan include?',
