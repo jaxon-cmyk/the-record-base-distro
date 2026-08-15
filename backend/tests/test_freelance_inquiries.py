@@ -44,6 +44,7 @@ def test_jaxon_west_music_admin_routes_are_first_party_and_available_during_main
         "/api/freelance/admin/session",
         "/api/freelance/admin/inquiries",
         "/api/freelance/admin/email",
+        "/api/freelance/admin/email-campaigns",
         "/api/freelance/admin/invoices",
     }.issubset(server.MAINTENANCE_ALLOWED_API_PATHS)
     assert "/api/freelance/admin/inquiries/" in server.MAINTENANCE_ALLOWED_API_PREFIXES

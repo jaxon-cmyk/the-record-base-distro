@@ -32044,6 +32044,7 @@ STARTUP_INDEX_SPECS = [
     ("freelance_admin_credentials", "key", {"unique": True}),
     ("freelance_admin_login_attempts", [("ip_hash", 1), ("created_at", -1)], {}),
     ("freelance_admin_email_campaigns", [("created_at", -1)], {}),
+    ("freelance_admin_email_campaigns", [("inquiry_ids", 1), ("created_at", -1)], {}),
     ("freelance_admin_invoices", "id", {"unique": True}),
     ("freelance_admin_invoices", "stripe_invoice_id", {"unique": True}),
     ("freelance_admin_invoices", [("inquiry_id", 1), ("created_at", -1)], {}),
@@ -32380,6 +32381,7 @@ MAINTENANCE_ALLOWED_API_PATHS = frozenset(
         "/api/freelance/admin/inquiries",
         "/api/freelance/admin/email",
         "/api/freelance/admin/invoices",
+        "/api/freelance/admin/email-campaigns",
         "/api/public/site-status",
         "/api/public/music-note-badge-check",
     }
@@ -71298,6 +71300,20 @@ async def get_freelance_admin_inquiries(request: Request):
     return {"items": inquiries, "total": len(inquiries)}
 
 
+@api_router.get("/freelance/admin/invoices")
+async def get_freelance_admin_invoices(request: Request):
+    await require_freelance_admin(request)
+    invoices = await db.freelance_admin_invoices.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    return {"items": invoices, "total": len(invoices)}
+
+
+@api_router.get("/freelance/admin/email-campaigns")
+async def get_freelance_admin_email_campaigns(request: Request):
+    await require_freelance_admin(request)
+    campaigns = await db.freelance_admin_email_campaigns.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    return {"items": campaigns, "total": len(campaigns)}
+
+
 @api_router.get("/freelance/admin/inquiries/{inquiry_id}")
 async def get_freelance_admin_inquiry(inquiry_id: str, request: Request):
     await require_freelance_admin(request)
@@ -71308,7 +71324,11 @@ async def get_freelance_admin_inquiry(inquiry_id: str, request: Request):
         {"inquiry_id": inquiry_id},
         {"_id": 0},
     ).sort("created_at", -1).to_list(100)
-    return {"inquiry": inquiry, "invoices": invoices}
+    emails = await db.freelance_admin_email_campaigns.find(
+        {"inquiry_ids": inquiry_id},
+        {"_id": 0},
+    ).sort("created_at", -1).to_list(100)
+    return {"inquiry": inquiry, "invoices": invoices, "emails": emails}
 
 
 @api_router.patch("/freelance/admin/inquiries/{inquiry_id}")

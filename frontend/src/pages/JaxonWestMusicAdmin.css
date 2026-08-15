@@ -105,6 +105,10 @@
 .jwm-admin header > div:last-child { display: flex; gap: 9px; }
 .jwm-admin-icon { width: 40px; padding: 0; }
 .jwm-admin-logout { padding: 0 12px; background: transparent !important; color: #d4dbe5 !important; border-color: #46505f !important; }
+.jwm-crm-tabs { display: flex; gap: 3px; max-width: 1180px; margin: 18px auto 0; padding-bottom: 12px; border-bottom: 1px solid #2d333d; overflow-x: auto; }
+.jwm-crm-tabs button { flex: 0 0 auto; min-height: 35px; padding: 0 11px; background: transparent; color: #aab6c7; border: 0; border-radius: 4px; font-size: 13px; }
+.jwm-crm-tabs button:hover { background: #1e2530; color: #e9eef7; }
+.jwm-crm-tabs button.is-active { background: #263654; color: #c8dcff; }
 
 .jwm-admin-summary { display: flex; flex-wrap: wrap; gap: 10px; max-width: 1180px; margin: 22px auto; }
 .jwm-admin-summary > div { display: inline-flex; align-items: center; gap: 8px; min-height: 39px; padding: 0 12px; border: 1px solid #303641; border-radius: 5px; background: #191c22; color: #bbc5d3; font-size: 13px; }
@@ -184,6 +188,36 @@
 .jwm-detail-empty h2 { margin: 12px 0 4px; }
 .jwm-detail-empty p { margin: 0; }
 
+.jwm-dashboard, .jwm-register { max-width: 1180px; margin: 0 auto; }
+.jwm-dashboard-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: 18px; padding: 4px 0 18px; }
+.jwm-dashboard-heading p { margin: 0 0 6px; color: #82aefc; font-size: 12px; font-weight: 700; text-transform: uppercase; }
+.jwm-dashboard-heading h2 { margin: 0; color: #f4f7fc; font-size: 23px; }
+.jwm-dashboard-heading > span { color: #8d9bae; font-size: 13px; }
+.jwm-dashboard-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 18px; }
+.jwm-dashboard-metrics > div { display: grid; gap: 7px; min-height: 90px; padding: 16px; border: 1px solid #303641; border-radius: 6px; background: #191c22; }
+.jwm-dashboard-metrics span { color: #95a2b5; font-size: 12px; }
+.jwm-dashboard-metrics strong { color: #f6f8fc; font-size: 23px; overflow-wrap: anywhere; }
+.jwm-dashboard-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.jwm-dashboard-columns > section, .jwm-register-list { border: 1px solid #303641; border-radius: 7px; background: #191c22; }
+.jwm-dashboard-columns > section > .jwm-section-title { padding: 16px; border-bottom: 1px solid #303641; }
+.jwm-dashboard-columns > section > p, .jwm-register-list > p { margin: 0; padding: 18px; color: #9da8b7; font-size: 13px; }
+.jwm-dashboard-contact { display: flex !important; width: 100%; align-items: center; justify-content: space-between; gap: 12px; min-height: 59px !important; padding: 12px 16px !important; border: 0 !important; border-bottom: 1px solid #2b3039 !important; border-radius: 0 !important; background: transparent !important; color: #c6d0de !important; text-align: left; }
+.jwm-dashboard-contact:hover { background: #202a3b !important; }
+.jwm-dashboard-contact div { display: grid; gap: 3px; min-width: 0; }
+.jwm-dashboard-contact strong { color: #eff3f9; font-size: 13px; }
+.jwm-dashboard-contact span { color: #8d9bad; font-size: 12px; }
+.jwm-register { padding-top: 4px; }
+.jwm-register-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; padding: 15px 16px; border-bottom: 1px solid #2b3039; background: transparent; color: #dbe3ee; text-align: left; }
+.jwm-register-row:last-child { border-bottom: 0; }
+.jwm-register-row > button { display: grid; flex: 1; gap: 4px; min-width: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; text-align: left; }
+.jwm-register-row > button:hover strong { color: #b9d1ff; }
+.jwm-register-row strong { color: #eff3f9; font-size: 13px; }
+.jwm-register-row span, .jwm-register-row small { color: #95a2b4; font-size: 12px; }
+.jwm-register-row small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jwm-register-row > div { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+.jwm-register-row > div:first-child { display: grid; align-items: initial; gap: 4px; min-width: 0; }
+.jwm-register-row a { display: inline-flex; align-items: center; gap: 4px; color: #acc9ff; font-size: 12px; }
+
 @media (max-width: 820px) {
   .jwm-admin { padding: 22px 14px 40px; }
   .jwm-admin header { align-items: center; }
@@ -198,4 +232,7 @@
   .jwm-detail-top { align-items: stretch; flex-direction: column; }
   .jwm-detail-top select { width: 100%; }
   .jwm-invoice-row { grid-template-columns: minmax(0, 1fr) 58px 82px 32px; }
+  .jwm-dashboard-metrics, .jwm-dashboard-columns { grid-template-columns: 1fr; }
+  .jwm-dashboard-heading { align-items: flex-start; flex-direction: column; gap: 6px; }
+  .jwm-register-row { align-items: flex-start; }
 }
