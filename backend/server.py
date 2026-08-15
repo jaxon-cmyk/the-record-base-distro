@@ -32044,6 +32044,9 @@ STARTUP_INDEX_SPECS = [
     ("freelance_admin_credentials", "key", {"unique": True}),
     ("freelance_admin_login_attempts", [("ip_hash", 1), ("created_at", -1)], {}),
     ("freelance_admin_email_campaigns", [("created_at", -1)], {}),
+    ("freelance_admin_invoices", "id", {"unique": True}),
+    ("freelance_admin_invoices", "stripe_invoice_id", {"unique": True}),
+    ("freelance_admin_invoices", [("inquiry_id", 1), ("created_at", -1)], {}),
     ("artist_awards", [("award_key", 1), ("user_id", 1), ("release_id", 1)], {}),
     ("artist_awards", [("award_key", 1), ("user_id", 1)], {}),
     ("artist_awards", "created_at", {}),
@@ -32376,9 +32379,13 @@ MAINTENANCE_ALLOWED_API_PATHS = frozenset(
         "/api/freelance/admin/session",
         "/api/freelance/admin/inquiries",
         "/api/freelance/admin/email",
+        "/api/freelance/admin/invoices",
         "/api/public/site-status",
         "/api/public/music-note-badge-check",
     }
+)
+MAINTENANCE_ALLOWED_API_PREFIXES = (
+    "/api/freelance/admin/inquiries/",
 )
 
 
@@ -32388,6 +32395,7 @@ async def maintenance_mode_middleware(request: Request, call_next):
         MAINTENANCE_MODE
         and request.url.path.startswith("/api/")
         and request.url.path not in MAINTENANCE_ALLOWED_API_PATHS
+        and not request.url.path.startswith(MAINTENANCE_ALLOWED_API_PREFIXES)
     ):
         return JSONResponse(
             status_code=503,
@@ -35880,6 +35888,26 @@ async def stripe_webhook(request: Request, background_tasks: BackgroundTasks):
         except Exception:
             stripe_event = {}
         raw_event_type = (stripe_event.get("type") or "").strip().lower() if isinstance(stripe_event, dict) else ""
+        raw_invoice = ((stripe_event.get("data") or {}).get("object") or {}) if isinstance(stripe_event, dict) else {}
+        raw_invoice_metadata = raw_invoice.get("metadata") or {} if isinstance(raw_invoice, dict) else {}
+        freelance_invoice_id = str(raw_invoice_metadata.get("freelance_invoice_id") or "").strip()
+        if freelance_invoice_id and raw_invoice_metadata.get("source") == "jaxonwestmusic_admin":
+            invoice_status = {
+                "invoice.paid": "paid",
+                "invoice.payment_failed": "payment_failed",
+                "invoice.voided": "void",
+                "invoice.marked_uncollectible": "uncollectible",
+            }.get(raw_event_type)
+            if invoice_status:
+                await db.freelance_admin_invoices.update_one(
+                    {"id": freelance_invoice_id},
+                    {"$set": {
+                        "status": invoice_status,
+                        "stripe_status": raw_invoice.get("status"),
+                        "paid_at": utc_now().isoformat() if invoice_status == "paid" else None,
+                        "updated_at": utc_now().isoformat(),
+                    }},
+                )
         is_checkout_session_event = raw_event_type.startswith("checkout.session.")
         metadata = webhook_response.metadata or {}
         normalized_webhook_promo = (metadata.get("promo_code") or metadata.get("giveaway_code") or "").strip().upper()
@@ -70691,6 +70719,20 @@ class FreelanceAdminEmailRequest(BaseModel):
     message: str = Field(min_length=3, max_length=6000)
 
 
+class FreelanceAdminInvoiceLineItem(BaseModel):
+    description: str = Field(min_length=2, max_length=250)
+    quantity: int = Field(default=1, ge=1, le=1000)
+    unit_amount_cents: int = Field(ge=50, le=10_000_000)
+
+
+class FreelanceAdminInvoiceCreate(BaseModel):
+    inquiry_id: str = Field(min_length=1, max_length=100)
+    items: List[FreelanceAdminInvoiceLineItem] = Field(min_length=1, max_length=25)
+    due_days: int = Field(default=14, ge=1, le=90)
+    memo: str = Field(default="", max_length=1000)
+    email_message: str = Field(default="", max_length=6000)
+
+
 def _calendar_token_key() -> bytes:
     secret = os.environ.get("GOOGLE_CALENDAR_TOKEN_ENCRYPTION_SECRET", "").strip() or get_jwt_secret()
     return hashlib.sha256(secret.encode("utf-8")).digest()
@@ -71256,6 +71298,19 @@ async def get_freelance_admin_inquiries(request: Request):
     return {"items": inquiries, "total": len(inquiries)}
 
 
+@api_router.get("/freelance/admin/inquiries/{inquiry_id}")
+async def get_freelance_admin_inquiry(inquiry_id: str, request: Request):
+    await require_freelance_admin(request)
+    inquiry = await db.freelance_inquiries.find_one({"id": inquiry_id}, {"_id": 0, "ip_hash": 0})
+    if not inquiry:
+        raise HTTPException(status_code=404, detail="Inquiry not found")
+    invoices = await db.freelance_admin_invoices.find(
+        {"inquiry_id": inquiry_id},
+        {"_id": 0},
+    ).sort("created_at", -1).to_list(100)
+    return {"inquiry": inquiry, "invoices": invoices}
+
+
 @api_router.patch("/freelance/admin/inquiries/{inquiry_id}")
 async def update_freelance_admin_inquiry(inquiry_id: str, payload: FreelanceAdminInquiryStatusUpdate, request: Request):
     await require_freelance_admin(request)
@@ -71299,6 +71354,123 @@ async def email_freelance_inquirers(payload: FreelanceAdminEmailRequest, request
             failed.append(email)
     await db.freelance_admin_email_campaigns.insert_one({"id": str(uuid.uuid4()), "subject": subject, "message": payload.message.strip(), "inquiry_ids": inquiry_ids, "recipient_count": len(recipients), "sent_count": sent, "failed_emails": failed, "created_at": utc_now().isoformat()})
     return {"sent": sent, "failed": len(failed), "recipients": len(recipients)}
+
+
+@api_router.post("/freelance/admin/invoices")
+async def create_freelance_admin_invoice(payload: FreelanceAdminInvoiceCreate, request: Request):
+    await require_freelance_admin(request)
+    if not STRIPE_API_KEY:
+        raise HTTPException(status_code=503, detail="Stripe invoicing is not configured")
+    inquiry = await db.freelance_inquiries.find_one({"id": payload.inquiry_id}, {"_id": 0, "ip_hash": 0})
+    if not inquiry or not inquiry.get("email"):
+        raise HTTPException(status_code=404, detail="Inquiry recipient not found")
+
+    customer_id = str(inquiry.get("stripe_customer_id") or "").strip()
+    if not customer_id:
+        customer = await asyncio.to_thread(
+            stripe.Customer.create,
+            email=str(inquiry["email"]).strip().lower(),
+            name=str(inquiry.get("name") or "Project contact").strip(),
+            metadata={"source": "jaxonwestmusic_admin", "freelance_inquiry_id": inquiry["id"]},
+        )
+        customer_id = customer.id
+        await db.freelance_inquiries.update_one(
+            {"id": inquiry["id"]},
+            {"$set": {"stripe_customer_id": customer_id, "updated_at": utc_now().isoformat()}},
+        )
+
+    invoice_id = str(uuid.uuid4())
+    total_cents = sum(item.quantity * item.unit_amount_cents for item in payload.items)
+    metadata = {
+        "source": "jaxonwestmusic_admin",
+        "freelance_invoice_id": invoice_id,
+        "freelance_inquiry_id": inquiry["id"],
+    }
+    draft = await asyncio.to_thread(
+        stripe.Invoice.create,
+        customer=customer_id,
+        collection_method="send_invoice",
+        days_until_due=payload.due_days,
+        auto_advance=False,
+        pending_invoice_items_behavior="exclude",
+        metadata=metadata,
+        description=(payload.memo or "").strip() or None,
+    )
+    try:
+        for item in payload.items:
+            await asyncio.to_thread(
+                stripe.InvoiceItem.create,
+                customer=customer_id,
+                invoice=draft.id,
+                currency="usd",
+                amount=item.quantity * item.unit_amount_cents,
+                description=item.description.strip(),
+                metadata=metadata,
+            )
+        stripe_invoice = await asyncio.to_thread(stripe.Invoice.finalize_invoice, draft.id, auto_advance=False)
+    except Exception:
+        logger.exception("JaxonWestMusic invoice creation failed for inquiry %s", inquiry["id"])
+        try:
+            await asyncio.to_thread(stripe.Invoice.void_invoice, draft.id)
+        except Exception:
+            logger.exception("Could not void failed JaxonWestMusic draft invoice %s", draft.id)
+        raise HTTPException(status_code=502, detail="Stripe could not create this invoice")
+
+    hosted_invoice_url = getattr(stripe_invoice, "hosted_invoice_url", None)
+    if not hosted_invoice_url:
+        raise HTTPException(status_code=502, detail="Stripe did not return a hosted invoice link")
+    now = utc_now().isoformat()
+    invoice = {
+        "id": invoice_id,
+        "inquiry_id": inquiry["id"],
+        "recipient_name": inquiry.get("name") or "Project contact",
+        "recipient_email": str(inquiry["email"]).strip().lower(),
+        "stripe_customer_id": customer_id,
+        "stripe_invoice_id": stripe_invoice.id,
+        "hosted_invoice_url": hosted_invoice_url,
+        "invoice_pdf": getattr(stripe_invoice, "invoice_pdf", None),
+        "status": getattr(stripe_invoice, "status", "open"),
+        "currency": "usd",
+        "total_cents": total_cents,
+        "due_days": payload.due_days,
+        "memo": payload.memo.strip() or None,
+        "items": [item.model_dump() for item in payload.items],
+        "email_message": payload.email_message.strip() or None,
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.freelance_admin_invoices.insert_one(invoice)
+
+    rows = "".join(
+        f"<tr><td style='padding: 8px 0; color: #d9e1ee;'>{escape(item.description.strip())}</td><td style='padding: 8px 0; text-align: right; color: #d9e1ee;'>{item.quantity}</td><td style='padding: 8px 0; text-align: right; color: #d9e1ee;'>${item.quantity * item.unit_amount_cents / 100:,.2f}</td></tr>"
+        for item in payload.items
+    )
+    message = escape(payload.email_message.strip()).replace("\n", "<br />")
+    email_html = f"""
+    <div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 620px; margin: 0 auto; background: #101114; color: #f7f2e8; padding: 32px; border-radius: 18px;\">
+        <p style=\"margin: 0 0 8px; color: #8fb9ff; font-size: 12px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;\">Jaxon West Music</p>
+        <h2 style=\"margin: 0 0 20px; font-size: 24px;\">Invoice for {escape(str(inquiry.get('project_title') or inquiry.get('service_label') or 'your project'))}</h2>
+        {f'<p style="line-height: 1.7; color: #d9e1ee;">{message}</p>' if message else ''}
+        <table style=\"width: 100%; border-collapse: collapse; margin: 20px 0;\"><tbody>{rows}<tr><td colspan=\"2\" style=\"border-top: 1px solid #3b4350; padding-top: 12px; font-weight: 700;\">Total</td><td style=\"border-top: 1px solid #3b4350; padding-top: 12px; text-align: right; font-weight: 700;\">${total_cents / 100:,.2f}</td></tr></tbody></table>
+        <p style=\"margin: 24px 0 0;\"><a href=\"{escape(hosted_invoice_url, quote=True)}\" style=\"display: inline-block; padding: 12px 18px; border-radius: 6px; background: #8fb9ff; color: #101114; text-decoration: none; font-weight: 700;\">View and pay invoice</a></p>
+    </div>
+    """
+    try:
+        delivery = await send_notification_email(
+            invoice["recipient_email"],
+            f"Invoice from Jaxon West Music - ${total_cents / 100:,.2f}",
+            email_html,
+            include_standard_footer=False,
+            from_email=FREELANCE_INQUIRY_SENDER_EMAIL,
+        )
+    except Exception:
+        logger.exception("JaxonWestMusic invoice email failed for %s", invoice["recipient_email"])
+        delivery = None
+    await db.freelance_admin_invoices.update_one(
+        {"id": invoice_id},
+        {"$set": {"email_sent_at": utc_now().isoformat() if delivery is not None else None, "email_delivery_failed": delivery is None, "updated_at": utc_now().isoformat()}},
+    )
+    return {"invoice": invoice, "email_sent": delivery is not None}
 
 
 @api_router.get("/public/calendar/availability")

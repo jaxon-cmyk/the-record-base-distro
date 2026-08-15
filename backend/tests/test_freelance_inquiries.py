@@ -44,7 +44,9 @@ def test_jaxon_west_music_admin_routes_are_first_party_and_available_during_main
         "/api/freelance/admin/session",
         "/api/freelance/admin/inquiries",
         "/api/freelance/admin/email",
+        "/api/freelance/admin/invoices",
     }.issubset(server.MAINTENANCE_ALLOWED_API_PATHS)
+    assert "/api/freelance/admin/inquiries/" in server.MAINTENANCE_ALLOWED_API_PREFIXES
 
 
 def test_jaxon_west_music_temporary_password_is_burned_after_first_login(monkeypatch):
@@ -99,6 +101,78 @@ def test_jaxon_west_music_temporary_password_is_burned_after_first_login(monkeyp
     with pytest.raises(HTTPException) as exc_info:
         asyncio.run(server.login_freelance_admin(payload, request, server.Response()))
     assert exc_info.value.status_code == 403
+
+
+def test_jaxon_west_music_invoice_creates_itemized_stripe_invoice_and_emails_contact(monkeypatch):
+    inquiry = {
+        "id": "inquiry-1",
+        "name": "Artist Name",
+        "email": "artist@example.com",
+        "project_title": "New single",
+        "service_label": "Dolby Atmos mix and master",
+    }
+    created_items = []
+    stored_invoices = []
+
+    class FakeInquiries:
+        async def find_one(self, query, projection=None):
+            return dict(inquiry)
+
+        async def update_one(self, query, update):
+            return SimpleNamespace(matched_count=1)
+
+    class FakeInvoices:
+        async def insert_one(self, invoice):
+            stored_invoices.append(dict(invoice))
+            return SimpleNamespace(inserted_id="invoice-doc")
+
+        async def update_one(self, query, update):
+            return SimpleNamespace(matched_count=1)
+
+    def create_customer(**kwargs):
+        assert kwargs["email"] == "artist@example.com"
+        return SimpleNamespace(id="cus_jwm")
+
+    def create_invoice(**kwargs):
+        assert kwargs["collection_method"] == "send_invoice"
+        assert kwargs["pending_invoice_items_behavior"] == "exclude"
+        return SimpleNamespace(id="in_jwm_draft")
+
+    def create_invoice_item(**kwargs):
+        created_items.append(kwargs)
+        return SimpleNamespace(id=f"ii_{len(created_items)}")
+
+    def finalize_invoice(invoice_id, **kwargs):
+        assert invoice_id == "in_jwm_draft"
+        return SimpleNamespace(id="in_jwm_final", hosted_invoice_url="https://invoice.stripe.test/pay", invoice_pdf="https://invoice.stripe.test/pdf", status="open")
+
+    monkeypatch.setattr(server, "STRIPE_API_KEY", "sk_test")
+    monkeypatch.setattr(server, "require_freelance_admin", AsyncMock())
+    monkeypatch.setattr(server, "send_notification_email", AsyncMock(return_value={"sent": True}))
+    monkeypatch.setattr(server, "db", SimpleNamespace(freelance_inquiries=FakeInquiries(), freelance_admin_invoices=FakeInvoices()))
+    monkeypatch.setattr(server.stripe.Customer, "create", create_customer)
+    monkeypatch.setattr(server.stripe.Invoice, "create", create_invoice)
+    monkeypatch.setattr(server.stripe.InvoiceItem, "create", create_invoice_item)
+    monkeypatch.setattr(server.stripe.Invoice, "finalize_invoice", finalize_invoice)
+
+    payload = server.FreelanceAdminInvoiceCreate(
+        inquiry_id="inquiry-1",
+        due_days=14,
+        memo="Final delivery",
+        email_message="Thanks for working with me.",
+        items=[
+            {"description": "Dolby Atmos mix", "quantity": 1, "unit_amount_cents": 15000},
+            {"description": "Stereo master", "quantity": 2, "unit_amount_cents": 5000},
+        ],
+    )
+    result = asyncio.run(server.create_freelance_admin_invoice(payload, SimpleNamespace()))
+
+    assert result["email_sent"] is True
+    assert result["invoice"]["total_cents"] == 25000
+    assert len(created_items) == 2
+    assert created_items[1]["amount"] == 10000
+    assert stored_invoices[0]["stripe_invoice_id"] == "in_jwm_final"
+    assert stored_invoices[0]["hosted_invoice_url"] == "https://invoice.stripe.test/pay"
 
 
 @pytest.mark.parametrize(
