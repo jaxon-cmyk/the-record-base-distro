@@ -6840,6 +6840,25 @@ def normalize_additional_delivery_services(
             )
     return selected, confirmations
 
+
+def is_additional_delivery_blocked(user: Optional[dict]) -> bool:
+    return bool((user or {}).get("additional_delivery_blocked") or (user or {}).get("youtube_content_id_blocked"))
+
+
+def require_additional_delivery_access(user: dict, selected_services: Optional[List[str]] = None) -> None:
+    if not is_additional_delivery_blocked(user):
+        return
+    normalized_services = {
+        str(service_id or "").strip().lower()
+        for service_id in (selected_services or ADDITIONAL_DELIVERY_SERVICES.keys())
+        if str(service_id or "").strip().lower()
+    }
+    if normalized_services.intersection(ADDITIONAL_DELIVERY_SERVICES.keys()):
+        raise HTTPException(
+            status_code=403,
+            detail="Additional delivery services are blocked for this account. Contact The Record Base support if you believe this is an error.",
+        )
+
 SUBSCRIPTION_PLAN_CHANGE_TERMS_BODY = (
     "Musician, Musician Pro, and Label are the self-serve Stripe subscriptions shown on the Pricing page. Label includes API access. Existing API Portal subscriptions remain supported but are not offered as a separate new public tier. TRB Select is a paid application program with Core, Grow, and Select levels; fit, level, and pricing are confirmed after review rather than through immediate checkout. Enterprise is an approval-based add-on for eligible Label customers. "
     "Paid subscriptions renew on the billing interval shown for the active plan unless canceled or changed according to the billing tools available in your account. "
@@ -14173,6 +14192,14 @@ def build_trb_license_review_message(result: Optional[dict]) -> str:
     return f"{base}. A beat/license document is uploaded, so this release is staying in the queue for staff review."
 
 
+def build_trb_match_queue_review_message(result: Optional[dict]) -> str:
+    match_details = extract_moderation_match_details(result)
+    base = build_trb_detected_match_message(result).replace(" Please upload a beat license and try again.", "").rstrip(".")
+    if match_details:
+        return f"{base}. This ACRCloud match requires staff rights review before the release can move forward."
+    return "A potential ACRCloud rights match was detected. This release requires staff rights review before it can move forward."
+
+
 async def auto_reject_release_for_rights_match(release_id: str, release: dict, reason: str, details: dict) -> None:
     now = datetime.now(timezone.utc).isoformat()
     rejection_result = await db.releases.update_one(
@@ -19002,48 +19029,35 @@ async def run_release_moderation_pipeline(release_id: str):
                 }
                 track_results.append(track_result)
                 if is_high_confidence_acrcloud_match(audio_source_scan_result):
-                    if has_release_agreement_document(release):
-                        license_review_reason = build_trb_license_review_message(audio_source_scan_result)
-                        license_scan_decision = build_release_audio_scan_decision(track_results)
-                        license_scan_decision.update({
-                            "scan_status": "needs_review",
-                            "reason": license_review_reason,
-                            "requires_license_review": True,
-                        })
-                        await set_release_moderation_state(
-                            release_id,
-                            "PENDING",
-                            license_review_reason,
-                            {
-                                "levenshtein": levenshtein_result,
-                                "free_ai": first_free_ai_result,
-                                "audio_qc": first_audio_qc_result,
-                                "metadata_match": first_metadata_match_result,
-                                "acoustid": first_acoustid_result,
-                                "scan_decision": license_scan_decision,
-                                "license_document_present": True,
-                                "tracks": track_results,
-                            },
-                        )
-                        return
-
-                    rejection_reason = build_trb_detected_match_message(audio_source_scan_result)
-                    rejection_details = {
-                        "levenshtein": levenshtein_result,
-                        "free_ai": first_free_ai_result,
-                        "audio_qc": first_audio_qc_result,
-                        "metadata_match": first_metadata_match_result,
-                        "acoustid": first_acoustid_result,
-                        "scan_decision": {
-                            **build_release_audio_scan_decision(track_results),
-                            "reason": rejection_reason,
-                            "auto_rejected": True,
-                            "requires_beat_license": True,
+                    license_review_reason = (
+                        build_trb_license_review_message(audio_source_scan_result)
+                        if has_release_agreement_document(release)
+                        else build_trb_match_queue_review_message(audio_source_scan_result)
+                    )
+                    license_scan_decision = build_release_audio_scan_decision(track_results)
+                    license_scan_decision.update({
+                        "scan_status": "needs_review",
+                        "reason": license_review_reason,
+                        "requires_license_review": True,
+                        "acrcloud_match_detected": True,
+                        "auto_rejected": False,
+                    })
+                    await set_release_moderation_state(
+                        release_id,
+                        "PENDING",
+                        license_review_reason,
+                        {
+                            "levenshtein": levenshtein_result,
+                            "free_ai": first_free_ai_result,
+                            "audio_qc": first_audio_qc_result,
+                            "metadata_match": first_metadata_match_result,
+                            "acoustid": first_acoustid_result,
+                            "scan_decision": license_scan_decision,
+                            "license_document_present": has_release_agreement_document(release),
+                            "acrcloud_match_detected": True,
+                            "tracks": track_results,
                         },
-                        "license_document_present": False,
-                        "tracks": track_results,
-                    }
-                    await auto_reject_release_for_rights_match(release_id, release, rejection_reason, rejection_details)
+                    )
                     return
 
                 await set_release_moderation_state(
@@ -37274,6 +37288,7 @@ async def create_release_for_user(
         release_data.delivery_store_mode,
         release_data.selected_delivery_stores,
     )
+    require_additional_delivery_access(user, release_data.additional_delivery_services)
     additional_delivery_services, additional_delivery_rights_confirmations = normalize_additional_delivery_services(
         release_data.additional_delivery_services,
         release_data.additional_delivery_rights_confirmations,
@@ -38190,6 +38205,13 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         raise HTTPException(status_code=404, detail="Release not found")
     if not is_release_waiting_in_admin_export_queue(source_release):
         raise HTTPException(status_code=400, detail="The release must be waiting in the admin export queue before it can be sent to delivery API")
+    if source_release.get("additional_delivery_services"):
+        release_owner = await get_release_owner(source_release)
+        if is_additional_delivery_blocked(release_owner):
+            raise HTTPException(
+                status_code=403,
+                detail="Additional delivery services are blocked for this account; the release remains in the export queue.",
+            )
     if cover_song_license_requires_payment(source_release):
         raise HTTPException(status_code=402, detail=COVER_SONG_LICENSE_PAYMENT_REQUIRED_MESSAGE)
     validate_toolost_supplemental_assets(source_release, allow_dolby=True)
@@ -47823,6 +47845,10 @@ async def update_release(
             for store_id in update_dict.get("selected_delivery_stores") or []
         }
     if "additional_delivery_services" in update_dict or "additional_delivery_rights_confirmations" in update_dict:
+        require_additional_delivery_access(
+            user,
+            update_dict.get("additional_delivery_services", release.get("additional_delivery_services") or []),
+        )
         selected_additional_services, additional_rights_confirmations = normalize_additional_delivery_services(
             update_dict.get("additional_delivery_services", release.get("additional_delivery_services") or []),
             update_dict.get("additional_delivery_rights_confirmations", release.get("additional_delivery_rights_confirmations") or {}),
@@ -48171,7 +48197,7 @@ async def ensure_release_additional_content_id_applications(
 ) -> int:
     if "youtube_content_id" not in (release.get("additional_delivery_services") or []):
         return 0
-    if user.get("youtube_content_id_blocked"):
+    if is_additional_delivery_blocked(user):
         return 0
 
     tracks = release.get("tracks") or [{
@@ -48365,6 +48391,7 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
         release.get("additional_delivery_rights_confirmations") or {},
         require_confirmations=True,
     )
+    require_additional_delivery_access(user, additional_services)
 
     distribution_mode = (release.get("distribution_mode") or "music").strip().lower()
     tracks = release.get("tracks") or []
@@ -54645,7 +54672,7 @@ CONTENT_ID_LYRICS_ORIGIN_VALUES = {"human", "ai", "human_ai_assisted", "third_pa
 
 def require_youtube_content_id_access(user: dict) -> None:
     """Stop new YouTube Content ID submissions for an administratively blocked account."""
-    if user.get("youtube_content_id_blocked"):
+    if is_additional_delivery_blocked(user):
         raise HTTPException(
             status_code=403,
             detail="This account is not eligible to submit songs for YouTube Content ID. Contact The Record Base support if you believe this is an error.",
@@ -62565,6 +62592,8 @@ async def update_user(user_id: str, request: Request):
         update_fields["ai_mastering_enabled"] = bool(body["ai_mastering_enabled"])
     if "youtube_content_id_blocked" in body:
         update_fields["youtube_content_id_blocked"] = bool(body["youtube_content_id_blocked"])
+    if "additional_delivery_blocked" in body:
+        update_fields["additional_delivery_blocked"] = bool(body["additional_delivery_blocked"])
     if "enterprise_portal_enabled" in body:
         update_fields["enterprise_portal_enabled"] = bool(body["enterprise_portal_enabled"])
     if "enterprise_access_enabled" in body:

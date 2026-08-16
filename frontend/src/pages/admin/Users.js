@@ -173,6 +173,7 @@ export default function AdminUsers() {
   const [appleMotionArtworkEnabled, setAppleMotionArtworkEnabled] = useState(false);
   const [aiMasteringEnabled, setAiMasteringEnabled] = useState(false);
   const [youtubeContentIdBlocked, setYoutubeContentIdBlocked] = useState(false);
+  const [additionalDeliveryBlocked, setAdditionalDeliveryBlocked] = useState(false);
   const [w9Verified, setW9Verified] = useState(false);
   const [partnerRecordLabelName, setPartnerRecordLabelName] = useState('');
   const [partnerArtistType, setPartnerArtistType] = useState('artist');
@@ -242,6 +243,7 @@ export default function AdminUsers() {
     setAppleMotionArtworkEnabled(!!user.apple_motion_artwork_enabled);
     setAiMasteringEnabled(!!user.ai_mastering_enabled);
     setYoutubeContentIdBlocked(!!user.youtube_content_id_blocked);
+    setAdditionalDeliveryBlocked(!!user.additional_delivery_blocked);
     setW9Verified(!!user.w9_verified);
     setPartnerRecordLabelName(user.label_name || '');
     setPartnerArtistType(
@@ -269,6 +271,7 @@ export default function AdminUsers() {
         apple_motion_artwork_enabled: appleMotionArtworkEnabled,
         ai_mastering_enabled: aiMasteringEnabled,
         youtube_content_id_blocked: youtubeContentIdBlocked,
+        additional_delivery_blocked: additionalDeliveryBlocked,
         w9_verified: w9Verified,
         account_priority_level: accountPriorityLevel,
       };
@@ -1180,6 +1183,19 @@ export default function AdminUsers() {
                     onCheckedChange={setW9Verified}
                     className="data-[state=checked]:bg-emerald-500"
                     data-testid="edit-w9-verified-switch"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3">
+                  <div className="pr-4">
+                    <p className="text-sm font-medium text-white">Block Additional Delivery Services</p>
+                    <p className="text-xs text-red-100/80">Prevents this account from requesting Content ID, SoundExchange, LyricFind, and other additional delivery services. Existing applications are not removed.</p>
+                  </div>
+                  <Switch
+                    checked={additionalDeliveryBlocked}
+                    onCheckedChange={setAdditionalDeliveryBlocked}
+                    className="data-[state=checked]:bg-red-500"
+                    data-testid="edit-additional-delivery-block-switch"
                   />
                 </div>
 

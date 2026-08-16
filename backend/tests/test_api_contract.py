@@ -9119,6 +9119,48 @@ def test_build_release_audio_scan_decision_reports_reuse_evidence():
     assert decision["risk_signals"][0]["reason"].startswith("Chromaprint partial match")
 
 
+def test_acrcloud_match_stays_pending_for_staff_rights_review(monkeypatch):
+    release = {
+        "id": "release-acrcloud-review",
+        "title": "Matched Release",
+        "status": "pending",
+        "distribution_mode": "music",
+        "tracks": [{"track_number": 1, "title": "Matched Track", "audio_path": "/tmp/matched.wav"}],
+    }
+    statuses = []
+
+    class Releases:
+        async def find_one(self, query, *_args, **_kwargs):
+            return dict(release) if query.get("id") == release["id"] else None
+
+    async def fake_set_state(_release_id, status, reason, details=None):
+        statuses.append((status, reason, details))
+        return True
+
+    async def fake_scan(*_args, **_kwargs):
+        return {
+            "passed": False,
+            "provider": "acrcloud",
+            "scan_status": "source_mismatch",
+            "confidence": 0.94,
+            "reason": "ACRCloud match found.",
+            "raw": {"match": {"title": "Reference Track", "artist": "Reference Artist"}},
+        }
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=Releases()))
+    monkeypatch.setattr(server, "get_release_audio_targets", lambda _release: [{"track_number": 1, "title": "Matched Track", "audio_path": "/tmp/matched.wav"}])
+    monkeypatch.setattr(server, "compute_audio_file_sha1", lambda _path: "hash-1")
+    monkeypatch.setattr(server, "run_levenshtein_check", AsyncMock(return_value={"passed": True}))
+    monkeypatch.setattr(server, "run_audio_source_scan", fake_scan)
+    monkeypatch.setattr(server, "set_release_moderation_state", fake_set_state)
+
+    asyncio.run(server.run_release_moderation_pipeline(release["id"]))
+
+    assert [status for status, _reason, _details in statuses] == ["PROCESSING", "PENDING"]
+    assert "staff rights review" in statuses[-1][1]
+    assert statuses[-1][2]["acrcloud_match_detected"] is True
+
+
 def test_build_release_moderation_insight_exposes_pipeline_evidence():
     release = {
         "distribution_mode": "music",

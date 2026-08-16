@@ -24,12 +24,35 @@ def test_unblocked_user_can_submit_content_id():
     server.require_youtube_content_id_access({})
 
 
+def test_additional_delivery_block_applies_to_content_id_and_other_services():
+    user = {"additional_delivery_blocked": True}
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        server.require_additional_delivery_access(user, ["soundexchange"])
+    assert exc_info.value.status_code == 403
+
+    with pytest.raises(server.HTTPException):
+        server.require_youtube_content_id_access(user)
+
+
 def test_blacklisted_user_does_not_get_automatic_additional_delivery_content_id_cases(monkeypatch):
     monkeypatch.setattr(server, "db", SimpleNamespace())
 
     result = asyncio.run(server.ensure_release_additional_content_id_applications(
         {"id": "release-1", "additional_delivery_services": ["youtube_content_id"]},
         {"youtube_content_id_blocked": True},
+        object(),
+    ))
+
+    assert result == 0
+
+
+def test_additional_delivery_block_prevents_automatic_content_id_cases(monkeypatch):
+    monkeypatch.setattr(server, "db", SimpleNamespace())
+
+    result = asyncio.run(server.ensure_release_additional_content_id_applications(
+        {"id": "release-2", "additional_delivery_services": ["youtube_content_id"]},
+        {"additional_delivery_blocked": True},
         object(),
     ))
 
