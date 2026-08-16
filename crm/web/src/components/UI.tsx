@@ -9,7 +9,7 @@ export function BrandMark({ compact = false }: { compact?: boolean }) {
         <span />
         <span />
       </span>
-      {!compact && <span className="brand-wordmark">CRM</span>}
+      {!compact && <span className="brand-wordmark">HAUL &amp; HOME</span>}
     </span>
   );
 }

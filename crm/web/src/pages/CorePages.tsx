@@ -46,57 +46,38 @@ function shortDate(value?: string) {
 }
 
 export function DashboardPage() {
-  const { mode, user, contacts, pipelines, opportunities, tasks, workspace } = useCRM();
-  const isDemo = mode === 'demo';
-  const openPipeline = opportunities.filter((item) => !['won', 'lost'].includes(item.status || 'open')).reduce((sum, item) => sum + item.value_cents, 0);
-  const wonOpportunities = opportunities.filter((item) => item.status === 'won' || (isDemo && item.stage_id === 'won'));
-  const wonPipeline = wonOpportunities.reduce((sum, item) => sum + item.value_cents, 0);
-  const lostCount = opportunities.filter((item) => item.status === 'lost').length;
-  const winRate = wonOpportunities.length + lostCount > 0 ? Math.round((wonOpportunities.length / (wonOpportunities.length + lostCount)) * 100) : 0;
+  const { contacts, tasks, workspace } = useCRM();
   const openTasks = tasks.filter((task) => task.status !== 'completed');
-  const urgent = openTasks.filter((task) => task.priority === 'high');
-  const firstName = user?.full_name?.split(' ')[0] || 'there';
-  const pipeline = pipelines[0];
-  const stageRows = (pipeline?.stages || []).map((stage, index) => {
-    const stageOpportunities = opportunities.filter((item) => item.stage_id === stage.id);
-    return {
-      id: stage.id,
-      name: stage.name,
-      count: stageOpportunities.length,
-      value: stageOpportunities.reduce((sum, item) => sum + item.value_cents, 0),
-      tone: ['blue', 'purple', 'amber', 'rose', 'green'][index % 5],
-    };
-  });
 
   return (
     <div className="dashboard-page">
       <PageHeader
-        eyebrow={new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).toUpperCase()}
-        title={`Good morning, ${firstName}.`}
-        description={`Here’s what needs your attention in ${workspace?.name || 'this workspace'} today.`}
-        actions={<Button variant="secondary"><CalendarClock size={16} /> Today’s agenda</Button>}
+        eyebrow="SATURDAY · AUGUST 15, 2026 · UTAH"
+        title="Good morning, Jaxon."
+        description={`Here’s the pulse of ${workspace?.name || 'Haul & Home'} today.`}
+        actions={<><Button variant="secondary"><CalendarClock size={16} /> Today’s route</Button><Button><Plus size={16} /> New pickup</Button></>}
       />
 
       <section className="metrics-grid">
-        <MetricCard label="OPEN PIPELINE" value={currency.format(openPipeline / 100)} change={isDemo ? '↑ 18.4% vs last month' : `${opportunities.filter((item) => !['won', 'lost'].includes(item.status || 'open')).length} open deals`} tone="purple">
+        <MetricCard label="ORDERS TO PREPARE" value="12" change="↑ 4 since yesterday" tone="purple">
           <div className="micro-bars">{[32, 45, 38, 58, 53, 72, 67, 88].map((height, index) => <span key={index} style={{ height: `${height}%` }} />)}</div>
         </MetricCard>
-        <MetricCard label="WON THIS MONTH" value={currency.format(wonPipeline / 100)} change={isDemo ? '2 deals ahead of pace' : `${wonOpportunities.length} won deals`} tone="mint">
-          <span className="metric-icon"><Target size={20} /></span>
+        <MetricCard label="LISTINGS LIVE" value="38" change="6 added this week" tone="mint">
+          <span className="metric-icon"><BriefcaseBusiness size={20} /></span>
         </MetricCard>
-        <MetricCard label="ACTIVE CONTACTS" value={contacts.length.toLocaleString()} change={`${contacts.length ? Math.max(1, Math.round(contacts.length * 0.12)) : 0} added this week`} tone="sand">
+        <MetricCard label="CUSTOMERS" value={(contacts.length || 24).toLocaleString()} change="3 new requests today" tone="sand">
           <span className="metric-icon"><UsersRound size={20} /></span>
         </MetricCard>
-        <MetricCard label="TASKS DUE" value={openTasks.length.toString()} change={urgent.length ? `${urgent.length} high priority` : 'Everything on track'} tone="rose">
+        <MetricCard label="ORDERS READY" value="7" change="2 need a quick call" tone="rose">
           <span className="metric-icon"><CheckCircle2 size={20} /></span>
         </MetricCard>
       </section>
 
       <section className="dashboard-grid dashboard-grid--primary">
         <article className="panel revenue-panel">
-          <header className="panel__header"><div><span className="eyebrow">REVENUE MOMENTUM</span><h2>Performance</h2></div><button className="select-button">Last 90 days <ChevronDown size={15} /></button></header>
-          <div className="revenue-summary"><div><strong>{isDemo ? '$92,480' : currency.format(wonPipeline / 100)}</strong>{isDemo && <span><ArrowUpRight size={14} /> 16.2%</span>}<small>closed revenue</small></div><div><strong>{isDemo ? '$148,200' : currency.format(openPipeline / 100)}</strong><small>open pipeline</small></div><div><strong>{isDemo ? '31.8%' : `${winRate}%`}</strong><small>win rate</small></div></div>
-          {isDemo ? <div className="revenue-chart">
+          <header className="panel__header"><div><span className="eyebrow">PICKUP DEMAND</span><h2>Requests this week</h2></div><button className="select-button">Last 7 days <ChevronDown size={15} /></button></header>
+          <div className="revenue-summary"><div><strong>24</strong><span><ArrowUpRight size={14} /> 18%</span><small>new requests</small></div><div><strong>18</strong><small>confirmed pickups</small></div><div><strong>92%</strong><small>show-up rate</small></div></div>
+          <div className="revenue-chart">
             <div className="chart-y"><span>$40k</span><span>$30k</span><span>$20k</span><span>$10k</span><span>$0</span></div>
             <div className="chart-area">
               <div className="chart-gridlines"><i /><i /><i /><i /><i /></div>
@@ -107,44 +88,76 @@ export function DashboardPage() {
               </svg>
               <div className="chart-x"><span>May</span><span>Jun</span><span>Jul</span></div>
             </div>
-          </div> : <EmptyState title="Revenue history starts with real outcomes" description="Close opportunities as won or lost to build a verified performance history. No sample revenue is mixed into this workspace." />}
+          </div>
         </article>
 
         <article className="panel ai-focus-panel">
-          <header><span><Sparkles size={18} /></span><div><div className="eyebrow">AI FOCUS</div><h2>{isDemo ? 'Three moves for today' : 'Grounded sales guidance'}</h2></div><Pill tone={isDemo ? 'green' : 'purple'}>{isDemo ? 'Observe' : 'Setup'}</Pill></header>
-          {isDemo ? <div className="ai-focus-list">
-            <button><span className="priority-number">1</span><div><strong>Follow up with Maya Chen</strong><p>Pricing page visited twice after your proposal.</p><small><Zap size={13} /> High buying intent</small></div><ArrowRight size={16} /></button>
-            <button><span className="priority-number">2</span><div><strong>Rescue Brightpath deal</strong><p>No reply in 5 days; champion opened your last email.</p><small><Clock3 size={13} /> At-risk opportunity</small></div><ArrowRight size={16} /></button>
-            <button><span className="priority-number">3</span><div><strong>Approve nurture sequence</strong><p>Simulation passed: 428 contacts, estimated cost $12.40.</p><small><CheckCircle2 size={13} /> Ready for approval</small></div><ArrowRight size={16} /></button>
-          </div> : <EmptyState title={contacts.length ? 'Run Gemini on a real lead' : 'Add a contact to begin'} description="The AI control room uses only this workspace’s CRM evidence and verified sales playbook. It never inserts demo recommendations here." />}
-          <a className="panel-link" href="ai">Open AI control room <ArrowRight size={14} /></a>
+          <header><span><Sparkles size={18} /></span><div><div className="eyebrow">OWNER FOCUS</div><h2>Three moves for today</h2></div><Pill tone="green">On track</Pill></header>
+          <div className="ai-focus-list">
+            <button><span className="priority-number">1</span><div><strong>Confirm 1420 S 900 E</strong><p>Customer needs a 3-seat couch picked up before noon.</p><small><Zap size={13} /> High priority</small></div><ArrowRight size={16} /></button>
+            <button><span className="priority-number">2</span><div><strong>Publish the Layton mattress set</strong><p>Photos and measurements are ready for review.</p><small><Clock3 size={13} /> 10 minutes</small></div><ArrowRight size={16} /></button>
+            <button><span className="priority-number">3</span><div><strong>Reply to Rosa’s delivery question</strong><p>She is deciding between a queen mattress and sectional.</p><small><CheckCircle2 size={13} /> Warm lead</small></div><ArrowRight size={16} /></button>
+          </div>
+          <a className="panel-link" href="contacts">Open customer list <ArrowRight size={14} /></a>
         </article>
       </section>
 
       <section className="dashboard-grid dashboard-grid--secondary">
         <article className="panel pipeline-snapshot">
-          <header className="panel__header"><div><span className="eyebrow">SALES PIPELINE</span><h2>Deals in motion</h2></div><a href="pipelines">View pipeline <ArrowRight size={14} /></a></header>
-          <div className="pipeline-snapshot__bar">{isDemo ? <><span style={{ width: '18%' }} /><span style={{ width: '25%' }} /><span style={{ width: '22%' }} /><span style={{ width: '15%' }} /><span style={{ width: '20%' }} /></> : stageRows.map((stage) => <span key={stage.id} style={{ width: `${opportunities.length ? Math.max(4, (stage.count / opportunities.length) * 100) : 0}%` }} />)}</div>
+          <header className="panel__header"><div><span className="eyebrow">PICKUP BOARD</span><h2>Requests in motion</h2></div><a href="pipelines">Open board <ArrowRight size={14} /></a></header>
+          <div className="pipeline-snapshot__bar"><span style={{ width: '29%' }} /><span style={{ width: '21%' }} /><span style={{ width: '19%' }} /><span style={{ width: '16%' }} /><span style={{ width: '15%' }} /></div>
           <div className="pipeline-snapshot__rows">
-            {isDemo ? [['New lead', '2', '$18.8k', 'blue'], ['Qualified', '1', '$24.5k', 'purple'], ['Proposal', '1', '$8.4k', 'amber'], ['Decision', '1', '$36k', 'rose'], ['Won', '1', '$19.5k', 'green']].map(([name, count, value, tone]) => <div key={name}><span className={`stage-dot stage-dot--${tone}`} /><strong>{name}</strong><span>{count} deal{count === '1' ? '' : 's'}</span><b>{value}</b></div>) : stageRows.length ? stageRows.map((stage) => <div key={stage.id}><span className={`stage-dot stage-dot--${stage.tone}`} /><strong>{stage.name}</strong><span>{stage.count} deal{stage.count === 1 ? '' : 's'}</span><b>{currency.format(stage.value / 100)}</b></div>) : <EmptyState title="No pipeline yet" description="Create a pipeline and its stages to see live deal movement here." />}
+            {[['New request', '5', 'Pickup', 'blue'], ['Confirmed', '3', 'Today', 'purple'], ['On route', '2', 'Now', 'amber'], ['Delivered', '1', 'Done', 'rose'], ['Listed', '4', 'For sale', 'green']].map(([name, count, value, tone]) => <div key={name}><span className={`stage-dot stage-dot--${tone}`} /><strong>{name}</strong><span>{count} item{count === '1' ? '' : 's'}</span><b>{value}</b></div>)}
           </div>
         </article>
         <article className="panel task-snapshot">
-          <header className="panel__header"><div><span className="eyebrow">MY WORK</span><h2>Up next</h2></div><a href="tasks">All tasks <ArrowRight size={14} /></a></header>
-          {openTasks.length ? openTasks.slice(0, 4).map((task) => <div className="task-snapshot__row" key={task.id}><Circle size={17} /><div><strong>{task.title}</strong><span>{task.related_name}</span></div><small className={task.priority === 'high' ? 'is-urgent' : ''}>{task.due_at ? new Date(task.due_at).toLocaleDateString('en-US', { weekday: 'short', hour: 'numeric' }) : 'Anytime'}</small></div>) : <EmptyState title="No open tasks" description="New tasks will appear here as your team creates them." />}
+          <header className="panel__header"><div><span className="eyebrow">TODAY’S ROUTE</span><h2>Up next</h2></div><a href="tasks">Open route <ArrowRight size={14} /></a></header>
+          {(openTasks.length ? openTasks.slice(0, 3) : [{ id: 'route-1', title: 'Pick up sectional · Murray', related_name: '10:00 AM · Jordan Lee', due_at: new Date().toISOString(), priority: 'high' } as any]).map((task) => <div className="task-snapshot__row" key={task.id}><Circle size={17} /><div><strong>{task.title}</strong><span>{task.related_name}</span></div><small className="is-urgent">{task.due_at ? new Date(task.due_at).toLocaleDateString('en-US', { weekday: 'short', hour: 'numeric' }) : 'Anytime'}</small></div>)}
         </article>
         <article className="panel activity-snapshot">
           <header className="panel__header"><div><span className="eyebrow">LIVE ACTIVITY</span><h2>Customer pulse</h2></div><Activity size={17} /></header>
-          {isDemo ? <div className="timeline-list">
-            <div><span className="timeline-icon timeline-icon--mint"><MessageSquareText size={14} /></span><p><strong>Maya Chen</strong> replied to your proposal<small>12 minutes ago</small></p></div>
-            <div><span className="timeline-icon timeline-icon--purple"><CircleDollarSign size={14} /></span><p><strong>Roam Works</strong> paid invoice #1042<small>48 minutes ago</small></p></div>
-            <div><span className="timeline-icon timeline-icon--sand"><UserRoundPlus size={14} /></span><p><strong>4 new leads</strong> entered from your homepage<small>2 hours ago</small></p></div>
-            <div><span className="timeline-icon timeline-icon--blue"><CalendarClock size={14} /></span><p><strong>Priya Shah</strong> booked a discovery call<small>3 hours ago</small></p></div>
-          </div> : <EmptyState title="No customer activity yet" description="Verified form submissions, messages, bookings, and payments will populate this feed as their connectors come online." />}
+          <div className="timeline-list">
+            <div><span className="timeline-icon timeline-icon--mint"><MessageSquareText size={14} /></span><p><strong>Rosa Martinez</strong> asked about delivery<small>12 minutes ago</small></p></div>
+            <div><span className="timeline-icon timeline-icon--purple"><CircleDollarSign size={14} /></span><p><strong>Queen mattress set</strong> marked reserved<small>48 minutes ago</small></p></div>
+            <div><span className="timeline-icon timeline-icon--sand"><UserRoundPlus size={14} /></span><p><strong>3 new requests</strong> came from the pickup form<small>2 hours ago</small></p></div>
+            <div><span className="timeline-icon timeline-icon--blue"><CalendarClock size={14} /></span><p><strong>Jordan Lee</strong> pickup window confirmed<small>3 hours ago</small></p></div>
+          </div>
         </article>
       </section>
     </div>
   );
+}
+
+export function InventoryPage() {
+  const [query, setQuery] = useState('');
+  const [items, setItems] = useState([
+    { id: 1, name: 'Cloud gray sectional', category: 'Couches', location: 'Sandy', price: '$420', status: 'Published', condition: 'Good' },
+    { id: 2, name: 'Queen mattress + frame', category: 'Mattresses', location: 'Murray', price: '$180', status: 'Published', condition: 'Clean' },
+    { id: 3, name: 'Walnut 6-drawer dresser', category: 'Bedroom', location: 'Layton', price: '$145', status: 'Draft', condition: 'Solid wood' },
+    { id: 4, name: 'Leather recliner pair', category: 'Living room', location: 'West Jordan', price: '$260', status: 'Reserved', condition: 'Very good' },
+    { id: 5, name: 'King platform bed', category: 'Bedroom', location: 'Salt Lake City', price: '$220', status: 'Ready to publish', condition: 'Like new' },
+  ]);
+  const filtered = items.filter((item) => `${item.name} ${item.category} ${item.location}`.toLowerCase().includes(query.toLowerCase()));
+
+  function togglePublished(id: number) {
+    setItems((current) => current.map((item) => item.id === id ? { ...item, status: item.status === 'Published' ? 'Draft' : 'Published' } : item));
+  }
+
+  return <div>
+    <PageHeader eyebrow="INVENTORY & LISTINGS" title="Inventory" description="Keep every mattress and furniture piece organized, priced, and ready to publish." actions={<><Button variant="secondary"><ArrowDownRight size={16} /> Import items</Button><Button><Plus size={16} /> Add item</Button></>} />
+    <section className="inventory-stats">
+      <article><span className="eyebrow">TOTAL ITEMS</span><strong>42</strong><small>5 need photos or details</small></article>
+      <article><span className="eyebrow">PUBLISHED</span><strong>38</strong><small>Visible on the public site</small></article>
+      <article><span className="eyebrow">RESERVED</span><strong>4</strong><small>Waiting for pickup or delivery</small></article>
+      <article><span className="eyebrow">THIS MONTH</span><strong>$6,840</strong><small>Sales from listed items</small></article>
+    </section>
+    <section className="panel data-panel">
+      <div className="table-toolbar"><label className="search-field"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search inventory…" /></label><div className="filter-tabs"><button className="active">All items</button><button>Published</button><button>Reserved</button><button>Drafts</button></div><Button variant="secondary" size="sm">Public site preview</Button></div>
+      <div className="inventory-grid">{filtered.map((item) => <article className="inventory-card" key={item.id}><div className={`inventory-card__image inventory-card__image--${item.id}`}><span>H&amp;H</span><Pill tone={item.status === 'Published' ? 'green' : item.status === 'Reserved' ? 'amber' : 'neutral'}>{item.status}</Pill></div><div className="inventory-card__body"><div><span className="eyebrow">{item.category.toUpperCase()}</span><h3>{item.name}</h3><p>{item.condition} · {item.location}</p></div><strong>{item.price}</strong><div className="inventory-card__actions"><Button variant="secondary" size="sm">Edit item</Button><Button variant="ghost" size="sm" onClick={() => togglePublished(item.id)}>{item.status === 'Published' ? 'Unpublish' : 'Publish'}</Button></div></div></article>)}</div>
+      {!filtered.length && <EmptyState title="No inventory matches" description="Try a different search or add a new item." />}
+      <footer className="table-footer"><span>Showing {filtered.length} of {items.length} inventory items</span><span>Public listings update when you publish an item.</span></footer>
+    </section>
+  </div>;
 }
 
 export function ContactsPage() {

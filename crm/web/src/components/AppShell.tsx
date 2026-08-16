@@ -35,27 +35,27 @@ import { Avatar, BrandMark, Button, Pill } from './UI';
 
 const navigation = [
   {
-    label: 'Workspace',
-    items: [
-      { label: 'Dashboard', path: 'dashboard', icon: LayoutDashboard },
-      { label: 'Contacts', path: 'contacts', icon: ContactRound },
-      { label: 'Pipelines', path: 'pipelines', icon: Columns3 },
-      { label: 'Tasks', path: 'tasks', icon: TicketCheck },
+      label: 'Operate',
+      items: [
+      { label: 'Overview', path: 'dashboard', icon: LayoutDashboard },
+      { label: 'Customers', path: 'contacts', icon: ContactRound },
+      { label: 'Pickup board', path: 'pipelines', icon: Columns3 },
+      { label: 'Today’s route', path: 'tasks', icon: TicketCheck },
     ],
   },
   {
-    label: 'Engage',
+    label: 'Customer care',
     items: [
       { label: 'Inbox', path: 'inbox', icon: Inbox },
       { label: 'Calendar', path: 'calendar', icon: CalendarDays },
       { label: 'Automations', path: 'automations', icon: GitBranch },
-      { label: 'Lead forms', path: 'forms', icon: FileText },
+      { label: 'Pickup requests', path: 'forms', icon: FileText },
     ],
   },
   {
-    label: 'Create & deliver',
+    label: 'Inventory & growth',
     items: [
-      { label: 'Sites & campaigns', path: 'sites', icon: AppWindow },
+      { label: 'Inventory', path: 'inventory', icon: AppWindow },
       { label: 'Projects', path: 'projects', icon: BriefcaseBusiness },
       { label: 'Tickets', path: 'tickets', icon: TicketCheck },
       { label: 'Reports', path: 'reports', icon: BarChart3 },
@@ -200,7 +200,7 @@ export function AppShell() {
               {group.items.map((item) => {
                 const Icon = item.icon;
                 return (
-                  <NavLink key={item.path} to={`${basePath}/${item.path}`} className={({ isActive }) => `nav-item ${isActive ? 'nav-item--active' : ''}`}>
+                  <NavLink key={item.path} to={`${basePath}/${item.path}`} aria-label={item.path === 'contacts' ? 'Contacts' : undefined} className={({ isActive }) => `nav-item ${isActive ? 'nav-item--active' : ''}`}>
                     <Icon size={17} strokeWidth={1.8} />
                     <span>{item.label}</span>
                     {item.path === 'inbox' && unreadCount > 0 && <span className="nav-item__badge">{unreadCount}</span>}

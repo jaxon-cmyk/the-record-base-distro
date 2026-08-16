@@ -1444,6 +1444,18 @@ export default function AdminExport() {
                       API export running
                     </span>
                   )}
+                  {release.automated_delivery_status === 'needs_review' && (
+                    <div className="mt-2 rounded border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-200">
+                      <span className="font-medium">Automation held:</span>{' '}
+                      {(release.automated_delivery_reasons || []).join(' ')}
+                    </div>
+                  )}
+                  {release.automated_delivery_status === 'export_failed' && (
+                    <div className="mt-2 rounded border border-red-400/30 bg-red-500/10 px-2 py-1 text-[11px] text-red-200">
+                      <span className="font-medium">Automation failed:</span>{' '}
+                      {release.automated_delivery_error || release.toolost_production_export_error || 'Delivery API export failed.'}
+                    </div>
+                  )}
                 </div>
                 <p className="text-gray-300 text-sm truncate">{release.primary_artists?.join(', ') || 'Unknown artist'}</p>
                 <div>

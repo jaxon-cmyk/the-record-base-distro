@@ -8641,6 +8641,106 @@ def test_music_queue_auto_approves_cleared_release_at_80_percent(monkeypatch):
     assert {"status": "pending", "moderation_status": "CLEARED"} in releases.update[0]["$and"]
 
 
+def test_automated_release_preflight_returns_actionable_reasons(monkeypatch):
+    release = {
+        "id": "release-preflight-fail",
+        "title": "Needs Artwork",
+        "distribution_mode": "music",
+        "moderation_status": "CLEARED",
+        "tracks": [{"title": "Track 1"}],
+    }
+    monkeypatch.setattr(server, "extract_artist_names", lambda _release: [])
+    monkeypatch.setattr(server, "build_export_artwork_url", lambda _release: "")
+    monkeypatch.setattr(server, "get_release_audio_targets", lambda _release: [])
+
+    result = asyncio.run(server.run_automated_release_preflight(release))
+
+    assert result["passed"] is False
+    assert "At least one release artist is required." in result["reasons"]
+    assert "Artwork is missing." in result["reasons"]
+    assert "Audio files are missing or not ready for delivery." in result["reasons"]
+
+
+def test_automated_delivery_failure_stays_in_export_queue_with_reason(monkeypatch):
+    release = {
+        "id": "release-automated-failure",
+        "title": "API Failure",
+        "status": "approved",
+        "distribution_mode": "music",
+        "moderation_status": "CLEARED",
+        "tracks": [{"title": "Track 1"}],
+    }
+
+    class Releases:
+        def __init__(self):
+            self.doc = dict(release)
+
+        async def find_one(self, query, *_args, **_kwargs):
+            return dict(self.doc) if query.get("id") == release["id"] else None
+
+        async def update_one(self, _query, update):
+            self.doc.update(update.get("$set", {}))
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+    releases = Releases()
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases))
+    monkeypatch.setattr(server, "AUTOMATED_RELEASE_DELIVERY_ENABLED", True)
+    monkeypatch.setattr(server, "AUTOMATED_RELEASE_DELIVERY_MAX_ATTEMPTS", 3)
+    monkeypatch.setattr(server, "extract_artist_names", lambda _release: ["Artist"])
+    monkeypatch.setattr(server, "build_export_artwork_url", lambda _release: "https://cdn.example/artwork.jpg")
+    monkeypatch.setattr(server, "get_release_audio_targets", lambda _release: [{"track_number": 1}])
+    monkeypatch.setattr(server, "validate_toolost_supplemental_assets", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "cover_song_license_requires_payment", lambda _release: False)
+    monkeypatch.setattr(server, "export_admin_toolost_release", AsyncMock(side_effect=server.HTTPException(503, "Provider unavailable")))
+
+    asyncio.run(server.run_automated_release_delivery_pipeline(release["id"]))
+
+    assert releases.doc["automated_delivery_status"] == "export_failed"
+    assert "Provider unavailable" in releases.doc["automated_delivery_error"]
+    assert releases.doc["status"] == "approved"
+    assert releases.doc.get("is_exported") is not True
+
+
+def test_automated_delivery_prepares_then_submits(monkeypatch):
+    release = {
+        "id": "release-automated-success",
+        "title": "API Success",
+        "status": "approved",
+        "distribution_mode": "music",
+        "moderation_status": "CLEARED",
+        "tracks": [{"title": "Track 1"}],
+    }
+
+    class Releases:
+        def __init__(self):
+            self.doc = dict(release)
+
+        async def find_one(self, query, *_args, **_kwargs):
+            return dict(self.doc) if query.get("id") == release["id"] else None
+
+        async def update_one(self, _query, update):
+            self.doc.update(update.get("$set", {}))
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+    releases = Releases()
+    export = AsyncMock(return_value={"provider_submitted": True})
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases))
+    monkeypatch.setattr(server, "AUTOMATED_RELEASE_DELIVERY_ENABLED", True)
+    monkeypatch.setattr(server, "extract_artist_names", lambda _release: ["Artist"])
+    monkeypatch.setattr(server, "build_export_artwork_url", lambda _release: "https://cdn.example/artwork.jpg")
+    monkeypatch.setattr(server, "get_release_audio_targets", lambda _release: [{"track_number": 1}])
+    monkeypatch.setattr(server, "validate_toolost_supplemental_assets", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "cover_song_license_requires_payment", lambda _release: False)
+    monkeypatch.setattr(server, "export_admin_toolost_release", export)
+
+    asyncio.run(server.run_automated_release_delivery_pipeline(release["id"]))
+
+    assert export.await_count == 2
+    assert export.await_args_list[0].args[1].submit_to_provider is False
+    assert export.await_args_list[1].args[1].submit_to_provider is True
+    assert releases.doc["automated_delivery_status"] == "submitted"
+
+
 def test_music_queue_ai_summary_uses_gemini(monkeypatch):
     captured = {}
 

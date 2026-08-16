@@ -40,16 +40,16 @@ function PublicNav() {
   return (
     <header className="public-nav">
       <div className="public-nav__inner">
-        <Link to="/" className="public-nav__brand"><BrandMark /></Link>
+        <Link to="/utahpickup" className="public-nav__brand"><BrandMark /></Link>
         <nav className={`public-nav__links ${open ? 'is-open' : ''}`} aria-label="Public navigation">
-          <a href="#platform" onClick={() => setOpen(false)}>Platform</a>
-          <a href="#why" onClick={() => setOpen(false)}>Why CRM</a>
-          <a href="#pricing" onClick={() => setOpen(false)}>Pricing</a>
-          <a href="#security" onClick={() => setOpen(false)}>Security</a>
+            <a href="#listings" onClick={() => setOpen(false)}>Listings</a>
+            <a href="#how-it-works" onClick={() => setOpen(false)}>How it works</a>
+            <a href="#service-area" onClick={() => setOpen(false)}>Service area</a>
+            <a href="#contact" onClick={() => setOpen(false)}>Contact</a>
         </nav>
         <div className="public-nav__actions">
           <Link to="/login">Log in</Link>
-          <Link className="button button--primary button--sm" to="/signup">Start free</Link>
+            <Link className="button button--primary button--sm" to="/signup">Request a pickup</Link>
         </div>
         <button className="public-nav__menu" onClick={() => setOpen((value) => !value)} aria-label="Toggle menu">
           {open ? <X size={22} /> : <Menu size={22} />}
@@ -123,26 +123,38 @@ export function LandingPage() {
         <section className="hero">
           <div className="hero__glow" />
           <div className="hero__content">
-            <Pill tone="lime"><Sparkles size={13} /> The customer operating system</Pill>
-            <h1>Run your whole business.<br /><span>Without the busywork.</span></h1>
-            <p>{brand.description} CRM turns conversations, revenue, delivery, and AI into one beautifully connected system.</p>
+            <Pill tone="lime"><Sparkles size={13} /> Utah furniture &amp; mattress shop</Pill>
+            <h1>Good furniture.<br /><span>Ready for its next home.</span></h1>
+            <p>{brand.description} Browse what is available, reserve your favorite piece, and choose pickup or delivery when you are ready.</p>
             <div className="hero__actions">
-              <Link className="button button--primary" to="/signup">Start free for 14 days <ArrowRight size={17} /></Link>
-              <button className="button button--secondary" onClick={openDemo}><Play size={16} fill="currentColor" /> Explore live demo</button>
+              <a className="button button--primary" href="#listings">Browse available pieces <ArrowRight size={17} /></a>
+              <button className="button button--secondary" onClick={openDemo}><Play size={16} fill="currentColor" /> Open business CRM</button>
             </div>
             <div className="hero__proof">
-              <span><Check size={14} /> 14-day trial</span>
-              <span><Check size={14} /> Secure Stripe checkout</span>
-              <span><Check size={14} /> Cancel anytime</span>
+              <span><Check size={14} /> New inventory every week</span>
+              <span><Check size={14} /> Pickup or local delivery</span>
+              <span><Check size={14} /> Clear, honest pricing</span>
             </div>
             <p className="hero__roadmap-note"><ShieldCheck size={14} /> Core CRM, Stripe billing contracts, and the approval-gated Gemini sales copilot are in external alpha. Broader AI operators, builders, omnichannel delivery, and client operations remain roadmap modules.</p>
           </div>
           <ProductPreview />
         </section>
 
+        <section className="public-section listings-section" id="listings">
+          <div className="section-intro"><Pill tone="purple">Available around the Wasatch Front</Pill><h2>Good pieces, ready for a new home.</h2><p>Every listing is cleaned, measured, and labeled with a clear pickup or delivery option.</p></div>
+          <div className="listing-grid">
+            {[
+              ['Cloud gray sectional', 'Sandy', '$420', 'Good condition · seats 5'],
+              ['Queen mattress + frame', 'Murray', '$180', 'Clean · 2 years old'],
+              ['Walnut 6-drawer dresser', 'Layton', '$145', 'Solid wood · ready today'],
+            ].map(([name, city, price, detail]) => <article className="listing-card" key={name}><div className="listing-card__image"><span>H&amp;H</span><Pill tone="green">Available</Pill></div><div className="listing-card__body"><div><h3>{name}</h3><span>{city} · {detail}</span></div><strong>{price}</strong><button className="button button--secondary button--sm">Ask about it <ArrowRight size={14} /></button></div></article>)}
+          </div>
+          <div className="listings-cta"><span><CircleCheck size={16} /> See something you like? We can hold it while we confirm pickup or local delivery.</span><a className="button button--primary button--sm" href="#contact">Ask about an item <ArrowRight size={14} /></a></div>
+        </section>
+
         <section className="logo-strip" aria-label="Designed for ambitious service businesses">
-          <span>BUILT FOR TEAMS WHO HAVE OUTGROWN TOOL CHAOS</span>
-          <div><strong>NORTHSTAR</strong><strong>ATLAS&CO.</strong><strong>ROAM / WORKS</strong><strong>KINSHIP</strong><strong>BRIGHTPATH</strong></div>
+          <span>PROUDLY SERVING NORTHERN UTAH</span>
+          <div><strong>SALT LAKE CITY</strong><strong>OGDEN</strong><strong>LAYTON</strong><strong>MURRAY</strong><strong>PROVO</strong></div>
         </section>
 
         <section className="public-section" id="platform">

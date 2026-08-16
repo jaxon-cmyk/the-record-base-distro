@@ -1190,6 +1190,8 @@ MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD = max(
 )
 MODERATION_AUTO_CLEAR_MIN_SOURCES = max(2, int(os.environ.get("MODERATION_AUTO_CLEAR_MIN_SOURCES", "2") or 2))
 MUSIC_QUEUE_AUTO_APPROVAL_ENABLED = os.environ.get("MUSIC_QUEUE_AUTO_APPROVAL_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
+AUTOMATED_RELEASE_DELIVERY_ENABLED = os.environ.get("AUTOMATED_RELEASE_DELIVERY_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
+AUTOMATED_RELEASE_DELIVERY_MAX_ATTEMPTS = max(1, int(os.environ.get("AUTOMATED_RELEASE_DELIVERY_MAX_ATTEMPTS", "3") or 3))
 WEB_EVIDENCE_ENABLED = os.environ.get("WEB_EVIDENCE_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
 WEB_EVIDENCE_TIMEOUT_SECONDS = max(5, int(os.environ.get("WEB_EVIDENCE_TIMEOUT_SECONDS", "15") or 15))
 WEB_EVIDENCE_SEARCH_LIMIT = max(1, int(os.environ.get("WEB_EVIDENCE_SEARCH_LIMIT", "5") or 5))
@@ -18703,6 +18705,142 @@ async def maybe_refresh_release_agreement_document_review(
     return review
 
 
+def automated_release_system_actor() -> dict:
+    return {
+        "_id": "system:release-automation",
+        "name": "TRB Release Automation",
+        "email": "system@therecordbase.com",
+        "role": "owner",
+        "roles": ["owner"],
+    }
+
+
+async def run_automated_release_preflight(release: dict) -> dict:
+    """Return deterministic reasons before an approved release can be API-delivered."""
+    reasons = []
+    if is_video_distribution_release(release):
+        reasons.append("Video releases are not eligible for the automated music delivery lane.")
+    if (release.get("moderation_status") or "").strip().upper() != "CLEARED":
+        reasons.append("Moderation has not cleared this release.")
+    if cover_song_license_requires_payment(release):
+        reasons.append(COVER_SONG_LICENSE_PAYMENT_REQUIRED_MESSAGE)
+    if not str(release.get("title") or "").strip():
+        reasons.append("Release title is missing.")
+    if not extract_artist_names(release):
+        reasons.append("At least one release artist is required.")
+    tracks = release.get("tracks") or []
+    if not tracks:
+        reasons.append("At least one audio track is required.")
+    if not build_export_artwork_url(release) and not str(release.get("artwork_url") or "").strip():
+        reasons.append("Artwork is missing.")
+    if not get_release_audio_targets(release):
+        reasons.append("Audio files are missing or not ready for delivery.")
+    if not reasons:
+        try:
+            validate_toolost_supplemental_assets(release, allow_dolby=True)
+        except HTTPException as exc:
+            detail = exc.detail
+            if isinstance(detail, dict):
+                detail = detail.get("message") or detail.get("detail") or str(detail)
+            reasons.append(str(detail))
+        except Exception as exc:
+            reasons.append(str(exc))
+    return {
+        "passed": not reasons,
+        "reasons": reasons,
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "version": 1,
+    }
+
+
+async def run_automated_release_delivery_pipeline(release_id: str) -> None:
+    """Prepare and publish an approved release through the existing locked API workflow."""
+    if not AUTOMATED_RELEASE_DELIVERY_ENABLED:
+        return
+
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release or not is_release_waiting_in_admin_export_queue(release):
+        return
+
+    preflight = await run_automated_release_preflight(release)
+    now = datetime.now(timezone.utc).isoformat()
+    if not preflight["passed"]:
+        await db.releases.update_one(
+            {"id": release_id},
+            {"$set": {
+                "automated_delivery_status": "needs_review",
+                "automated_delivery_reasons": preflight["reasons"],
+                "automated_delivery_preflight": preflight,
+                "automated_delivery_checked_at": now,
+                "updated_at": now,
+            }},
+        )
+        return
+
+    attempts = int(release.get("automated_delivery_attempts") or 0)
+    if attempts >= AUTOMATED_RELEASE_DELIVERY_MAX_ATTEMPTS:
+        return
+    attempt = attempts + 1
+    system_actor = automated_release_system_actor()
+    await db.releases.update_one(
+        {"id": release_id, **admin_export_pending_query()},
+        {"$set": {
+            "automated_delivery_status": "sending",
+            "automated_delivery_reasons": [],
+            "automated_delivery_preflight": preflight,
+            "automated_delivery_started_at": now,
+            "automated_delivery_attempts": attempt,
+            "updated_at": now,
+        }},
+    )
+
+    class AutomationRequest:
+        def __init__(self, user):
+            self.state = type("AutomationRequestState", (), {"current_user": user})()
+            self.cookies = {}
+            self.headers = {}
+
+    request = AutomationRequest(system_actor)
+    try:
+        # The provider workflow intentionally requires a prepared draft before
+        # submit. Keeping these as separate calls preserves that invariant.
+        await export_admin_toolost_release(
+            release_id,
+            ToolostProductionExportRequest(submit_to_provider=False),
+            request,
+        )
+        await export_admin_toolost_release(
+            release_id,
+            ToolostProductionExportRequest(submit_to_provider=True),
+            request,
+        )
+        completed_at = datetime.now(timezone.utc).isoformat()
+        await db.releases.update_one(
+            {"id": release_id},
+            {"$set": {
+                "automated_delivery_status": "submitted",
+                "automated_delivery_completed_at": completed_at,
+                "automated_delivery_error": None,
+                "automated_delivery_error_stage": None,
+                "updated_at": completed_at,
+            }},
+        )
+    except Exception as exc:
+        failed_at = datetime.now(timezone.utc).isoformat()
+        detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+        await db.releases.update_one(
+            {"id": release_id},
+            {"$set": {
+                "automated_delivery_status": "export_failed",
+                "automated_delivery_error": str(detail)[:2000],
+                "automated_delivery_error_stage": "delivery_api",
+                "automated_delivery_failed_at": failed_at,
+                "updated_at": failed_at,
+            }},
+        )
+        logger.exception("Automated delivery failed for %s; release remains in export queue: %s", release_id, detail)
+
+
 async def maybe_auto_approve_music_queue_release(release_id: str) -> bool:
     """Approve only fully cleared music uploads; uncertainty remains in the admin queue."""
     if not MUSIC_QUEUE_AUTO_APPROVAL_ENABLED:
@@ -18806,6 +18944,8 @@ async def maybe_auto_approve_music_queue_release(release_id: str) -> bool:
                 link="/music",
                 metadata={"release_id": release_id, "auto_approved": True, "confidence": round(confidence, 4)},
             )
+        if AUTOMATED_RELEASE_DELIVERY_ENABLED:
+            asyncio.create_task(run_automated_release_delivery_pipeline(release_id))
     except Exception as exc:
         logger.exception("Post-approval processing failed for automatically approved release %s: %s", release_id, exc)
     return True

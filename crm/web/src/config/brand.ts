@@ -1,8 +1,8 @@
 export const brand = {
-  name: 'CRM',
-  wordmark: 'CRM',
-  tagline: 'Command your customer journey.',
-  description: 'One calm place to win leads, serve customers, and grow your business.',
+  name: 'Haul & Home',
+  wordmark: 'HAUL & HOME',
+  tagline: 'Quality furniture. Ready for home.',
+  description: 'A Utah furniture and mattress shop for clean, affordable pieces that are ready for their next home.',
   supportEmail: '',
   enterpriseSalesUrl: import.meta.env.VITE_CRM_ENTERPRISE_SALES_URL?.trim() || '/crm/enterprise#contact',
   enterpriseSalesConfigured: Boolean(import.meta.env.VITE_CRM_ENTERPRISE_SALES_URL?.trim()),

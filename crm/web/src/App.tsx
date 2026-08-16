@@ -3,7 +3,7 @@ import { Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-r
 import { AppShell } from './components/AppShell';
 import { useCRM } from './state/CRMContext';
 import { AuthPage, EnterprisePage, LandingPage, OnboardingPage, PublicInfoPage } from './pages/PublicPages';
-import { ContactsPage, DashboardPage, PipelinesPage, TasksPage } from './pages/CorePages';
+import { ContactsPage, DashboardPage, InventoryPage, PipelinesPage, TasksPage } from './pages/CorePages';
 import { AutomationsPage, CalendarPage, FormsPage, InboxPage, ProjectsPage, ReportsPage, SitesPage, TicketsPage } from './pages/WorkspacePages';
 import { AgencyPage, PortalPage, SettingsPage } from './pages/ManagementPages';
 import { BillingPage, PlatformBillingGuard, PlatformBillingPage } from './pages/BillingPages';
@@ -73,7 +73,8 @@ function ScrollToTop() {
 
 export default function App() {
   return <><ScrollToTop /><Routes>
-    <Route path="/" element={<LandingPage />} />
+    <Route path="/" element={<Navigate to="/utahpickup" replace />} />
+    <Route path="/utahpickup" element={<LandingPage />} />
     <Route path="/login" element={<AuthPage variant="login" />} />
     <Route path="/signup" element={<AuthPage variant="signup" />} />
     <Route path="/enterprise" element={<EnterprisePage />} />
@@ -95,6 +96,7 @@ export default function App() {
         <Route path="contacts" element={<ContactsPage />} />
         <Route path="pipelines" element={<PipelinesPage />} />
         <Route path="tasks" element={<TasksPage />} />
+        <Route path="inventory" element={<InventoryPage />} />
         <Route path="inbox" element={<InboxPage />} />
         <Route path="calendar" element={<CalendarPage />} />
         <Route path="automations" element={<AutomationsPage />} />
