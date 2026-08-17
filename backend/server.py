@@ -6859,6 +6859,17 @@ def require_additional_delivery_access(user: dict, selected_services: Optional[L
             detail="Additional delivery services are blocked for this account. Contact The Record Base support if you believe this is an error.",
         )
 
+
+def remove_blocked_additional_delivery_services(
+    user: dict,
+    selected_services: List[str],
+    rights_confirmations: dict,
+) -> tuple[List[str], dict]:
+    """Remove optional services from a blocked account without blocking standard distribution."""
+    if not is_additional_delivery_blocked(user):
+        return selected_services, rights_confirmations
+    return [], {}
+
 SUBSCRIPTION_PLAN_CHANGE_TERMS_BODY = (
     "Musician, Musician Pro, and Label are the self-serve Stripe subscriptions shown on the Pricing page. Label includes API access. Existing API Portal subscriptions remain supported but are not offered as a separate new public tier. TRB Select is a paid application program with Core, Grow, and Select levels; fit, level, and pricing are confirmed after review rather than through immediate checkout. Enterprise is an approval-based add-on for eligible Label customers. "
     "Paid subscriptions renew on the billing interval shown for the active plan unless canceled or changed according to the billing tools available in your account. "
@@ -37288,11 +37299,15 @@ async def create_release_for_user(
         release_data.delivery_store_mode,
         release_data.selected_delivery_stores,
     )
-    require_additional_delivery_access(user, release_data.additional_delivery_services)
     additional_delivery_services, additional_delivery_rights_confirmations = normalize_additional_delivery_services(
         release_data.additional_delivery_services,
         release_data.additional_delivery_rights_confirmations,
         require_confirmations=not save_as_draft,
+    )
+    additional_delivery_services, additional_delivery_rights_confirmations = remove_blocked_additional_delivery_services(
+        user,
+        additional_delivery_services,
+        additional_delivery_rights_confirmations,
     )
     
     # Normalize artists - accept both dicts and plain strings for backward compatibility
@@ -47845,14 +47860,15 @@ async def update_release(
             for store_id in update_dict.get("selected_delivery_stores") or []
         }
     if "additional_delivery_services" in update_dict or "additional_delivery_rights_confirmations" in update_dict:
-        require_additional_delivery_access(
-            user,
-            update_dict.get("additional_delivery_services", release.get("additional_delivery_services") or []),
-        )
         selected_additional_services, additional_rights_confirmations = normalize_additional_delivery_services(
             update_dict.get("additional_delivery_services", release.get("additional_delivery_services") or []),
             update_dict.get("additional_delivery_rights_confirmations", release.get("additional_delivery_rights_confirmations") or {}),
             require_confirmations=False,
+        )
+        selected_additional_services, additional_rights_confirmations = remove_blocked_additional_delivery_services(
+            user,
+            selected_additional_services,
+            additional_rights_confirmations,
         )
         update_dict["additional_delivery_services"] = selected_additional_services
         update_dict["additional_delivery_rights_confirmations"] = additional_rights_confirmations
@@ -48391,7 +48407,11 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
         release.get("additional_delivery_rights_confirmations") or {},
         require_confirmations=True,
     )
-    require_additional_delivery_access(user, additional_services)
+    additional_services, additional_rights = remove_blocked_additional_delivery_services(
+        user,
+        additional_services,
+        additional_rights,
+    )
 
     distribution_mode = (release.get("distribution_mode") or "music").strip().lower()
     tracks = release.get("tracks") or []

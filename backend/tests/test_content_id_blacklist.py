@@ -35,6 +35,17 @@ def test_additional_delivery_block_applies_to_content_id_and_other_services():
         server.require_youtube_content_id_access(user)
 
 
+def test_additional_delivery_block_strips_optional_services_but_allows_standard_distribution():
+    selected, confirmations = server.remove_blocked_additional_delivery_services(
+        {"additional_delivery_blocked": True},
+        ["youtube_content_id", "soundexchange"],
+        {"youtube_content_id": True, "soundexchange": True},
+    )
+
+    assert selected == []
+    assert confirmations == {}
+
+
 def test_blacklisted_user_does_not_get_automatic_additional_delivery_content_id_cases(monkeypatch):
     monkeypatch.setattr(server, "db", SimpleNamespace())
 
