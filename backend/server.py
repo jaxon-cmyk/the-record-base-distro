@@ -38640,6 +38640,9 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                     "release": serialize_release({**source_release, **existing_sandbox_fields}),
                     "sandbox_release": serialize_release(release),
                     "toolost_release_id": str(release.get("toolost_production_release_id") or ""),
+                    "draft_ready": False,
+                    "provider_submitted": True,
+                    "manual_completion_required": False,
                     "usage": await get_toolost_usage_status_best_effort(),
                     "environment": TOOLOST_ENVIRONMENT,
                 }
@@ -38716,6 +38719,9 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 "message": "Release was already submitted to delivery API",
                 "release": serialize_release(release),
                 "toolost_release_id": str(release.get("toolost_production_release_id") or ""),
+                "draft_ready": False,
+                "provider_submitted": True,
+                "manual_completion_required": False,
                 "usage": await get_toolost_usage_status_best_effort(),
                 "environment": TOOLOST_ENVIRONMENT,
             }
@@ -39553,7 +39559,15 @@ async def bulk_export_admin_toolost_releases(payload: ToolostBulkExportRequest, 
                 request_payloads[release_id].model_copy(update={"submit_to_provider": False}),
                 request,
             )
-            if prepared.get("draft_ready") and not prepared.get("manual_completion_required"):
+            if prepared.get("provider_submitted"):
+                results.append({
+                    "release_id": release_id,
+                    "title": release.get("title"),
+                    "phase": "publish",
+                    "status": "succeeded",
+                    "message": prepared.get("message"),
+                })
+            elif prepared.get("draft_ready") and not prepared.get("manual_completion_required"):
                 publish_candidates.append(release_id)
             results.append({"release_id": release_id, "title": release.get("title"), "phase": "prepare", "status": "succeeded", "message": prepared.get("message")})
         except HTTPException as exc:
@@ -39565,20 +39579,19 @@ async def bulk_export_admin_toolost_releases(payload: ToolostBulkExportRequest, 
     for release_id in publish_candidates:
         release = releases_by_id[release_id]
         try:
-            published = await export_admin_toolost_release(
-                release_id,
-                request_payloads[release_id].model_copy(update={"submit_to_provider": True}),
-                request,
-            )
-            # A payload-mapping refresh can intentionally turn the first
-            # publish request into one final clean prepare. Retry once so the
-            # user does not have to run the whole bulk action again.
-            if published.get("draft_ready") and not published.get("provider_submitted") and not published.get("manual_completion_required"):
+            published = None
+            # A mapping refresh, stale writer-role repair, or expired upload
+            # recovery can intentionally turn a publish request into one more
+            # clean prepare. Keep the publish phase inside this bulk run so a
+            # staff member never has to repeat the whole batch manually.
+            for publish_attempt in range(3):
                 published = await export_admin_toolost_release(
                     release_id,
                     request_payloads[release_id].model_copy(update={"submit_to_provider": True}),
                     request,
                 )
+                if published.get("provider_submitted") or published.get("manual_completion_required") or not published.get("draft_ready"):
+                    break
             results.append({
                 "release_id": release_id,
                 "title": release.get("title"),
@@ -67950,7 +67963,6 @@ async def send_catalog_imported_email(*, to_email: str, target_user: dict, relea
             <p style="color: #9ca3af; margin: 0; font-size: 14px;">Imported on: {imported_at}</p>
             <p style="color: #9ca3af; margin: 6px 0 0 0; font-size: 14px;">Tracks: {track_count}</p>
             <p style="color: #9ca3af; margin: 6px 0 0 0; font-size: 14px;">UPC: {escape(sanitize_display_code(release.get("upc")) or "Not listed")}</p>
-            <p style="color: #9ca3af; margin: 6px 0 0 0; font-size: 14px;">Catalog number: {escape((release.get("catalog_number") or "Not listed"))}</p>
         </div>
         <div style="text-align: center; margin: 24px 0;">
             <a href="{escape(music_url)}" style="display:inline-block;background:#0070f3;color:#ffffff;text-decoration:none;padding:14px 22px;border-radius:8px;font-weight:600;">

@@ -1187,8 +1187,12 @@ export default function AdminExport() {
       });
       const { data } = await adminAPI.bulkExportTooLostReleases(items);
       const failedItems = (data?.results || []).filter((item) => item.status === 'failed');
+      const publishedIds = (data?.results || [])
+        .filter((item) => item.phase === 'publish' && item.status === 'succeeded')
+        .map((item) => item.release_id);
       setSuccessMessage(data?.message || `Bulk Delivery API run finished: ${data?.prepared || 0} prepared, ${data?.published || 0} published.`);
       if (failedItems.length) setErrorMessage(failedItems.slice(0, 3).map((item) => `${item.title || item.release_id} (${item.phase}): ${item.message}`).join(' • '));
+      if (publishedIds.length) setSelectedIds((current) => current.filter((id) => !publishedIds.includes(id)));
       await loadPageData();
     } catch (err) {
       setErrorMessage(formatApiErrorMessage(err.response?.data?.detail, err.message || 'Bulk Delivery API export failed.'));
