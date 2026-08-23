@@ -28892,8 +28892,17 @@ class ToolostProductionExportRequest(BaseModel):
     reprepare_draft: bool = False
 
 
+class ToolostBulkExportItem(BaseModel):
+    release_id: str = Field(min_length=1)
+    upc: Optional[str] = None
+    isrc: Optional[str] = None
+    external_pre_save_url: Optional[str] = Field(default=None, max_length=1000)
+    tracks: List[AdminReleaseCodesTrackUpdate] = []
+
+
 class ToolostBulkExportRequest(BaseModel):
-    release_ids: List[str] = Field(default_factory=list, min_length=1, max_length=50)
+    release_ids: List[str] = Field(default_factory=list, max_length=50)
+    items: List[ToolostBulkExportItem] = Field(default_factory=list, max_length=50)
 
 
 class RejectReleaseRequest(BaseModel):
@@ -39468,7 +39477,15 @@ async def bulk_export_admin_toolost_releases(payload: ToolostBulkExportRequest, 
     """
     user = await get_current_user(request)
     require_admin_panel_access(user, "export")
-    release_ids = list(dict.fromkeys(str(release_id).strip() for release_id in payload.release_ids if str(release_id).strip()))
+    submitted_items = {
+        str(item.release_id).strip(): item
+        for item in payload.items
+        if str(item.release_id).strip()
+    }
+    release_ids = list(dict.fromkeys([
+        *(str(release_id).strip() for release_id in payload.release_ids if str(release_id).strip()),
+        *submitted_items.keys(),
+    ]))
     if not release_ids:
         raise HTTPException(status_code=422, detail="Select at least one release for bulk delivery API export")
 
@@ -39489,9 +39506,22 @@ async def bulk_export_admin_toolost_releases(payload: ToolostBulkExportRequest, 
     if invalid_releases:
         raise HTTPException(status_code=409, detail=f"These releases are no longer waiting in the export queue: {', '.join(invalid_releases[:3])}")
 
+    request_payloads = {}
+    estimated_releases = []
+    for release in queue_releases:
+        item = submitted_items.get(release["id"])
+        request_payload = ToolostProductionExportRequest(
+            upc=item.upc if item else None,
+            isrc=item.isrc if item else None,
+            external_pre_save_url=item.external_pre_save_url if item else None,
+            tracks=item.tracks if item else [],
+        )
+        request_payloads[release["id"]] = request_payload
+        estimated_releases.append(_apply_toolost_code_overrides(release, request_payload))
+
     # Reserve the entire batch before the first API call. Each individual call
     # repeats the guard after its checkpoint changes, protecting concurrent work.
-    estimated_calls = sum(estimate_toolost_export_calls(release, include_submit=True) for release in queue_releases)
+    estimated_calls = sum(estimate_toolost_export_calls(release, include_submit=True) for release in estimated_releases)
     usage = await get_toolost_usage_status()
     if usage["local_remaining"] < estimated_calls:
         raise HTTPException(status_code=429, detail=f"This batch needs about {estimated_calls} delivery API calls, but only {usage['local_remaining']} remain in TRB's monthly safety budget.")
@@ -39520,7 +39550,7 @@ async def bulk_export_admin_toolost_releases(payload: ToolostBulkExportRequest, 
         try:
             prepared = await export_admin_toolost_release(
                 release_id,
-                ToolostProductionExportRequest(submit_to_provider=False),
+                request_payloads[release_id].model_copy(update={"submit_to_provider": False}),
                 request,
             )
             if prepared.get("draft_ready") and not prepared.get("manual_completion_required"):
@@ -39537,7 +39567,7 @@ async def bulk_export_admin_toolost_releases(payload: ToolostBulkExportRequest, 
         try:
             published = await export_admin_toolost_release(
                 release_id,
-                ToolostProductionExportRequest(submit_to_provider=True),
+                request_payloads[release_id].model_copy(update={"submit_to_provider": True}),
                 request,
             )
             # A payload-mapping refresh can intentionally turn the first
@@ -39546,7 +39576,7 @@ async def bulk_export_admin_toolost_releases(payload: ToolostBulkExportRequest, 
             if published.get("draft_ready") and not published.get("provider_submitted") and not published.get("manual_completion_required"):
                 published = await export_admin_toolost_release(
                     release_id,
-                    ToolostProductionExportRequest(submit_to_provider=True),
+                    request_payloads[release_id].model_copy(update={"submit_to_provider": True}),
                     request,
                 )
             results.append({

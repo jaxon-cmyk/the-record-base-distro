@@ -1168,7 +1168,24 @@ export default function AdminExport() {
     setErrorMessage('');
     setSuccessMessage('Bulk Delivery API run started. Releases will be processed in order to protect the provider quota.');
     try {
-      const { data } = await adminAPI.bulkExportTooLostReleases(selectedReleases.map((release) => release.id));
+      const items = selectedReleases.map((release) => {
+        const form = formState[release.id] || { upc: '', isrc: '', external_pre_save_url: '', trackIsrcs: {} };
+        const tracks = (release.tracks || []).map((track, index) => {
+          const trackNumber = getTrackNumber(track, index);
+          return {
+            track_number: trackNumber,
+            isrc: (form.trackIsrcs || {})[trackNumber] || track.isrc || (release.tracks?.length === 1 ? form.isrc : '') || '',
+          };
+        });
+        return {
+          release_id: release.id,
+          upc: form.upc || normalizeStoredUpc(release.upc),
+          isrc: form.isrc || release.isrc || (tracks.length === 1 ? tracks[0].isrc : '') || '',
+          external_pre_save_url: form.external_pre_save_url || release.external_pre_save_url || '',
+          tracks,
+        };
+      });
+      const { data } = await adminAPI.bulkExportTooLostReleases(items);
       const failedItems = (data?.results || []).filter((item) => item.status === 'failed');
       setSuccessMessage(data?.message || `Bulk Delivery API run finished: ${data?.prepared || 0} prepared, ${data?.published || 0} published.`);
       if (failedItems.length) setErrorMessage(failedItems.slice(0, 3).map((item) => `${item.title || item.release_id} (${item.phase}): ${item.message}`).join(' • '));
