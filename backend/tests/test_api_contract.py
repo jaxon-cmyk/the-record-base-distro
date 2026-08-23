@@ -10273,6 +10273,7 @@ def test_toolost_track_payload_uses_uploaded_file_key_and_writers():
 def test_toolost_track_payload_includes_provider_ai_assistance_details():
     payload = server.build_toolost_track_payload(
         {
+            "id": "release-ai-1",
             "language": "English",
             "primary_artists": ["AI Artist"],
             "songwriter_names": ["Writer One"],
@@ -10282,7 +10283,7 @@ def test_toolost_track_payload_includes_provider_ai_assistance_details():
             "ai_generated_vocals": True,
             "lyrics_origin": "human_ai_assisted",
         },
-        {"title": "Assisted Track", "ai_usage": "ai_assisted"},
+        {"title": "Assisted Track", "ai_usage": "ai_assisted", "audio_path": "uploads/audio/assisted.flac"},
         "tracks/assisted.flac",
         1,
     )
@@ -10291,6 +10292,17 @@ def test_toolost_track_payload_includes_provider_ai_assistance_details():
     assert "aiAssistanceDetails" in payload
     assert "Tool: Suno" in payload["aiAssistanceDetails"]
     assert "Plan or license: Paid commercial plan" in payload["aiAssistanceDetails"]
+    assert payload["aiAssistedFileUrl"].endswith("/uploads/audio/assisted.flac")
+
+
+def test_toolost_one_track_release_title_matches_track_title_for_provider():
+    release = {
+        "title": "LOVE BOT FUNK",
+        "tracks": [{"title": "LOVE BOT FUNK (Editors Version)"}],
+    }
+
+    assert server.build_toolost_release_title(release) == "LOVE BOT FUNK (Editors Version)"
+    assert server.build_toolost_metadata_payload(release)["title"] == "LOVE BOT FUNK (Editors Version)"
 
 
 def test_suno_free_plan_is_marked_for_automatic_rejection():

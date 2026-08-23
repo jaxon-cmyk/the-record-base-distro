@@ -2705,7 +2705,7 @@ TOOLOST_ADDITIONAL_DELIVERY_KEYS = {
     "lyricfind": "lyricfind",
 }
 TOOLOST_API_DISABLED_ADDITIONAL_DELIVERY_SERVICES = {"lyricfind", "youtube_content_id"}
-TOOLOST_PAYLOAD_MAPPING_VERSION = 11
+TOOLOST_PAYLOAD_MAPPING_VERSION = 12
 
 
 def _toolost_name_list(value: Any) -> list[str]:
@@ -3505,6 +3505,35 @@ def build_toolost_ai_assistance_details(release: dict, track: dict) -> Optional[
     return "; ".join(details)[:2000]
 
 
+def build_toolost_release_title(release: dict) -> str:
+    """Too Lost requires a one-track release title to match its track title."""
+    release_title = str(release.get("title") or "Untitled Release").strip()
+    tracks = [track for track in (release.get("tracks") or []) if isinstance(track, dict)]
+    if len(tracks) == 1 and str(tracks[0].get("title") or "").strip():
+        return str(tracks[0]["title"]).strip()
+    return release_title
+
+
+def toolost_error_indicates_title_mismatch(error: Any) -> bool:
+    values: list[str] = []
+
+    def collect(value: Any) -> None:
+        if isinstance(value, HTTPException):
+            collect(value.detail)
+        elif isinstance(value, dict):
+            for nested in value.values():
+                collect(nested)
+        elif isinstance(value, (list, tuple, set)):
+            for nested in value:
+                collect(nested)
+        elif isinstance(value, str):
+            values.append(value)
+
+    collect(error)
+    message = " ".join(values).casefold()
+    return "release and track title mismatch" in message or "release and track titles must match" in message
+
+
 def build_toolost_track_writers(release: dict, track: dict) -> list[dict]:
     writer_roles: dict[str, dict] = {}
 
@@ -3786,7 +3815,7 @@ def build_toolost_metadata_payload(release: dict) -> dict:
     original_release_date = str(release.get("original_release_date") or "").strip()
     payload = {
         "type": infer_toolost_release_type(release),
-        "title": release.get("title"),
+        "title": build_toolost_release_title(release),
         "label": release.get("label_name") or release.get("sublabel_name") or "The Record Base",
         "primaryGenre": normalize_toolost_genre(release.get("genre")),
         "secondaryGenre": normalize_toolost_genre(release.get("secondary_genre")),
@@ -3924,6 +3953,17 @@ def build_toolost_track_payload(
     ai_assistance_details = build_toolost_ai_assistance_details(release, track)
     if ai_assistance_details:
         payload["aiAssistanceDetails"] = ai_assistance_details
+        # Too Lost validates this URL whenever aiAssisted is true. The public
+        # TRB audio URL is the actual source file represented by the track.
+        ai_assisted_file_url = (
+            track.get("ai_assisted_file_url")
+            or track.get("aiAssistedFileUrl")
+            or release.get("ai_assisted_file_url")
+            or release.get("aiAssistedFileUrl")
+            or build_export_track_audio_url(release, track, index)
+        )
+        if ai_assisted_file_url:
+            payload["aiAssistedFileUrl"] = str(ai_assisted_file_url).strip()
     raw_lyrics = track.get("lyrics")
     if isinstance(raw_lyrics, dict):
         raw_lyrics = raw_lyrics.get("text") or raw_lyrics.get("content")
@@ -38988,7 +39028,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
             current_stage = "create_draft"
             create_payload = {
                 "type": infer_toolost_release_type(release),
-                "title": release.get("title") or "Untitled Release",
+                "title": build_toolost_release_title(release),
                 "label": release.get("label_name") or release.get("sublabel_name") or "The Record Base",
                 "participants": build_toolost_participants(release),
             }
@@ -39201,7 +39241,7 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
 
             create_payload = {
                 "type": infer_toolost_release_type(release),
-                "title": release.get("title") or "Untitled Release",
+                "title": build_toolost_release_title(release),
                 "label": release.get("label_name") or release.get("sublabel_name") or "The Record Base",
                 "participants": build_toolost_participants(release),
             }
@@ -39719,11 +39759,28 @@ async def bulk_export_admin_toolost_releases(payload: ToolostBulkExportRequest, 
             # clean prepare. Keep the publish phase inside this bulk run so a
             # staff member never has to repeat the whole batch manually.
             for publish_attempt in range(3):
-                published = await export_admin_toolost_release(
-                    release_id,
-                    request_payloads[release_id].model_copy(update={"submit_to_provider": True}),
-                    request,
-                )
+                try:
+                    published = await export_admin_toolost_release(
+                        release_id,
+                        request_payloads[release_id].model_copy(update={"submit_to_provider": True}),
+                        request,
+                    )
+                except HTTPException as exc:
+                    if publish_attempt != 0 or not toolost_error_indicates_title_mismatch(exc):
+                        raise
+                    # Existing drafts may have been created before the
+                    # provider began enforcing an exact one-track title
+                    # match. Rebuild the draft with the aligned metadata,
+                    # then continue this same bulk publish run.
+                    await export_admin_toolost_release(
+                        release_id,
+                        request_payloads[release_id].model_copy(update={
+                            "submit_to_provider": False,
+                            "reprepare_draft": True,
+                        }),
+                        request,
+                    )
+                    continue
                 if published.get("provider_submitted") or published.get("manual_completion_required") or not published.get("draft_ready"):
                     break
             results.append({
