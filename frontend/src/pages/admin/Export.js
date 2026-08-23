@@ -784,6 +784,10 @@ export default function AdminExport() {
           ['Delivery Store Mode', selectedRelease.delivery_store_mode],
           ['Selected Delivery Stores', formatDeliveryStores(selectedRelease)],
           ['Additional Delivery', formatAdditionalDeliveries(selectedRelease)],
+          ['Provider Status', selectedRelease.toolost_provider_status],
+          ['Provider UPC', selectedRelease.toolost_provider_upc],
+          ['Provider Catalog Number', selectedRelease.toolost_provider_catalog_number],
+          ['Provider Last Synced', formatDateTime(selectedRelease.toolost_provider_last_synced_at)],
           ['Release URLs', releaseUrls.join('\n')],
         ],
       },
@@ -990,6 +994,23 @@ export default function AdminExport() {
     }
   };
 
+  const refreshProviderRelease = async (release) => {
+    if (!release?.id || actionLoading || !toolostStatus?.connected) return;
+    setActionLoading(`toolost-refresh-${release.id}`);
+    setErrorMessage('');
+    try {
+      const { data } = await adminAPI.refreshTooLostRelease(release.id);
+      const refreshedRelease = normalizeQueueRelease(data.release);
+      updateReleaseInState(refreshedRelease);
+      setSuccessMessage(`Provider data refreshed${data.provider?.upc ? ` — UPC ${data.provider.upc}` : ''}.`);
+      await loadPageData();
+    } catch (err) {
+      setErrorMessage(formatApiErrorMessage(err.response?.data?.detail, err.message || 'Failed to refresh provider release data.'));
+    } finally {
+      setActionLoading('');
+    }
+  };
+
   const handleTooLostExport = async (release, { reprepareDraft = false } = {}) => {
     if (!release?.id || actionLoading) return;
     const draftReady = isTooLostDraftReady(release, toolostStatus?.is_sandbox);
@@ -1149,8 +1170,8 @@ export default function AdminExport() {
     try {
       const { data } = await adminAPI.bulkExportTooLostReleases(selectedReleases.map((release) => release.id));
       const failedItems = (data?.results || []).filter((item) => item.status === 'failed');
-      setSuccessMessage(data?.message || 'Bulk Delivery API run finished.');
-      if (failedItems.length) setErrorMessage(failedItems.slice(0, 3).map((item) => `${item.title || item.release_id}: ${item.message}`).join(' • '));
+      setSuccessMessage(data?.message || `Bulk Delivery API run finished: ${data?.prepared || 0} prepared, ${data?.published || 0} published.`);
+      if (failedItems.length) setErrorMessage(failedItems.slice(0, 3).map((item) => `${item.title || item.release_id} (${item.phase}): ${item.message}`).join(' • '));
       await loadPageData();
     } catch (err) {
       setErrorMessage(formatApiErrorMessage(err.response?.data?.detail, err.message || 'Bulk Delivery API export failed.'));
@@ -1595,6 +1616,16 @@ export default function AdminExport() {
                     <Pencil className="w-4 h-4 mr-2" />
                     Edit Full Release Information
                   </Link>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => refreshProviderRelease(selectedRelease)}
+                  disabled={Boolean(actionLoading) || !toolostStatus?.connected || (!selectedRelease.toolost_production_release_id && !selectedRelease.toolost_sandbox_release_id)}
+                  className="w-full border-emerald-400/25 text-emerald-200 hover:bg-emerald-500/10"
+                >
+                  {actionLoading === `toolost-refresh-${selectedRelease.id}` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <RefreshCw className="w-4 h-4 mr-2" />}
+                  Pull Provider UPC, Status &amp; Catalog Data
                 </Button>
                 <p className="-mt-4 text-xs text-gray-500">
                   Edit metadata, dates, artists, credits, licensing, territories, and delivery choices. Saved changes return through review; submitted artwork and audio stay locked.

@@ -895,6 +895,13 @@ export const adminAPI = {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
   },
+  mergeLiveCatalogReleases: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/admin/catalog/live-releases/merge-matches', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
   importLiveCatalogReleases: (data) => api.post('/admin/catalog/live-releases/import', data),
   linkLiveCatalogReleaseToExisting: (data) => api.post('/admin/catalog/live-releases/link-existing', data),
   getReleaseLibrary: () => api.get('/admin/releases/library'),
@@ -970,6 +977,7 @@ export const adminAPI = {
   testTooLostMe: () => api.post('/admin/toolost/test-me'),
   exportTooLostRelease: (id, data = {}) => api.post(`/admin/toolost/releases/${id}/export`, data, { timeout: 900000 }),
   bulkExportTooLostReleases: (releaseIds) => api.post('/admin/toolost/bulk-export', { release_ids: releaseIds }, { timeout: 1800000 }),
+  refreshTooLostRelease: (id) => api.post(`/admin/toolost/releases/${id}/refresh`, null, { timeout: 120000 }),
   markStoreRejected: (id, data) => api.post(`/admin/releases/${id}/mark-store-rejected`, data),
   markStoreAccepted: (id) => api.post(`/admin/releases/${id}/mark-store-accepted`),
   updateVevoChannel: (id, data) => api.patch(`/admin/vevo-channels/${id}`, data),

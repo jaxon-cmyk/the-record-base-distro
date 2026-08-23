@@ -185,6 +185,7 @@ export default function AdminReleases() {
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogImportingKey, setCatalogImportingKey] = useState('');
   const [catalogSyncingStatuses, setCatalogSyncingStatuses] = useState(false);
+  const [catalogMerging, setCatalogMerging] = useState(false);
   const [catalogTakedownFile, setCatalogTakedownFile] = useState(null);
   const [catalogSyncingTakedowns, setCatalogSyncingTakedowns] = useState(false);
   const [catalogError, setCatalogError] = useState('');
@@ -540,6 +541,27 @@ export default function AdminReleases() {
     }
   }, [catalogTakedownFile, loadLibrary]);
 
+  const handleMergeCatalogMatches = useCallback(async () => {
+    if (!catalogFile) {
+      setCatalogError('Choose a catalog CSV file first.');
+      return;
+    }
+    if (!window.confirm('Merge high-confidence Too Lost catalog matches into existing TRB releases? This updates identifiers, release links, presaves, and track ISRCs. Ambiguous matches will be left for review.')) return;
+    setCatalogMerging(true);
+    setCatalogError('');
+    setCatalogSuccess('');
+    try {
+      const { data } = await adminAPI.mergeLiveCatalogReleases(catalogFile);
+      setCatalogSuccess(`Catalog merge complete: ${Number(data?.merged_count || 0)} release${Number(data?.merged_count || 0) === 1 ? '' : 's'} merged; ${Number(data?.skipped_count || 0)} left for review or unmatched.`);
+      await Promise.all([loadLibrary(), scanCatalogFile(catalogFile)]);
+    } catch (err) {
+      console.error('Failed to merge Too Lost catalog matches:', err);
+      setCatalogError(err.response?.data?.detail || 'Failed to merge Too Lost catalog matches.');
+    } finally {
+      setCatalogMerging(false);
+    }
+  }, [catalogFile, loadLibrary, scanCatalogFile]);
+
   const handleLinkCatalogItem = useCallback(async (item) => {
     const itemKey = getCatalogPreviewKey(item);
     const existingReleaseId = (catalogLinkSelections[itemKey] || '').trim();
@@ -734,6 +756,16 @@ export default function AdminReleases() {
                 >
                   {catalogSyncingStatuses ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCheck className="mr-2 h-4 w-4" />}
                   Sync Statuses & Presaves
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleMergeCatalogMatches}
+                  disabled={!catalogFile || catalogLoading || catalogMerging}
+                  className="border-cyan-500/20 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/15"
+                >
+                  {catalogMerging ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCheck className="mr-2 h-4 w-4" />}
+                  Merge Existing Matches
                 </Button>
                 {catalogScan?.missing?.length > 0 && (
                   <Button

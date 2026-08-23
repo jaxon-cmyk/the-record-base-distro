@@ -3730,6 +3730,13 @@ def build_toolost_metadata_payload(release: dict) -> dict:
         "timeZone": release_timezone or None,
         "participants": build_toolost_participants(release),
     }
+    submission_notes = str(
+        release.get("submitter_review_notes")
+        or release.get("submission_notes")
+        or ""
+    ).strip()
+    if submission_notes:
+        payload["notes"] = submission_notes[:4000]
     return {key: value for key, value in payload.items() if value not in (None, "", [])}
 
 
@@ -3832,6 +3839,12 @@ def build_toolost_track_payload(
         "writers": writers,
         "credits": credits or None,
     }
+    raw_lyrics = track.get("lyrics")
+    if isinstance(raw_lyrics, dict):
+        raw_lyrics = raw_lyrics.get("text") or raw_lyrics.get("content")
+    lyrics_text = str(raw_lyrics or "").strip()
+    if lyrics_text:
+        payload["lyrics"]["text"] = lyrics_text[:20000]
     return {key: value for key, value in payload.items() if value not in (None, "", [])}
 
 
@@ -37882,6 +37895,84 @@ async def test_admin_toolost_me(request: Request):
     return {"message": f"delivery API {TOOLOST_ENVIRONMENT} /me request succeeded", "response": response, "data": response.get("body")}
 
 
+@api_router.post("/admin/toolost/releases/{release_id}/refresh")
+async def refresh_admin_toolost_release(release_id: str, request: Request):
+    """Refresh provider-owned identifiers and lifecycle data for one TRB release."""
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    provider_release_id = str(
+        release.get("toolost_production_release_id")
+        or release.get("toolost_sandbox_release_id")
+        or ""
+    ).strip()
+    if not provider_release_id:
+        raise HTTPException(status_code=400, detail="This release has no provider release ID to refresh")
+
+    response = (
+        await request_toolost_sandbox_api("GET", f"/releases/{provider_release_id}")
+        if TOOLOST_ENVIRONMENT == "sandbox"
+        else await request_toolost_api("GET", f"/releases/{provider_release_id}")
+    )
+    provider_data = toolost_response_data(response)
+    if not provider_data:
+        raise HTTPException(status_code=502, detail="The delivery API returned no release data")
+
+    def first_value(*keys: str):
+        for key in keys:
+            value = provider_data.get(key)
+            if value not in (None, ""):
+                return value
+        return None
+
+    provider_upc = normalize_toolost_upc(first_value("upc", "UPC", "barcode")) or None
+    provider_isrc = sanitize_export_code(first_value("isrc", "ISRC")) or None
+    provider_status = first_value("status", "releaseStatus", "release_status")
+    provider_catalog_number = first_value("catalogNumber", "catalog_number", "catalogNo")
+    provider_delivery_log = first_value("deliveryLog", "delivery_log", "deliveries")
+    now = datetime.now(timezone.utc).isoformat()
+    update_fields = {
+        "toolost_provider_release_id": provider_release_id,
+        "toolost_provider_status": provider_status,
+        "toolost_provider_catalog_number": provider_catalog_number,
+        "toolost_provider_upc": provider_upc,
+        "toolost_provider_isrc": provider_isrc,
+        "toolost_provider_delivery_log": provider_delivery_log,
+        "toolost_provider_snapshot": provider_data,
+        "toolost_provider_last_synced_at": now,
+        "updated_at": now,
+    }
+    if provider_upc and not normalize_toolost_upc(release.get("upc")):
+        update_fields["upc"] = provider_upc
+    if provider_isrc and not sanitize_export_code(release.get("isrc")):
+        update_fields["isrc"] = provider_isrc
+    await db.releases.update_one({"id": release_id}, {"$set": update_fields})
+    updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0}) or {**release, **update_fields}
+    await create_toolost_export_log(
+        release=updated_release,
+        actor=user,
+        status="succeeded",
+        stage="provider_refresh",
+        response=response,
+    )
+    return {
+        "message": "Provider release data refreshed",
+        "release": serialize_release(updated_release),
+        "provider": {
+            "release_id": provider_release_id,
+            "upc": provider_upc,
+            "isrc": provider_isrc,
+            "catalog_number": provider_catalog_number,
+            "status": provider_status,
+            "delivery_log": provider_delivery_log,
+            "synced_at": now,
+        },
+        "response": response,
+    }
+
+
 def _apply_toolost_code_overrides(release: dict, payload: ToolostProductionExportRequest) -> dict:
     updated = copy.deepcopy(release)
     submitted_upc = validate_upc_input(payload.upc)
@@ -39449,20 +39540,53 @@ async def bulk_export_admin_toolost_releases(payload: ToolostBulkExportRequest, 
                 ToolostProductionExportRequest(submit_to_provider=True),
                 request,
             )
-            results.append({"release_id": release_id, "title": release.get("title"), "phase": "publish", "status": "succeeded", "message": published.get("message")})
+            # A payload-mapping refresh can intentionally turn the first
+            # publish request into one final clean prepare. Retry once so the
+            # user does not have to run the whole bulk action again.
+            if published.get("draft_ready") and not published.get("provider_submitted") and not published.get("manual_completion_required"):
+                published = await export_admin_toolost_release(
+                    release_id,
+                    ToolostProductionExportRequest(submit_to_provider=True),
+                    request,
+                )
+            results.append({
+                "release_id": release_id,
+                "title": release.get("title"),
+                "phase": "publish",
+                "status": "succeeded" if published.get("provider_submitted") else "prepared",
+                "message": published.get("message"),
+            })
         except HTTPException as exc:
             results.append({"release_id": release_id, "title": release.get("title"), "phase": "publish", "status": "failed", "message": str(exc.detail)})
         except Exception as exc:
             logger.exception("Bulk delivery API publish failed for %s", release_id)
             results.append({"release_id": release_id, "title": release.get("title"), "phase": "publish", "status": "failed", "message": str(exc)})
 
-    succeeded = sum(1 for item in results if item["phase"] == "publish" and item["status"] == "succeeded")
-    failed = sum(1 for item in results if item["status"] == "failed")
+    prepared_ids = {
+        item["release_id"]
+        for item in results
+        if item["phase"] == "prepare" and item["status"] in {"succeeded", "skipped"}
+    }
+    published_ids = {
+        item["release_id"]
+        for item in results
+        if item["phase"] == "publish" and item["status"] == "succeeded"
+    }
+    attention_ids = {
+        item["release_id"]
+        for item in results
+        if item["status"] == "failed"
+    }
+    succeeded = len(published_ids)
+    prepared = len(prepared_ids)
+    failed = len(attention_ids)
     return {
-        "message": f"Bulk delivery API run finished: {succeeded} published, {failed} failed or needing attention.",
+        "message": f"Bulk delivery API run finished: {prepared} prepared, {succeeded} published, {failed} release{'' if failed == 1 else 's'} needing attention.",
         "requested": len(release_ids),
+        "prepared": prepared,
         "published": succeeded,
         "failed": failed,
+        "needs_attention": sorted(attention_ids),
         "results": results,
         "usage": await get_toolost_usage_status_best_effort(),
         "environment": TOOLOST_ENVIRONMENT,
@@ -68659,6 +68783,79 @@ async def sync_live_catalog_release_takedowns(request: Request, file: UploadFile
     except UnicodeDecodeError:
         decoded = content.decode("latin-1")
     return await sync_live_catalog_takedowns(decoded, user)
+
+
+@api_router.post("/admin/catalog/live-releases/merge-matches")
+async def merge_live_catalog_release_matches(request: Request, file: UploadFile = File(...)):
+    """Merge high-confidence Too Lost catalog rows into existing TRB releases.
+
+    This intentionally excludes loose title/artist matches. Those remain in
+    the review UI so a human can choose the correct release.
+    """
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "release_manager")
+    content = await file.read()
+    try:
+        decoded = content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        decoded = content.decode("latin-1")
+
+    grouped_releases = parse_live_catalog_release_groups(decoded)
+    existing_releases = await db.releases.find({}, {"_id": 0}).to_list(10000)
+    existing_index = build_live_catalog_existing_release_index(existing_releases)
+    high_confidence_reasons = {"source_release_id", "catalog_number", "upc", "track_isrc", "title_artist_date"}
+    merged = []
+    skipped = []
+    for group in grouped_releases:
+        match = find_live_catalog_existing_match(group, existing_index)
+        if not match:
+            skipped.append({"release_title": group.get("release_title"), "reason": "no_match"})
+            continue
+        if match.get("kind") != "matched":
+            skipped.append({"release_title": group.get("release_title"), "reason": "ambiguous_match", "match_reason": match.get("reason"), "candidates": match.get("candidates") or []})
+            continue
+        match_reason = match.get("reason")
+        if match_reason not in high_confidence_reasons:
+            skipped.append({"release_title": group.get("release_title"), "reason": "needs_manual_review", "match_reason": match_reason, "existing_release": match.get("release")})
+            continue
+        release_id = str((match.get("release") or {}).get("id") or "").strip()
+        existing_release = existing_index["release_lookup"].get(release_id)
+        if not existing_release:
+            skipped.append({"release_title": group.get("release_title"), "reason": "existing_release_missing"})
+            continue
+        incoming_upc = sanitize_export_code(group.get("upc"))
+        existing_upc = sanitize_export_code(existing_release.get("upc"))
+        if incoming_upc and existing_upc and incoming_upc != existing_upc:
+            skipped.append({"release_title": group.get("release_title"), "reason": "upc_conflict", "release_id": release_id, "existing_upc": existing_upc, "catalog_upc": incoming_upc})
+            continue
+        update_fields = build_live_catalog_link_update_fields(existing_release, group)
+        if not update_fields:
+            merged.append({"release_id": release_id, "title": existing_release.get("title"), "match_reason": match_reason, "updated_fields": []})
+            continue
+        merge_result = await db.releases.update_one(toolost_release_unlocked_query(release_id), {"$set": update_fields})
+        if merge_result.matched_count != 1:
+            skipped.append({"release_title": group.get("release_title"), "reason": "release_locked_or_changed", "release_id": release_id})
+            continue
+        updated_release = {**existing_release, **update_fields}
+        existing_index["release_lookup"][release_id] = updated_release
+        merged.append({"release_id": release_id, "title": updated_release.get("title"), "match_reason": match_reason, "updated_fields": sorted(update_fields.keys())})
+        await log_activity_event(
+            action="catalog_release_merged",
+            message=f'Merged Too Lost catalog metadata into "{updated_release.get("title", "Untitled Release")}".',
+            actor=user,
+            release=updated_release,
+            metadata={"match_reason": match_reason, "merge_source": "too_lost_catalog", "updated_fields": sorted(update_fields.keys())},
+        )
+
+    return {
+        "message": "Too Lost catalog merge completed",
+        "rows_in_file": len(grouped_releases),
+        "merged_count": len(merged),
+        "skipped_count": len(skipped),
+        "merged": merged[:200],
+        "skipped": skipped[:200],
+        "match_rules": "Provider release ID, catalog number, UPC, complete track ISRC set, or exact title + artist + date; loose title + artist matches require review.",
+    }
 
 
 @api_router.post("/admin/catalog/live-releases/import")
