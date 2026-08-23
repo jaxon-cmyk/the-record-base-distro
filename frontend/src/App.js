@@ -16,7 +16,8 @@ import { getCurrentHostname, isPortalSubdomain, shouldLookupWhiteLabelPortalByHo
 const Home = lazy(() => import("./pages/Home"));
 const Pricing = lazy(() => import("./pages/Pricing"));
 const TRBSelect = lazy(() => import("./pages/TRBSelect"));
-const TRBMusicGroup = lazy(() => import("./pages/TRBMusicGroup"));
+const TRBMusicGroup = lazy(() => import("./pages/TRBMusicGroupHome"));
+const TRBMusicGroupSubmission = lazy(() => import("./pages/TRBMusicGroup"));
 const TRBMusicGroupHowItWorks = lazy(() => import("./pages/TRBMusicGroupHowItWorks"));
 const Giveaway = lazy(() => import("./pages/Giveaway"));
 const MusicNoteBadge = lazy(() => import("./pages/MusicNoteBadge"));
@@ -628,7 +629,7 @@ function CoreApp() {
           <Route path="/trb-select" element={<TRBSelect />} />
           <Route path="/trb-music-group" element={<TRBMusicGroup />} />
           <Route path="/trb-music-group/how-it-works" element={<TRBMusicGroupHowItWorks />} />
-          <Route path="/trb-music-group/submit" element={<TRBMusicGroup />} />
+          <Route path="/trb-music-group/submit" element={<TRBMusicGroupSubmission />} />
           <Route path="/select" element={<Navigate to="/trb-select" replace />} />
           <Route path="/giveaway" element={<Giveaway />} />
           <Route path="/compare" element={<Compare />} />

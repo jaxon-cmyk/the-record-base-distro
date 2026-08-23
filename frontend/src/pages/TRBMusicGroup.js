@@ -58,10 +58,11 @@ export default function TRBMusicGroup() {
   useDocumentMeta({
     title: 'TRB Music Group | Submit Your Music',
     description: 'Send your music and artist profile to TRB Music Group for label consideration.',
-    canonicalPath: '/trb-music-group',
+    canonicalPath: '/trb-music-group/submit',
     structuredData: createBreadcrumbSchema([
       { name: 'Home', path: '/' },
       { name: 'TRB Music Group', path: '/trb-music-group' },
+      { name: 'Submit your music', path: '/trb-music-group/submit' },
     ]),
   });
 
@@ -93,13 +94,13 @@ export default function TRBMusicGroup() {
       eyebrow="TRB Music Group"
       title={<>Independent artists. Bigger possibilities.</>}
       description="TRB Music Group is a selective record-label and artist-development company built for artists with a clear point of view, a strong record, and the ambition to build something lasting."
-      primaryCta={{ to: '/trb-music-group#submit', label: 'Submit your music' }}
+      primaryCta={{ to: '/trb-music-group/submit', label: 'Submit your music' }}
       secondaryCta={{ to: '/trb-select', label: 'Explore TRB Select' }}
       tertiaryLink={{ to: '/trb-music-group/how-it-works', label: 'See how the relationship works' }}
       navLinks={[
         { to: '/trb-select', label: 'TRB Select' },
         { to: '/trb-music-group/how-it-works', label: 'How it works' },
-        { to: '/trb-music-group#submit', label: 'Submit music' },
+        { to: '/trb-music-group/submit', label: 'Submit music' },
       ]}
       heroAside={(
         <div className="relative overflow-hidden rounded-3xl border border-[#5da2ff]/25 bg-[#0d1727] p-7 shadow-2xl shadow-[#0070f3]/10">
@@ -232,7 +233,7 @@ export default function TRBMusicGroup() {
           </div>
           <div className="mt-10 flex flex-col items-start justify-between gap-5 rounded-3xl border border-[#5da2ff]/25 bg-[#0d1727] p-7 sm:flex-row sm:items-center sm:p-9">
             <div><p className="font-unbounded text-xl font-black text-white">Have a record ready?</p><p className="mt-2 text-sm text-gray-400">Send the private link and let the music lead.</p></div>
-            <a href="#submit" className="inline-flex items-center rounded-xl bg-[#1677ff] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#328bf6]">Submit your music <Send className="ml-2 h-4 w-4" /></a>
+            <a href="/trb-music-group/submit" className="inline-flex items-center rounded-xl bg-[#1677ff] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#328bf6]">Submit your music <Send className="ml-2 h-4 w-4" /></a>
           </div>
         </div>
       </section>
