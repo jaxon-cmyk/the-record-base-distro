@@ -10270,6 +10270,44 @@ def test_toolost_track_payload_uses_uploaded_file_key_and_writers():
     }]
 
 
+def test_toolost_track_payload_includes_provider_ai_assistance_details():
+    payload = server.build_toolost_track_payload(
+        {
+            "language": "English",
+            "primary_artists": ["AI Artist"],
+            "songwriter_names": ["Writer One"],
+            "ai_usage": "ai_assisted",
+            "ai_tool": "Suno",
+            "ai_plan": "Paid commercial plan",
+            "ai_generated_vocals": True,
+            "lyrics_origin": "human_ai_assisted",
+        },
+        {"title": "Assisted Track", "ai_usage": "ai_assisted"},
+        "tracks/assisted.flac",
+        1,
+    )
+
+    assert payload["aiAssisted"] is True
+    assert "aiAssistanceDetails" in payload
+    assert "Tool: Suno" in payload["aiAssistanceDetails"]
+    assert "Plan or license: Paid commercial plan" in payload["aiAssistanceDetails"]
+
+
+def test_suno_free_plan_is_marked_for_automatic_rejection():
+    normalized = server.normalize_release_ai_disclosure({
+        "ai_usage": "ai_generated",
+        "ai_tool": "Suno",
+        "ai_plan": "suno_free_basic",
+        "ai_generated_vocals": True,
+        "lyrics_origin": "ai",
+    }, 0)
+
+    assert normalized["ai_policy_auto_reject"] is True
+    release = {"tracks": [{"track_number": 1, **normalized}]}
+    assert server.has_suno_free_ai_plan(release) is True
+    assert "non-commercial" in server.suno_free_plan_rejection_details(release)["reason"]
+
+
 def test_toolost_track_payload_attaches_documented_dolby_file_key():
     payload = server.build_toolost_track_payload(
         {

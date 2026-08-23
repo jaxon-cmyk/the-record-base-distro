@@ -823,6 +823,9 @@ const normalizeAiTrackState = (track = {}) => {
 const isAiTrackDisclosureComplete = (track = {}) => {
   const aiState = normalizeAiTrackState(track);
   if (aiState.aiUsage === 'none') return true;
+  if (aiState.aiPlan === 'suno_free_basic') {
+    return Boolean(aiState.aiTool.trim());
+  }
   return Boolean(
     aiState.aiTool.trim()
     && !['none', 'unknown', 'suno_free_basic', 'other_free'].includes(aiState.aiPlan)
@@ -6047,7 +6050,9 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                         </div>
                         {['suno_free_basic', 'other_free'].includes(track.aiPlan) && (
                           <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-100">
-                            Free or non-commercial AI plans are not eligible for distribution monetization or Content ID.
+                            {track.aiPlan === 'suno_free_basic'
+                              ? 'Suno Free/Basic outputs are personal and non-commercial under Suno\'s terms. Submitting this release will automatically reject it.'
+                              : 'Free or non-commercial AI plans are not eligible for distribution monetization or Content ID.'}
                           </p>
                         )}
                         <div className="grid gap-3 sm:grid-cols-2">
