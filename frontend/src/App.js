@@ -17,6 +17,7 @@ const Home = lazy(() => import("./pages/Home"));
 const Pricing = lazy(() => import("./pages/Pricing"));
 const TRBSelect = lazy(() => import("./pages/TRBSelect"));
 const TRBMusicGroup = lazy(() => import("./pages/TRBMusicGroup"));
+const TRBMusicGroupHowItWorks = lazy(() => import("./pages/TRBMusicGroupHowItWorks"));
 const Giveaway = lazy(() => import("./pages/Giveaway"));
 const MusicNoteBadge = lazy(() => import("./pages/MusicNoteBadge"));
 const Compare = lazy(() => import("./pages/Compare"));
@@ -25,6 +26,7 @@ const Signup = lazy(() => import("./pages/Signup"));
 const SignupVerification = lazy(() => import("./pages/SignupVerification"));
 const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
 const ResetPassword = lazy(() => import("./pages/ResetPassword"));
+const ChangePassword = lazy(() => import("./pages/ChangePassword"));
 const AccountBanStatus = lazy(() => import("./pages/AccountBanStatus"));
 const PaymentSuccess = lazy(() => import("./pages/PaymentSuccess"));
 const InvitePage = lazy(() => import("./pages/Invite"));
@@ -190,6 +192,7 @@ const NOINDEX_EXACT_PATHS = new Set([
   '/signup/verify',
   '/forgot-password',
   '/reset-password',
+  '/change-password',
   '/account-ban-status',
   '/accountbanstatus',
   '/accept-invite',
@@ -367,6 +370,7 @@ function HostGate({ children }) {
       location.pathname === '/login' ||
       location.pathname === '/forgot-password' ||
       location.pathname === '/reset-password' ||
+      location.pathname === '/change-password' ||
       location.pathname === '/upload' ||
       location.pathname === '/ourdesignsadmin' ||
       location.pathname === '/admin' ||
@@ -385,6 +389,7 @@ function HostGate({ children }) {
       '/signup/verify',
       '/forgot-password',
       '/reset-password',
+      '/change-password',
       '/artist-profile',
       '/payment/success',
     ]);
@@ -419,6 +424,7 @@ function HostGate({ children }) {
       '/signup/verify',
       '/forgot-password',
       '/reset-password',
+      '/change-password',
       '/enterprise/access-denied',
       '/enterprise/upload',
       '/enterprise/upload/bulk',
@@ -621,6 +627,8 @@ function CoreApp() {
           <Route path="/pricing" element={<Pricing />} />
           <Route path="/trb-select" element={<TRBSelect />} />
           <Route path="/trb-music-group" element={<TRBMusicGroup />} />
+          <Route path="/trb-music-group/how-it-works" element={<TRBMusicGroupHowItWorks />} />
+          <Route path="/trb-music-group/submit" element={<TRBMusicGroup />} />
           <Route path="/select" element={<Navigate to="/trb-select" replace />} />
           <Route path="/giveaway" element={<Giveaway />} />
           <Route path="/compare" element={<Compare />} />
@@ -632,6 +640,7 @@ function CoreApp() {
           <Route path="/signup/verify" element={<SignupVerification />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password" element={<ResetPassword />} />
+          <Route path="/change-password" element={<ChangePassword />} />
           <Route path="/account-ban-status" element={<AccountBanStatus />} />
           <Route path="/accountbanstatus" element={<AccountBanStatus />} />
           <Route path="/payment/success" element={<PaymentSuccess />} />

@@ -100,6 +100,10 @@ export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
     return <Navigate to="/signup/verify" replace />;
   }
 
+  if (user.must_change_password && location.pathname !== '/change-password') {
+    return <Navigate to="/change-password" replace />;
+  }
+
   // Check if user has completed onboarding
   if (!user.onboarding_complete && 
       !location.pathname.startsWith('/onboarding') && 

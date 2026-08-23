@@ -95,8 +95,10 @@ export default function TRBMusicGroup() {
       description="TRB Music Group is a selective record-label and artist-development company built for artists with a clear point of view, a strong record, and the ambition to build something lasting."
       primaryCta={{ to: '/trb-music-group#submit', label: 'Submit your music' }}
       secondaryCta={{ to: '/trb-select', label: 'Explore TRB Select' }}
+      tertiaryLink={{ to: '/trb-music-group/how-it-works', label: 'See how the relationship works' }}
       navLinks={[
         { to: '/trb-select', label: 'TRB Select' },
+        { to: '/trb-music-group/how-it-works', label: 'How it works' },
         { to: '/trb-music-group#submit', label: 'Submit music' },
       ]}
       heroAside={(

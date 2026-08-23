@@ -98,6 +98,10 @@ export default function Login() {
 
     try {
       const user = await login(email, password, mfaCode);
+      if (user.must_change_password) {
+        navigate('/change-password', { replace: true });
+        return;
+      }
       if (isAdminHost && !hasAdminHostAccess(user)) {
         await logout();
         setError('Admin access required. Please sign in with an admin account.');

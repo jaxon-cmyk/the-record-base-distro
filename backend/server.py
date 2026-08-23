@@ -22130,6 +22130,17 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
 
 
+DESIGNATED_ADMIN_EMAIL = "jaxon@therecordbase.com"
+
+
+def requires_initial_admin_password_change(user: dict) -> bool:
+    email = str(user.get("email") or "").strip().lower()
+    return bool(
+        user.get("must_change_password")
+        or (email == DESIGNATED_ADMIN_EMAIL and not user.get("admin_password_initialized_at"))
+    )
+
+
 def get_account_security_encryption_key() -> bytes:
     secret = (os.environ.get("ACCOUNT_SECURITY_ENCRYPTION_SECRET") or get_jwt_secret()).encode("utf-8")
     return hashlib.sha256(secret).digest()
@@ -23013,6 +23024,7 @@ async def serialize_auth_user(user: dict) -> dict:
     return {
         "id": user_id,
         "email": user.get("email"),
+        "must_change_password": requires_initial_admin_password_change(user),
         "name": user.get("name"),
         "role": user.get("role"),
         "power_level": get_user_power_level(user),
@@ -26565,6 +26577,11 @@ class UserLogin(BaseModel):
     email: EmailStr
     password: str
     mfa_code: Optional[str] = None
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
 
 
 class SecurityPasswordConfirmation(BaseModel):
@@ -33237,6 +33254,7 @@ async def login(credentials: UserLogin, response: Response, request: Request):
     return {
         "id": user_id,
         "email": user["email"],
+        "must_change_password": requires_initial_admin_password_change(user),
         "name": user["name"],
         "role": user["role"],
         "power_level": get_user_power_level(user),
@@ -33588,6 +33606,37 @@ async def logout(request: Request, response: Response):
     return {"message": "Logged out"}
 
 
+@api_router.post("/auth/change-password")
+async def change_password(payload: ChangePasswordRequest, request: Request, response: Response):
+    user = await get_current_user(request)
+    stored = await db.users.find_one({"_id": resolve_user_record_id(user.get("_id"))})
+    if not stored or not verify_password(payload.current_password, stored.get("password_hash") or ""):
+        raise HTTPException(status_code=401, detail="Current password is incorrect")
+    if len(payload.new_password) < 12:
+        raise HTTPException(status_code=400, detail="Password must be at least 12 characters")
+    if payload.new_password == payload.current_password:
+        raise HTTPException(status_code=400, detail="New password must be different from the current password")
+
+    now = utc_now().isoformat()
+    next_auth_version = uuid.uuid4().hex
+    await db.users.update_one(
+        {"_id": stored["_id"]},
+        {"$set": {
+            "password_hash": hash_password(payload.new_password),
+            "must_change_password": False,
+            "admin_password_initialized_at": now,
+            "auth_token_version": next_auth_version,
+            "updated_at": now,
+        }},
+    )
+    access_token, refresh_token = await issue_auth_tokens(
+        stored["_id"], stored["email"], request=request, source="web", auth_token_version=next_auth_version
+    )
+    set_auth_cookies(response, access_token, refresh_token)
+    updated = {**stored, "_id": str(stored["_id"]), "must_change_password": False, "admin_password_initialized_at": now}
+    return {"message": "Password changed successfully", "user": await serialize_auth_user(updated)}
+
+
 @api_router.post("/user/accept-agreement")
 async def accept_agreement(request: Request):
     user = await get_current_user(request)
@@ -33692,6 +33741,7 @@ async def get_me(request: Request):
     return {
         "id": user["_id"],
         "email": user["email"],
+        "must_change_password": requires_initial_admin_password_change(user),
         "name": user["name"],
         "role": user["role"],
         "power_level": get_user_power_level(user),
@@ -72786,7 +72836,7 @@ app.add_middleware(
 # Seed admin on startup
 async def seed_admin():
     allow_admin_bootstrap = os.environ.get("ALLOW_ADMIN_BOOTSTRAP", "").strip().lower() in {"1", "true", "yes", "on"}
-    admin_email = (os.environ.get("ADMIN_EMAIL") or "").strip().lower()
+    admin_email = (os.environ.get("ADMIN_EMAIL") or DESIGNATED_ADMIN_EMAIL).strip().lower()
     admin_password = (os.environ.get("ADMIN_PASSWORD") or "").strip()
 
     if not allow_admin_bootstrap:
@@ -72813,6 +72863,7 @@ async def seed_admin():
             "artist_name": None,
             "legal_name": "Jaxon Admin",
             "plan": "admin",
+            "must_change_password": True,
             "onboarding_complete": True,
             "team_id": None,
             "bank_balance": 0.0,

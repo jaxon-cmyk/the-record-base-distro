@@ -228,6 +228,17 @@ export function AuthProvider({ children }) {
     setUser(false);
   };
 
+  const changePassword = async (currentPassword, newPassword) => {
+    const { data } = await axios.post(`${API}/auth/change-password`, {
+      current_password: currentPassword,
+      new_password: newPassword,
+    }, { withCredentials: true });
+    const nextUser = requireAuthUserPayload(data?.user || data);
+    setUser(nextUser);
+    cacheUser(nextUser);
+    return nextUser;
+  };
+
   const stopImpersonation = async () => {
     const { data } = await axios.post(`${API}/auth/impersonation/stop`, {}, { withCredentials: true });
     const nextUser = requireAuthUserPayload(data?.user || data);
@@ -241,7 +252,7 @@ export function AuthProvider({ children }) {
   }, [checkAuth]);
 
   return (
-    <AuthContext.Provider value={{ user, loading, error, login, register, logout, stopImpersonation, refreshUser }}>
+    <AuthContext.Provider value={{ user, loading, error, login, register, logout, changePassword, stopImpersonation, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );
