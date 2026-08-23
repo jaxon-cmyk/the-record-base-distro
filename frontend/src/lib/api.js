@@ -969,6 +969,7 @@ export const adminAPI = {
   refreshTooLostToken: () => api.post('/admin/toolost/refresh'),
   testTooLostMe: () => api.post('/admin/toolost/test-me'),
   exportTooLostRelease: (id, data = {}) => api.post(`/admin/toolost/releases/${id}/export`, data, { timeout: 900000 }),
+  bulkExportTooLostReleases: (releaseIds) => api.post('/admin/toolost/bulk-export', { release_ids: releaseIds }, { timeout: 1800000 }),
   markStoreRejected: (id, data) => api.post(`/admin/releases/${id}/mark-store-rejected`, data),
   markStoreAccepted: (id) => api.post(`/admin/releases/${id}/mark-store-accepted`),
   updateVevoChannel: (id, data) => api.patch(`/admin/vevo-channels/${id}`, data),

@@ -21249,6 +21249,9 @@ def normalize_ticket_department(value: Optional[str], category: str) -> str:
     return department or TRB_DESK_CATEGORY_DEPARTMENTS.get(category, "General Support")
 
 
+TRB_DESK_DEPARTMENTS = sorted(set(TRB_DESK_CATEGORY_DEPARTMENTS.values()))
+
+
 def normalize_ticket_priority(value: Optional[str], category: str, user: Optional[dict] = None) -> str:
     priority = (value or "").strip().lower().replace(" ", "_").replace("-", "_")
     if priority not in {"low", "normal", "high", "urgent", "release_blocking"}:
@@ -21860,7 +21863,12 @@ async def resolve_admin_staff_option(staff_id: Optional[str]) -> Optional[dict]:
     return serialize_admin_staff_option(staff) if staff else None
 
 
-async def send_ticket_reply_email(ticket: dict, recipient_email: str, is_admin_recipient: bool = False) -> None:
+async def send_ticket_reply_email(
+    ticket: dict,
+    recipient_email: str,
+    is_admin_recipient: bool = False,
+    reply_message: Optional[str] = None,
+) -> None:
     ticket_link = f"{ADMIN_FRONTEND_URL}/admin/tickets" if is_admin_recipient else f"{FRONTEND_URL}/support/tickets/{ticket.get('id')}"
     ticket_label = f"#{ticket.get('ticket_number')}" if ticket.get("ticket_number") else f"#{ticket.get('id')}"
     safe_label = escape(ticket_label)
@@ -21868,6 +21876,14 @@ async def send_ticket_reply_email(ticket: dict, recipient_email: str, is_admin_r
     next_status = "Waiting on TRB" if is_admin_recipient else "Waiting on you"
     email_subject = re.sub(r"[\r\n]+", " ", str(ticket.get("subject") or "Support Ticket")).strip()
     subject = f"New reply on ticket {ticket_label}: {email_subject}"
+    def excerpt(value: Optional[str], limit: int = 360) -> str:
+        text = str(value or "").strip()
+        if len(text) > limit:
+            text = text[: limit - 1].rstrip() + "…"
+        return escape(text) if text else "No message excerpt available."
+
+    customer_excerpt = excerpt(ticket.get("message"))
+    reply_excerpt = excerpt(reply_message)
     html = f"""
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
         <p style="color: #9cc7ff; font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em; margin: 0 0 8px 0;">TRB Desk</p>
@@ -21880,6 +21896,12 @@ async def send_ticket_reply_email(ticket: dict, recipient_email: str, is_admin_r
             <p style="color: #ffffff; font-size: 14px; margin: 0 0 14px 0;">{safe_subject}</p>
             <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Status</p>
             <p style="color: #ffffff; font-size: 14px; margin: 0;">{next_status}</p>
+        </div>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 20px;">
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Your message</p>
+            <p style="color: #d1d5db; font-size: 14px; line-height: 1.6; white-space: pre-wrap; margin: 0 0 16px 0;">{customer_excerpt}</p>
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">TRB Desk reply</p>
+            <p style="color: #ffffff; font-size: 14px; line-height: 1.6; white-space: pre-wrap; margin: 0;">{reply_excerpt}</p>
         </div>
         <p style="text-align: center; margin: 0;">
             <a href="{ticket_link}" style="display: inline-block; background: #0070f3; color: #ffffff; text-decoration: none; padding: 12px 20px; border-radius: 8px; font-weight: 600;">
@@ -28857,6 +28879,10 @@ class ToolostProductionExportRequest(BaseModel):
     reprepare_draft: bool = False
 
 
+class ToolostBulkExportRequest(BaseModel):
+    release_ids: List[str] = Field(default_factory=list, min_length=1, max_length=50)
+
+
 class RejectReleaseRequest(BaseModel):
     reason: Optional[str] = None
 
@@ -31062,6 +31088,8 @@ class AdminTicketUpdate(BaseModel):
     status: Optional[str] = None
     priority: Optional[str] = None
     assigned_to: Optional[str] = None
+    category: Optional[str] = None
+    department: Optional[str] = None
     internal_note: Optional[str] = None
 
 
@@ -39333,6 +39361,109 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
         "provider_submitted": provider_submitted,
         "manual_completion_required": bool(pending_dolby_track_numbers),
         "manual_completion_checklist": manual_completion_checklist,
+        "usage": await get_toolost_usage_status_best_effort(),
+        "environment": TOOLOST_ENVIRONMENT,
+    }
+
+
+@api_router.post("/admin/toolost/bulk-export")
+async def bulk_export_admin_toolost_releases(payload: ToolostBulkExportRequest, request: Request):
+    """Prepare and publish selected queue releases through the delivery API in order.
+
+    The individual export endpoint owns locking, checkpoints, idempotency, and
+    recovery. This endpoint only orchestrates those safe single-release calls;
+    it deliberately does not use asyncio.gather so provider rate limits and
+    the local monthly safety budget remain enforceable.
+    """
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+    release_ids = list(dict.fromkeys(str(release_id).strip() for release_id in payload.release_ids if str(release_id).strip()))
+    if not release_ids:
+        raise HTTPException(status_code=422, detail="Select at least one release for bulk delivery API export")
+
+    releases_by_id = {
+        release["id"]: release
+        async for release in db.releases.find({"id": {"$in": release_ids}}, {"_id": 0})
+    }
+    missing_ids = [release_id for release_id in release_ids if release_id not in releases_by_id]
+    if missing_ids:
+        raise HTTPException(status_code=404, detail=f"Release not found: {missing_ids[0]}")
+
+    queue_releases = [releases_by_id[release_id] for release_id in release_ids]
+    invalid_releases = [
+        release.get("title") or release.get("id")
+        for release in queue_releases
+        if not is_release_waiting_in_admin_export_queue(release)
+    ]
+    if invalid_releases:
+        raise HTTPException(status_code=409, detail=f"These releases are no longer waiting in the export queue: {', '.join(invalid_releases[:3])}")
+
+    # Reserve the entire batch before the first API call. Each individual call
+    # repeats the guard after its checkpoint changes, protecting concurrent work.
+    estimated_calls = sum(estimate_toolost_export_calls(release, include_submit=True) for release in queue_releases)
+    usage = await get_toolost_usage_status()
+    if usage["local_remaining"] < estimated_calls:
+        raise HTTPException(status_code=429, detail=f"This batch needs about {estimated_calls} delivery API calls, but only {usage['local_remaining']} remain in TRB's monthly safety budget.")
+    remote_remaining = usage.get("remote_remaining")
+    if remote_remaining is not None:
+        remote_available = int(remote_remaining) - int(usage.get("remote_in_flight") or 0)
+        if remote_available - estimated_calls < TOOLOST_REMOTE_CALL_RESERVE:
+            raise HTTPException(status_code=429, detail=f"This batch would enter the protected {TOOLOST_REMOTE_CALL_RESERVE}-call delivery API reserve.")
+
+    results = []
+    publish_candidates = []
+    for release in queue_releases:
+        release_id = release["id"]
+        draft_ready = (
+            release.get("toolost_sandbox_draft_ready") is True
+            and release.get("toolost_sandbox_release_id")
+            if TOOLOST_ENVIRONMENT == "sandbox"
+            else release.get("toolost_production_export_status") == "draft_ready"
+            and "draft_ready" in (release.get("toolost_production_completed_stages") or [])
+            and release.get("toolost_production_release_id")
+        )
+        if draft_ready:
+            publish_candidates.append(release_id)
+            results.append({"release_id": release_id, "title": release.get("title"), "phase": "prepare", "status": "skipped", "message": "Existing draft is ready"})
+            continue
+        try:
+            prepared = await export_admin_toolost_release(
+                release_id,
+                ToolostProductionExportRequest(submit_to_provider=False),
+                request,
+            )
+            if prepared.get("draft_ready") and not prepared.get("manual_completion_required"):
+                publish_candidates.append(release_id)
+            results.append({"release_id": release_id, "title": release.get("title"), "phase": "prepare", "status": "succeeded", "message": prepared.get("message")})
+        except HTTPException as exc:
+            results.append({"release_id": release_id, "title": release.get("title"), "phase": "prepare", "status": "failed", "message": str(exc.detail)})
+        except Exception as exc:
+            logger.exception("Bulk delivery API prepare failed for %s", release_id)
+            results.append({"release_id": release_id, "title": release.get("title"), "phase": "prepare", "status": "failed", "message": str(exc)})
+
+    for release_id in publish_candidates:
+        release = releases_by_id[release_id]
+        try:
+            published = await export_admin_toolost_release(
+                release_id,
+                ToolostProductionExportRequest(submit_to_provider=True),
+                request,
+            )
+            results.append({"release_id": release_id, "title": release.get("title"), "phase": "publish", "status": "succeeded", "message": published.get("message")})
+        except HTTPException as exc:
+            results.append({"release_id": release_id, "title": release.get("title"), "phase": "publish", "status": "failed", "message": str(exc.detail)})
+        except Exception as exc:
+            logger.exception("Bulk delivery API publish failed for %s", release_id)
+            results.append({"release_id": release_id, "title": release.get("title"), "phase": "publish", "status": "failed", "message": str(exc)})
+
+    succeeded = sum(1 for item in results if item["phase"] == "publish" and item["status"] == "succeeded")
+    failed = sum(1 for item in results if item["status"] == "failed")
+    return {
+        "message": f"Bulk delivery API run finished: {succeeded} published, {failed} failed or needing attention.",
+        "requested": len(release_ids),
+        "published": succeeded,
+        "failed": failed,
+        "results": results,
         "usage": await get_toolost_usage_status_best_effort(),
         "environment": TOOLOST_ENVIRONMENT,
     }
@@ -53963,7 +54094,12 @@ async def reply_to_ticket(ticket_id: str, payload: TicketReplyCreate, request: R
         recipient_email = admin_email or None
 
     if recipient_email:
-        await send_ticket_reply_email(ticket, recipient_email, is_admin_recipient=not is_admin_reply)
+        await send_ticket_reply_email(
+            ticket,
+            recipient_email,
+            is_admin_recipient=not is_admin_reply,
+            reply_message=message,
+        )
         if is_admin_reply:
             await create_user_notification(
                 user_id=ticket.get("user_id"),
@@ -59841,8 +59977,43 @@ async def update_ticket(
             created_at=now,
         )
 
+    if "category" in update_data and update_data.get("category") is not None:
+        normalized_category = (update_data.get("category") or "").strip().lower().replace(" ", "_").replace("-", "_")
+        if normalized_category not in TRB_DESK_CATEGORY_DEPARTMENTS:
+            raise HTTPException(status_code=400, detail="Invalid ticket category")
+        set_doc["category"] = normalized_category
+        if "department" not in update_data or not (update_data.get("department") or "").strip():
+            set_doc["department"] = normalize_ticket_department(None, normalized_category)
+        set_doc["priority"] = normalize_ticket_priority(
+            update_data.get("priority") or ticket.get("priority"),
+            normalized_category,
+        )
+        status_history = _append_ticket_status_event(
+            status_history,
+            event_type="category_change",
+            status=set_doc.get("status") or ticket.get("status"),
+            actor=user,
+            note=note or f"Category set to {normalized_category.replace('_', ' ')}",
+            created_at=now,
+        )
+
+    if "department" in update_data and update_data.get("department") is not None:
+        department = (update_data.get("department") or "").strip()
+        if department and department not in TRB_DESK_DEPARTMENTS:
+            raise HTTPException(status_code=400, detail="Invalid ticket department")
+        category_for_department = set_doc.get("category") or normalize_ticket_category(ticket.get("category"))
+        set_doc["department"] = normalize_ticket_department(department, category_for_department)
+        status_history = _append_ticket_status_event(
+            status_history,
+            event_type="department_change",
+            status=set_doc.get("status") or ticket.get("status"),
+            actor=user,
+            note=note or f"Department set to {set_doc['department']}",
+            created_at=now,
+        )
+
     if "priority" in update_data and update_data.get("priority") is not None:
-        normalized_category = normalize_ticket_category(ticket.get("category"))
+        normalized_category = set_doc.get("category") or normalize_ticket_category(ticket.get("category"))
         normalized_priority = normalize_ticket_priority(update_data.get("priority"), normalized_category)
         set_doc["priority"] = normalized_priority
         status_history = _append_ticket_status_event(
@@ -59875,7 +60046,7 @@ async def update_ticket(
             created_at=now,
         )
 
-    if note and not any(key in update_data for key in ("status", "priority", "assigned_to")):
+    if note and not any(key in update_data for key in ("status", "priority", "assigned_to", "category", "department")):
         status_history = _append_ticket_status_event(
             status_history,
             event_type="internal_note",

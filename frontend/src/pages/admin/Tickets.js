@@ -8,7 +8,7 @@ import { Textarea } from '../../components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { AlertCircle, Bot, CheckCircle2, Clock3, Loader2, Mail, MessageSquare, RefreshCw, Search, Send, ShieldAlert, Sparkles, User, UserCheck, UserPlus } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { getDeskStatus, getSupportCategory } from '../../lib/supportDesk';
+import { getDeskStatus, getSupportCategory, supportCategories } from '../../lib/supportDesk';
 import { fillSupportTemplate, supportReplyTemplates } from '../../lib/supportTemplates';
 
 const queueFilters = [
@@ -229,6 +229,22 @@ export default function AdminTickets() {
   const handlePriorityChange = async (priority) => {
     await handleTicketUpdate({
       priority,
+      internal_note: internalNote.trim() || undefined,
+    });
+    setInternalNote('');
+  };
+
+  const handleCategoryChange = async (category) => {
+    await handleTicketUpdate({
+      category,
+      internal_note: internalNote.trim() || undefined,
+    });
+    setInternalNote('');
+  };
+
+  const handleDepartmentChange = async (department) => {
+    await handleTicketUpdate({
+      department,
       internal_note: internalNote.trim() || undefined,
     });
     setInternalNote('');
@@ -475,6 +491,34 @@ export default function AdminTickets() {
                     {selectedTicket.release_context.upc && <p className="mt-2 text-xs text-gray-500">UPC {selectedTicket.release_context.upc}</p>}
                   </div>
                 )}
+
+                <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
+                  <p className="mb-2 text-sm font-semibold text-white">Category</p>
+                  <select
+                    value={selectedTicket?.category || 'general'}
+                    onChange={(event) => handleCategoryChange(event.target.value)}
+                    disabled={updatingStatus || !selectedTicket}
+                    className="h-10 w-full rounded-md border border-white/10 bg-surface px-3 text-sm text-white"
+                  >
+                    {supportCategories.map((category) => (
+                      <option key={category.key} value={category.key}>{category.label}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
+                  <p className="mb-2 text-sm font-semibold text-white">Department</p>
+                  <select
+                    value={selectedTicket?.department || getSupportCategory(selectedTicket?.category).department}
+                    onChange={(event) => handleDepartmentChange(event.target.value)}
+                    disabled={updatingStatus || !selectedTicket}
+                    className="h-10 w-full rounded-md border border-white/10 bg-surface px-3 text-sm text-white"
+                  >
+                    {[...new Set(supportCategories.map((category) => category.department))].map((department) => (
+                      <option key={department} value={department}>{department}</option>
+                    ))}
+                  </select>
+                </div>
 
                 <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
                   <p className="mb-2 text-sm font-semibold text-white">Status</p>

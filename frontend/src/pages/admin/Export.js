@@ -833,6 +833,7 @@ export default function AdminExport() {
           ['Owner Split Percent', selectedRelease.owner_split_percent !== undefined ? `${Number(selectedRelease.owner_split_percent || 0).toFixed(2)}%` : '100.00%'],
           ['Release Credits', formatCreditsList(selectedRelease.credits)],
           ['Release Songwriters', (selectedRelease.songwriter_names || []).join(', ')],
+          ['Release Notes', selectedRelease.submitter_review_notes || selectedRelease.submission_notes],
           ['Internal Notes', selectedRelease.internal_notes],
         ],
       },
@@ -1137,6 +1138,28 @@ export default function AdminExport() {
     }
   };
 
+  const handleBulkApiExport = async () => {
+    if (selectedIds.length === 0 || actionLoading || !toolostStatus?.connected) return;
+    const selectedReleases = selectedIds.map((id) => releases.find((release) => release.id === id)).filter(Boolean);
+    if (!selectedReleases.length) return;
+    if (!window.confirm(`Prepare and publish ${selectedReleases.length} selected release${selectedReleases.length === 1 ? '' : 's'} through the Delivery API? TRB will prepare the drafts first, then publish every draft that passes validation.`)) return;
+    setActionLoading('bulk-api-export');
+    setErrorMessage('');
+    setSuccessMessage('Bulk Delivery API run started. Releases will be processed in order to protect the provider quota.');
+    try {
+      const { data } = await adminAPI.bulkExportTooLostReleases(selectedReleases.map((release) => release.id));
+      const failedItems = (data?.results || []).filter((item) => item.status === 'failed');
+      setSuccessMessage(data?.message || 'Bulk Delivery API run finished.');
+      if (failedItems.length) setErrorMessage(failedItems.slice(0, 3).map((item) => `${item.title || item.release_id}: ${item.message}`).join(' • '));
+      await loadPageData();
+    } catch (err) {
+      setErrorMessage(formatApiErrorMessage(err.response?.data?.detail, err.message || 'Bulk Delivery API export failed.'));
+      await loadPageData();
+    } finally {
+      setActionLoading('');
+    }
+  };
+
   const openRejectDialog = (release) => {
     setSelectedRelease(null);
     setRejectDialogRelease(release);
@@ -1366,6 +1389,15 @@ export default function AdminExport() {
               {actionLoading === 'bulk-distribute' ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
               {toolostStatus?.is_sandbox ? 'Bulk Queue without API (live)' : 'Bulk Queue without API'}
             </Button>
+            <Button
+              type="button"
+              onClick={handleBulkApiExport}
+              disabled={selectedIds.length === 0 || Boolean(actionLoading) || !toolostStatus?.connected}
+              className="bg-[#0070f3] hover:bg-[#0060d0] text-white"
+            >
+              {actionLoading === 'bulk-api-export' ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Send className="w-4 h-4 mr-2" />}
+              Bulk Prepare + Publish API
+            </Button>
           </div>
         )}
 
@@ -1429,6 +1461,11 @@ export default function AdminExport() {
                     {release.title}
                   </button>
                   <p className="text-xs text-gray-500 truncate">{release.release_date}</p>
+                  {(release.submitter_review_notes || release.submission_notes || release.internal_notes) && (
+                    <p className="mt-1 line-clamp-2 whitespace-pre-wrap text-[11px] text-amber-100/75" title={release.submitter_review_notes || release.submission_notes || release.internal_notes}>
+                      Notes: {release.submitter_review_notes || release.submission_notes || release.internal_notes}
+                    </p>
+                  )}
                   {release.toolost_sandbox_test_passed && (
                     <span className="mt-1 inline-flex rounded-full border border-sky-400/30 bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-200">
                       Sandbox passed
