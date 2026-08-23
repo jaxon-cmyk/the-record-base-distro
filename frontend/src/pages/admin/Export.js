@@ -445,6 +445,7 @@ export default function AdminExport() {
   const [copiedField, setCopiedField] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
+  const [bulkFailureDetails, setBulkFailureDetails] = useState([]);
   const [selectedIds, setSelectedIds] = useState([]);
   const [rejectDialogRelease, setRejectDialogRelease] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
@@ -1166,6 +1167,7 @@ export default function AdminExport() {
     if (!window.confirm(`Prepare and publish ${selectedReleases.length} selected release${selectedReleases.length === 1 ? '' : 's'} through the Delivery API? TRB will prepare the drafts first, then publish every draft that passes validation.`)) return;
     setActionLoading('bulk-api-export');
     setErrorMessage('');
+    setBulkFailureDetails([]);
     setSuccessMessage('Bulk Delivery API run started. Releases will be processed in order to protect the provider quota.');
     try {
       const items = selectedReleases.map((release) => {
@@ -1187,16 +1189,32 @@ export default function AdminExport() {
       });
       const { data } = await adminAPI.bulkExportTooLostReleases(items);
       const failedItems = (data?.results || []).filter((item) => item.status === 'failed');
+      const failureDetails = failedItems.map((item) => ({
+        release_id: item.release_id,
+        title: item.title || selectedReleases.find((release) => release.id === item.release_id)?.title || item.release_id,
+        phase: item.phase || 'bulk request',
+        message: item.message || 'The Delivery API did not return an error message for this release.',
+      }));
       const publishedIds = (data?.results || [])
         .filter((item) => item.phase === 'publish' && item.status === 'succeeded')
         .map((item) => item.release_id);
       setSuccessMessage(data?.message || `Bulk Delivery API run finished: ${data?.prepared || 0} prepared, ${data?.published || 0} published.`);
-      if (failedItems.length) setErrorMessage(failedItems.slice(0, 3).map((item) => `${item.title || item.release_id} (${item.phase}): ${item.message}`).join(' • '));
       if (publishedIds.length) setSelectedIds((current) => current.filter((id) => !publishedIds.includes(id)));
       await loadPageData();
+      setBulkFailureDetails(failureDetails);
+      if (failureDetails.length) {
+        setErrorMessage(`Bulk delivery returned ${failureDetails.length} release error${failureDetails.length === 1 ? '' : 's'}. See the details below.`);
+      }
     } catch (err) {
-      setErrorMessage(formatApiErrorMessage(err.response?.data?.detail, err.message || 'Bulk Delivery API export failed.'));
+      const message = formatApiErrorMessage(err.response?.data?.detail, err.message || 'Bulk Delivery API export failed.');
       await loadPageData();
+      setBulkFailureDetails([{
+        release_id: 'bulk-request',
+        title: 'Bulk Delivery API request',
+        phase: 'request',
+        message,
+      }]);
+      setErrorMessage(message);
     } finally {
       setActionLoading('');
     }
@@ -1409,6 +1427,21 @@ export default function AdminExport() {
         {errorMessage && (
           <div className="p-3 rounded bg-red-500/10 border border-red-500/40 text-red-200 text-sm mb-6">
             {errorMessage}
+          </div>
+        )}
+
+        {bulkFailureDetails.length > 0 && (
+          <div className="p-4 rounded bg-red-500/10 border border-red-500/40 text-red-100 text-sm mb-6" role="alert">
+            <p className="font-semibold text-red-200">Bulk delivery errors</p>
+            <div className="mt-3 space-y-3">
+              {bulkFailureDetails.map((item, index) => (
+                <div key={`${item.release_id}-${item.phase}-${index}`} className="rounded border border-red-500/25 bg-black/20 p-3">
+                  <p className="font-medium text-white">{item.title}</p>
+                  <p className="mt-1 text-xs uppercase tracking-wide text-red-300">{item.phase}</p>
+                  <p className="mt-1 whitespace-pre-wrap break-words text-red-100">{item.message}</p>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
