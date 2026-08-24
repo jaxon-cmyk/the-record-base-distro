@@ -59,7 +59,7 @@ const Navbar = () => {
 
         <div className="hidden items-center gap-6 md:flex">
           {isAuthed ? (
-            <Link to="/dashboard" className="font-mono link-underline text-[11px] text-white/90 hover:text-white">
+            <Link to="/trb-music-group/dashboard" className="font-mono link-underline text-[11px] text-white/90 hover:text-white">
               Dashboard
             </Link>
           ) : (
@@ -94,7 +94,7 @@ const Navbar = () => {
               News
             </a>
             {isAuthed ? (
-              <Link to="/dashboard" onClick={() => setOpen(false)} className="font-mono rounded-md px-2 py-3 text-xs text-white/90 hover:bg-white/5">
+              <Link to="/trb-music-group/dashboard" onClick={() => setOpen(false)} className="font-mono rounded-md px-2 py-3 text-xs text-white/90 hover:bg-white/5">
                 Dashboard
               </Link>
             ) : (

@@ -18,6 +18,7 @@ const Pricing = lazy(() => import("./pages/Pricing"));
 const TRBSelect = lazy(() => import("./pages/TRBSelect"));
 const TRBMusicGroup = lazy(() => import("./pages/TRBMusicGroupHome"));
 const TRBMusicGroupSubmission = lazy(() => import("./pages/TRBMusicGroup"));
+const TRBMusicGroupDashboard = lazy(() => import("./pages/TRBMusicGroupDashboard"));
 const TRBMusicGroupHowItWorks = lazy(() => import("./pages/TRBMusicGroupHowItWorks"));
 const Giveaway = lazy(() => import("./pages/Giveaway"));
 const MusicNoteBadge = lazy(() => import("./pages/MusicNoteBadge"));
@@ -630,6 +631,11 @@ function CoreApp() {
           <Route path="/trb-music-group" element={<TRBMusicGroup />} />
           <Route path="/trb-music-group/how-it-works" element={<TRBMusicGroupHowItWorks />} />
           <Route path="/trb-music-group/submit" element={<TRBMusicGroupSubmission />} />
+          <Route path="/trb-music-group/dashboard" element={
+            <ProtectedRoute>
+              <TRBMusicGroupDashboard />
+            </ProtectedRoute>
+          } />
           <Route path="/select" element={<Navigate to="/trb-select" replace />} />
           <Route path="/giveaway" element={<Giveaway />} />
           <Route path="/compare" element={<Compare />} />
