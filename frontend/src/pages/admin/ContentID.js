@@ -162,6 +162,29 @@ function AcrCloudSummary({ item }) {
   );
 }
 
+function ShLabsSummary({ item }) {
+  const status = item?.content_id_shlabs_status;
+  if (!status || status === 'unavailable') return null;
+  const isRunning = ['queued', 'scanning'].includes(status);
+  const isAi = status === 'ai_detected';
+  const probability = Math.round((Number(item.content_id_shlabs_probability) || 0) * 100);
+  return (
+    <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs uppercase tracking-[0.2em] text-gray-500">SH Labs AI Detection</p>
+        <span className={`rounded-full border px-2.5 py-1 text-xs ${isAi ? 'border-amber-400/30 bg-amber-400/10 text-amber-200' : 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200'}`}>
+          {isRunning ? 'Scanning' : isAi ? 'Manual review signal' : 'Human-likely'}
+        </span>
+      </div>
+      <p className="text-sm text-gray-300">{item.content_id_shlabs_reason || 'SH Labs completed.'}</p>
+      {!isRunning && <p className="mt-2 text-xs text-gray-500">
+        AI probability {probability}%{item.content_id_shlabs_ai_type ? ` · likely source ${item.content_id_shlabs_ai_type}` : ''}. This is not a rights or infringement determination.
+      </p>}
+      {item.content_id_shlabs_scanned_at && <p className="mt-2 text-xs text-gray-500">Scanned {formatDate(item.content_id_shlabs_scanned_at)}</p>}
+    </div>
+  );
+}
+
 const contentIdStages = [
   { key: 'submitted', label: 'Submitted' },
   { key: 'audio_scanned', label: 'Audio Scanned' },
@@ -1467,9 +1490,10 @@ export default function AdminContentID() {
                     {item.notes && (
                       <p className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3 text-sm text-gray-300">{item.notes}</p>
                     )}
-                    <ContentIdArtworkPreview item={item} />
-                    <ContentIdAudioPreview item={item} />
-                    <AcrCloudSummary item={item} />
+                  <ContentIdArtworkPreview item={item} />
+                  <ContentIdAudioPreview item={item} />
+                  <AcrCloudSummary item={item} />
+                  <ShLabsSummary item={item} />
                   </div>
 
                   <div className="w-full space-y-3 xl:w-[360px]">

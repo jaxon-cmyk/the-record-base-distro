@@ -1224,6 +1224,9 @@ ACRCLOUD_PROJECT_ID = (os.environ.get("ACRCLOUD_PROJECT_ID") or "").strip()
 ACRCLOUD_HOST = (os.environ.get("ACRCLOUD_HOST") or "").strip()
 ACRCLOUD_ACCESS_KEY = (os.environ.get("ACRCLOUD_ACCESS_KEY") or "").strip()
 ACRCLOUD_ACCESS_SECRET = (os.environ.get("ACRCLOUD_ACCESS_SECRET") or "").strip()
+SHLABS_API_KEY = (os.environ.get("SHLABS_API_KEY") or "").strip()
+SHLABS_API_URL = (os.environ.get("SHLABS_API_URL") or "https://shlabs.music/api/v1/detect").strip()
+SHLABS_ENABLED = (os.environ.get("SHLABS_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"})
 
 _chromaprint_fpcalc_semaphore = asyncio.Semaphore(CHROMAPRINT_MAX_CONCURRENT_JOBS)
 
@@ -13446,6 +13449,67 @@ async def acrcloud_identify_audio(audio_path: str) -> dict:
     return await asyncio.to_thread(_run_acrcloud_identify, audio_path)
 
 
+def shlabs_is_configured() -> bool:
+    return bool(SHLABS_ENABLED and SHLABS_API_KEY and SHLABS_API_URL)
+
+
+def _run_shlabs_detect(audio_path: str) -> dict:
+    base = {
+        "provider": "shlabs",
+        "available": False,
+        "confidence": 0.0,
+        "probability_ai_generated": 0.0,
+    }
+    if not shlabs_is_configured():
+        return {
+            **base,
+            "status": "unavailable",
+            "reason": "SH Labs detection is not enabled or configured.",
+            "warnings": ["Set SHLABS_ENABLED=true and SHLABS_API_KEY to enable SH Labs detection."],
+        }
+    path = Path(audio_path)
+    if not path.exists() or not path.is_file():
+        return {**base, "status": "unavailable", "reason": "Audio file is missing for SH Labs detection.", "warnings": []}
+    try:
+        with path.open("rb") as audio_handle:
+            response = requests.post(
+                SHLABS_API_URL,
+                headers={"X-API-Key": SHLABS_API_KEY},
+                files={"file": (path.name, audio_handle, "application/octet-stream")},
+                timeout=60,
+            )
+        try:
+            payload = response.json()
+        except ValueError:
+            return {**base, "status": "unavailable", "reason": "SH Labs returned a non-JSON response.", "warnings": [f"HTTP {response.status_code} from SH Labs."], "raw_error": response.text[:240]}
+        if response.status_code >= 400:
+            return {**base, "status": "unavailable", "reason": str(payload.get("detail") or payload.get("error") or "SH Labs detection failed."), "warnings": [f"HTTP {response.status_code} from SH Labs."], "raw_error": json.dumps(payload)[:500]}
+        result = payload.get("result") if isinstance(payload.get("result"), dict) else payload
+        prediction = str(result.get("prediction") or "Unknown").strip()
+        probability = float(result.get("probability_ai_generated") or 0.0)
+        confidence = float(result.get("confidence_score") or 0.0)
+        probability = probability / 100.0 if probability > 1 else probability
+        confidence = confidence / 100.0 if confidence > 1 else confidence
+        return {
+            "provider": "shlabs",
+            "status": "ai_detected" if prediction.lower() not in {"human", "human made", "human-made"} and probability >= 0.5 else "human_likely",
+            "available": True,
+            "prediction": prediction,
+            "probability_ai_generated": round(max(0.0, min(1.0, probability)), 4),
+            "confidence": round(max(0.0, min(1.0, confidence)), 4),
+            "most_likely_ai_type": str(result.get("most_likely_ai_type") or "").strip() or None,
+            "reason": f"SH Labs prediction: {prediction or 'Unknown'}.",
+            "warnings": ["AI detection is a review signal, not proof of rights ownership or infringement."],
+            "raw": {"provider": "shlabs", "prediction": prediction, "probability_ai_generated": probability, "confidence_score": confidence, "most_likely_ai_type": result.get("most_likely_ai_type")},
+        }
+    except Exception as exc:
+        return {**base, "status": "unavailable", "reason": f"SH Labs detection failed: {exc}", "warnings": []}
+
+
+async def shlabs_detect_audio(audio_path: str) -> dict:
+    return await asyncio.to_thread(_run_shlabs_detect, audio_path)
+
+
 async def run_metadata_match_check(release: dict, track_target: dict, *, include_acrcloud: bool = True) -> dict:
     scan = await run_audio_source_scan(release, track_target, include_acrcloud=include_acrcloud)
     if scan.get("passed") is False:
@@ -13825,6 +13889,12 @@ async def run_audio_source_scan(release: dict, track_target: dict, *, include_ac
                     provider_errors=provider_errors,
                     query=query,
                 )
+
+    if audio_path and shlabs_is_configured():
+        provider_names.append("shlabs")
+        shlabs_result = await _attempt("shlabs", shlabs_detect_audio(audio_path))
+        if shlabs_result:
+            source_results.append(shlabs_result)
 
     provider_names.append("internal approved catalog")
     internal_match = await _attempt("internal approved catalog", _find_internal_approved_catalog_match(release, track_target))
@@ -18493,6 +18563,12 @@ def build_release_audio_scan_decision(track_results: List[dict]) -> dict:
 
     reasons = [scan.get("reason") for scan in audio_scans if scan.get("reason")]
     provider_unavailable = any(scan.get("scan_status") == "provider_unavailable" or scan.get("available") is False for scan in audio_scans)
+    shlabs_ai_detected = any(
+        item.get("provider") == "shlabs" and item.get("status") == "ai_detected"
+        for scan in audio_scans
+        for item in ((scan.get("raw") or {}).get("sources_checked") or [])
+        if isinstance(item, dict)
+    )
     confidence = round(min(float(scan.get("confidence") or 0.0) for scan in audio_scans), 2)
     sources_checked = sorted({
         source
@@ -18544,6 +18620,19 @@ def build_release_audio_scan_decision(track_results: List[dict]) -> dict:
             "risk_signals": [item for item in evidence if item.get("scan_status") == "provider_unavailable"],
             "evidence": evidence,
             "evidence_type": "provider_unavailable",
+        }
+
+    if shlabs_ai_detected:
+        return {
+            "passed": True,
+            "scan_status": "needs_review",
+            "reason": "SH Labs detected a likely AI-generated or AI-assisted signal; review the artist disclosure and commercial-use rights before approval.",
+            "confidence": confidence,
+            "sources_checked": sources_checked,
+            "risk_signals": [item for item in evidence if item.get("provider") == "shlabs"] or evidence,
+            "evidence": evidence,
+            "evidence_type": "ai_detection_signal",
+            "shlabs_ai_detected": True,
         }
 
     return {
@@ -27593,6 +27682,25 @@ def _content_id_acrcloud_payload(result: Optional[dict]) -> dict:
     }
 
 
+def _content_id_shlabs_payload(result: Optional[dict]) -> dict:
+    if not isinstance(result, dict):
+        return {
+            "content_id_shlabs_status": "unavailable",
+            "content_id_shlabs_reason": "SH Labs detection did not return a result.",
+            "content_id_shlabs_probability": 0.0,
+            "content_id_shlabs_confidence": 0.0,
+        }
+    return {
+        "content_id_shlabs_status": result.get("status") or "unavailable",
+        "content_id_shlabs_reason": result.get("reason"),
+        "content_id_shlabs_prediction": result.get("prediction"),
+        "content_id_shlabs_probability": result.get("probability_ai_generated") or 0.0,
+        "content_id_shlabs_confidence": result.get("confidence") or 0.0,
+        "content_id_shlabs_ai_type": result.get("most_likely_ai_type"),
+        "content_id_shlabs_warnings": result.get("warnings") or [],
+    }
+
+
 async def run_content_id_application_acrcloud_scan(case_id: str) -> None:
     case_doc = await db.youtube_content_id_cases.find_one({"id": case_id, "type": "application"}, {"_id": 0})
     if not case_doc:
@@ -27623,9 +27731,17 @@ async def run_content_id_application_acrcloud_scan(case_id: str) -> None:
     else:
         try:
             result = await acrcloud_identify_audio(audio_path)
+            shlabs_result = await shlabs_detect_audio(audio_path) if shlabs_is_configured() else None
             update_doc = {
                 **_content_id_acrcloud_payload(result),
+                **(_content_id_shlabs_payload(shlabs_result) if shlabs_result else {
+                    "content_id_shlabs_status": "unavailable",
+                    "content_id_shlabs_reason": "SH Labs detection is not enabled or configured.",
+                    "content_id_shlabs_probability": 0.0,
+                    "content_id_shlabs_confidence": 0.0,
+                }),
                 "content_id_acrcloud_scanned_at": datetime.now(timezone.utc).isoformat(),
+                "content_id_shlabs_scanned_at": datetime.now(timezone.utc).isoformat() if shlabs_result else None,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }
         except Exception as exc:
@@ -27635,6 +27751,10 @@ async def run_content_id_application_acrcloud_scan(case_id: str) -> None:
                 "content_id_acrcloud_confidence": 0.0,
                 "content_id_acrcloud_matches": [],
                 "content_id_acrcloud_warnings": [],
+                "content_id_shlabs_status": "unavailable",
+                "content_id_shlabs_reason": f"SH Labs detection failed: {exc}",
+                "content_id_shlabs_probability": 0.0,
+                "content_id_shlabs_confidence": 0.0,
                 "content_id_acrcloud_scanned_at": datetime.now(timezone.utc).isoformat(),
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }
@@ -27649,6 +27769,14 @@ def build_content_id_rescan_fields(*, actor_id: str = "") -> dict:
         "content_id_acrcloud_confidence": 0.0,
         "content_id_acrcloud_matches": [],
         "content_id_acrcloud_warnings": [],
+        "content_id_shlabs_status": "queued",
+        "content_id_shlabs_reason": "SH Labs detection is queued with the Content ID audio scan.",
+        "content_id_shlabs_probability": 0.0,
+        "content_id_shlabs_confidence": 0.0,
+        "content_id_shlabs_prediction": None,
+        "content_id_shlabs_ai_type": None,
+        "content_id_shlabs_warnings": [],
+        "content_id_shlabs_scanned_at": None,
         "content_id_acrcloud_scanned_at": None,
         "content_id_acrcloud_rescan_requested_at": now,
         "content_id_acrcloud_rescan_requested_by": str(actor_id or ""),
@@ -28430,6 +28558,14 @@ def serialize_youtube_resolution_case(case_doc: dict) -> dict:
         "content_id_acrcloud_matches": case_doc.get("content_id_acrcloud_matches") or [],
         "content_id_acrcloud_warnings": case_doc.get("content_id_acrcloud_warnings") or [],
         "content_id_acrcloud_scanned_at": case_doc.get("content_id_acrcloud_scanned_at"),
+        "content_id_shlabs_status": case_doc.get("content_id_shlabs_status"),
+        "content_id_shlabs_reason": case_doc.get("content_id_shlabs_reason"),
+        "content_id_shlabs_prediction": case_doc.get("content_id_shlabs_prediction"),
+        "content_id_shlabs_probability": case_doc.get("content_id_shlabs_probability"),
+        "content_id_shlabs_confidence": case_doc.get("content_id_shlabs_confidence"),
+        "content_id_shlabs_ai_type": case_doc.get("content_id_shlabs_ai_type"),
+        "content_id_shlabs_warnings": case_doc.get("content_id_shlabs_warnings") or [],
+        "content_id_shlabs_scanned_at": case_doc.get("content_id_shlabs_scanned_at"),
         "content_id_acrcloud_rescan_requested_at": case_doc.get("content_id_acrcloud_rescan_requested_at"),
         "sourceaudio_track_id": case_doc.get("sourceaudio_track_id"),
         "sourceaudio_claim_ids": _sourceaudio_claim_ids_from_value(case_doc.get("sourceaudio_claim_ids")),
@@ -56995,6 +57131,7 @@ def serialize_acrcloud_scan(scan: dict) -> dict:
         "external_metadata": raw_match.get("external_metadata") or {},
         "related_matches": related_matches,
         "warnings": result.get("warnings") or [],
+        "shlabs": result.get("shlabs") if isinstance(result.get("shlabs"), dict) else None,
         "raw": result,
         "created_at": scan.get("created_at"),
         "created_by_name": scan.get("created_by_name"),
@@ -57034,6 +57171,8 @@ async def create_acrcloud_scan_record(
         )
         os.replace(temp_path, path)
         result = await acrcloud_identify_audio(str(path))
+        if shlabs_is_configured():
+            result["shlabs"] = await shlabs_detect_audio(str(path))
     finally:
         remove_file_if_exists(temp_path)
         remove_file_if_exists(path)

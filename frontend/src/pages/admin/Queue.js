@@ -59,6 +59,18 @@ const formatScanDecisionStatus = (status) => {
   return normalized ? normalized.replace(/_/g, ' ') : 'Unknown';
 };
 
+const getShLabsQueueSignal = (release) => {
+  const tracks = Array.isArray(release?.moderation_details?.tracks) && release.moderation_details.tracks.length > 0
+    ? release.moderation_details.tracks
+    : [{ audio_source_scan: release?.moderation_details?.audio_source_scan || release?.moderation_details?.metadata_match }];
+  for (const track of tracks) {
+    const sources = track?.audio_source_scan?.raw?.sources_checked || track?.metadata_match?.raw?.sources_checked;
+    const result = Array.isArray(sources) ? sources.find((item) => item?.provider === 'shlabs') : null;
+    if (result) return result;
+  }
+  return null;
+};
+
 const getQueueRejectTracks = (release) => {
   const moderationTracks = Array.isArray(release?.moderation_details?.tracks) ? release.moderation_details.tracks : [];
   const releaseTracks = Array.isArray(release?.tracks) ? release.tracks : [];
@@ -1206,6 +1218,7 @@ export default function AdminQueue({ sandboxMode = false }) {
               const isVideoRelease = (release.distribution_mode || '').toLowerCase() === 'video';
               const videoPreviewUrl = release.video_preview_url || release.download_video_url;
               const scanDecision = release?.moderation_details?.scan_decision;
+              const shLabsSignal = getShLabsQueueSignal(release);
               const completedApprovalChecklist = approvalChecklists[release.id] || [];
               const isApprovalChecklistComplete = completedApprovalChecklist.length === approvalChecklistKeys.length;
               const isApprovalReady = isApprovalChecklistComplete;
@@ -1241,6 +1254,11 @@ export default function AdminQueue({ sandboxMode = false }) {
                     )}
                     {release.senior_review_status === 'escalated' && (
                       <span className="text-xs text-amber-200">Escalated to higher-up review</span>
+                    )}
+                    {shLabsSignal && (
+                      <span className={`px-3 py-1 rounded-full text-xs font-medium border ${shLabsSignal.status === 'ai_detected' ? 'border-amber-400/30 bg-amber-400/10 text-amber-200' : 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200'}`}>
+                        SH Labs: {shLabsSignal.status === 'ai_detected' ? 'AI signal — review' : shLabsSignal.status === 'human_likely' ? 'Human-likely' : 'Scanning'}
+                      </span>
                     )}
                   </div>
                 )}

@@ -47,6 +47,12 @@ function getAudioSourceScanResult(track) {
   return track?.audio_source_scan || track?.metadata_match || null;
 }
 
+function getShLabsResult(track) {
+  const scan = getAudioSourceScanResult(track);
+  const results = scan?.raw?.sources_checked;
+  return Array.isArray(results) ? results.find((item) => item?.provider === 'shlabs') : null;
+}
+
 function formatAudioSourceScanSummary(track) {
   const result = getAudioSourceScanResult(track);
   const baseSummary = formatCheckSummary(result, 'Catalog source scan passed.');
@@ -195,6 +201,12 @@ export function getModerationChecks(release) {
       status: formatCheckStatus(getAudioSourceScanResult(track)),
       summary: formatAudioSourceScanSummary(track),
     },
+    ...(getShLabsResult(track) ? [{
+      key: `shlabs-${track.track_number}`,
+      label: `Track ${track.track_number} SH Labs AI Detection`,
+      status: getShLabsResult(track).status === 'ai_detected' ? 'flagged' : formatCheckStatus(getShLabsResult(track)),
+      summary: `${getShLabsResult(track).reason || 'SH Labs completed.'} This is a manual-review signal, not a rights determination.`,
+    }] : []),
     {
       key: `acoustid-${track.track_number}`,
       label: `Track ${track.track_number} Chromaprint Catalog`,
