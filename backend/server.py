@@ -7799,7 +7799,17 @@ async def spotify_get_json(url: str, access_token: str) -> dict:
     except HTTPError as exc:
         body = exc.read().decode("utf-8", errors="ignore")
         logger.error(f"Spotify GET failed ({url}): {exc.code} {body}")
-        raise HTTPException(status_code=502, detail="Spotify request failed")
+        detail = "Spotify request failed"
+        try:
+            parsed = json.loads(body) if body else {}
+            error_value = parsed.get("error") if isinstance(parsed, dict) else None
+            if isinstance(error_value, dict):
+                detail = error_value.get("message") or detail
+            elif isinstance(error_value, str):
+                detail = error_value
+        except Exception:
+            pass
+        raise HTTPException(status_code=502, detail=f"Spotify request failed ({exc.code}): {detail}")
     except URLError as exc:
         logger.error(f"Spotify GET failed ({url}): {exc}")
         raise HTTPException(status_code=502, detail="Spotify request failed")
@@ -8191,7 +8201,7 @@ async def spotify_get_transfer_catalog(kind: str, query: Optional[str] = None, s
         if len(search) < 2:
             return {"artists": []}
         result = await spotify_get_json(
-            f"https://api.spotify.com/v1/search?q={quote_plus(search)}&type=artist&limit=20",
+            f"https://api.spotify.com/v1/search?q={quote_plus(search)}&type=artist&limit=10",
             access_token,
         )
         artists = []
@@ -8240,15 +8250,13 @@ async def spotify_get_transfer_catalog(kind: str, query: Optional[str] = None, s
         track_items = (album.get("tracks") or {}).get("items") or []
         track_ids = [track.get("id") for track in track_items if track.get("id")]
         full_tracks = {}
-        for start in range(0, len(track_ids), 50):
-            batch = track_ids[start:start + 50]
-            if not batch:
-                continue
-            result = await spotify_get_json(
-                f"https://api.spotify.com/v1/tracks?ids={quote_plus(','.join(batch))}&market=US",
+        # Spotify removed the batch /tracks?ids endpoint in February 2026.
+        # Fetch individual tracks so ISRCs remain available for transfer review.
+        for track_id in track_ids:
+            full_tracks[track_id] = await spotify_get_json(
+                f"https://api.spotify.com/v1/tracks/{quote_plus(track_id)}?market=US",
                 access_token,
             )
-            full_tracks.update({track.get("id"): track for track in (result.get("tracks") or []) if track})
         artists = [{"id": item.get("id"), "name": item.get("name")} for item in (album.get("artists") or [])]
         return {
             "release": {
