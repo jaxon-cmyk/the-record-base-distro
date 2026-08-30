@@ -334,7 +334,7 @@ export default function CatalogMigration() {
                 {spotifyArtists.map((artist) => (
                   <button type="button" key={artist.id} onClick={() => chooseSpotifyArtist(artist)} className="flex w-full items-center gap-3 rounded-xl border border-white/10 bg-black/20 p-3 text-left transition hover:border-[#8b5cf6]/70 hover:bg-white/5">
                     {artist.image_url ? <img src={artist.image_url} alt="" className="h-12 w-12 rounded-full object-cover" /> : <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10"><Users className="h-5 w-5 text-gray-400" /></div>}
-                    <span className="min-w-0 flex-1"><span className="block truncate font-medium text-white">{artist.name}</span><span className="text-xs text-gray-500">{Number(artist.followers || 0).toLocaleString()} followers{artist.genres?.length ? ` · ${artist.genres[0]}` : ''}</span></span>
+                    <span className="min-w-0 flex-1"><span className="block truncate font-medium text-white">{artist.name}</span><span className="text-xs text-gray-500">Spotify artist{artist.genres?.length ? ` · ${artist.genres[0]}` : ''}</span></span>
                     <span className="text-xs text-gray-500">Artist</span>
                   </button>
                 ))}

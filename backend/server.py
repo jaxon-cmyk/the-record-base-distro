@@ -8211,7 +8211,6 @@ async def spotify_get_transfer_catalog(kind: str, query: Optional[str] = None, s
                 "name": artist.get("name"),
                 "url": (artist.get("external_urls") or {}).get("spotify"),
                 "image_url": ((artist.get("images") or [{}])[0] or {}).get("url"),
-                "followers": (artist.get("followers") or {}).get("total", 0),
                 "genres": artist.get("genres") or [],
             })
         return {"artists": artists}
@@ -8219,28 +8218,36 @@ async def spotify_get_transfer_catalog(kind: str, query: Optional[str] = None, s
     if kind == "albums":
         if not spotify_id:
             raise HTTPException(status_code=422, detail="Spotify artist id is required")
-        result = await spotify_get_json(
-            f"https://api.spotify.com/v1/artists/{quote_plus(spotify_id)}/albums?include_groups=album,single,compilation&limit=50&market=US",
-            access_token,
-        )
         albums = []
         seen_ids = set()
-        for album in (((result or {}).get("items") or [])):
-            album_id = album.get("id")
-            if not album_id or album_id in seen_ids:
-                continue
-            seen_ids.add(album_id)
-            albums.append({
-                "id": album_id,
-                "name": album.get("name"),
-                "album_type": album.get("album_type"),
-                "release_date": album.get("release_date"),
-                "release_date_precision": album.get("release_date_precision"),
-                "total_tracks": album.get("total_tracks"),
-                "url": (album.get("external_urls") or {}).get("spotify"),
-                "image_url": ((album.get("images") or [{}])[0] or {}).get("url"),
-                "artists": [{"id": item.get("id"), "name": item.get("name")} for item in (album.get("artists") or [])],
-            })
+        offset = 0
+        while offset < 50:
+            result = await spotify_get_json(
+                f"https://api.spotify.com/v1/artists/{quote_plus(spotify_id)}/albums?include_groups=album,single,compilation&limit=10&offset={offset}&market=US",
+                access_token,
+            )
+            items = ((result or {}).get("items") or [])
+            if not items:
+                break
+            for album in items:
+                album_id = album.get("id")
+                if not album_id or album_id in seen_ids:
+                    continue
+                seen_ids.add(album_id)
+                albums.append({
+                    "id": album_id,
+                    "name": album.get("name"),
+                    "album_type": album.get("album_type"),
+                    "release_date": album.get("release_date"),
+                    "release_date_precision": album.get("release_date_precision"),
+                    "total_tracks": album.get("total_tracks"),
+                    "url": (album.get("external_urls") or {}).get("spotify"),
+                    "image_url": ((album.get("images") or [{}])[0] or {}).get("url"),
+                    "artists": [{"id": item.get("id"), "name": item.get("name")} for item in (album.get("artists") or [])],
+                })
+            offset += len(items)
+            if offset >= int((result or {}).get("total") or 0) or not (result or {}).get("next"):
+                break
         return {"albums": albums}
 
     if kind == "release":
