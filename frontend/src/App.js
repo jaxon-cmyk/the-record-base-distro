@@ -148,6 +148,8 @@ const AdminTakedowns = lazy(() => import("./pages/admin/Takedowns"));
 const AdminPartners = lazy(() => import("./pages/admin/Partners"));
 const AdminDeveloper = lazy(() => import("./pages/admin/Developer"));
 const AdminTickets = lazy(() => import("./pages/admin/Tickets"));
+const AdminReceiving = lazy(() => import("./pages/admin/Receiving"));
+const AdminMailboxSettings = lazy(() => import("./pages/admin/MailboxSettings"));
 const AdminHelpArticles = lazy(() => import("./pages/admin/HelpArticles"));
 const AdminExport = lazy(() => import("./pages/admin/Export"));
 const AdminDDEX = lazy(() => import("./pages/admin/DDEX"));
@@ -1050,6 +1052,16 @@ function CoreApp() {
           <Route path="/admin/tickets" element={
             <AdminRoute requiredRoles={adminPanelRoles.tickets}>
               <AdminTickets />
+            </AdminRoute>
+          } />
+          <Route path="/admin/receiving" element={
+            <AdminRoute requiredRoles={adminPanelRoles.mailbox}>
+              <AdminReceiving />
+            </AdminRoute>
+          } />
+          <Route path="/admin/receiving/settings" element={
+            <AdminRoute requiredRoles={adminPanelRoles.mailboxAdmin}>
+              <AdminMailboxSettings />
             </AdminRoute>
           } />
           <Route path="/admin/help-articles" element={

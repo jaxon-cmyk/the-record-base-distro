@@ -79,6 +79,8 @@ const adminNavItems = [
   { path: '/admin/site-staff', label: 'Public Staff', roles: adminPanelRoles.siteStaff, icon: Crown, group: 'People' },
   { path: '/admin/account-managers', label: 'Account Managers', roles: adminPanelRoles.accountManagers, icon: UserRound, group: 'People' },
   { path: '/admin/tickets', label: 'Tickets', roles: adminPanelRoles.tickets, icon: MessageSquare, group: 'People' },
+  { path: '/admin/receiving', label: 'Receiving', roles: adminPanelRoles.mailbox, icon: Mail, group: 'People' },
+  { path: '/admin/receiving/settings', label: 'Mailbox Settings', roles: adminPanelRoles.mailboxAdmin, icon: Mail, group: 'People' },
   { path: '/admin/users', label: 'Users', roles: adminPanelRoles.users, group: 'People' },
   { path: '/admin/compliance', label: 'Compliance', roles: adminPanelRoles.compliance, icon: Shield, group: 'Security' },
   { path: '/admin/content-id', label: 'Content ID Apps', roles: adminPanelRoles.contentId, icon: Video, group: 'Security' },

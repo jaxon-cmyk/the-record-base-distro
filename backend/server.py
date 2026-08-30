@@ -47,6 +47,7 @@ import math
 import requests
 import resend
 import stripe
+from email.utils import parseaddr
 from http import HTTPStatus
 from functools import lru_cache
 from contextlib import asynccontextmanager
@@ -74,6 +75,7 @@ except ImportError:
 resend.api_key = os.environ.get("RESEND_API_KEY")
 SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "noreply@therecordbase.com")
 JAXONWESTMUSIC_RESEND_API_KEY = (os.environ.get("JAXONWESTMUSIC_RESEND_API_KEY") or "").strip()
+RESEND_RECEIVING_WEBHOOK_SECRET = (os.environ.get("RESEND_RECEIVING_WEBHOOK_SECRET") or "").strip()
 
 # Configure Stripe  
 STRIPE_API_KEY = os.environ.get("STRIPE_API_KEY")
@@ -19719,6 +19721,7 @@ async def send_notification_email(
     include_standard_footer: bool = True,
     from_email: Optional[str] = None,
     resend_api_key: Optional[str] = None,
+    headers: Optional[dict] = None,
 ):
     smtp_host = os.environ.get("SMTP_HOST")
     smtp_port = int(os.environ.get("SMTP_PORT", "587"))
@@ -19743,6 +19746,8 @@ async def send_notification_email(
         }
         if normalized_reply_to:
             params["reply_to"] = normalized_reply_to
+        if headers:
+            params["headers"] = headers
 
         def _send_with_resend_key():
             response = requests.post(
@@ -19769,6 +19774,9 @@ async def send_notification_email(
         message["To"] = to_email
         if normalized_reply_to:
             message["Reply-To"] = normalized_reply_to
+        for header_name, header_value in (headers or {}).items():
+            if "\r" not in str(header_name) + str(header_value) and "\n" not in str(header_name) + str(header_value):
+                message[str(header_name)] = str(header_value)
         message.set_content("HTML email available in supported clients.")
         message.add_alternative(full_html, subtype="html")
 
@@ -19799,6 +19807,8 @@ async def send_notification_email(
         }
         if normalized_reply_to:
             params["reply_to"] = normalized_reply_to
+        if headers:
+            params["headers"] = headers
         result = await asyncio.to_thread(resend.Emails.send, params)
         logger.info(f"Email sent to {to_email} via Resend: {result}")
         return result
@@ -22848,6 +22858,224 @@ def verify_didit_webhook_signature(payload: dict, raw_body: bytes, headers: dict
         str(payload.get("webhook_type") or ""),
     ])
     return timing_safe_hex_equals(didit_hmac(simple_message, DIDIT_WEBHOOK_SECRET), signature_simple)
+
+
+def verify_resend_receiving_webhook(raw_body: bytes, headers: Headers) -> bool:
+    secret = RESEND_RECEIVING_WEBHOOK_SECRET
+    if not secret:
+        return False
+    svix_id = headers.get("svix-id")
+    timestamp = headers.get("svix-timestamp")
+    supplied = headers.get("svix-signature") or ""
+    if not svix_id or not timestamp or not supplied:
+        return False
+    try:
+        timestamp_int = int(timestamp)
+        if abs(time.time() - timestamp_int) > 300:
+            return False
+        secret_bytes = base64.b64decode(secret[6:] if secret.startswith("whsec_") else secret)
+    except (TypeError, ValueError, binascii.Error):
+        return False
+    signed = f"{svix_id}.{timestamp}.".encode("utf-8") + raw_body
+    expected = base64.b64encode(hmac.new(secret_bytes, signed, hashlib.sha256).digest()).decode("ascii")
+    for value in supplied.split():
+        if "," in value:
+            version, signature = value.split(",", 1)
+            if version == "v1" and hmac.compare_digest(signature, expected):
+                return True
+    return False
+
+
+def _received_email_header(headers: Any, name: str) -> Optional[str]:
+    if isinstance(headers, dict):
+        for key, value in headers.items():
+            if str(key).lower() == name.lower():
+                return str(value).strip() if value else None
+    for item in headers or []:
+        if isinstance(item, dict) and str(item.get("name") or item.get("key") or "").lower() == name.lower():
+            return str(item.get("value") or "").strip() or None
+    return None
+
+
+def _received_email_message_ids(headers: Any) -> List[str]:
+    values = []
+    for header_name in ("In-Reply-To", "References"):
+        value = _received_email_header(headers, header_name)
+        if value:
+            values.extend(re.findall(r"<[^>]+>|[^\s]+", value))
+    return list(dict.fromkeys(item.strip() for item in values if item.strip()))
+
+
+async def fetch_resend_received_email(email_id: str) -> dict:
+    api_key = (os.environ.get("RESEND_API_KEY") or "").strip()
+    if not api_key:
+        raise HTTPException(status_code=503, detail="Resend receiving is not configured")
+
+    def _fetch():
+        response = requests.get(
+            f"https://api.resend.com/emails/receiving/{quote_plus(email_id)}",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=30,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        return payload.get("data", payload) if isinstance(payload, dict) else {}
+
+    return await asyncio.to_thread(_fetch)
+
+
+def received_email_plain_text(email: dict) -> str:
+    text = str(email.get("text") or "").strip()
+    if text:
+        return text[:50000]
+    html_body = str(email.get("html") or "")
+    html_body = re.sub(r"<(br|/p|/div|/li|/tr)[^>]*>", "\n", html_body, flags=re.I)
+    html_body = re.sub(r"<[^>]+>", " ", html_body)
+    return unescape(re.sub(r"\n{3,}", "\n\n", html_body)).strip()[:50000]
+
+
+STAFF_MAIL_ADMIN_ROLES = {"owner", "admin", "coo", "cao", "aceo", "acoo", "cto"}
+
+
+def require_staff_mail_admin(user: dict) -> None:
+    if user.get("role") not in STAFF_MAIL_ADMIN_ROLES and not has_admin_panel_access(user, "mailbox_admin"):
+        raise HTTPException(status_code=403, detail="Staff mailbox administration is restricted to administrators")
+
+
+def require_staff_mail_access(user: dict) -> None:
+    if user.get("role") not in STAFF_MAIL_ADMIN_ROLES:
+        require_admin_panel_access(user, "mailbox")
+
+
+def staff_mail_user_keys(user: dict) -> set[str]:
+    return {str(value).lower() for value in (user.get("_id"), user.get("id"), user.get("email")) if value}
+
+
+def serialize_staff_mailbox(mailbox: dict) -> dict:
+    result = {key: value for key, value in mailbox.items() if key != "_id"}
+    for key in ("owner_staff_ids", "reader_staff_ids", "sender_staff_ids"):
+        result[key] = [str(item) for item in result.get(key) or []]
+    result["address"] = str(result.get("address") or "").lower()
+    result["active"] = bool(result.get("active", True))
+    result["resend_sending_configured"] = result["address"] in staff_mail_from_addresses()
+    return result
+
+
+def mailbox_can_read(user: dict, mailbox: dict) -> bool:
+    if user.get("role") in STAFF_MAIL_ADMIN_ROLES:
+        return True
+    return bool(staff_mail_user_keys(user) & {str(value).lower() for value in (mailbox.get("owner_staff_ids") or []) + (mailbox.get("reader_staff_ids") or [])})
+
+
+def mailbox_can_send(user: dict, mailbox: dict) -> bool:
+    if user.get("role") in STAFF_MAIL_ADMIN_ROLES:
+        return True
+    return bool(staff_mail_user_keys(user) & {str(value).lower() for value in (mailbox.get("owner_staff_ids") or []) + (mailbox.get("sender_staff_ids") or [])})
+
+
+async def ensure_default_staff_mailboxes() -> None:
+    defaults = [
+        {"address": "support@therecordbase.com", "display_name": "TRB Support", "department": "Support", "create_ticket": True, "ticket_category": "general"},
+        {"address": "billing@therecordbase.com", "display_name": "TRB Billing", "department": "Billing", "create_ticket": True, "ticket_category": "billing"},
+        {"address": "info@therecordbase.com", "display_name": "TRB Info", "department": "General"},
+        {"address": "jaxon@therecordbase.com", "display_name": "Jaxon West", "department": "Executive", "mailbox_type": "private"},
+    ]
+    for item in defaults:
+        await db.staff_mailboxes.update_one(
+            {"address": item["address"]},
+            {"$setOnInsert": {"id": str(uuid.uuid4()), "mailbox_type": item.get("mailbox_type", "shared"), "owner_staff_ids": [], "reader_staff_ids": [], "sender_staff_ids": [], "default_signature": "", "active": True, "created_at": datetime.now(timezone.utc).isoformat(), **item}},
+            upsert=True,
+        )
+
+
+@api_router.get("/admin/staff-mailboxes")
+async def list_staff_mailboxes(request: Request):
+    user = await get_current_user(request)
+    require_staff_mail_admin(user)
+    await ensure_default_staff_mailboxes()
+    mailboxes = await db.staff_mailboxes.find({}, {"_id": 0}).sort("address", 1).to_list(100)
+    return {"items": [serialize_staff_mailbox(item) for item in mailboxes], "staff": await get_admin_ticket_staff_options(), "from_addresses": staff_mail_from_addresses()}
+
+
+@api_router.post("/admin/staff-mailboxes")
+async def create_staff_mailbox(payload: StaffMailboxCreate, request: Request):
+    user = await get_current_user(request)
+    require_staff_mail_admin(user)
+    address = str(payload.address).strip().lower()
+    if await db.staff_mailboxes.find_one({"address": address}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="That staff mailbox already exists")
+    now = datetime.now(timezone.utc).isoformat()
+    doc = {"id": str(uuid.uuid4()), **payload.model_dump(), "address": address, "created_by": str(user.get("_id") or user.get("email") or ""), "created_at": now, "updated_at": now}
+    await db.staff_mailboxes.insert_one(doc)
+    return serialize_staff_mailbox(doc)
+
+
+@api_router.patch("/admin/staff-mailboxes/{mailbox_id}")
+async def update_staff_mailbox(mailbox_id: str, payload: StaffMailboxUpdate, request: Request):
+    user = await get_current_user(request)
+    require_staff_mail_admin(user)
+    update = payload.model_dump(exclude_unset=True)
+    if "address" in update:
+        update["address"] = str(update["address"]).strip().lower()
+        duplicate = await db.staff_mailboxes.find_one({"address": update["address"], "id": {"$ne": mailbox_id}}, {"_id": 1})
+        if duplicate:
+            raise HTTPException(status_code=409, detail="That staff mailbox already exists")
+    if not update:
+        raise HTTPException(status_code=400, detail="No mailbox updates were provided")
+    update["updated_at"] = datetime.now(timezone.utc).isoformat()
+    result = await db.staff_mailboxes.update_one({"id": mailbox_id}, {"$set": update})
+    if not result.matched_count:
+        raise HTTPException(status_code=404, detail="Staff mailbox not found")
+    mailbox = await db.staff_mailboxes.find_one({"id": mailbox_id}, {"_id": 0})
+    return serialize_staff_mailbox(mailbox)
+
+
+@api_router.delete("/admin/staff-mailboxes/{mailbox_id}")
+async def delete_staff_mailbox(mailbox_id: str, request: Request):
+    user = await get_current_user(request)
+    require_staff_mail_admin(user)
+    result = await db.staff_mailboxes.update_one({"id": mailbox_id}, {"$set": {"active": False, "updated_at": datetime.now(timezone.utc).isoformat()}})
+    if not result.matched_count:
+        raise HTTPException(status_code=404, detail="Staff mailbox not found")
+    return {"disabled": True, "id": mailbox_id}
+
+
+@api_router.get("/admin/staff-mailboxes/{mailbox_id}/messages")
+async def get_staff_mailbox_messages(mailbox_id: str, request: Request, folder: str = Query("inbox")):
+    user = await get_current_user(request)
+    require_staff_mail_access(user)
+    mailbox = await db.staff_mailboxes.find_one({"id": mailbox_id}, {"_id": 0})
+    if not mailbox or not mailbox.get("active") or not mailbox_can_read(user, mailbox):
+        raise HTTPException(status_code=404, detail="Staff mailbox not found")
+    query = {"mailbox_id": mailbox_id}
+    if folder in {"inbox", "sent", "archive", "trash"}:
+        query["mail_folder"] = folder
+    messages = await db.staff_mail_messages.find(query, {"_id": 0}).sort("updated_at", -1).to_list(200)
+    return {"mailbox": serialize_staff_mailbox(mailbox), "items": messages}
+
+
+async def create_staff_mail_ticket(mailbox: dict, doc: dict) -> Optional[dict]:
+    if not mailbox.get("create_ticket"):
+        return None
+    sender = await db.users.find_one({"email": doc["from"]}, {"_id": 1, "name": 1})
+    status = "waiting_on_staff"
+    now = doc["created_at"]
+    ticket_id = str(uuid.uuid4())
+    ticket_number = await get_next_ticket_number()
+    ticket = {
+        "id": ticket_id, "ticket_number": ticket_number, "user_id": sender.get("_id") if sender else None,
+        "user_email": doc["from"], "user_name": doc.get("from_name") or (sender.get("name") if sender else doc["from"]),
+        "subject": doc["subject"], "message": doc["text"], "category": normalize_ticket_category(mailbox.get("ticket_category") or "general"),
+        "department": normalize_ticket_department(mailbox.get("department"), mailbox.get("ticket_category") or "general"), "priority": normalize_ticket_priority(None, mailbox.get("ticket_category") or "general"),
+        "status": status, "customer_status": get_ticket_customer_status(status), "internal_status": status, "release_id": None, "release_context": None,
+        "store_name": None, "issue_type": "staff_mail_routing", "impact": None, "external_link": None, "source": "staff_mail",
+        "staff_mailbox_id": mailbox["id"], "staff_mail_id": doc["id"], "assigned_to": None, "sla_due_at": None,
+        "created_at": now, "updated_at": now, "status_history": [{"id": str(uuid.uuid4()), "type": "created", "status": status, "note": f"Created from {mailbox['address']}", "actor_role": "email", "actor_name": doc.get("from_name") or doc["from"], "created_at": now}],
+    }
+    await db.tickets.insert_one(ticket)
+    await db.ticket_messages.insert_one({"id": str(uuid.uuid4()), "ticket_id": ticket_id, "sender_id": ticket["user_id"], "message": doc["text"], "created_at": now, "is_admin_reply": False, "source": "staff_mail"})
+    await db.staff_mail_messages.update_one({"id": doc["id"]}, {"$set": {"ticket_id": ticket_id, "ticket_number": ticket_number}})
+    return ticket
 
 
 def hash_signup_attempt_token(token: str) -> str:
@@ -26397,6 +26625,8 @@ ADMIN_PANEL_ROLE_ACCESS = {
     "developer": {"owner", "coo", "cao", "aceo", "acoo", "cto", "admin"},
     "careers": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
     "tickets": {"owner", "coo", "cao", "aceo", "acoo", "admin", "support_agent"},
+    "mailbox": {"owner", "coo", "cao", "aceo", "acoo", "cto", "admin", "support_agent"},
+    "mailbox_admin": {"owner", "coo", "cao", "aceo", "acoo", "cto", "admin"},
     "help_articles": {"owner", "coo", "cao", "aceo", "acoo", "admin", "support_agent"},
     "users": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
     "export": {"owner", "coo", "cao", "aceo", "acoo", "cro", "admin", "qc_officer"},
@@ -31543,6 +31773,44 @@ class TicketReplyCreate(BaseModel):
     message: str
 
 
+class StaffMailSend(BaseModel):
+    to: List[EmailStr] = Field(min_length=1, max_length=50)
+    subject: str = Field(min_length=1, max_length=180)
+    text: str = Field(min_length=1, max_length=50000)
+    from_email: Optional[EmailStr] = None
+    thread_id: Optional[str] = Field(default=None, max_length=120)
+    in_reply_to: Optional[str] = Field(default=None, max_length=500)
+    references: Optional[str] = Field(default=None, max_length=2000)
+
+
+class StaffMailboxCreate(BaseModel):
+    address: EmailStr
+    display_name: str = Field(default="", max_length=120)
+    department: str = Field(default="General", max_length=80)
+    mailbox_type: Literal["shared", "private"] = "shared"
+    owner_staff_ids: List[str] = Field(default_factory=list)
+    reader_staff_ids: List[str] = Field(default_factory=list)
+    sender_staff_ids: List[str] = Field(default_factory=list)
+    default_signature: str = Field(default="", max_length=2000)
+    create_ticket: bool = False
+    ticket_category: str = Field(default="general", max_length=80)
+    active: bool = True
+
+
+class StaffMailboxUpdate(BaseModel):
+    address: Optional[EmailStr] = None
+    display_name: Optional[str] = Field(default=None, max_length=120)
+    department: Optional[str] = Field(default=None, max_length=80)
+    mailbox_type: Optional[Literal["shared", "private"]] = None
+    owner_staff_ids: Optional[List[str]] = None
+    reader_staff_ids: Optional[List[str]] = None
+    sender_staff_ids: Optional[List[str]] = None
+    default_signature: Optional[str] = Field(default=None, max_length=2000)
+    create_ticket: Optional[bool] = None
+    ticket_category: Optional[str] = Field(default=None, max_length=80)
+    active: Optional[bool] = None
+
+
 class AdminTicketUpdate(BaseModel):
     status: Optional[str] = None
     priority: Optional[str] = None
@@ -32749,6 +33017,10 @@ STARTUP_INDEX_SPECS = [
     ("tickets", "updated_at", {}),
     ("tickets", "status", {}),
     ("ticket_messages", "ticket_id", {}),
+    ("staff_mailboxes", "address", {"unique": True}),
+    ("staff_mail_messages", [("mailbox_id", 1), ("updated_at", -1)], {}),
+    ("staff_mail_messages", "provider_email_id", {"unique": True, "partialFilterExpression": {"provider_email_id": {"$type": "string"}}}),
+    ("staff_mail_messages", "message_ids", {}),
     ("support_access_tokens", "token_hash", {"unique": True}),
     ("support_access_tokens", [("user_id", 1), ("revoked_at", 1)], {}),
     ("support_access_tokens", "expires_at", {}),
@@ -33764,6 +34036,252 @@ async def start_signup_kyc(request: Request):
         "signup_kyc": serialize_signup_kyc_payload(updated_user),
         "url": session.get("url"),
     }
+
+
+@api_router.post("/webhook/resend-receiving-support-legacy")
+async def resend_receiving_webhook(request: Request):
+    raw_body = await request.body()
+    if not RESEND_RECEIVING_WEBHOOK_SECRET:
+        raise HTTPException(status_code=503, detail="Resend receiving webhook secret is not configured")
+    if not verify_resend_receiving_webhook(raw_body, request.headers):
+        raise HTTPException(status_code=401, detail="Invalid Resend webhook signature")
+    try:
+        event = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise HTTPException(status_code=400, detail="Invalid webhook JSON")
+    if event.get("type") != "email.received":
+        return {"received": True, "ignored": True}
+
+    metadata = event.get("data") or {}
+    email_id = str(metadata.get("email_id") or "").strip()
+    if not email_id:
+        raise HTTPException(status_code=400, detail="Received email_id is required")
+    if await db.webhook_events.find_one({"provider": "resend", "event_id": email_id}, {"_id": 0}):
+        return {"received": True, "duplicate": True, "email_id": email_id}
+
+    email = await fetch_resend_received_email(email_id)
+    sender_name, sender_email = parseaddr(str(email.get("from") or metadata.get("from") or ""))
+    sender_email = sender_email.strip().lower()
+    message_id = str(email.get("message_id") or metadata.get("message_id") or "").strip()
+    subject = re.sub(r"[\r\n]+", " ", str(email.get("subject") or metadata.get("subject") or "(no subject)")).strip()[:180]
+    body = received_email_plain_text(email)
+    if not sender_email or not body:
+        raise HTTPException(status_code=400, detail="Received email must include a sender and body")
+    in_reply_to = _received_email_header(email.get("headers") or {}, "In-Reply-To")
+    thread_ticket = await db.tickets.find_one({"inbound_message_ids": in_reply_to}, {"_id": 0}) if in_reply_to else None
+    now = datetime.now(timezone.utc).isoformat()
+
+    if thread_ticket:
+        await db.ticket_messages.insert_one({"id": str(uuid.uuid4()), "ticket_id": thread_ticket["id"], "sender_id": None, "message": body, "created_at": now, "is_admin_reply": False, "source": "resend_receiving", "external_message_id": message_id})
+        update = {"status": "waiting_on_staff", "customer_status": get_ticket_customer_status("waiting_on_staff"), "internal_status": "waiting_on_staff", "updated_at": now, "last_message_at": now, "mail_read": False, "mail_folder": "inbox"}
+        if message_id:
+            await db.tickets.update_one({"id": thread_ticket["id"]}, {"$set": update, "$addToSet": {"inbound_message_ids": message_id}})
+        else:
+            await db.tickets.update_one({"id": thread_ticket["id"]}, {"$set": update})
+        await db.webhook_events.insert_one({"provider": "resend", "event_id": email_id, "created_at": now, "ticket_id": thread_ticket["id"]})
+        await send_admin_alert_email(f"New email reply on ticket #{thread_ticket.get('ticket_number')}", f"<p>{escape(sender_email)} replied to <strong>#{thread_ticket.get('ticket_number')}</strong>.</p><p>{escape(body[:1000])}</p>")
+        return {"received": True, "ticket_id": thread_ticket["id"], "ticket_number": thread_ticket.get("ticket_number"), "reply": True}
+
+    user = await db.users.find_one({"email": sender_email}, {"_id": 1, "name": 1})
+    ticket_id = str(uuid.uuid4())
+    category = "general"
+    ticket_number = await get_next_ticket_number()
+    ticket_doc = {
+        "id": ticket_id, "ticket_number": ticket_number, "user_id": user.get("_id") if user else None,
+        "user_email": sender_email, "user_name": sender_name or (user.get("name") if user else sender_email), "subject": subject, "message": body,
+        "category": category, "department": normalize_ticket_department(None, category), "priority": normalize_ticket_priority(None, category), "status": "waiting_on_staff",
+        "customer_status": get_ticket_customer_status("waiting_on_staff"), "internal_status": "waiting_on_staff", "release_id": None, "release_context": None,
+        "store_name": None, "issue_type": "email_received", "impact": None, "external_link": None, "source": "resend_receiving", "received_email_id": email_id,
+        "inbound_message_id": message_id, "inbound_message_ids": [message_id] if message_id else [], "mail_folder": "inbox", "mail_read": False, "mail_starred": False, "assigned_to": None, "sla_due_at": None,
+        "created_at": now, "updated_at": now, "status_history": [{"id": str(uuid.uuid4()), "type": "created", "status": "waiting_on_staff", "note": "Received by email", "actor_role": "email", "actor_name": sender_name or sender_email, "created_at": now}],
+    }
+    await db.tickets.insert_one(ticket_doc)
+    await db.ticket_messages.insert_one({"id": str(uuid.uuid4()), "ticket_id": ticket_id, "sender_id": None, "message": body, "created_at": now, "is_admin_reply": False, "source": "resend_receiving", "external_message_id": message_id})
+    await db.webhook_events.insert_one({"provider": "resend", "event_id": email_id, "created_at": now, "ticket_id": ticket_id})
+    await send_admin_alert_email(f"New received email #{ticket_number}: {subject}", f"<p><strong>From:</strong> {escape(sender_email)}</p><p>{escape(body[:2000])}</p>")
+    return {"received": True, "ticket_id": ticket_id, "ticket_number": ticket_number, "reply": False}
+
+
+@api_router.post("/webhook/staff-mail")
+async def staff_mail_webhook(request: Request):
+    raw_body = await request.body()
+    if not RESEND_RECEIVING_WEBHOOK_SECRET:
+        raise HTTPException(status_code=503, detail="Staff mail webhook secret is not configured")
+    if not verify_resend_receiving_webhook(raw_body, request.headers):
+        raise HTTPException(status_code=401, detail="Invalid staff mail webhook signature")
+    try:
+        event = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise HTTPException(status_code=400, detail="Invalid webhook JSON")
+    if event.get("type") != "email.received":
+        return {"received": True, "ignored": True}
+    await ensure_default_staff_mailboxes()
+    metadata = event.get("data") or {}
+    email_id = str(metadata.get("email_id") or "").strip()
+    if not email_id:
+        raise HTTPException(status_code=400, detail="Received email_id is required")
+    if await db.staff_mail_messages.find_one({"provider_email_id": email_id}, {"_id": 1}):
+        return {"received": True, "duplicate": True, "email_id": email_id}
+    email = await fetch_resend_received_email(email_id)
+    sender_name, sender_email = parseaddr(str(email.get("from") or metadata.get("from") or ""))
+    body = received_email_plain_text(email)
+    if not sender_email or not body:
+        raise HTTPException(status_code=400, detail="Received email must include a sender and body")
+    message_id = str(email.get("message_id") or metadata.get("message_id") or "").strip()
+    headers = email.get("headers") or {}
+    in_reply_to = _received_email_header(headers, "In-Reply-To")
+    thread_message_ids = _received_email_message_ids(headers)
+    existing = await db.staff_mail_messages.find_one({"message_ids": {"$in": thread_message_ids}}, {"thread_id": 1, "ticket_id": 1}) if thread_message_ids else None
+    recipients = [str(item).strip().lower() for item in (email.get("to") or metadata.get("to") or []) if item]
+    recipients.extend(str(item).strip().lower() for item in (metadata.get("received_for") or []) if item)
+    mailbox = await db.staff_mailboxes.find_one({"address": {"$in": recipients}, "active": True}, {"_id": 0}) if recipients else None
+    now = datetime.now(timezone.utc).isoformat()
+    doc = {
+        "id": str(uuid.uuid4()), "thread_id": existing.get("thread_id") if existing else str(uuid.uuid4()),
+        "provider_email_id": email_id, "message_id": message_id, "message_ids": [message_id] if message_id else [],
+        "in_reply_to": in_reply_to, "from": sender_email.strip().lower(), "from_name": sender_name,
+        "to": email.get("to") or metadata.get("to") or [], "cc": email.get("cc") or metadata.get("cc") or [],
+        "subject": re.sub(r"[\r\n]+", " ", str(email.get("subject") or metadata.get("subject") or "(no subject)")).strip()[:180],
+        "text": body[:50000], "html": str(email.get("html") or "")[:200000], "headers": headers,
+        "attachments": email.get("attachments") or metadata.get("attachments") or [], "direction": "inbound", "mailbox_id": mailbox.get("id") if mailbox else None,
+        "mail_folder": "inbox", "mail_read": False, "mail_starred": False, "created_at": now, "updated_at": now,
+    }
+    try:
+        await db.staff_mail_messages.insert_one(doc)
+    except DuplicateKeyError:
+        return {"received": True, "duplicate": True, "email_id": email_id}
+    ticket = await create_staff_mail_ticket(mailbox, doc) if mailbox and not (existing and existing.get("ticket_id")) else None
+    if existing and existing.get("ticket_id"):
+        await db.ticket_messages.insert_one({"id": str(uuid.uuid4()), "ticket_id": existing["ticket_id"], "sender_id": None, "message": doc["text"], "created_at": now, "is_admin_reply": False, "source": "staff_mail"})
+        await db.tickets.update_one({"id": existing["ticket_id"]}, {"$set": {"status": "waiting_on_staff", "customer_status": get_ticket_customer_status("waiting_on_staff"), "internal_status": "waiting_on_staff", "updated_at": now, "last_message_at": now}, "$addToSet": {"staff_mail_ids": doc["id"]}})
+        await db.staff_mail_messages.update_one({"id": doc["id"]}, {"$set": {"ticket_id": existing["ticket_id"]}})
+    await send_admin_alert_email(f"New staff email: {doc['subject']}", f"<p><strong>Mailbox:</strong> {escape(mailbox.get('address') if mailbox else 'Unassigned')}</p><p><strong>From:</strong> {escape(doc['from'])}</p><p>{escape(body[:2000])}</p>")
+    return {"received": True, "email_id": email_id, "thread_id": doc["thread_id"], "mailbox_id": doc["mailbox_id"], "ticket_id": ticket.get("id") if ticket else None}
+
+
+def staff_mail_from_addresses() -> List[str]:
+    configured = os.environ.get("STAFF_MAIL_FROM_ADDRESSES", "")
+    addresses = [item.strip().lower() for item in configured.split(",") if item.strip()]
+    return addresses or [SENDER_EMAIL.lower()]
+
+
+@api_router.post("/admin/receiving/send")
+async def send_staff_mail(payload: StaffMailSend, request: Request):
+    user = await get_current_user(request)
+    require_staff_mail_access(user)
+    sender = str(payload.from_email or SENDER_EMAIL).strip().lower()
+    mailbox = await db.staff_mailboxes.find_one({"address": sender, "active": True}, {"_id": 0})
+    if not mailbox or not mailbox_can_send(user, mailbox) or sender not in staff_mail_from_addresses():
+        raise HTTPException(status_code=403, detail="You cannot send from this staff mailbox")
+    if not (os.environ.get("RESEND_API_KEY") or "").strip():
+        raise HTTPException(status_code=503, detail="Resend sending is not configured")
+    message_text = payload.text.strip()
+    if mailbox.get("default_signature") and mailbox["default_signature"].strip() not in message_text:
+        message_text = f"{message_text}\n\n{mailbox['default_signature'].strip()}"
+    message_id = f"<{uuid.uuid4()}@therecordbase.com>"
+    headers = {"Message-ID": message_id}
+    if payload.in_reply_to:
+        headers["In-Reply-To"] = payload.in_reply_to
+    if payload.references:
+        headers["References"] = payload.references
+    results = []
+    for recipient in payload.to:
+        results.append(await send_notification_email(
+            str(recipient),
+            payload.subject.strip(),
+            f"<div style=\"white-space:pre-wrap\">{escape(message_text)}</div>",
+            from_email=sender,
+            headers=headers,
+        ))
+    if not results or any(not result for result in results):
+        raise HTTPException(status_code=502, detail="Resend could not send this message")
+    now = datetime.now(timezone.utc).isoformat()
+    provider_id = results[-1].get("id") if isinstance(results[-1], dict) else None
+    message_doc = {
+        "id": str(uuid.uuid4()), "thread_id": payload.thread_id or str(uuid.uuid4()), "provider_email_id": provider_id, "mailbox_id": mailbox["id"],
+        "message_id": message_id, "message_ids": [message_id], "in_reply_to": payload.in_reply_to, "references": payload.references, "from": sender,
+        "from_name": user.get("name"), "to": [str(address).lower() for address in payload.to], "cc": [], "subject": payload.subject.strip(),
+        "text": message_text, "html": f"<div style=\"white-space:pre-wrap\">{escape(message_text)}</div>", "headers": headers or {},
+        "attachments": [], "direction": "outbound", "mail_folder": "sent", "mail_read": True, "mail_starred": False,
+        "created_at": now, "updated_at": now,
+    }
+    await db.staff_mail_messages.insert_one(message_doc)
+    return {"sent": True, "id": message_doc["id"], "thread_id": message_doc["thread_id"], "provider_id": provider_id}
+
+
+@api_router.get("/admin/receiving/emails")
+async def get_admin_receiving_emails(request: Request, folder: str = Query("inbox"), q: str = Query("")):
+    user = await get_current_user(request)
+    require_staff_mail_access(user)
+    await ensure_default_staff_mailboxes()
+    mailboxes = await db.staff_mailboxes.find({"active": True}, {"_id": 0}).sort("address", 1).to_list(100)
+    visible_mailbox_ids = [mailbox["id"] for mailbox in mailboxes if mailbox_can_read(user, mailbox)]
+    folder = folder.strip().lower()
+    if folder not in {"inbox", "sent", "starred", "archive", "trash", "all"}:
+        raise HTTPException(status_code=400, detail="Invalid receiving folder")
+    clauses = [{"mailbox_id": {"$in": visible_mailbox_ids}}]
+    if folder == "starred":
+        clauses.append({"mail_starred": True})
+    elif folder == "all":
+        pass
+    else:
+        clauses.append({"mail_folder": folder})
+    if q.strip():
+        pattern = {"$regex": re.escape(q.strip()), "$options": "i"}
+        clauses.append({"$or": [{"subject": pattern}, {"from": pattern}, {"from_name": pattern}, {"text": pattern}]})
+    emails = await db.staff_mail_messages.find({"$and": clauses}, {"_id": 0}).sort("updated_at", -1).to_list(200)
+    items = []
+    for email in emails:
+        items.append({
+            "id": email.get("id"), "thread_id": email.get("thread_id"), "subject": email.get("subject") or "(no subject)", "from": email.get("from"), "from_name": email.get("from_name"),
+            "preview": (email.get("text") or "").replace("\n", " ")[:220],
+            "updated_at": email.get("updated_at") or email.get("created_at"), "created_at": email.get("created_at"),
+            "read": bool(email.get("mail_read")), "starred": bool(email.get("mail_starred")), "folder": email.get("mail_folder") or "inbox", "message_count": 1,
+        })
+    unread = await db.staff_mail_messages.count_documents({"mailbox_id": {"$in": visible_mailbox_ids}, "mail_folder": "inbox", "mail_read": {"$ne": True}})
+    return {"items": items, "unread_count": unread, "folder": folder, "mailboxes": [serialize_staff_mailbox(mailbox) for mailbox in mailboxes if mailbox["id"] in visible_mailbox_ids]}
+
+
+@api_router.get("/admin/receiving/emails/{email_id}")
+async def get_admin_receiving_email(email_id: str, request: Request):
+    user = await get_current_user(request)
+    require_staff_mail_access(user)
+    email = await db.staff_mail_messages.find_one({"id": email_id}, {"_id": 0})
+    if not email:
+        raise HTTPException(status_code=404, detail="Received email not found")
+    mailbox = await db.staff_mailboxes.find_one({"id": email.get("mailbox_id")}, {"_id": 0})
+    if not mailbox or not mailbox_can_read(user, mailbox):
+        raise HTTPException(status_code=403, detail="You cannot access this staff mailbox")
+    await db.staff_mail_messages.update_one({"id": email_id}, {"$set": {"mail_read": True}})
+    email["mail_read"] = True
+    thread = await db.staff_mail_messages.find({"thread_id": email.get("thread_id")}, {"_id": 0}).sort("created_at", 1).to_list(100)
+    email["messages"] = thread
+    return email
+
+
+@api_router.patch("/admin/receiving/emails/{email_id}")
+async def update_admin_receiving_email(email_id: str, payload: dict, request: Request):
+    user = await get_current_user(request)
+    require_staff_mail_access(user)
+    email = await db.staff_mail_messages.find_one({"id": email_id}, {"_id": 0})
+    mailbox = await db.staff_mailboxes.find_one({"id": email.get("mailbox_id")} if email else {"id": ""}, {"_id": 0})
+    if not email or not mailbox or not mailbox_can_read(user, mailbox):
+        raise HTTPException(status_code=404, detail="Received email not found")
+    set_doc = {}
+    if "read" in payload:
+        set_doc["mail_read"] = bool(payload["read"])
+    if "starred" in payload:
+        set_doc["mail_starred"] = bool(payload["starred"])
+    if "folder" in payload:
+        folder = str(payload["folder"] or "").strip().lower()
+        if folder not in {"inbox", "archive", "trash"}:
+            raise HTTPException(status_code=400, detail="Invalid receiving folder")
+        set_doc["mail_folder"] = folder
+    if not set_doc:
+        raise HTTPException(status_code=400, detail="No receiving email updates were provided")
+    await db.staff_mail_messages.update_one({"id": email_id}, {"$set": set_doc})
+    email = await db.staff_mail_messages.find_one({"id": email_id}, {"_id": 0})
+    return email
 
 
 @api_router.post("/webhooks/didit")

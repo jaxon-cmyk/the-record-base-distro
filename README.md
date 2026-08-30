@@ -14,6 +14,20 @@ Jaxon West Music invoicing is isolated from The Record Base billing. Configure t
 
 Subscribe that Stripe webhook to `invoice.paid`, `invoice.payment_failed`, `invoice.voided`, and `invoice.marked_uncollectible`. The Jaxon West Music invoice endpoint never falls back to `STRIPE_API_KEY`, which remains reserved for The Record Base.
 
+## TRB Mail and staff receiving
+
+TRB Mail is a separate staff mailbox system. It does not replace the existing support-ticket workspace; only mailboxes explicitly configured with ticket routing create or update a ticket. Configure these production variables:
+
+- `RESEND_API_KEY` for retrieving received email content
+- `RESEND_RECEIVING_WEBHOOK_SECRET` with the `whsec_...` signing secret from the Resend webhook
+- `STAFF_MAIL_FROM_ADDRESSES` as a comma-separated allowlist of verified Resend sending addresses, such as `support@therecordbase.com,billing@therecordbase.com,info@therecordbase.com,jaxon@therecordbase.com`
+
+In Resend, add an `email.received` webhook pointing to:
+
+`https://admin.therecordbase.com/api/webhook/staff-mail`
+
+Administrators manage identities, staff readers/senders, signatures, active status, and ticket routing at `/admin/receiving/settings`. Staff use `/admin/receiving` to access only authorized mailboxes. The endpoint rejects unsigned requests and ignores duplicate webhook deliveries. Resend must separately verify the domain/addresses for sending; the settings screen exposes whether each address is present in the configured sending allowlist.
+
 ## Compliance Storage
 
 Tax forms are stored locally on the server under:
