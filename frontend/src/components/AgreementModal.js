@@ -6,8 +6,9 @@ import { Button } from './ui/button';
 import { SOCIAL_PRODUCT_NAME } from './SocialBrand';
 import { PLAN_CATALOG } from '../lib/entitlements';
 
-const CURRENT_AGREEMENT_VERSION = 7;
-const CURRENT_AGREEMENT_LAST_UPDATED = 'Version 7.0 - Effective July 12, 2026';
+const CURRENT_AGREEMENT_VERSION = 8;
+const CURRENT_AGREEMENT_LAST_UPDATED = 'Version 8.0 - Effective August 30, 2026';
+const takedownFeeTermsBody = 'If TRB determines that a release contains unauthorized copyrighted material, including recordings, compositions, samples, beats, loops, vocals, artwork, or other third-party content, or that a release or account is associated with streaming bots, artificial streams, paid playlist manipulation, fake engagement, or other fraudulent activity, TRB may remove the release or request its removal from any DSP or platform. After discovering the violation, TRB may charge a takedown, rights-enforcement, or fraud-related fee at any time during the following three (3) months. The first confirmed violation is subject to a $50 fee. Each subsequent confirmed violation is subject to a $100 fee. These fees may be charged to your payment method, deducted from royalties or other amounts owed to you, or added to your account balance. TRB may also recover documented third-party charges and reasonable administrative, investigation, provider, payment-processing, and enforcement costs associated with the violation. A violation may be identified through automated detection, a rights-holder complaint, a DSP notice, manual review, account investigation, or another reliable source. TRB may additionally freeze or reverse royalties, reject releases, remove Content ID claims, suspend or terminate accounts, restrict future uploads, and pursue other remedies permitted by this Agreement or applicable law. Payment of a fee does not establish or resolve copyright ownership and does not relieve you of responsibility for obtaining all required rights and licenses.';
 const planSummary = [
   `- ${PLAN_CATALOG.artist.label} (${PLAN_CATALOG.artist.price}): 90% royalties, 1 artist, The Record Base label line, limited TikTok, Instagram, Facebook, and YouTube/YouTube Music delivery.`,
   `- ${PLAN_CATALOG.musician.label} (${PLAN_CATALOG.musician.price}): 100% royalties, 1 artist, The Record Base label line, all-store delivery.`,
@@ -50,18 +51,22 @@ const agreementSections = [
   },
   {
     title: '8. ANTI-FRAUD AND BOT POLICY',
-    body: 'Streaming bots, paid artificial streaming services, farms, click manipulation, fake saves, fake playlist activity, or any other attempt to inflate activity are prohibited. The Record Base may investigate suspicious activity and log policy strikes in the Risk Queue. Strike 1 is a warning with no takedown fee. Strike 2 may result in a 3-day account ban; if paid streaming bot activity is confirmed, a $100 takedown fee may also be charged. Strike 3 and later strikes may result in a 7-day account ban; if paid streaming bot activity is confirmed, a $100 takedown fee may also be charged. We may freeze royalties, hold payouts, request evidence, remove affected releases, or take additional action if required by a DSP, payment provider, rights holder, or law.',
+    body: 'Streaming bots, paid artificial streaming services, farms, click manipulation, fake saves, fake playlist activity, or any other attempt to inflate activity are prohibited. The Record Base may investigate suspicious activity and log policy strikes in the Risk Queue. We may freeze royalties, hold payouts, request evidence, remove affected releases, or take additional action if required by a DSP, payment provider, rights holder, or law.',
   },
   {
     title: '9. COPYRIGHTED UPLOADS AND LICENSE PROOF',
     body: 'Uploading copyrighted songs, recordings, beats, samples, vocals, stems, melodies, loops, artwork, or other materials that you do not own or have not properly licensed is prohibited, even if automated scanning does not detect the issue at upload. If we later determine that copyrighted material was uploaded without the required rights or license proof, we may log a policy strike, request documentation, leave the release in manual review, reject it, remove it, freeze related royalties, or apply account restrictions under the strike policy.',
   },
   {
-    title: '10. ACCOUNT, COMMUNITY, API, AND VERIFICATION RULES',
+    title: '10. TAKEDOWN, COPYRIGHT, AND ARTIFICIAL STREAMING FEES',
+    body: takedownFeeTermsBody,
+  },
+  {
+    title: '11. ACCOUNT, COMMUNITY, API, AND VERIFICATION RULES',
     body: `You are responsible for all activity through your account, including uploads, metadata, collaborators, store selections, payouts, API keys, team permissions, takedown requests, comments, posts, and billing actions. ${SOCIAL_PRODUCT_NAME} posts and comments may be moderated, sponsored posts must be clearly disclosed, and blue, gold, or gray badges are identity or account-category signals only. API keys are confidential and may be rate-limited, rotated, suspended, or revoked for security risk, abuse, unpaid fees, excessive load, or policy violations.`,
   },
   {
-    title: '11. TERM, WARRANTY DISCLAIMER, LIABILITY, AND UTAH LAW',
+    title: '12. TERM, WARRANTY DISCLAIMER, LIABILITY, AND UTAH LAW',
     body: 'This Agreement remains effective until terminated. Sections concerning rights, payments, disputes, records, indemnity, liability, fraud, and legal compliance survive termination. The Service is provided as available. JW SYSTEMS LLC IS NOT LIABLE FOR INDIRECT, INCIDENTAL, CONSEQUENTIAL, SPECIAL, EXEMPLARY, OR PUNITIVE DAMAGES, LOST PROFITS, LOST REVENUE, LOST DATA, DSP REMOVALS, PLATFORM DECISIONS, OR THIRD-PARTY CLAIMS. OUR TOTAL LIABILITY IS LIMITED TO THE AMOUNT PAID BY YOU TO US IN THE 12 MONTHS PRIOR TO THE CLAIM. This Agreement is governed by Utah law, and disputes must be brought in Utah courts unless applicable law requires a different forum.',
   },
 ];

@@ -6763,18 +6763,15 @@ async def get_live_status_components(*, help_articles_count: int = 0, force: boo
         return components
 
 
-CURRENT_AGREEMENT_VERSION = 7
-CURRENT_AGREEMENT_TERMS_KEY = "master_agreement_v7"
-CURRENT_AGREEMENT_LAST_UPDATED = "Version 7.0 - Effective July 12, 2026"
+CURRENT_AGREEMENT_VERSION = 8
+CURRENT_AGREEMENT_TERMS_KEY = "master_agreement_v8"
+CURRENT_AGREEMENT_LAST_UPDATED = "Version 8.0 - Effective August 30, 2026"
 
 STREAMING_BOT_STRIKE_TERMS_BODY = (
     "Streaming bots, paid artificial streaming services, farms, click manipulation, fake saves, fake playlist activity, "
     "or any other attempt to inflate activity are prohibited. The Record Base may investigate suspicious activity and "
-    "log policy strikes in the Risk Queue. Strike 1 is a warning with no takedown fee. Strike 2 may result in a 3-day "
-    "account ban; if paid streaming bot activity is confirmed, a $100 takedown fee may also be charged. Strike 3 and "
-    "later strikes may result in a 7-day account ban; if paid streaming bot activity is confirmed, a $100 takedown fee "
-    "may also be charged. We may freeze royalties, hold payouts, request evidence, remove affected releases, or take "
-    "additional action if required by a DSP, payment provider, rights holder, or law."
+    "log policy strikes in the Risk Queue. We may freeze royalties, hold payouts, request evidence, remove affected "
+    "releases, or take additional action if required by a DSP, payment provider, rights holder, or law."
 )
 
 COPYRIGHT_STRIKE_TERMS_BODY = (
@@ -6783,6 +6780,23 @@ COPYRIGHT_STRIKE_TERMS_BODY = (
     "at upload. If we later determine that copyrighted material was uploaded without the required rights or license proof, "
     "we may log a policy strike, request documentation, leave the release in manual review, reject it, remove it, freeze "
     "related royalties, or apply account restrictions under the strike policy."
+)
+
+TAKEDOWN_FEE_TERMS_BODY = (
+    "If TRB determines that a release contains unauthorized copyrighted material, including recordings, compositions, "
+    "samples, beats, loops, vocals, artwork, or other third-party content, or that a release or account is associated "
+    "with streaming bots, artificial streams, paid playlist manipulation, fake engagement, or other fraudulent activity, "
+    "TRB may remove the release or request its removal from any DSP or platform. After discovering the violation, TRB may "
+    "charge a takedown, rights-enforcement, or fraud-related fee at any time during the following three (3) months. The "
+    "first confirmed violation is subject to a $50 fee. Each subsequent confirmed violation is subject to a $100 fee. "
+    "These fees may be charged to your payment method, deducted from royalties or other amounts owed to you, or added to "
+    "your account balance. TRB may also recover documented third-party charges and reasonable administrative, investigation, "
+    "provider, payment-processing, and enforcement costs associated with the violation. A violation may be identified "
+    "through automated detection, a rights-holder complaint, a DSP notice, manual review, account investigation, or another "
+    "reliable source. TRB may additionally freeze or reverse royalties, reject releases, remove Content ID claims, suspend "
+    "or terminate accounts, restrict future uploads, and pursue other remedies permitted by this Agreement or applicable "
+    "law. Payment of a fee does not establish or resolve copyright ownership and does not relieve you of responsibility for "
+    "obtaining all required rights and licenses."
 )
 
 def get_plan_terms_body() -> str:
@@ -7430,6 +7444,10 @@ LEGAL_PAGE_DEFAULTS = {
                 "body": COPYRIGHT_STRIKE_TERMS_BODY,
             },
             {
+                "title": "Takedown, Copyright, and Artificial Streaming Fees",
+                "body": TAKEDOWN_FEE_TERMS_BODY,
+            },
+            {
                 "title": "Account Security and User Responsibility",
                 "body": "You are responsible for activity through your account, including uploads, metadata, collaborators, store selections, payouts, API keys, team permissions, takedown requests, comments, posts, and billing actions. You must keep login credentials, API keys, tax information, and payment information accurate and secure.",
             },
@@ -7714,6 +7732,7 @@ def serialize_legal_page(page: Optional[dict], slug: str) -> dict:
             {"title": "Subscriptions, Checkout, and Plan Changes", "body": SUBSCRIPTION_PLAN_CHANGE_TERMS_BODY},
             {"title": "Anti-Fraud and Bot Policy", "body": STREAMING_BOT_STRIKE_TERMS_BODY},
             {"title": "Copyrighted Uploads and License Proof", "body": COPYRIGHT_STRIKE_TERMS_BODY},
+            {"title": "Takedown, Copyright, and Artificial Streaming Fees", "body": TAKEDOWN_FEE_TERMS_BODY},
         ]
         sections_by_title = {section["title"].strip().lower(): index for index, section in enumerate(serialized["sections"])}
         for required_section in required_sections:
@@ -29358,6 +29377,7 @@ class CatalogMigrationCreate(BaseModel):
     label_name: Optional[str] = None
     source_release_url: Optional[str] = None
     spotify_artist_id: Optional[str] = None
+    spotify_artwork_url: Optional[str] = None
     notes: Optional[str] = None
     tracks: List[CatalogMigrationTrackCreate]
 
@@ -38578,6 +38598,7 @@ async def create_catalog_migration(payload: CatalogMigrationCreate, request: Req
     label_name = (payload.label_name or "").strip() or None
     source_release_url = (payload.source_release_url or "").strip() or None
     spotify_artist_id = (payload.spotify_artist_id or "").strip() or None
+    spotify_artwork_url = (payload.spotify_artwork_url or "").strip() or None
     notes = (payload.notes or "").strip() or None
     upc = validate_upc_input(payload.upc)
 
@@ -38689,6 +38710,7 @@ async def create_catalog_migration(payload: CatalogMigrationCreate, request: Req
             "catalog_migration_current_distributor": current_distributor,
             "catalog_migration_source_url": source_release_url,
             "catalog_migration_spotify_artist_id": spotify_artist_id,
+            "catalog_migration_spotify_artwork_url": spotify_artwork_url,
             "catalog_migration_notes": notes,
             "catalog_migration_created_at": now,
         },

@@ -56,7 +56,7 @@ export default function SocialSignup() {
         dob,
         guardian_name: needsGuardian ? guardianName.trim() : null,
         guardian_agreement: needsGuardian ? guardianAgreement : false,
-        agreement_version: 'master_agreement_v7',
+        agreement_version: 'master_agreement_v8',
         signup_intent_source: 'trb_today',
       });
       if (registeredUser?.signup_kyc_required) {

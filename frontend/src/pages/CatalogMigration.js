@@ -313,7 +313,9 @@ export default function CatalogMigration() {
           genre: genre.trim(), language: language.trim(), target_release_date: targetReleaseDate, original_release_date: releaseDateValue,
           upc: releaseUpc, label_name: release?.id === selectedSpotifyRelease?.id ? (labelName.trim() || undefined) : (release.label || undefined),
           source_release_url: release?.id === selectedSpotifyRelease?.id ? (sourceReleaseUrl.trim() || undefined) : (release.url || undefined),
-          spotify_artist_id: selectedSpotifyArtist?.id || undefined, notes: notes.trim() || undefined,
+          spotify_artist_id: selectedSpotifyArtist?.id || undefined,
+          spotify_artwork_url: release?.image_url || undefined,
+          notes: notes.trim() || undefined,
           tracks: releaseTracks.map((track) => ({ title: track.title.trim(), version: track.version?.trim() || undefined, isrc: normalizeIsrc(track.isrc), is_explicit: Boolean(track.isExplicit ?? track.is_explicit), is_instrumental: Boolean(track.isInstrumental ?? track.is_instrumental) })),
         });
         if (release?.id === selectedSpotifyRelease?.id) {

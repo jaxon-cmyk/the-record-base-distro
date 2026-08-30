@@ -2585,7 +2585,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     const timers = [];
     primaryArtists.forEach((artist, index) => {
       const query = artist.name.trim();
-      if (artist.isNewArtist || query.length < 2) {
+      const catalogArtist = findArtistLibraryMatch(query);
+      if (artist.isNewArtist || query.length < 2 || catalogArtist) {
         setSpotifyArtistSearches((current) => {
           if (!current[index]) return current;
           const next = { ...current };
@@ -2620,7 +2621,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     });
 
     return () => timers.forEach((timer) => window.clearTimeout(timer));
-  }, [primaryArtists]);
+  }, [artistLibrary, findArtistLibraryMatch, primaryArtists]);
 
   const selectSpotifyArtist = (index, artist) => {
     if (!artist?.id) return;
@@ -4708,7 +4709,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                         )}
                       </div>
 
-                      {!artist.isNewArtist && artist.name.trim().length >= 2 && (
+                      {!artist.isNewArtist && artist.name.trim().length >= 2 && !findArtistLibraryMatch(artist.name) && (
                         <div className="mb-4">
                           {spotifyArtistSearches[i]?.loading && (
                             <p className="mt-2 flex items-center gap-2 text-xs text-gray-400"><Loader2 className="h-3 w-3 animate-spin" />Searching Spotify…</p>
@@ -5235,6 +5236,21 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           <div className="space-y-6">
             {/* Artwork */}
             <div className={stepFiveView === 'artwork' ? 'block' : 'hidden'}>
+              {isTransfer && existingRelease?.catalog_migration_spotify_artwork_url && (
+                <div className="mb-5 flex items-center gap-4 rounded-xl border border-[#66a8ff]/25 bg-[#66a8ff]/[0.06] p-4">
+                  <img
+                    src={existingRelease.catalog_migration_spotify_artwork_url}
+                    alt="Spotify artwork reference"
+                    className="h-20 w-20 shrink-0 rounded-lg object-cover"
+                  />
+                  <div>
+                    <p className="text-sm font-semibold text-white">Spotify artwork reference</p>
+                    <p className="mt-1 text-xs leading-5 text-gray-400">
+                      Use this to identify the release, then upload the original artwork you own below. Spotify artwork is not submitted automatically.
+                    </p>
+                  </div>
+                </div>
+              )}
               <Label className="text-gray-300">Album Artwork *</Label>
               <p className="text-xs text-gray-400 mt-1 mb-3">
                 Upload the release cover here. We will auto crop, resize, and upscale it to 3000x3000 for you if needed.

@@ -3,8 +3,9 @@ import { LegalPage } from '../components/LegalPage';
 import { SOCIAL_PRODUCT_NAME } from '../components/SocialBrand';
 import { PLAN_CATALOG } from '../lib/entitlements';
 
-const streamingBotStrikeTermsBody = 'Streaming bots, paid artificial streaming services, farms, click manipulation, fake saves, fake playlist activity, or any other attempt to inflate activity are prohibited. The Record Base may investigate suspicious activity and log policy strikes in the Risk Queue. Strike 1 is a warning with no takedown fee. Strike 2 may result in a 3-day account ban; if paid streaming bot activity is confirmed, a $100 takedown fee may also be charged. Strike 3 and later strikes may result in a 7-day account ban; if paid streaming bot activity is confirmed, a $100 takedown fee may also be charged. We may freeze royalties, hold payouts, request evidence, remove affected releases, or take additional action if required by a DSP, payment provider, rights holder, or law.';
+const streamingBotStrikeTermsBody = 'Streaming bots, paid artificial streaming services, farms, click manipulation, fake saves, fake playlist activity, or any other attempt to inflate activity are prohibited. The Record Base may investigate suspicious activity and log policy strikes in the Risk Queue. We may freeze royalties, hold payouts, request evidence, remove affected releases, or take additional action if required by a DSP, payment provider, rights holder, or law.';
 const copyrightedUploadTermsBody = 'Uploading copyrighted songs, recordings, beats, samples, vocals, stems, melodies, loops, artwork, or other materials that you do not own or have not properly licensed is prohibited, even if automated scanning does not detect the issue at upload. If we later determine that copyrighted material was uploaded without the required rights or license proof, we may log a policy strike, request documentation, leave the release in manual review, reject it, remove it, freeze related royalties, or apply account restrictions under the strike policy.';
+const takedownFeeTermsBody = 'If TRB determines that a release contains unauthorized copyrighted material, including recordings, compositions, samples, beats, loops, vocals, artwork, or other third-party content, or that a release or account is associated with streaming bots, artificial streams, paid playlist manipulation, fake engagement, or other fraudulent activity, TRB may remove the release or request its removal from any DSP or platform. After discovering the violation, TRB may charge a takedown, rights-enforcement, or fraud-related fee at any time during the following three (3) months. The first confirmed violation is subject to a $50 fee. Each subsequent confirmed violation is subject to a $100 fee. These fees may be charged to your payment method, deducted from royalties or other amounts owed to you, or added to your account balance. TRB may also recover documented third-party charges and reasonable administrative, investigation, provider, payment-processing, and enforcement costs associated with the violation. A violation may be identified through automated detection, a rights-holder complaint, a DSP notice, manual review, account investigation, or another reliable source. TRB may additionally freeze or reverse royalties, reject releases, remove Content ID claims, suspend or terminate accounts, restrict future uploads, and pursue other remedies permitted by this Agreement or applicable law. Payment of a fee does not establish or resolve copyright ownership and does not relieve you of responsibility for obtaining all required rights and licenses.';
 const planTermsBody = [
   `${PLAN_CATALOG.artist.label} (${PLAN_CATALOG.artist.price}): 90% royalties, 1 artist, The Record Base label line, limited TikTok, Instagram, Facebook, and YouTube/YouTube Music delivery.`,
   `${PLAN_CATALOG.musician.label} (${PLAN_CATALOG.musician.price}): 100% royalties, 1 artist, The Record Base label line, all-store delivery.`,
@@ -21,7 +22,7 @@ const defaultPage = {
   eyebrow: 'Master Agreement',
   title: 'Master Digital Distribution and Terms of Service Agreement',
   subtitle: null,
-  last_updated: 'Version 7.0 - Effective July 12, 2026',
+  last_updated: 'Version 8.0 - Effective August 30, 2026',
   intro: `JW Systems LLC ("The Record Base," "TRB," "we," "us," or "our") is the distributor, technology platform, and service provider for The Record Base. This Agreement governs your use of the platform, your account, your releases, your uploaded content, your royalty participation, your use of ${SOCIAL_PRODUCT_NAME}, and any distribution, Content ID, API, video, artist, label, or enterprise tools made available through the Service.`,
   badge_text: null,
   callout_title: 'Important Notice',
@@ -95,6 +96,10 @@ const defaultPage = {
     {
       title: 'Copyrighted Uploads and License Proof',
       body: copyrightedUploadTermsBody,
+    },
+    {
+      title: 'Takedown, Copyright, and Artificial Streaming Fees',
+      body: takedownFeeTermsBody,
     },
     {
       title: 'Account Security and User Responsibility',

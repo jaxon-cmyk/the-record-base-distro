@@ -188,7 +188,7 @@ export default function Signup() {
         dob,
         guardian_name: needsGuardian ? guardianName.trim() : null,
         guardian_agreement: needsGuardian ? guardianAgreement : false,
-        agreement_version: 'master_agreement_v7',
+        agreement_version: 'master_agreement_v8',
         signup_intent_source: isGiveawaySignup ? 'giveaway' : undefined,
         signup_intent_plan: isGiveawaySignup ? giveawayPlan : undefined,
         signup_intent_promo_code: isGiveawaySignup ? GIVEAWAY_CODE : undefined,
