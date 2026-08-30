@@ -87,6 +87,7 @@ export default function CatalogMigration() {
   const [spotifyAlbums, setSpotifyAlbums] = useState([]);
   const [selectedSpotifyArtist, setSelectedSpotifyArtist] = useState(null);
   const [selectedSpotifyRelease, setSelectedSpotifyRelease] = useState(null);
+  const [selectedSpotifyAlbums, setSelectedSpotifyAlbums] = useState([]);
   const [spotifyLoading, setSpotifyLoading] = useState(false);
   const [spotifyError, setSpotifyError] = useState('');
   const [transferStep, setTransferStep] = useState(1);
@@ -119,6 +120,7 @@ export default function CatalogMigration() {
     setSpotifyArtists([]);
     setSpotifyAlbums([]);
     setSelectedSpotifyRelease(null);
+    setSelectedSpotifyAlbums([]);
     setSpotifyReleaseQuery('');
     setTransferStep(2);
     setSpotifyLoading(true);
@@ -133,13 +135,23 @@ export default function CatalogMigration() {
     }
   };
 
+  const toggleSpotifyAlbum = (album) => {
+    setSelectedSpotifyAlbums((current) => current.some((item) => item.id === album.id)
+      ? current.filter((item) => item.id !== album.id)
+      : [...current, album]);
+  };
+
+  const loadSpotifyRelease = async (album) => {
+    const { data } = await releasesAPI.searchSpotifyTransferCatalog({ kind: 'release', spotify_id: album.id });
+    return data.release;
+  };
+
   const chooseSpotifyRelease = async (album) => {
     setSpotifyLoading(true);
     setSpotifyError('');
     try {
-      const { data } = await releasesAPI.searchSpotifyTransferCatalog({ kind: 'release', spotify_id: album.id });
-      const release = data.release;
-      setSelectedSpotifyRelease(release);
+      const release = await loadSpotifyRelease(album);
+    setSelectedSpotifyRelease(release);
       setTransferStep(3);
       setReleaseTitle(release.name || '');
       setPrimaryArtist((release.artists || []).map((artist) => artist.name).filter(Boolean).join(', '));
@@ -160,6 +172,7 @@ export default function CatalogMigration() {
   const resetSpotifySelection = () => {
     setSelectedSpotifyArtist(null);
     setSelectedSpotifyRelease(null);
+    setSelectedSpotifyAlbums([]);
     setSpotifyAlbums([]);
     setSpotifyArtists([]);
     setSpotifyQuery('');
@@ -172,6 +185,11 @@ export default function CatalogMigration() {
     if (!query) return spotifyAlbums;
     return spotifyAlbums.filter((album) => String(album.name || '').toLowerCase().includes(query));
   }, [spotifyAlbums, spotifyReleaseQuery]);
+
+  const continueWithSelectedReleases = async () => {
+    if (!selectedSpotifyAlbums.length) return;
+    await chooseSpotifyRelease(selectedSpotifyAlbums[0]);
+  };
 
   const completedTrackCount = useMemo(
     () => tracks.filter((track) => track.title.trim() && normalizeIsrc(track.isrc).length === 12).length,
@@ -221,36 +239,39 @@ export default function CatalogMigration() {
     setSubmitting(true);
     setError('');
     try {
-      const { data } = await releasesAPI.createCatalogMigration({
-        current_distributor: currentDistributor.trim(),
-        release_title: releaseTitle.trim(),
-        primary_artist: primaryArtist.trim(),
-        release_format: releaseFormat,
-        genre: genre.trim(),
-        language: language.trim(),
-        target_release_date: targetReleaseDate,
-        original_release_date: originalReleaseDate,
-        upc,
-        label_name: labelName.trim() || undefined,
-        source_release_url: sourceReleaseUrl.trim() || undefined,
-        spotify_artist_id: selectedSpotifyArtist?.id || undefined,
-        notes: notes.trim() || undefined,
-        tracks: tracks.map((track) => ({
-          title: track.title.trim(),
-          version: track.version.trim() || undefined,
-          isrc: normalizeIsrc(track.isrc),
-          is_explicit: track.isExplicit,
-          is_instrumental: track.isInstrumental,
-        })),
-      });
-      navigate(`/upload?releaseId=${encodeURIComponent(data.id)}&migration=1`, {
+      const selectedDetails = selectedSpotifyAlbums.length > 1
+        ? await Promise.all(selectedSpotifyAlbums.map((album) => album.id === selectedSpotifyRelease?.id ? selectedSpotifyRelease : loadSpotifyRelease(album)))
+        : [selectedSpotifyRelease];
+      const created = [];
+      for (const release of selectedDetails) {
+        const releaseTracks = release?.id === selectedSpotifyRelease?.id ? tracks : (release?.tracks || []);
+        const releaseUpc = release?.id === selectedSpotifyRelease?.id ? upc : normalizeUpc(release?.upc);
+        const releaseTitleValue = release?.id === selectedSpotifyRelease?.id ? releaseTitle : (release?.name || '');
+        const releaseArtistValue = release?.id === selectedSpotifyRelease?.id ? primaryArtist : (release?.artists || []).map((artist) => artist.name).filter(Boolean).join(', ');
+        const releaseDateValue = release?.id === selectedSpotifyRelease?.id ? originalReleaseDate : (release?.release_date || '');
+        if (!releaseTitleValue || !releaseArtistValue || !releaseDateValue || ![8, 12, 13, 14].includes(releaseUpc.length) || !releaseTracks.length || releaseTracks.some((track) => !track.title?.trim() || normalizeIsrc(track.isrc).length !== 12)) {
+          throw new Error(`"${releaseTitleValue || 'A selected release'}" is missing a UPC, original date, or complete track ISRCs.`);
+        }
+        const { data } = await releasesAPI.createCatalogMigration({
+          current_distributor: currentDistributor.trim(), release_title: releaseTitleValue, primary_artist: releaseArtistValue,
+          release_format: release?.id === selectedSpotifyRelease?.id ? releaseFormat : (release.album_type === 'album' ? 'Album' : release.album_type === 'compilation' ? 'Compilation' : 'Single'),
+          genre: genre.trim(), language: language.trim(), target_release_date: targetReleaseDate, original_release_date: releaseDateValue,
+          upc: releaseUpc, label_name: release?.id === selectedSpotifyRelease?.id ? (labelName.trim() || undefined) : (release.label || undefined),
+          source_release_url: release?.id === selectedSpotifyRelease?.id ? (sourceReleaseUrl.trim() || undefined) : (release.url || undefined),
+          spotify_artist_id: selectedSpotifyArtist?.id || undefined, notes: notes.trim() || undefined,
+          tracks: releaseTracks.map((track) => ({ title: track.title.trim(), version: track.version?.trim() || undefined, isrc: normalizeIsrc(track.isrc), is_explicit: Boolean(track.isExplicit ?? track.is_explicit), is_instrumental: Boolean(track.isInstrumental ?? track.is_instrumental) })),
+        });
+        created.push(data);
+      }
+      const firstCreated = created[0];
+      navigate(`/upload?releaseId=${encodeURIComponent(firstCreated.id)}&migration=1`, {
         state: {
-          successMessage: 'Migration draft created. The transfer is not finished yet—complete every section below, including artwork, original masters, artist mapping, credits, licensing, stores, disclosures, and rights certification.',
+          successMessage: `${created.length} migration ${created.length === 1 ? 'draft was' : 'drafts were'} created. Complete each release in your Releases list, including artwork, original masters, artist mapping, credits, licensing, stores, disclosures, and rights certification.`,
         },
       });
     } catch (err) {
       console.error('Failed to create catalog migration:', err);
-      setError(err.response?.data?.detail || 'Could not create the migration draft. Please try again.');
+      setError(err.response?.data?.detail || err.message || 'Could not create the migration draft. Please try again.');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
       setSubmitting(false);
@@ -342,17 +363,31 @@ export default function CatalogMigration() {
             )}
 
             {selectedSpotifyArtist && !selectedSpotifyRelease && (
-              <div className="mt-4">
-                <div className="mb-3 flex items-center justify-between"><p className="text-sm font-medium text-white">Releases by {selectedSpotifyArtist.name}</p><button type="button" onClick={resetSpotifySelection} className="text-xs text-[#b9a0ff] hover:text-white">Change artist</button></div>
-                <div className="grid max-h-[30rem] gap-3 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
-                  {filteredSpotifyAlbums.map((album) => (
-                    <button type="button" key={album.id} onClick={() => chooseSpotifyRelease(album)} className="overflow-hidden rounded-xl border border-white/10 bg-black/20 text-left transition hover:border-[#8b5cf6]/70 hover:bg-white/5">
-                      {album.image_url ? <img src={album.image_url} alt="" className="aspect-square w-full object-cover" /> : <div className="aspect-square w-full bg-white/5" />}
-                      <span className="block truncate px-3 pt-3 text-sm font-medium text-white">{album.name}</span><span className="block px-3 pb-3 pt-1 text-xs capitalize text-gray-500">{album.album_type} · {album.release_date || 'Release date unavailable'}</span>
-                    </button>
-                  ))}
+              <div className="mt-4 grid gap-5 lg:grid-cols-[minmax(0,1fr)_250px]">
+                <div>
+                  <div className="mb-3 flex items-center justify-between"><div><p className="text-sm font-medium text-white">Search and select releases</p><p className="mt-1 text-xs text-gray-500">You can select multiple releases at once.</p></div><button type="button" onClick={resetSpotifySelection} className="text-xs text-[#b9a0ff] hover:text-white">Change artist</button></div>
+                  <div className="grid max-h-[30rem] gap-3 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+                    {filteredSpotifyAlbums.map((album) => {
+                      const selected = selectedSpotifyAlbums.some((item) => item.id === album.id);
+                      return (
+                        <button type="button" key={album.id} onClick={() => toggleSpotifyAlbum(album)} className={`group relative overflow-hidden rounded-xl border bg-black/20 text-left transition hover:bg-white/5 ${selected ? 'border-[#8b5cf6] ring-2 ring-[#8b5cf6]/30' : 'border-white/10 hover:border-[#8b5cf6]/70'}`}>
+                          {album.image_url ? <img src={album.image_url} alt="" className="aspect-square w-full object-cover" /> : <div className="aspect-square w-full bg-white/5" />}
+                          <span className={`absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full border-2 ${selected ? 'border-[#8b5cf6] bg-[#8b5cf6] text-white' : 'border-white/80 bg-white text-transparent'}`} aria-hidden="true">✓</span>
+                          <span className="block truncate px-3 pt-3 text-sm font-medium text-white">{album.name}</span><span className="block px-3 pb-3 pt-1 text-xs capitalize text-gray-500">{album.album_type} · {album.release_date || 'Release date unavailable'}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {!spotifyLoading && !filteredSpotifyAlbums.length && <p className="py-8 text-center text-sm text-gray-500">No Spotify releases found for this artist.</p>}
                 </div>
-                {!spotifyLoading && !filteredSpotifyAlbums.length && <p className="py-8 text-center text-sm text-gray-500">No Spotify releases found for this artist.</p>}
+                <aside className="rounded-xl border border-white/10 bg-black/20 p-3 lg:sticky lg:top-4 lg:self-start">
+                  <div className="mb-3 flex items-center justify-between"><p className="text-sm font-semibold text-white">Selected releases</p><span className="rounded-full bg-[#8b5cf6]/20 px-2 py-1 text-xs text-[#d8caff]">{selectedSpotifyAlbums.length}</span></div>
+                  <div className="space-y-2">
+                    {selectedSpotifyAlbums.map((album) => <div key={album.id} className="flex items-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] p-2"><div className="h-10 w-10 shrink-0 overflow-hidden rounded-md bg-white/5">{album.image_url && <img src={album.image_url} alt="" className="h-full w-full object-cover" />}</div><p className="min-w-0 flex-1 truncate text-xs text-gray-200">{album.name}</p><button type="button" onClick={() => toggleSpotifyAlbum(album)} className="text-xs text-gray-500 hover:text-red-300" aria-label={`Remove ${album.name}`}>×</button></div>)}
+                    {!selectedSpotifyAlbums.length && <p className="py-4 text-center text-xs text-gray-500">Nothing selected yet.</p>}
+                  </div>
+                  <Button type="button" onClick={continueWithSelectedReleases} disabled={!selectedSpotifyAlbums.length || spotifyLoading} className="mt-3 w-full bg-[#8b5cf6] text-white hover:bg-[#7c4dff]"><ArrowRight className="mr-2 h-4 w-4" />Continue</Button>
+                </aside>
               </div>
             )}
 
