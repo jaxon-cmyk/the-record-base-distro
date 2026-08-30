@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -8,8 +8,10 @@ import {
   Info,
   Loader2,
   Plus,
+  Search,
   ShieldCheck,
   Trash2,
+  Users,
 } from 'lucide-react';
 import { Layout } from '../components/Layout';
 import { Button } from '../components/ui/button';
@@ -79,6 +81,84 @@ export default function CatalogMigration() {
   const [mastersConfirmed, setMastersConfirmed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [spotifyQuery, setSpotifyQuery] = useState('');
+  const [spotifyArtists, setSpotifyArtists] = useState([]);
+  const [spotifyAlbums, setSpotifyAlbums] = useState([]);
+  const [selectedSpotifyArtist, setSelectedSpotifyArtist] = useState(null);
+  const [selectedSpotifyRelease, setSelectedSpotifyRelease] = useState(null);
+  const [spotifyLoading, setSpotifyLoading] = useState(false);
+  const [spotifyError, setSpotifyError] = useState('');
+
+  useEffect(() => {
+    const query = spotifyQuery.trim();
+    if (query.length < 2 || selectedSpotifyArtist) {
+      if (!selectedSpotifyArtist) setSpotifyArtists([]);
+      return undefined;
+    }
+    const timer = window.setTimeout(async () => {
+      setSpotifyLoading(true);
+      setSpotifyError('');
+      try {
+        const { data } = await releasesAPI.searchSpotifyTransferCatalog({ kind: 'artists', q: query });
+        setSpotifyArtists(data.artists || []);
+      } catch (err) {
+        setSpotifyArtists([]);
+        setSpotifyError(err.response?.data?.detail || 'Spotify search is not available yet.');
+      } finally {
+        setSpotifyLoading(false);
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [spotifyQuery, selectedSpotifyArtist]);
+
+  const chooseSpotifyArtist = async (artist) => {
+    setSelectedSpotifyArtist(artist);
+    setSpotifyQuery(artist.name);
+    setSpotifyArtists([]);
+    setSpotifyAlbums([]);
+    setSelectedSpotifyRelease(null);
+    setSpotifyLoading(true);
+    setSpotifyError('');
+    try {
+      const { data } = await releasesAPI.searchSpotifyTransferCatalog({ kind: 'albums', spotify_id: artist.id });
+      setSpotifyAlbums(data.albums || []);
+    } catch (err) {
+      setSpotifyError(err.response?.data?.detail || 'Could not load releases for this artist.');
+    } finally {
+      setSpotifyLoading(false);
+    }
+  };
+
+  const chooseSpotifyRelease = async (album) => {
+    setSpotifyLoading(true);
+    setSpotifyError('');
+    try {
+      const { data } = await releasesAPI.searchSpotifyTransferCatalog({ kind: 'release', spotify_id: album.id });
+      const release = data.release;
+      setSelectedSpotifyRelease(release);
+      setReleaseTitle(release.name || '');
+      setPrimaryArtist((release.artists || []).map((artist) => artist.name).filter(Boolean).join(', '));
+      setReleaseFormat(release.album_type === 'album' ? 'Album' : release.album_type === 'compilation' ? 'Compilation' : 'Single');
+      setOriginalReleaseDate(release.release_date || '');
+      setUpc(normalizeUpc(release.upc));
+      setLabelName(release.label || '');
+      setSourceReleaseUrl(release.url || '');
+      const importedTracks = (release.tracks || []).map((track) => ({ ...makeTrack(), ...track, isrc: normalizeIsrc(track.isrc) }));
+      setTracks(importedTracks.length ? importedTracks : [makeTrack()]);
+    } catch (err) {
+      setSpotifyError(err.response?.data?.detail || 'Could not load this Spotify release.');
+    } finally {
+      setSpotifyLoading(false);
+    }
+  };
+
+  const resetSpotifySelection = () => {
+    setSelectedSpotifyArtist(null);
+    setSelectedSpotifyRelease(null);
+    setSpotifyAlbums([]);
+    setSpotifyArtists([]);
+    setSpotifyQuery('');
+  };
 
   const completedTrackCount = useMemo(
     () => tracks.filter((track) => track.title.trim() && normalizeIsrc(track.isrc).length === 12).length,
@@ -140,6 +220,7 @@ export default function CatalogMigration() {
         upc,
         label_name: labelName.trim() || undefined,
         source_release_url: sourceReleaseUrl.trim() || undefined,
+        spotify_artist_id: selectedSpotifyArtist?.id || undefined,
         notes: notes.trim() || undefined,
         tracks: tracks.map((track) => ({
           title: track.title.trim(),
@@ -182,7 +263,7 @@ export default function CatalogMigration() {
               </div>
             </div>
             <p className="mt-4 max-w-3xl text-sm leading-6 text-gray-400">
-              Enter the identifiers from your current catalog. TRB will create a normal editable transfer draft; it will not query a streaming service or copy catalog data automatically.
+              Start with a Spotify match or enter the identifiers manually. TRB creates a normal editable transfer draft; Spotify metadata is only a starting point and is never treated as proof of ownership or a substitute for your original assets.
             </p>
           </div>
         </div>
@@ -211,6 +292,68 @@ export default function CatalogMigration() {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-6">
+          <section className="rounded-xl border border-[#8b5cf6]/30 bg-gradient-to-br from-[#8b5cf6]/10 via-surface to-surface p-5 sm:p-6">
+            <div className="mb-5 flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1ed760] text-black">
+                <Search className="h-5 w-5" />
+              </div>
+              <div>
+                <p className="text-xs uppercase tracking-[0.18em] text-[#b9a0ff]">Spotify catalog match</p>
+                <h2 className="mt-1 font-unbounded text-lg text-white">Find the release you want to transfer</h2>
+                <p className="mt-1 text-sm leading-6 text-gray-400">Search Spotify to prefill the release details. You will still review every field and upload the original assets yourself.</p>
+              </div>
+            </div>
+
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[#9c7cff]" />
+              <Input
+                value={spotifyQuery}
+                onChange={(event) => { setSpotifyQuery(event.target.value); setSelectedSpotifyArtist(null); setSpotifyAlbums([]); setSelectedSpotifyRelease(null); }}
+                placeholder="Search for an artist on Spotify"
+                className="h-12 border-[#8b5cf6]/60 bg-black/25 pl-12 text-white placeholder:text-gray-500"
+                aria-label="Search Spotify artists"
+              />
+              {spotifyLoading && <Loader2 className="absolute right-4 top-1/2 h-5 w-5 -translate-y-1/2 animate-spin text-[#b9a0ff]" />}
+            </div>
+
+            {spotifyError && <p className="mt-3 text-sm text-amber-200">{spotifyError}</p>}
+
+            {!selectedSpotifyArtist && spotifyArtists.length > 0 && (
+              <div className="mt-3 space-y-2">
+                {spotifyArtists.map((artist) => (
+                  <button type="button" key={artist.id} onClick={() => chooseSpotifyArtist(artist)} className="flex w-full items-center gap-3 rounded-xl border border-white/10 bg-black/20 p-3 text-left transition hover:border-[#8b5cf6]/70 hover:bg-white/5">
+                    {artist.image_url ? <img src={artist.image_url} alt="" className="h-12 w-12 rounded-full object-cover" /> : <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10"><Users className="h-5 w-5 text-gray-400" /></div>}
+                    <span className="min-w-0 flex-1"><span className="block truncate font-medium text-white">{artist.name}</span><span className="text-xs text-gray-500">{Number(artist.followers || 0).toLocaleString()} followers{artist.genres?.length ? ` · ${artist.genres[0]}` : ''}</span></span>
+                    <span className="text-xs text-gray-500">Artist</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {selectedSpotifyArtist && !selectedSpotifyRelease && (
+              <div className="mt-4">
+                <div className="mb-3 flex items-center justify-between"><p className="text-sm font-medium text-white">Releases by {selectedSpotifyArtist.name}</p><button type="button" onClick={resetSpotifySelection} className="text-xs text-[#b9a0ff] hover:text-white">Change artist</button></div>
+                <div className="grid max-h-[30rem] gap-3 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+                  {spotifyAlbums.map((album) => (
+                    <button type="button" key={album.id} onClick={() => chooseSpotifyRelease(album)} className="overflow-hidden rounded-xl border border-white/10 bg-black/20 text-left transition hover:border-[#8b5cf6]/70 hover:bg-white/5">
+                      {album.image_url ? <img src={album.image_url} alt="" className="aspect-square w-full object-cover" /> : <div className="aspect-square w-full bg-white/5" />}
+                      <span className="block truncate px-3 pt-3 text-sm font-medium text-white">{album.name}</span><span className="block px-3 pb-3 pt-1 text-xs capitalize text-gray-500">{album.album_type} · {album.release_date || 'Release date unavailable'}</span>
+                    </button>
+                  ))}
+                </div>
+                {!spotifyLoading && !spotifyAlbums.length && <p className="py-8 text-center text-sm text-gray-500">No Spotify releases found for this artist.</p>}
+              </div>
+            )}
+
+            {selectedSpotifyRelease && (
+              <div className="mt-4 flex items-center gap-4 rounded-xl border border-[#1ed760]/30 bg-[#1ed760]/10 p-3">
+                {selectedSpotifyRelease.image_url && <img src={selectedSpotifyRelease.image_url} alt="" className="h-16 w-16 rounded-lg object-cover" />}
+                <div className="min-w-0 flex-1"><p className="text-xs uppercase tracking-[0.16em] text-[#1ed760]">Selected release</p><p className="truncate font-medium text-white">{selectedSpotifyRelease.name}</p><p className="truncate text-sm text-gray-400">{(selectedSpotifyRelease.artists || []).map((artist) => artist.name).join(', ')}</p></div>
+                <button type="button" onClick={() => setSelectedSpotifyRelease(null)} className="text-xs text-gray-400 hover:text-white">Clear</button>
+              </div>
+            )}
+          </section>
+
           <section className="rounded-xl border border-white/10 bg-surface p-5 sm:p-6">
             <div className="mb-5 flex items-start gap-3">
               <Info className="mt-0.5 h-5 w-5 shrink-0 text-[#66a8ff]" />
@@ -274,7 +417,7 @@ export default function CatalogMigration() {
               <label className="space-y-2 md:col-span-2">
                 <FieldLabel>Existing release link</FieldLabel>
                 <Input type="url" value={sourceReleaseUrl} onChange={(event) => setSourceReleaseUrl(event.target.value)} placeholder="https://... (reference only)" className="border-white/10 bg-black/20 text-white" />
-                <span className="block text-xs text-gray-500">This is saved for the QC team as a reference. TRB does not fetch metadata from it.</span>
+                <span className="block text-xs text-gray-500">This is saved for the QC team as a reference. Spotify links are used for matching only; TRB does not copy audio or artwork from them.</span>
               </label>
             </div>
           </section>

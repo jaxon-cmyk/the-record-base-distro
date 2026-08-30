@@ -606,6 +606,7 @@ export const releasesAPI = {
   getMyCollaboratorSplits: (status) => api.get('/collaborator-splits/mine', { params: { status } }),
   create: (data) => api.post('/releases', data),
   createCatalogMigration: (data) => api.post('/catalog-migrations', data),
+  searchSpotifyTransferCatalog: (params) => api.get('/catalog-migrations/spotify-search', { params }),
   getAll: (status, ownedOnly = true, limit) => api.get('/releases', { params: { status, owned_only: ownedOnly, limit } }),
   getOne: (id) => api.get(`/releases/${id}`),
   getPublicOne: (id) => api.get(`/public/releases/${id}`),

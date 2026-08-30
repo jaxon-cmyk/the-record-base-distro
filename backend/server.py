@@ -8177,6 +8177,103 @@ async def spotify_search_track_by_title_artist(title: Optional[str], artist_text
     }
 
 
+async def spotify_get_transfer_catalog(kind: str, query: Optional[str] = None, spotify_id: Optional[str] = None) -> dict:
+    """Return the small, reviewable Spotify catalog slice used by the transfer wizard."""
+    if not spotify_is_configured():
+        raise HTTPException(status_code=503, detail="Spotify catalog search is not configured yet")
+
+    access_token = await spotify_get_app_access_token()
+    if not access_token:
+        raise HTTPException(status_code=502, detail="Spotify catalog search is unavailable")
+
+    if kind == "artists":
+        search = (query or "").strip()
+        if len(search) < 2:
+            return {"artists": []}
+        result = await spotify_get_json(
+            f"https://api.spotify.com/v1/search?q={quote_plus(search)}&type=artist&limit=20",
+            access_token,
+        )
+        artists = []
+        for artist in (((result or {}).get("artists") or {}).get("items") or []):
+            artists.append({
+                "id": artist.get("id"),
+                "name": artist.get("name"),
+                "url": (artist.get("external_urls") or {}).get("spotify"),
+                "image_url": ((artist.get("images") or [{}])[0] or {}).get("url"),
+                "followers": (artist.get("followers") or {}).get("total", 0),
+                "genres": artist.get("genres") or [],
+            })
+        return {"artists": artists}
+
+    if kind == "albums":
+        if not spotify_id:
+            raise HTTPException(status_code=422, detail="Spotify artist id is required")
+        result = await spotify_get_json(
+            f"https://api.spotify.com/v1/artists/{quote_plus(spotify_id)}/albums?include_groups=album,single,compilation&limit=50&market=US",
+            access_token,
+        )
+        albums = []
+        seen_ids = set()
+        for album in (((result or {}).get("items") or [])):
+            album_id = album.get("id")
+            if not album_id or album_id in seen_ids:
+                continue
+            seen_ids.add(album_id)
+            albums.append({
+                "id": album_id,
+                "name": album.get("name"),
+                "album_type": album.get("album_type"),
+                "release_date": album.get("release_date"),
+                "release_date_precision": album.get("release_date_precision"),
+                "total_tracks": album.get("total_tracks"),
+                "url": (album.get("external_urls") or {}).get("spotify"),
+                "image_url": ((album.get("images") or [{}])[0] or {}).get("url"),
+                "artists": [{"id": item.get("id"), "name": item.get("name")} for item in (album.get("artists") or [])],
+            })
+        return {"albums": albums}
+
+    if kind == "release":
+        if not spotify_id:
+            raise HTTPException(status_code=422, detail="Spotify album id is required")
+        album = await spotify_get_json(f"https://api.spotify.com/v1/albums/{quote_plus(spotify_id)}?market=US", access_token)
+        track_items = (album.get("tracks") or {}).get("items") or []
+        track_ids = [track.get("id") for track in track_items if track.get("id")]
+        full_tracks = {}
+        for start in range(0, len(track_ids), 50):
+            batch = track_ids[start:start + 50]
+            if not batch:
+                continue
+            result = await spotify_get_json(
+                f"https://api.spotify.com/v1/tracks?ids={quote_plus(','.join(batch))}&market=US",
+                access_token,
+            )
+            full_tracks.update({track.get("id"): track for track in (result.get("tracks") or []) if track})
+        artists = [{"id": item.get("id"), "name": item.get("name")} for item in (album.get("artists") or [])]
+        return {
+            "release": {
+                "id": album.get("id"),
+                "name": album.get("name"),
+                "album_type": album.get("album_type"),
+                "release_date": album.get("release_date"),
+                "url": (album.get("external_urls") or {}).get("spotify"),
+                "image_url": ((album.get("images") or [{}])[0] or {}).get("url"),
+                "artists": artists,
+                "label": album.get("label"),
+                "upc": (album.get("external_ids") or {}).get("upc"),
+                "tracks": [{
+                    "title": track.get("name"),
+                    "version": None,
+                    "isrc": (full_tracks.get(track.get("id"), {}).get("external_ids") or {}).get("isrc"),
+                    "is_explicit": bool(full_tracks.get(track.get("id"), {}).get("explicit")),
+                    "is_instrumental": False,
+                } for track in track_items],
+            }
+        }
+
+    raise HTTPException(status_code=422, detail="Unknown Spotify catalog search type")
+
+
 def extract_spotify_url_from_acrcloud_external_metadata(metadata: Optional[dict]) -> Optional[str]:
     if not isinstance(metadata, dict):
         return None
@@ -29015,6 +29112,7 @@ class CatalogMigrationCreate(BaseModel):
     upc: str
     label_name: Optional[str] = None
     source_release_url: Optional[str] = None
+    spotify_artist_id: Optional[str] = None
     notes: Optional[str] = None
     tracks: List[CatalogMigrationTrackCreate]
 
@@ -37920,6 +38018,18 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     return await create_release_for_user(release_data, request, user)
 
 
+@api_router.get("/catalog-migrations/spotify-search")
+async def search_spotify_transfer_catalog(
+    request: Request,
+    kind: Literal["artists", "albums", "release"] = Query("artists"),
+    q: Optional[str] = Query(None),
+    spotify_id: Optional[str] = Query(None),
+):
+    """Search Spotify for transfer references without importing or publishing anything."""
+    await get_current_user(request)
+    return await spotify_get_transfer_catalog(kind, q, spotify_id)
+
+
 @api_router.post("/catalog-migrations")
 async def create_catalog_migration(payload: CatalogMigrationCreate, request: Request):
     """Create an editable transfer draft from customer-entered catalog metadata."""
@@ -37934,6 +38044,7 @@ async def create_catalog_migration(payload: CatalogMigrationCreate, request: Req
     language = (payload.language or "").strip()
     label_name = (payload.label_name or "").strip() or None
     source_release_url = (payload.source_release_url or "").strip() or None
+    spotify_artist_id = (payload.spotify_artist_id or "").strip() or None
     notes = (payload.notes or "").strip() or None
     upc = validate_upc_input(payload.upc)
 
@@ -37983,7 +38094,11 @@ async def create_catalog_migration(payload: CatalogMigrationCreate, request: Req
             "isrc": track_isrc,
             "is_explicit": bool(track.is_explicit),
             "is_instrumental": bool(track.is_instrumental),
-            "primary_artists": [{"name": primary_artist, "isNewArtist": False}],
+            "primary_artists": [{
+                "name": primary_artist,
+                "isNewArtist": False,
+                **({"spotifyUri": f"spotify:artist:{spotify_artist_id}"} if spotify_artist_id else {}),
+            }],
         })
 
     duplicate = await db.releases.find_one(
@@ -38014,7 +38129,11 @@ async def create_catalog_migration(payload: CatalogMigrationCreate, request: Req
         language=language,
         release_date=target_release_date.isoformat(),
         release_format=payload.release_format,
-        primary_artists=[{"name": primary_artist, "isNewArtist": False}],
+        primary_artists=[{
+            "name": primary_artist,
+            "isNewArtist": False,
+            **({"spotifyUri": f"spotify:artist:{spotify_artist_id}"} if spotify_artist_id else {}),
+        }],
         sublabel_name=label_name,
         is_transfer=True,
         original_release_date=original_release_date.isoformat(),
@@ -38036,6 +38155,7 @@ async def create_catalog_migration(payload: CatalogMigrationCreate, request: Req
             "catalog_migration_status": "draft_needs_assets",
             "catalog_migration_current_distributor": current_distributor,
             "catalog_migration_source_url": source_release_url,
+            "catalog_migration_spotify_artist_id": spotify_artist_id,
             "catalog_migration_notes": notes,
             "catalog_migration_created_at": now,
         },
