@@ -83,6 +83,7 @@ export default function CatalogMigration() {
   const [notes, setNotes] = useState('');
   const [tracks, setTracks] = useState([makeTrack()]);
   const [mastersConfirmed, setMastersConfirmed] = useState(false);
+  const [spotifyArtworkConfirmed, setSpotifyArtworkConfirmed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [spotifyQuery, setSpotifyQuery] = useState('');
@@ -278,6 +279,7 @@ export default function CatalogMigration() {
     if (incompleteTrackIndex >= 0) return `Track ${incompleteTrackIndex + 1} needs a title and a 12-character ISRC.`;
     const isrcs = tracks.map((track) => normalizeIsrc(track.isrc));
     if (new Set(isrcs).size !== isrcs.length) return 'Each track must use a different ISRC.';
+    if (selectedSpotifyRelease?.image_url && !spotifyArtworkConfirmed) return 'Confirm that you own or are authorized to use the selected Spotify artwork.';
     if (!mastersConfirmed) return 'Confirm that you can upload the exact original masters and artwork.';
     return '';
   };
@@ -322,6 +324,13 @@ export default function CatalogMigration() {
           for (const [trackIndex, track] of releaseTracks.entries()) {
             const audioFile = trackAudioFiles[track.key];
             if (audioFile) await releasesAPI.uploadTrackAudio(data.id, trackIndex + 1, audioFile);
+          }
+          if (release.image_url && spotifyArtworkConfirmed) {
+            const artworkResponse = await fetch(release.image_url);
+            if (!artworkResponse.ok) throw new Error('Spotify artwork could not be downloaded for this migration.');
+            const artworkBlob = await artworkResponse.blob();
+            const artworkFile = new File([artworkBlob], `${(release.name || 'spotify-artwork').replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.jpg`, { type: artworkBlob.type || 'image/jpeg' });
+            await releasesAPI.uploadArtwork(data.id, artworkFile);
           }
         }
         created.push(data);
@@ -671,6 +680,18 @@ export default function CatalogMigration() {
                 <span className="mt-1 block text-xs leading-5 text-blue-100/70">Next, the full release editor will require the artwork, one original master per track, artist mappings, songwriter and production credits, licensing, stores, disclosures, and rights confirmation before QC submission.</span>
               </span>
             </label>
+            {selectedSpotifyRelease?.image_url && (
+              <label className="mt-3 flex cursor-pointer items-start gap-3 rounded-xl border border-emerald-400/25 bg-emerald-400/[0.06] p-4">
+                <Checkbox checked={spotifyArtworkConfirmed} onCheckedChange={(checked) => setSpotifyArtworkConfirmed(Boolean(checked))} className="mt-0.5" />
+                <span>
+                  <span className="flex items-center gap-2 text-sm font-medium text-white">
+                    <CheckCircle2 className="h-4 w-4 text-emerald-300" />
+                    I own or have permission to use this Spotify artwork. Attach it automatically.
+                  </span>
+                  <span className="mt-1 block text-xs leading-5 text-emerald-100/70">The selected cover will be downloaded and attached to the migration draft with the artwork you confirmed.</span>
+                </span>
+              </label>
+            )}
           </section>
 
           <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">

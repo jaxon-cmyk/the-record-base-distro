@@ -5246,7 +5246,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   <div>
                     <p className="text-sm font-semibold text-white">Spotify artwork reference</p>
                     <p className="mt-1 text-xs leading-5 text-gray-400">
-                      Use this to identify the release, then upload the original artwork you own below. Spotify artwork is not submitted automatically.
+                      This artwork was attached when the migration draft was created. Replace it below if you need to use a different authorized file.
                     </p>
                   </div>
                 </div>
