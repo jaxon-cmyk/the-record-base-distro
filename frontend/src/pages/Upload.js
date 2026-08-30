@@ -1158,6 +1158,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const [collaboratorSplits, setCollaboratorSplits] = useState([]);
   
   const [artistLibrary, setArtistLibrary] = useState([]);
+  const [spotifyArtistSearches, setSpotifyArtistSearches] = useState({});
+  const spotifyArtistSearchRequestRef = useRef({});
   const canUseReleaseBranding = cmgMode || hasBrandingAccess(user);
   const hasArtistRosterAccess = hasRosterAccess(user);
   const entitlementPlan = getEntitlementPlan(user);
@@ -2577,6 +2579,64 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       updated[index].appleId = '';
     }
     setPrimaryArtists(updated);
+  };
+
+  useEffect(() => {
+    const timers = [];
+    primaryArtists.forEach((artist, index) => {
+      const query = artist.name.trim();
+      if (artist.isNewArtist || query.length < 2) {
+        setSpotifyArtistSearches((current) => {
+          if (!current[index]) return current;
+          const next = { ...current };
+          delete next[index];
+          return next;
+        });
+        return;
+      }
+
+      const requestId = `${Date.now()}-${index}-${query}`;
+      spotifyArtistSearchRequestRef.current[index] = requestId;
+      timers.push(window.setTimeout(async () => {
+        setSpotifyArtistSearches((current) => ({
+          ...current,
+          [index]: { ...(current[index] || {}), loading: true, error: '' },
+        }));
+        try {
+          const { data } = await releasesAPI.searchSpotifyTransferCatalog({ kind: 'artists', q: query });
+          if (spotifyArtistSearchRequestRef.current[index] !== requestId) return;
+          setSpotifyArtistSearches((current) => ({
+            ...current,
+            [index]: { loading: false, artists: data.artists || [], error: '' },
+          }));
+        } catch (err) {
+          if (spotifyArtistSearchRequestRef.current[index] !== requestId) return;
+          setSpotifyArtistSearches((current) => ({
+            ...current,
+            [index]: { loading: false, artists: [], error: getApiErrorMessage(err, 'Spotify artist search is unavailable.') },
+          }));
+        }
+      }, 350));
+    });
+
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
+  }, [primaryArtists]);
+
+  const selectSpotifyArtist = (index, artist) => {
+    if (!artist?.id) return;
+    const updated = [...primaryArtists];
+    updated[index] = {
+      ...updated[index],
+      name: artist.name || updated[index].name,
+      isNewArtist: false,
+      spotifyUri: `spotify:artist:${artist.id}`,
+      libraryKey: '',
+    };
+    setPrimaryArtists(updated);
+    setSpotifyArtistSearches((current) => ({
+      ...current,
+      [index]: { loading: false, artists: [], error: '', selected: artist },
+    }));
   };
 
   const removePrimaryArtist = (index) => {
@@ -4630,7 +4690,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                         <Input
                           value={artist.name}
                           onChange={(e) => updatePrimaryArtist(i, 'name', e.target.value)}
-                          placeholder="Artist name"
+                          placeholder="Artist name — start typing to search Spotify"
                           className="flex-1 bg-surface border-white/10 text-white"
                           data-testid={`primary-artist-${i}`}
                         />
@@ -4647,6 +4707,44 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                           </Button>
                         )}
                       </div>
+
+                      {!artist.isNewArtist && artist.name.trim().length >= 2 && (
+                        <div className="mb-4">
+                          {spotifyArtistSearches[i]?.loading && (
+                            <p className="mt-2 flex items-center gap-2 text-xs text-gray-400"><Loader2 className="h-3 w-3 animate-spin" />Searching Spotify…</p>
+                          )}
+                          {spotifyArtistSearches[i]?.error && (
+                            <p className="mt-2 text-xs text-amber-300">{spotifyArtistSearches[i].error}</p>
+                          )}
+                          {!spotifyArtistSearches[i]?.loading && (spotifyArtistSearches[i]?.artists || []).length > 0 && (
+                            <div className="overflow-hidden rounded-lg border border-white/10 bg-black/40">
+                              <p className="border-b border-white/10 px-3 py-2 text-[11px] uppercase tracking-wide text-gray-500">Spotify artist matches — select one to link the profile</p>
+                              {(spotifyArtistSearches[i].artists || []).slice(0, 5).map((spotifyArtist) => (
+                                <button
+                                  type="button"
+                                  key={spotifyArtist.id}
+                                  onClick={() => selectSpotifyArtist(i, spotifyArtist)}
+                                  className="flex w-full items-center gap-3 border-b border-white/5 px-3 py-2 text-left last:border-b-0 hover:bg-white/10"
+                                >
+                                  {spotifyArtist.image_url ? (
+                                    <img src={spotifyArtist.image_url} alt="" className="h-9 w-9 rounded-full object-cover" />
+                                  ) : (
+                                    <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-gray-400"><Music className="h-4 w-4" /></span>
+                                  )}
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block truncate text-sm font-medium text-white">{spotifyArtist.name}</span>
+                                    <span className="block truncate text-xs text-gray-500">Spotify artist{spotifyArtist.genres?.[0] ? ` · ${spotifyArtist.genres[0]}` : ''}</span>
+                                  </span>
+                                  <Check className="h-4 w-4 text-emerald-400" />
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {!spotifyArtistSearches[i]?.loading && spotifyArtistSearches[i]?.artists && spotifyArtistSearches[i].artists.length === 0 && !spotifyArtistSearches[i]?.error && (
+                            <p className="mt-2 text-xs text-gray-500">No Spotify artist matches. You can still paste a profile link below.</p>
+                          )}
+                        </div>
+                      )}
 
                       {artist.name.trim() && (
                         <div className="space-y-4">

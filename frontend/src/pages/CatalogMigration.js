@@ -57,6 +57,7 @@ const defaultTargetDate = () => {
 
 const normalizeUpc = (value) => String(value || '').replace(/\D/g, '').slice(0, 14);
 const normalizeIsrc = (value) => String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+const normalizeMatchText = (value) => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
 
 const FieldLabel = ({ children, required = false }) => (
   <span className="text-sm font-medium text-gray-200">
@@ -209,6 +210,22 @@ export default function CatalogMigration() {
     () => tracks.filter((track) => track.title.trim() && normalizeIsrc(track.isrc).length === 12).length,
     [tracks],
   );
+
+  const spotifyMatchReport = useMemo(() => {
+    if (!selectedSpotifyRelease) return [];
+    const spotifyArtists = (selectedSpotifyRelease.artists || []).map((artist) => artist.name).filter(Boolean).join(', ');
+    const spotifyTracks = selectedSpotifyRelease.tracks || [];
+    const enteredIsrcs = tracks.map((track) => normalizeIsrc(track.isrc));
+    const spotifyIsrcs = spotifyTracks.map((track) => normalizeIsrc(track.isrc));
+    return [
+      { label: 'Release title', value: releaseTitle || 'Missing', status: normalizeMatchText(releaseTitle) === normalizeMatchText(selectedSpotifyRelease.name) ? 'match' : releaseTitle ? 'review' : 'missing' },
+      { label: 'Primary artist', value: primaryArtist || 'Missing', status: normalizeMatchText(primaryArtist) === normalizeMatchText(spotifyArtists) ? 'match' : primaryArtist ? 'review' : 'missing' },
+      { label: 'UPC / EAN', value: upc || 'Missing', status: normalizeUpc(upc) && normalizeUpc(upc) === normalizeUpc(selectedSpotifyRelease.upc) ? 'match' : upc ? 'review' : 'missing' },
+      { label: 'Original release date', value: originalReleaseDate || 'Missing', status: originalReleaseDate === selectedSpotifyRelease.release_date ? 'match' : originalReleaseDate ? 'review' : 'missing' },
+      { label: 'Track count', value: `${tracks.length} entered · ${spotifyTracks.length} on Spotify`, status: tracks.length === spotifyTracks.length ? 'match' : 'review' },
+      { label: 'Track ISRCs', value: `${enteredIsrcs.filter((isrc) => spotifyIsrcs.includes(isrc)).length} of ${spotifyIsrcs.length} match`, status: enteredIsrcs.length === spotifyIsrcs.length && enteredIsrcs.every((isrc) => spotifyIsrcs.includes(isrc)) ? 'match' : 'review' },
+    ];
+  }, [originalReleaseDate, primaryArtist, releaseTitle, selectedSpotifyRelease, tracks, upc]);
 
   const updateTrack = (key, field, value) => {
     setTracks((current) => current.map((track) => (
@@ -484,6 +501,15 @@ export default function CatalogMigration() {
                       <span className="min-w-0"><span className="block truncate text-xs font-medium text-white group-hover:text-[#d8caff]">{album.name}</span><span className="mt-1 block truncate text-[11px] capitalize text-gray-500">{album.album_type} · {album.release_date || 'Date unavailable'}</span></span>
                     </button>
                   ))}
+                </div>
+              </div>
+            )}
+
+            {selectedSpotifyRelease && (
+              <div className="mt-5 rounded-xl border border-[#66a8ff]/20 bg-[#66a8ff]/[0.06] p-4">
+                <div className="flex items-start gap-3"><Info className="mt-0.5 h-4 w-4 shrink-0 text-[#66a8ff]" /><div><p className="text-sm font-semibold text-white">Spotify match report</p><p className="mt-1 text-xs leading-5 text-gray-400">Use this as a review aid. It does not replace rights confirmation or the original files.</p></div></div>
+                <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {spotifyMatchReport.map((item) => <div key={item.label} className="rounded-lg border border-white/10 bg-black/20 px-3 py-2"><div className="flex items-center justify-between gap-2"><span className="text-xs text-gray-400">{item.label}</span><span className={`text-[11px] font-medium ${item.status === 'match' ? 'text-emerald-300' : item.status === 'missing' ? 'text-amber-200' : 'text-amber-300'}`}>{item.status === 'match' ? 'Match' : item.status === 'missing' ? 'Missing' : 'Review'}</span></div><p className="mt-1 truncate text-xs text-white" title={item.value}>{item.value}</p></div>)}
                 </div>
               </div>
             )}
