@@ -392,10 +392,35 @@ export default function CatalogMigration() {
             )}
 
             {selectedSpotifyRelease && (
-              <div className="mt-4 flex items-center gap-4 rounded-xl border border-[#1ed760]/30 bg-[#1ed760]/10 p-3">
-                {selectedSpotifyRelease.image_url && <img src={selectedSpotifyRelease.image_url} alt="" className="h-16 w-16 rounded-lg object-cover" />}
-                <div className="min-w-0 flex-1"><p className="text-xs uppercase tracking-[0.16em] text-[#1ed760]">Selected release</p><p className="truncate font-medium text-white">{selectedSpotifyRelease.name}</p><p className="truncate text-sm text-gray-400">{(selectedSpotifyRelease.artists || []).map((artist) => artist.name).join(', ')}</p></div>
-                <button type="button" onClick={() => setSelectedSpotifyRelease(null)} className="text-xs text-gray-400 hover:text-white">Clear</button>
+              <div className="mt-5 grid gap-5 rounded-xl border border-white/10 bg-black/20 p-4 lg:grid-cols-[220px_minmax(0,1fr)] lg:p-5">
+                <div>
+                  <div className="aspect-square overflow-hidden rounded-xl border border-white/10 bg-white/5">
+                    {selectedSpotifyRelease.image_url && <img src={selectedSpotifyRelease.image_url} alt="" className="h-full w-full object-cover" />}
+                  </div>
+                  <p className="mt-3 text-xs uppercase tracking-[0.16em] text-[#1ed760]">Selected release</p>
+                  <p className="mt-1 truncate font-medium text-white">{selectedSpotifyRelease.name}</p>
+                  <p className="truncate text-sm text-gray-400">{(selectedSpotifyRelease.artists || []).map((artist) => artist.name).join(', ')}</p>
+                  <button type="button" onClick={() => { setSelectedSpotifyRelease(null); setTransferStep(2); }} className="mt-3 text-xs text-[#b9a0ff] hover:text-white">Back to releases</button>
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-semibold text-white">Review this release</p>
+                      <p className="mt-1 text-xs leading-5 text-gray-500">Spotify supplies the match. Confirm the catalog details and add your original assets before submission.</p>
+                    </div>
+                    <span className="rounded-full border border-[#1ed760]/30 bg-[#1ed760]/10 px-3 py-1 text-xs text-[#7eeaa0]">Spotify match</span>
+                  </div>
+                  <div className="mt-4 divide-y divide-white/10 overflow-hidden rounded-xl border border-white/10">
+                    {(selectedSpotifyRelease.tracks || []).map((track, index) => (
+                      <div key={track.id || track.key || `${track.title}-${index}`} className="flex flex-wrap items-center gap-3 bg-white/[0.02] px-3 py-3 sm:px-4">
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#8b5cf6]/20 text-xs text-[#d8caff]">{index + 1}</span>
+                        <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-white">{track.title}</p><p className="mt-1 text-xs text-gray-500">{track.isrc ? `ISRC ${track.isrc}` : 'ISRC needs confirmation'}{track.is_explicit ? ' · Explicit' : ''}</p></div>
+                        <span className="rounded-md border border-amber-400/20 bg-amber-400/10 px-2 py-1 text-[11px] text-amber-200">Original audio required</span>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-3 text-xs leading-5 text-gray-500">Artwork and audio are never copied from Spotify. You will upload the exact original files in the release editor after creating this draft.</p>
+                </div>
               </div>
             )}
 
