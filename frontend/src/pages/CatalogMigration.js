@@ -178,6 +178,11 @@ export default function CatalogMigration() {
     }
   };
 
+  const switchSpotifyRelease = async (album) => {
+    setSelectedSpotifyAlbums([album]);
+    await chooseSpotifyRelease(album);
+  };
+
   const resetSpotifySelection = () => {
     setSelectedSpotifyArtist(null);
     setSelectedSpotifyRelease(null);
@@ -462,6 +467,23 @@ export default function CatalogMigration() {
                   </div>
                   <input ref={audioInputRef} type="file" accept="audio/wav,audio/x-wav,audio/flac,audio/mpeg" className="hidden" onChange={handleAudioFile} />
                   <p className="mt-3 text-xs leading-5 text-gray-500">Artwork and audio are never copied from Spotify. Selected original audio files will be attached when this transfer draft is created; artwork, credits, and any remaining assets continue in the release editor.</p>
+                </div>
+              </div>
+            )}
+
+            {selectedSpotifyRelease && spotifyAlbums.length > 1 && (
+              <div className="mt-5 border-t border-white/10 pt-5">
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <div><p className="text-sm font-semibold text-white">Other releases from {selectedSpotifyArtist?.name}</p><p className="mt-1 text-xs text-gray-500">Switch releases here without starting the search over.</p></div>
+                  <span className="text-xs text-gray-500">{spotifyAlbums.length - 1} more</span>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {spotifyAlbums.filter((album) => album.id !== selectedSpotifyRelease.id).slice(0, 8).map((album) => (
+                    <button type="button" key={album.id} onClick={() => switchSpotifyRelease(album)} className="group flex items-center gap-3 rounded-xl border border-white/10 bg-black/20 p-2 text-left transition hover:border-[#8b5cf6]/70 hover:bg-white/5">
+                      <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-white/5">{album.image_url && <img src={album.image_url} alt="" className="h-full w-full object-cover" />}</div>
+                      <span className="min-w-0"><span className="block truncate text-xs font-medium text-white group-hover:text-[#d8caff]">{album.name}</span><span className="mt-1 block truncate text-[11px] capitalize text-gray-500">{album.album_type} · {album.release_date || 'Date unavailable'}</span></span>
+                    </button>
+                  ))}
                 </div>
               </div>
             )}
