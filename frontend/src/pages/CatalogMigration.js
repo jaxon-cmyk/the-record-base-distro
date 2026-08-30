@@ -82,12 +82,14 @@ export default function CatalogMigration() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [spotifyQuery, setSpotifyQuery] = useState('');
+  const [spotifyReleaseQuery, setSpotifyReleaseQuery] = useState('');
   const [spotifyArtists, setSpotifyArtists] = useState([]);
   const [spotifyAlbums, setSpotifyAlbums] = useState([]);
   const [selectedSpotifyArtist, setSelectedSpotifyArtist] = useState(null);
   const [selectedSpotifyRelease, setSelectedSpotifyRelease] = useState(null);
   const [spotifyLoading, setSpotifyLoading] = useState(false);
   const [spotifyError, setSpotifyError] = useState('');
+  const [transferStep, setTransferStep] = useState(1);
 
   useEffect(() => {
     const query = spotifyQuery.trim();
@@ -117,6 +119,8 @@ export default function CatalogMigration() {
     setSpotifyArtists([]);
     setSpotifyAlbums([]);
     setSelectedSpotifyRelease(null);
+    setSpotifyReleaseQuery('');
+    setTransferStep(2);
     setSpotifyLoading(true);
     setSpotifyError('');
     try {
@@ -136,6 +140,7 @@ export default function CatalogMigration() {
       const { data } = await releasesAPI.searchSpotifyTransferCatalog({ kind: 'release', spotify_id: album.id });
       const release = data.release;
       setSelectedSpotifyRelease(release);
+      setTransferStep(3);
       setReleaseTitle(release.name || '');
       setPrimaryArtist((release.artists || []).map((artist) => artist.name).filter(Boolean).join(', '));
       setReleaseFormat(release.album_type === 'album' ? 'Album' : release.album_type === 'compilation' ? 'Compilation' : 'Single');
@@ -158,7 +163,15 @@ export default function CatalogMigration() {
     setSpotifyAlbums([]);
     setSpotifyArtists([]);
     setSpotifyQuery('');
+    setSpotifyReleaseQuery('');
+    setTransferStep(1);
   };
+
+  const filteredSpotifyAlbums = useMemo(() => {
+    const query = spotifyReleaseQuery.trim().toLowerCase();
+    if (!query) return spotifyAlbums;
+    return spotifyAlbums.filter((album) => String(album.name || '').toLowerCase().includes(query));
+  }, [spotifyAlbums, spotifyReleaseQuery]);
 
   const completedTrackCount = useMemo(
     () => tracks.filter((track) => track.title.trim() && normalizeIsrc(track.isrc).length === 12).length,
@@ -299,20 +312,18 @@ export default function CatalogMigration() {
               </div>
               <div>
                 <p className="text-xs uppercase tracking-[0.18em] text-[#b9a0ff]">Spotify catalog match</p>
-                <h2 className="mt-1 font-unbounded text-lg text-white">Find the release you want to transfer</h2>
-                <p className="mt-1 text-sm leading-6 text-gray-400">Search Spotify to prefill the release details. You will still review every field and upload the original assets yourself.</p>
+                <h2 className="mt-1 font-unbounded text-lg text-white">{selectedSpotifyArtist ? `Choose a release from ${selectedSpotifyArtist.name}` : 'Find the release you want to transfer'}</h2>
+                <p className="mt-1 text-sm leading-6 text-gray-400">{selectedSpotifyArtist ? 'Select the release to import into your editable transfer draft.' : 'Search Spotify for your artist, then choose the release you want to move.'}</p>
               </div>
             </div>
 
             <div className="relative">
               <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[#9c7cff]" />
-              <Input
-                value={spotifyQuery}
-                onChange={(event) => { setSpotifyQuery(event.target.value); setSelectedSpotifyArtist(null); setSpotifyAlbums([]); setSelectedSpotifyRelease(null); }}
-                placeholder="Search for an artist on Spotify"
-                className="h-12 border-[#8b5cf6]/60 bg-black/25 pl-12 text-white placeholder:text-gray-500"
-                aria-label="Search Spotify artists"
-              />
+              {!selectedSpotifyArtist ? (
+                <Input value={spotifyQuery} onChange={(event) => { setSpotifyQuery(event.target.value); setSelectedSpotifyArtist(null); setSpotifyAlbums([]); setSelectedSpotifyRelease(null); }} placeholder="Search for an artist on Spotify" className="h-12 border-[#8b5cf6]/60 bg-black/25 pl-12 text-white placeholder:text-gray-500" aria-label="Search Spotify artists" />
+              ) : (
+                <Input value={spotifyReleaseQuery} onChange={(event) => setSpotifyReleaseQuery(event.target.value)} placeholder="Search releases..." className="h-12 border-[#8b5cf6]/60 bg-black/25 pl-12 text-white placeholder:text-gray-500" aria-label="Search Spotify releases" />
+              )}
               {spotifyLoading && <Loader2 className="absolute right-4 top-1/2 h-5 w-5 -translate-y-1/2 animate-spin text-[#b9a0ff]" />}
             </div>
 
@@ -334,14 +345,14 @@ export default function CatalogMigration() {
               <div className="mt-4">
                 <div className="mb-3 flex items-center justify-between"><p className="text-sm font-medium text-white">Releases by {selectedSpotifyArtist.name}</p><button type="button" onClick={resetSpotifySelection} className="text-xs text-[#b9a0ff] hover:text-white">Change artist</button></div>
                 <div className="grid max-h-[30rem] gap-3 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
-                  {spotifyAlbums.map((album) => (
+                  {filteredSpotifyAlbums.map((album) => (
                     <button type="button" key={album.id} onClick={() => chooseSpotifyRelease(album)} className="overflow-hidden rounded-xl border border-white/10 bg-black/20 text-left transition hover:border-[#8b5cf6]/70 hover:bg-white/5">
                       {album.image_url ? <img src={album.image_url} alt="" className="aspect-square w-full object-cover" /> : <div className="aspect-square w-full bg-white/5" />}
                       <span className="block truncate px-3 pt-3 text-sm font-medium text-white">{album.name}</span><span className="block px-3 pb-3 pt-1 text-xs capitalize text-gray-500">{album.album_type} · {album.release_date || 'Release date unavailable'}</span>
                     </button>
                   ))}
                 </div>
-                {!spotifyLoading && !spotifyAlbums.length && <p className="py-8 text-center text-sm text-gray-500">No Spotify releases found for this artist.</p>}
+                {!spotifyLoading && !filteredSpotifyAlbums.length && <p className="py-8 text-center text-sm text-gray-500">No Spotify releases found for this artist.</p>}
               </div>
             )}
 
@@ -352,8 +363,12 @@ export default function CatalogMigration() {
                 <button type="button" onClick={() => setSelectedSpotifyRelease(null)} className="text-xs text-gray-400 hover:text-white">Clear</button>
               </div>
             )}
+
+            {transferStep < 3 && <div className="mt-5 flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-gray-500">Spotify only supplies a starting point. You will confirm rights and upload the original files next.</p><Button type="button" variant="outline" onClick={() => setTransferStep(3)} className="border-white/10 text-white hover:bg-white/5">Enter details manually</Button></div>}
           </section>
 
+          {transferStep === 3 && (
+          <>
           <section className="rounded-xl border border-white/10 bg-surface p-5 sm:p-6">
             <div className="mb-5 flex items-start gap-3">
               <Info className="mt-0.5 h-5 w-5 shrink-0 text-[#66a8ff]" />
@@ -503,6 +518,8 @@ export default function CatalogMigration() {
               {submitting ? 'Preparing full upload...' : 'Continue to assets and credits'}
             </Button>
           </div>
+          </>
+          )}
         </form>
       </div>
     </Layout>
