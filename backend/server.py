@@ -38705,6 +38705,10 @@ async def create_catalog_migration(payload: CatalogMigrationCreate, request: Req
         request,
         user,
         extra_fields={
+            # A migration is user-owned even when the account also has a team
+            # or billing owner. This keeps the draft visible in the creator's
+            # Music catalog immediately after the migration is created.
+            "user_id": resolve_user_record_id(user.get("_id")),
             "is_catalog_migration": True,
             "catalog_migration_status": "draft_needs_assets",
             "catalog_migration_current_distributor": current_distributor,
