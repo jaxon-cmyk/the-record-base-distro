@@ -1,17 +1,20 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
   Disc3,
+  FileAudio,
   Info,
   Loader2,
+  Pencil,
   Plus,
   Search,
   ShieldCheck,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import { Layout } from '../components/Layout';
 import { Button } from '../components/ui/button';
@@ -91,6 +94,12 @@ export default function CatalogMigration() {
   const [spotifyLoading, setSpotifyLoading] = useState(false);
   const [spotifyError, setSpotifyError] = useState('');
   const [transferStep, setTransferStep] = useState(1);
+  const [trackAudioFiles, setTrackAudioFiles] = useState({});
+  const [pendingAudioTrackKey, setPendingAudioTrackKey] = useState(null);
+  const [editingTrackKey, setEditingTrackKey] = useState(null);
+  const [editTrackTab, setEditTrackTab] = useState('information');
+  const [editTrackDraft, setEditTrackDraft] = useState(null);
+  const audioInputRef = useRef(null);
 
   useEffect(() => {
     const query = spotifyQuery.trim();
@@ -202,6 +211,30 @@ export default function CatalogMigration() {
     )));
   };
 
+  const openTrackEditor = (track) => {
+    setEditingTrackKey(track.key);
+    setEditTrackTab('information');
+    setEditTrackDraft({ title: track.title || '', version: track.version || '', isExplicit: Boolean(track.isExplicit ?? track.is_explicit), isInstrumental: Boolean(track.isInstrumental ?? track.is_instrumental) });
+  };
+
+  const saveTrackEditor = () => {
+    if (!editingTrackKey || !editTrackDraft) return;
+    setTracks((current) => current.map((track) => (track.key === editingTrackKey ? { ...track, ...editTrackDraft } : track)));
+    setEditingTrackKey(null);
+    setEditTrackDraft(null);
+  };
+
+  const chooseAudioFile = (trackKey) => {
+    setPendingAudioTrackKey(trackKey);
+    audioInputRef.current?.click();
+  };
+
+  const handleAudioFile = (event) => {
+    const [file] = Array.from(event.target.files || []);
+    if (file && pendingAudioTrackKey) setTrackAudioFiles((current) => ({ ...current, [pendingAudioTrackKey]: file }));
+    event.target.value = '';
+  };
+
   const addTrack = () => setTracks((current) => [...current, makeTrack()]);
 
   const removeTrack = (key) => {
@@ -261,6 +294,12 @@ export default function CatalogMigration() {
           spotify_artist_id: selectedSpotifyArtist?.id || undefined, notes: notes.trim() || undefined,
           tracks: releaseTracks.map((track) => ({ title: track.title.trim(), version: track.version?.trim() || undefined, isrc: normalizeIsrc(track.isrc), is_explicit: Boolean(track.isExplicit ?? track.is_explicit), is_instrumental: Boolean(track.isInstrumental ?? track.is_instrumental) })),
         });
+        if (release?.id === selectedSpotifyRelease?.id) {
+          for (const [trackIndex, track] of releaseTracks.entries()) {
+            const audioFile = trackAudioFiles[track.key];
+            if (audioFile) await releasesAPI.uploadTrackAudio(data.id, trackIndex + 1, audioFile);
+          }
+        }
         created.push(data);
       }
       const firstCreated = created[0];
@@ -411,15 +450,31 @@ export default function CatalogMigration() {
                     <span className="rounded-full border border-[#1ed760]/30 bg-[#1ed760]/10 px-3 py-1 text-xs text-[#7eeaa0]">Spotify match</span>
                   </div>
                   <div className="mt-4 divide-y divide-white/10 overflow-hidden rounded-xl border border-white/10">
-                    {(selectedSpotifyRelease.tracks || []).map((track, index) => (
+                    {(tracks || []).map((track, index) => (
                       <div key={track.id || track.key || `${track.title}-${index}`} className="flex flex-wrap items-center gap-3 bg-white/[0.02] px-3 py-3 sm:px-4">
                         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#8b5cf6]/20 text-xs text-[#d8caff]">{index + 1}</span>
-                        <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-white">{track.title}</p><p className="mt-1 text-xs text-gray-500">{track.isrc ? `ISRC ${track.isrc}` : 'ISRC needs confirmation'}{track.is_explicit ? ' · Explicit' : ''}</p></div>
-                        <span className="rounded-md border border-amber-400/20 bg-amber-400/10 px-2 py-1 text-[11px] text-amber-200">Original audio required</span>
+                        <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-white">{track.title}</p><p className="mt-1 text-xs text-gray-500">{track.isrc ? `ISRC ${track.isrc}` : 'ISRC needs confirmation'}{(track.isExplicit ?? track.is_explicit) ? ' · Explicit' : ''}</p></div>
+                        {trackAudioFiles[track.key] ? <span className="rounded-md border border-emerald-400/20 bg-emerald-400/10 px-2 py-1 text-[11px] text-emerald-200">{trackAudioFiles[track.key].name}</span> : <span className="rounded-md border border-amber-400/20 bg-amber-400/10 px-2 py-1 text-[11px] text-amber-200">Original audio required</span>}
+                        <Button type="button" variant="outline" size="sm" onClick={() => chooseAudioFile(track.key)} className="border-white/10 text-white hover:bg-white/5"><FileAudio className="h-3.5 w-3.5" />{trackAudioFiles[track.key] ? 'Replace audio' : 'Upload audio'}</Button>
+                        <Button type="button" variant="outline" size="sm" onClick={() => openTrackEditor(track)} className="border-white/10 text-white hover:bg-white/5"><Pencil className="h-3.5 w-3.5" />Edit</Button>
                       </div>
                     ))}
                   </div>
-                  <p className="mt-3 text-xs leading-5 text-gray-500">Artwork and audio are never copied from Spotify. You will upload the exact original files in the release editor after creating this draft.</p>
+                  <input ref={audioInputRef} type="file" accept="audio/wav,audio/x-wav,audio/flac,audio/mpeg" className="hidden" onChange={handleAudioFile} />
+                  <p className="mt-3 text-xs leading-5 text-gray-500">Artwork and audio are never copied from Spotify. Selected original audio files will be attached when this transfer draft is created; artwork, credits, and any remaining assets continue in the release editor.</p>
+                </div>
+              </div>
+            )}
+
+            {editingTrackKey && editTrackDraft && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Edit track">
+                <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-white/10 bg-[#15151d] shadow-2xl">
+                  <div className="flex items-start justify-between border-b border-white/10 p-6"><div><p className="text-xs uppercase tracking-[0.18em] text-[#b9a0ff]">Track editor</p><h3 className="mt-1 font-unbounded text-xl text-white">Edit track</h3><p className="mt-1 text-sm text-gray-400">Review the metadata before the release is submitted.</p></div><button type="button" onClick={() => setEditingTrackKey(null)} className="rounded-full p-2 text-gray-400 hover:bg-white/10 hover:text-white" aria-label="Close track editor"><X className="h-5 w-5" /></button></div>
+                  <div className="grid grid-cols-4 border-b border-white/10">{[['information', 'Information'], ['artists', 'Artists'], ['writers', 'Writers'], ['credits', 'Additional Credits']].map(([key, label]) => <button type="button" key={key} onClick={() => setEditTrackTab(key)} className={`border-b-2 px-3 py-4 text-xs font-medium ${editTrackTab === key ? 'border-[#8b5cf6] text-[#b9a0ff]' : 'border-transparent text-gray-400 hover:text-white'}`}>{label}</button>)}</div>
+                  <div className="p-6">
+                    {editTrackTab === 'information' ? <div className="space-y-4"><label className="block space-y-2"><FieldLabel>Title</FieldLabel><Input value={editTrackDraft.title} onChange={(event) => setEditTrackDraft((current) => ({ ...current, title: event.target.value }))} className="border-white/10 bg-black/20 text-white" /></label><label className="block space-y-2"><FieldLabel>Version</FieldLabel><Input value={editTrackDraft.version} onChange={(event) => setEditTrackDraft((current) => ({ ...current, version: event.target.value }))} placeholder="Radio Edit, Remix..." className="border-white/10 bg-black/20 text-white" /></label><div className="flex flex-wrap gap-5"><label className="flex items-center gap-2 text-sm text-gray-300"><Checkbox checked={editTrackDraft.isExplicit} onCheckedChange={(checked) => setEditTrackDraft((current) => ({ ...current, isExplicit: Boolean(checked) }))} />Explicit lyrics</label><label className="flex items-center gap-2 text-sm text-gray-300"><Checkbox checked={editTrackDraft.isInstrumental} onCheckedChange={(checked) => setEditTrackDraft((current) => ({ ...current, isInstrumental: Boolean(checked) }))} />Instrumental</label></div></div> : <div className="rounded-xl border border-white/10 bg-black/20 p-8 text-center"><Users className="mx-auto h-7 w-7 text-[#b9a0ff]" /><p className="mt-3 text-sm text-white">{editTrackTab === 'artists' ? 'Add primary and featured artists in the full release editor.' : editTrackTab === 'writers' ? 'Add songwriter and writer roles in the full release editor.' : 'Add producers and other credits in the full release editor.'}</p><p className="mt-2 text-xs leading-5 text-gray-500">This transfer screen keeps Spotify as a matching reference and does not invent credit information.</p></div>}
+                  </div>
+                  <div className="flex justify-end gap-3 border-t border-white/10 p-5"><Button type="button" variant="outline" onClick={() => setEditingTrackKey(null)} className="border-white/10 text-white hover:bg-white/5">Cancel</Button><Button type="button" onClick={saveTrackEditor} className="bg-[#8b5cf6] text-white hover:bg-[#7c4dff]">Save changes</Button></div>
                 </div>
               </div>
             )}
