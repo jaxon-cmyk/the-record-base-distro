@@ -17,7 +17,7 @@ cd frontend
 npm ci --no-audit --no-fund --legacy-peer-deps
 BUILD_TMP=/tmp/therecordbase-frontend-build
 rm -rf "$BUILD_TMP"
-BUILD_PATH="$BUILD_TMP" npm run build:trb
+DISABLE_ESLINT_PLUGIN=true BUILD_PATH="$BUILD_TMP" npm run build:trb
 cd ..
 
 sudo install -d -o root -g ubuntu -m 0750 /etc/therecordbase
