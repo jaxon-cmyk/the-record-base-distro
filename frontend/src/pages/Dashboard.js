@@ -66,6 +66,16 @@ function AccountPlanBadge({ plan }) {
 const FREE_ARTIST_DELIVERY_STORES = ['TikTok', 'Instagram', 'Facebook', 'YouTube / YouTube Music'];
 const FREE_ARTIST_UPGRADE_CODE = 'JaxonWest';
 const FREE_ARTIST_NOTICE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const RELEASE_REVIEW_TIMELINES = [
+  ['Artist', '5–7 days'],
+  ['Musician', '2–7 days'],
+  ['Musician Pro', '2–3 days'],
+  ['Label / API Portal', 'Within 24 hours'],
+  ['Enterprise', 'Within 24 hours after onboarding approval'],
+  ['TRB Select', 'Priority handling; timing confirmed by the partnership team'],
+  ['Priority account', 'Within the day'],
+  ['Priority VIP', 'Within 12 hours'],
+];
 
 export default function Dashboard() {
   const { user, refreshUser } = useAuth();
@@ -1041,6 +1051,41 @@ export default function Dashboard() {
                   </Button>
                 </a>
               </div>
+            </motion.div>
+
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.3, delay: 0.5 }}
+              className="mt-6 rounded-lg border border-[#0070f3]/20 bg-[#0070f3]/5 p-6"
+              data-testid="release-review-timelines"
+            >
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Release review timelines</p>
+                  <h2 className="mt-2 font-unbounded text-xl font-semibold text-white">Know what happens after you submit</h2>
+                </div>
+                <div className="text-left sm:text-right">
+                  <p className="text-xs uppercase tracking-[0.16em] text-gray-500">Current plan</p>
+                  <p className="mt-1 text-sm font-semibold text-white">{formatPlanName(effectivePlan || 'artist')}</p>
+                </div>
+              </div>
+
+              <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {RELEASE_REVIEW_TIMELINES.map(([label, estimate]) => (
+                  <div key={label} className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                    <p className="text-sm font-medium text-white">{label}</p>
+                    <p className="mt-1 text-sm text-[#9fc8ff]">{estimate}</p>
+                  </div>
+                ))}
+              </div>
+
+              <p className="mt-5 text-sm leading-6 text-gray-300">
+                These are typical TRB review targets for complete submissions. Priority VIP accounts are reviewed within 12 hours, and Priority accounts are reviewed within the day. Rights, metadata, artwork, audio, or compliance issues may require more time or corrections.
+              </p>
+              <p className="mt-2 text-xs leading-5 text-gray-500">
+                TRB review happens before delivery. Stores control their own processing and go-live timing after a release is approved and delivered.
+              </p>
             </motion.div>
           </>
         )}

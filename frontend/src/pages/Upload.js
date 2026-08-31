@@ -446,18 +446,18 @@ function CMGUploadShell({ children }) {
   );
 }
 
-const getReviewQueueDetails = (accountPriorityLevel, hasPriorityRelease) => {
+const getReviewQueueDetails = (accountPriorityLevel, hasPriorityRelease, entitlementPlan = 'artist') => {
   const accountLevel = (accountPriorityLevel || 'default').trim().toLowerCase();
   if (accountLevel === 'vip') {
     return {
-      estimate: '1-2 Days',
+      estimate: 'Within 12 Hours',
       status: 'Priority VIP Review',
       description: 'Your Priority VIP account is routed to the fastest review lane once submitted.',
     };
   }
   if (accountLevel === 'priority' || hasPriorityRelease) {
     return {
-      estimate: '1-3 Days',
+      estimate: 'Within the Day',
       status: 'Priority Review',
       description: hasPriorityRelease
         ? 'This release is flagged for priority handling once checkout clears.'
@@ -465,7 +465,7 @@ const getReviewQueueDetails = (accountPriorityLevel, hasPriorityRelease) => {
     };
   }
   return {
-    estimate: '1-7 Days',
+    estimate: entitlementPlan === 'musician' ? '2-7 Days' : entitlementPlan === 'musician_pro' ? '2-3 Days' : '5-7 Days',
     status: 'Standard Review',
     description: 'We will email you if anything needs to be corrected before delivery.',
   };
@@ -1268,7 +1268,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const asapRelease24HourApproval = ASAP_RELEASE_24_HOUR_PLANS.has(entitlementPlan);
   const asapReleasePlanLabel = formatPlanName(entitlementPlan || user?.plan || 'artist');
   const priorityReleaseSelected = priorityReleaseActive || priorityReleaseRequested;
-  const reviewQueueDetails = getReviewQueueDetails(user?.account_priority_level, priorityReleaseSelected);
+  const reviewQueueDetails = getReviewQueueDetails(user?.account_priority_level, priorityReleaseSelected, entitlementPlan);
   const coverSongLicenseActive = (existingRelease?.cover_song_license_payment_status || '').trim().toLowerCase() === 'paid';
   const videoUploadLockedMessage = !vevoChannelReady
     ? currentVevoChannelAction === 'create'
@@ -4438,7 +4438,9 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     {asapReleaseIncluded
                       ? asapRelease24HourApproval
                         ? 'Label, API Portal, and Enterprise releases are routed for approval within 24 hours.'
-                        : 'Musician Pro releases are routed for approval within the day or next day.'
+                        : entitlementPlan === 'musician_pro'
+                          ? 'Musician Pro releases are routed for approval in 2-3 days.'
+                          : 'TRB Select releases receive priority handling; timing is confirmed by the partnership team.'
                       : 'Artist and Musician plans can add ASAP review for $1 to move this release up to the Musician Pro review level.'}
                   </p>
                   <p className="mt-2 text-xs text-gray-400">

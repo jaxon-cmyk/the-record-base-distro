@@ -8242,7 +8242,9 @@ async def spotify_get_transfer_catalog(kind: str, query: Optional[str] = None, s
         albums = []
         seen_ids = set()
         offset = 0
-        while offset < 50:
+        # Continue through the artist's complete album/single catalog while
+        # keeping a generous upper bound for unusually large discographies.
+        while offset < 500:
             result = await spotify_get_json(
                 f"https://api.spotify.com/v1/artists/{quote_plus(spotify_id)}/albums?include_groups=album,single,compilation&limit=10&offset={offset}&market=US",
                 access_token,

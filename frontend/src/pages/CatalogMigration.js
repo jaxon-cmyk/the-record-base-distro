@@ -101,6 +101,8 @@ export default function CatalogMigration() {
   const [editingTrackKey, setEditingTrackKey] = useState(null);
   const [editTrackTab, setEditTrackTab] = useState('information');
   const [editTrackDraft, setEditTrackDraft] = useState(null);
+  const [catalogScan, setCatalogScan] = useState(null);
+  const [catalogScanning, setCatalogScanning] = useState(false);
   const audioInputRef = useRef(null);
 
   useEffect(() => {
@@ -155,6 +157,50 @@ export default function CatalogMigration() {
   const loadSpotifyRelease = async (album) => {
     const { data } = await releasesAPI.searchSpotifyTransferCatalog({ kind: 'release', spotify_id: album.id });
     return data.release;
+  };
+
+  const scanEntireArtistCatalog = async () => {
+    if (!selectedSpotifyArtist || !spotifyAlbums.length) return;
+    setCatalogScanning(true);
+    setSpotifyError('');
+    try {
+      const [{ data: existingReleases }, releaseDetails] = await Promise.all([
+        releasesAPI.getAll(undefined, true, 500),
+        Promise.all(spotifyAlbums.map(async (album) => ({ album, release: await loadSpotifyRelease(album) }))),
+      ]);
+      const existing = Array.isArray(existingReleases) ? existingReleases : [];
+      const items = releaseDetails.map(({ album, release }) => {
+        const spotifyUpc = normalizeUpc(release?.upc || album.upc);
+        const spotifyIsrcs = new Set((release?.tracks || []).map((track) => normalizeIsrc(track.isrc)).filter(Boolean));
+        const match = existing.find((candidate) => {
+          const candidateUpc = normalizeUpc(candidate.upc || candidate.original_upc);
+          const candidateIsrcs = (candidate.tracks || []).map((track) => normalizeIsrc(track.isrc)).filter(Boolean);
+          return (spotifyUpc && candidateUpc === spotifyUpc) || candidateIsrcs.some((isrc) => spotifyIsrcs.has(isrc));
+        });
+        return {
+          album,
+          release,
+          status: match ? 'existing' : 'new',
+          matchedRelease: match || null,
+          selected: !match,
+        };
+      });
+      setCatalogScan({ items, existingCount: items.filter((item) => item.status === 'existing').length, newCount: items.filter((item) => item.status === 'new').length });
+      const newAlbums = items.filter((item) => item.status === 'new').map((item) => item.album);
+      setSelectedSpotifyAlbums(newAlbums);
+      if (newAlbums.length) await chooseSpotifyRelease(newAlbums[0]);
+    } catch (err) {
+      setSpotifyError(err.response?.data?.detail || err.message || 'Could not scan this artist catalog.');
+    } finally {
+      setCatalogScanning(false);
+    }
+  };
+
+  const toggleCatalogImport = (albumId) => {
+    if (!catalogScan) return;
+    const items = catalogScan.items.map((item) => item.album.id === albumId && item.status === 'new' ? { ...item, selected: !item.selected } : item);
+    setCatalogScan({ ...catalogScan, items });
+    setSelectedSpotifyAlbums(items.filter((item) => item.selected).map((item) => item.album));
   };
 
   const chooseSpotifyRelease = async (album) => {
@@ -437,7 +483,21 @@ export default function CatalogMigration() {
             {selectedSpotifyArtist && !selectedSpotifyRelease && (
               <div className="mt-4 grid gap-5 lg:grid-cols-[minmax(0,1fr)_250px]">
                 <div>
-                  <div className="mb-3 flex items-center justify-between"><div><p className="text-sm font-medium text-white">Search and select releases</p><p className="mt-1 text-xs text-gray-500">You can select multiple releases at once.</p></div><button type="button" onClick={resetSpotifySelection} className="text-xs text-[#b9a0ff] hover:text-white">Change artist</button></div>
+                  <div className="mb-3 flex flex-wrap items-start justify-between gap-3"><div><p className="text-sm font-medium text-white">Search and select releases</p><p className="mt-1 text-xs text-gray-500">You can select multiple releases at once.</p></div><div className="flex items-center gap-3"><Button type="button" size="sm" onClick={scanEntireArtistCatalog} disabled={catalogScanning || spotifyLoading} className="bg-[#1ed760] text-black hover:bg-[#7eeaa0]"><Search className="mr-2 h-3.5 w-3.5" />{catalogScanning ? 'Scanning catalog…' : 'Scan entire catalog'}</Button><button type="button" onClick={resetSpotifySelection} className="text-xs text-[#b9a0ff] hover:text-white">Change artist</button></div></div>
+                  {catalogScan && (
+                    <div className="mb-4 rounded-xl border border-[#66a8ff]/25 bg-[#66a8ff]/[0.06] p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-sm font-semibold text-white">Catalog scan complete</p><p className="mt-1 text-xs text-gray-400">Existing releases are protected from duplicate import. Select any new releases to create editable drafts.</p></div><div className="flex gap-2 text-xs"><span className="rounded-full bg-emerald-400/10 px-2 py-1 text-emerald-200">{catalogScan.newCount} new</span><span className="rounded-full bg-white/10 px-2 py-1 text-gray-300">{catalogScan.existingCount} already in TRB</span></div></div>
+                      <div className="mt-3 max-h-64 space-y-2 overflow-y-auto">
+                        {catalogScan.items.map((item) => (
+                          <button type="button" key={item.album.id} disabled={item.status === 'existing'} onClick={() => toggleCatalogImport(item.album.id)} className={`flex w-full items-center gap-3 rounded-lg border p-2 text-left ${item.status === 'existing' ? 'cursor-default border-white/5 bg-white/[0.02] opacity-60' : item.selected ? 'border-emerald-400/40 bg-emerald-400/[0.08]' : 'border-white/10 bg-black/20 hover:bg-white/5'}`}>
+                            <div className="h-10 w-10 shrink-0 overflow-hidden rounded-md bg-white/5">{item.album.image_url && <img src={item.album.image_url} alt="" className="h-full w-full object-cover" />}</div>
+                            <span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium text-white">{item.album.name}</span><span className="block truncate text-[11px] text-gray-500">{item.album.album_type} · {item.album.release_date || 'Date unavailable'}</span></span>
+                            <span className={`text-[11px] font-medium ${item.status === 'existing' ? 'text-gray-500' : item.selected ? 'text-emerald-300' : 'text-gray-500'}`}>{item.status === 'existing' ? 'Already in TRB' : item.selected ? 'Selected' : 'Skipped'}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   <div className="grid max-h-[30rem] gap-3 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
                     {filteredSpotifyAlbums.map((album) => {
                       const selected = selectedSpotifyAlbums.some((item) => item.id === album.id);
