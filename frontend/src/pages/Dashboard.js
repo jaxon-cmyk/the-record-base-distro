@@ -66,6 +66,18 @@ function AccountPlanBadge({ plan }) {
 const FREE_ARTIST_DELIVERY_STORES = ['TikTok', 'Instagram', 'Facebook', 'YouTube / YouTube Music'];
 const FREE_ARTIST_UPGRADE_CODE = 'JaxonWest';
 const FREE_ARTIST_NOTICE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+const getQueueStartTime = (release) => release?.edit_submitted_at || release?.submitted_at || release?.created_at;
+const formatQueueAge = (release, now = Date.now()) => {
+  const startedAt = new Date(getQueueStartTime(release) || 0).getTime();
+  if (!startedAt || Number.isNaN(startedAt) || startedAt > now) return 'Queue time unavailable';
+  const totalMinutes = Math.floor((now - startedAt) / 60000);
+  if (totalMinutes < 60) return `${totalMinutes} min${totalMinutes === 1 ? '' : 's'} in queue`;
+  const totalHours = Math.floor(totalMinutes / 60);
+  if (totalHours < 24) return `${totalHours} hr${totalHours === 1 ? '' : 's'} in queue`;
+  const totalDays = Math.floor(totalHours / 24);
+  return `${totalDays} day${totalDays === 1 ? '' : 's'} in queue`;
+};
 const RELEASE_REVIEW_TIMELINES = [
   ['Artist', '5–7 days'],
   ['Musician', '2–7 days'],
@@ -90,6 +102,7 @@ export default function Dashboard() {
   const [complianceSaving, setComplianceSaving] = useState(false);
   const [complianceFeedback, setComplianceFeedback] = useState('');
   const [showFreeArtistNotice, setShowFreeArtistNotice] = useState(false);
+  const [queueAgeNow, setQueueAgeNow] = useState(() => Date.now());
   const canManageLabelBranding = hasBrandingAccess(user);
   const hasArtistRosterAccess = canViewRoster(user);
   const hasPrioritySupport = hasPrioritySupportAccess(user);
@@ -130,6 +143,11 @@ export default function Dashboard() {
     }, 60000);
 
     return () => window.clearInterval(refreshTimer);
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setQueueAgeNow(Date.now()), 60000);
+    return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {
@@ -746,6 +764,11 @@ export default function Dashboard() {
                         </span>
                       </div>
                       <p className="text-sm text-gray-300 mb-4">{release.helper}</p>
+                      {['pending', 'processing', 'owner_review'].includes((release.status || '').toLowerCase()) && (
+                        <p className="mb-4 text-xs font-medium text-[#9fc8ff]" data-testid={`release-queue-age-${release.id}`}>
+                          {formatQueueAge(release, queueAgeNow)}
+                        </p>
+                      )}
                       <div className="flex flex-wrap gap-2">
                         <Link to={`/upload?releaseId=${release.id}`}>
                           <Button size="sm" variant="outline" className="border-white/10 text-white hover:bg-white/5">

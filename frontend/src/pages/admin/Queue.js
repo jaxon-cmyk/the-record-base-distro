@@ -25,6 +25,17 @@ const formatPlanLabel = (plan) => (plan || 'unknown').replace(/_/g, ' ').replace
 const isPartnerOwner = (owner) => (owner?.plan || '').toLowerCase() === 'partner';
 const hasPartnerReviewLane = (owner) => isPartnerOwner(owner) && owner?.partner_review_lane_enabled !== false;
 const getAccountPriorityRank = (owner) => ({ vip: 0, priority: 1, default: 2 }[(owner?.account_priority_level || 'default').toLowerCase()] ?? 2);
+const getQueueStartTime = (release) => release?.edit_submitted_at || release?.submitted_at || release?.created_at;
+const formatQueueAge = (release, now = Date.now()) => {
+  const startedAt = new Date(getQueueStartTime(release) || 0).getTime();
+  if (!startedAt || Number.isNaN(startedAt) || startedAt > now) return 'Queue time unavailable';
+  const totalMinutes = Math.floor((now - startedAt) / 60000);
+  if (totalMinutes < 60) return `${totalMinutes} min${totalMinutes === 1 ? '' : 's'} in queue`;
+  const totalHours = Math.floor(totalMinutes / 60);
+  if (totalHours < 24) return `${totalHours} hr${totalHours === 1 ? '' : 's'} in queue`;
+  const totalDays = Math.floor(totalHours / 24);
+  return `${totalDays} day${totalDays === 1 ? '' : 's'} in queue`;
+};
 const AccountPriorityBadge = ({ level }) => {
   if (level === 'vip') {
     return (
@@ -305,6 +316,7 @@ export default function AdminQueue({ sandboxMode = false }) {
   const [approvalChecklists, setApprovalChecklists] = useState({});
   const [assistantChats, setAssistantChats] = useState({});
   const [aiSummaryLoading, setAiSummaryLoading] = useState({});
+  const [queueAgeNow, setQueueAgeNow] = useState(() => Date.now());
   const aiSummaryRequestedRef = useRef(new Set());
   const queueType = searchParams.get('type') === 'video' ? 'video' : 'music';
   const isVideoQueue = queueType === 'video';
@@ -340,6 +352,11 @@ export default function AdminQueue({ sandboxMode = false }) {
   useEffect(() => {
     loadQueue();
   }, [loadQueue]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setQueueAgeNow(Date.now()), 60000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!isVideoQueue) {
@@ -1260,6 +1277,12 @@ export default function AdminQueue({ sandboxMode = false }) {
                         SH Labs: {shLabsSignal.status === 'ai_detected' ? 'AI signal — review' : shLabsSignal.status === 'human_likely' ? 'Human-likely' : 'Scanning'}
                       </span>
                     )}
+                  </div>
+                )}
+                {!isVideoQueue && (
+                  <div className="mb-4 rounded-lg border border-[#0070f3]/20 bg-[#0070f3]/5 px-3 py-2 text-sm text-[#9fc8ff]" data-testid={`queue-age-${release.id}`}>
+                    <span className="font-semibold">Queue age:</span> {formatQueueAge(release, queueAgeNow)}
+                    {release.edit_submitted_at && <span className="ml-2 text-xs text-gray-400">(based on latest resubmission)</span>}
                   </div>
                 )}
                 {renderAutomatedReviewSummary(release)}
