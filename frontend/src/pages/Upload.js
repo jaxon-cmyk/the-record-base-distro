@@ -165,6 +165,7 @@ const videoAssetChecklist = [
 
 const aiPlanOptions = [
   { value: 'none', label: 'No AI plan' },
+  { value: 'google_flow', label: 'Google Flow' },
   { value: 'suno_premier', label: 'Suno Premier' },
   { value: 'suno_pro', label: 'Suno Pro' },
   { value: 'suno_free_basic', label: 'Suno Free/Basic' },
@@ -6164,7 +6165,11 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                             </Select>
                           </div>
                         </div>
-                        {['suno_free_basic', 'other_free'].includes(track.aiPlan) && (
+                        {track.aiUsage !== 'none' && track.aiTool && !track.aiTool.toLowerCase().includes('google flow') ? (
+                          <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs leading-5 text-red-100">
+                            AI-generated or AI-assisted material is not accepted by TRB. Google Flow is the only permitted exception under the current Terms.
+                          </p>
+                        ) : ['suno_free_basic', 'other_free'].includes(track.aiPlan) && (
                           <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-100">
                             {track.aiPlan === 'suno_free_basic'
                               ? 'Suno Free/Basic outputs are personal and non-commercial under Suno\'s terms. Submitting this release will automatically reject it.'

@@ -119,6 +119,15 @@ const getRejectTrackIndex = (release) => {
   return flaggedIndex >= 0 ? flaggedIndex : 0;
 };
 
+const NEEDS_FIXES_TEMPLATES = [
+  'AI policy: Remove AI-generated or AI-assisted material from this release. Google Flow is the only permitted exception under the current TRB Terms.',
+  'Rights review: Provide complete ownership or license information for the flagged recording, composition, beat, sample, or other material.',
+  'Metadata: Correct the release title, artist, contributor, copyright, label, language, or other metadata before resubmitting.',
+  'Artwork: Replace the artwork with a compliant, high-quality image that meets the store requirements.',
+  'Audio QC: Replace or correct the audio file so it meets playback, formatting, and quality requirements.',
+  'Store readiness: Update the release details to meet the selected store and distribution requirements.',
+];
+
 const getQueueRejectReasonPresets = (release, track) => {
   const trackNumber = track?.track_number || 1;
   const trackTitle = track?.title || `Track ${trackNumber}`;
@@ -142,6 +151,11 @@ const getQueueRejectReasonPresets = (release, track) => {
     presets.push(`Track ${trackNumber} ("${trackTitle}") needs more complete metadata or rights detail before approval. ${truncateReason(track.free_ai.reason || 'The automated review found missing or risky release details.', 100)}`.trim());
   }
 
+  const disclosedAiTool = String(track?.ai_tool || track?.aiTool || '').trim().toLowerCase();
+  if ((track?.ai_usage && track.ai_usage !== 'none' || track?.ai_generated_vocals || track?.ai_generated_instrumental || disclosedAiTool) && !disclosedAiTool.includes('google flow')) {
+    presets.push(NEEDS_FIXES_TEMPLATES[0]);
+  }
+
   if (release?.moderation_reason) {
     presets.push(truncateReason(release.moderation_reason));
   }
@@ -158,6 +172,11 @@ const getQueueRejectReasonPresets = (release, track) => {
   if (presets.length === 0) {
     presets.push(`"${releaseTitle}" needs additional review before approval.`);
     presets.push(`Track ${trackNumber} ("${trackTitle}") is not ready for release yet.`);
+  }
+
+  for (const template of NEEDS_FIXES_TEMPLATES) {
+    if (presets.length >= 4) break;
+    if (!presets.includes(template)) presets.push(template);
   }
 
   const unique = [];
@@ -1886,7 +1905,7 @@ export default function AdminQueue({ sandboxMode = false }) {
                 Tell the artist what needs to be fixed before "{selectedRelease?.title}" can move forward.
               </p>
               <div className="mb-3 rounded-lg border border-white/10 bg-black/20 p-3">
-                <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">AI-assisted presets</p>
+                <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Needs Fixes templates</p>
                 {selectedRejectTracks.length > 1 && (
                   <div className="mb-3 flex flex-wrap gap-2">
                     {selectedRejectTracks.map((track, index) => (

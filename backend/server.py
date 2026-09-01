@@ -3433,6 +3433,10 @@ SUNO_FREE_PLAN_REJECTION_REASON = (
     "Automatically rejected: Suno Free/Basic outputs are limited to personal, non-commercial use "
     "under Suno's terms and cannot be submitted for distribution or monetization."
 )
+PROHIBITED_AI_POLICY_REASON = (
+    "Automatically rejected: AI-generated or AI-assisted release material is not accepted by TRB. "
+    "Google Flow is the only permitted exception under the current Terms."
+)
 
 
 def has_suno_free_ai_plan(release: dict) -> bool:
@@ -3442,6 +3446,45 @@ def has_suno_free_ai_plan(release: dict) -> bool:
         for track in (release.get("tracks") or [])
         if isinstance(track, dict)
     )
+
+
+def is_google_flow_tool(value: Any) -> bool:
+    return "google flow" in str(value or "").strip().casefold()
+
+
+def has_prohibited_ai_material(release: dict) -> bool:
+    return any(
+        (
+            str(track.get("ai_usage") or "none").strip().casefold() != "none"
+            or bool(track.get("ai_generated_vocals"))
+            or bool(track.get("ai_generated_instrumental"))
+            or bool(track.get("ai_tool") or track.get("aiTool"))
+        )
+        and not is_google_flow_tool(track.get("ai_tool") or track.get("aiTool"))
+        for track in (release.get("tracks") or [])
+        if isinstance(track, dict)
+    )
+
+
+def prohibited_ai_policy_details(release: dict) -> dict:
+    tracks = [
+        int(track.get("track_number") or index)
+        for index, track in enumerate(release.get("tracks") or [], start=1)
+        if isinstance(track, dict)
+        and (
+            str(track.get("ai_usage") or "none").strip().casefold() != "none"
+            or bool(track.get("ai_generated_vocals"))
+            or bool(track.get("ai_generated_instrumental"))
+            or bool(track.get("ai_tool") or track.get("aiTool"))
+        )
+        and not is_google_flow_tool(track.get("ai_tool") or track.get("aiTool"))
+    ]
+    return {
+        "policy": "prohibited_ai_material",
+        "track_numbers": tracks,
+        "reason": PROHIBITED_AI_POLICY_REASON,
+        "source": "The Record Base Terms of Service, AI-Generated and AI-Assisted Music section",
+    }
 
 
 def suno_free_plan_rejection_details(release: dict) -> dict:
@@ -10438,18 +10481,21 @@ def normalize_release_ai_disclosure(track: dict, index: int) -> dict:
     ai_plan = str(track.get("ai_plan") or "unknown").strip().lower()
     if not ai_tool:
         raise HTTPException(status_code=400, detail=f"Track {index + 1} is missing the AI tool used")
-    if ai_plan not in {"suno_free_basic", "suno_pro", "suno_premier", "other_paid"}:
+    if ai_plan not in {"google_flow", "suno_free_basic", "suno_pro", "suno_premier", "other_paid"}:
         raise HTTPException(status_code=400, detail=f"Track {index + 1} must use a paid commercial AI plan or license")
-    if ai_plan in SUNO_FREE_AI_PLANS and ai_tool.casefold().startswith("suno"):
+    if is_google_flow_tool(ai_tool):
+        if ai_plan != "google_flow":
+            raise HTTPException(status_code=400, detail=f"Track {index + 1} must select Google Flow as the AI plan or license")
+    else:
         return {
             "ai_usage": ai_usage,
             "ai_tool": ai_tool,
             "ai_plan": ai_plan,
-            "ai_paid_plan_active_at_creation": False,
+            "ai_paid_plan_active_at_creation": bool(track.get("ai_paid_plan_active_at_creation")),
             "ai_generated_vocals": bool(track.get("ai_generated_vocals")),
             "ai_generated_instrumental": bool(track.get("ai_generated_instrumental")),
             "lyrics_origin": lyrics_origin,
-            "ai_rights_confirmed": False,
+            "ai_rights_confirmed": bool(track.get("ai_rights_confirmed")),
             "ai_policy_auto_reject": True,
         }
     if track.get("ai_paid_plan_active_at_creation") is not True:
@@ -19131,8 +19177,8 @@ def automated_release_system_actor() -> dict:
 async def run_automated_release_preflight(release: dict) -> dict:
     """Return deterministic reasons before an approved release can be API-delivered."""
     reasons = []
-    if has_suno_free_ai_plan(release):
-        reasons.append(SUNO_FREE_PLAN_REJECTION_REASON)
+    if has_prohibited_ai_material(release):
+        reasons.append(SUNO_FREE_PLAN_REJECTION_REASON if has_suno_free_ai_plan(release) else PROHIBITED_AI_POLICY_REASON)
     if is_video_distribution_release(release):
         reasons.append("Video releases are not eligible for the automated music delivery lane.")
     if (release.get("moderation_status") or "").strip().upper() != "CLEARED":
@@ -19376,27 +19422,29 @@ async def run_release_moderation_pipeline(release_id: str):
         if not release or not audio_targets:
             return
 
-        if has_suno_free_ai_plan(release):
+        if has_prohibited_ai_material(release):
             now = datetime.now(timezone.utc).isoformat()
-            rejection_details = suno_free_plan_rejection_details(release)
+            suno_free_plan_release = has_suno_free_ai_plan(release)
+            rejection_reason = SUNO_FREE_PLAN_REJECTION_REASON if suno_free_plan_release else PROHIBITED_AI_POLICY_REASON
+            rejection_details = suno_free_plan_rejection_details(release) if suno_free_plan_release else prohibited_ai_policy_details(release)
             rejection_result = await db.releases.update_one(
                 toolost_release_unlocked_query(release_id),
                 {
                     "$set": {
                         "status": "rejected",
                         "edit_pending_review": False,
-                        "rejection_reason": SUNO_FREE_PLAN_REJECTION_REASON,
+                        "rejection_reason": rejection_reason,
                         "rejected_at": now,
                         "rejected_by": "trb_ai_policy",
                         "moderation_status": "FLAGGED",
-                        "moderation_reason": SUNO_FREE_PLAN_REJECTION_REASON,
+                        "moderation_reason": rejection_reason,
                         "moderation_checked_at": now,
                         "moderation_details": rejection_details,
                         "updated_at": now,
                     },
                     "$push": {"moderation_history": {
                         "status": "auto_rejected",
-                        "reason": SUNO_FREE_PLAN_REJECTION_REASON,
+                        "reason": rejection_reason,
                         "checked_at": now,
                         "source": "trb_ai_policy",
                     }},
@@ -38382,7 +38430,7 @@ async def create_release_for_user(
     tracks = normalize_release_tracks(release_data, genre=release_data.genre, language=release_data.language, primary_artists=primary_artists)
     release_format = release_format or infer_toolost_release_type({"tracks": tracks})
     ai_disclosure_summary = summarize_release_ai_disclosure_from_tracks(tracks)
-    suno_free_plan_release = has_suno_free_ai_plan({"tracks": tracks})
+    prohibited_ai_release = has_prohibited_ai_material({"tracks": tracks})
     primary_track = tracks[0]
     # Guest artists and remixers are track metadata. Never promote them to the
     # release-level participant list, where they would appear on every track.
@@ -38465,8 +38513,8 @@ async def create_release_for_user(
         "priority_release_requested_at": datetime.now(timezone.utc).isoformat() if priority_release_requested else None,
         "rights_certified": rights_certified,
         **ai_disclosure_summary,
-        "ai_policy_auto_reject": suno_free_plan_release,
-        "ai_policy_rejection_reason": SUNO_FREE_PLAN_REJECTION_REASON if suno_free_plan_release else None,
+        "ai_policy_auto_reject": prohibited_ai_release,
+        "ai_policy_rejection_reason": PROHIBITED_AI_POLICY_REASON if prohibited_ai_release else None,
         "social_media_sound_pack": bool(release_data.social_media_sound_pack),
         "social_media_sound_pack_rights_confirmed": bool(release_data.social_media_sound_pack_rights_confirmed),
         "assigned_artist_key": (release_data.assigned_artist_key or "").strip() or None,
@@ -49365,11 +49413,11 @@ async def update_release(
             update_dict["featured_artists_full"] = []
             update_dict["featured_artists"] = []
 
-        suno_free_plan_release = has_suno_free_ai_plan({"tracks": update_dict["tracks"]})
-        update_dict["ai_policy_auto_reject"] = suno_free_plan_release
-        update_dict["ai_policy_rejection_reason"] = SUNO_FREE_PLAN_REJECTION_REASON if suno_free_plan_release else None
+        prohibited_ai_release = has_prohibited_ai_material({"tracks": update_dict["tracks"]})
+        update_dict["ai_policy_auto_reject"] = prohibited_ai_release
+        update_dict["ai_policy_rejection_reason"] = PROHIBITED_AI_POLICY_REASON if prohibited_ai_release else None
     else:
-        suno_free_plan_release = has_suno_free_ai_plan(release)
+        prohibited_ai_release = has_prohibited_ai_material(release)
 
     if "is_explicit" in update_dict:
         update_dict["explicit"] = bool(update_dict["is_explicit"])
@@ -49506,18 +49554,20 @@ async def update_release(
         await _delete_internal_approved_catalog_entries(release_id)
         await _delete_chromaprint_catalog_entries(release_id)
 
-    if suno_free_plan_release and not save_as_draft and not defer_review_submission:
+    if prohibited_ai_release and not save_as_draft and not defer_review_submission:
         should_resubmit_for_review = False
+        policy_rejection_reason = SUNO_FREE_PLAN_REJECTION_REASON if has_suno_free_ai_plan({**release, **update_dict}) else PROHIBITED_AI_POLICY_REASON
+        policy_rejection_details = suno_free_plan_rejection_details({**release, **update_dict}) if has_suno_free_ai_plan({**release, **update_dict}) else prohibited_ai_policy_details({**release, **update_dict})
         update_dict.update({
             "status": "rejected",
             "edit_pending_review": False,
-            "rejection_reason": SUNO_FREE_PLAN_REJECTION_REASON,
+            "rejection_reason": policy_rejection_reason,
             "rejected_at": now,
             "rejected_by": "trb_ai_policy",
             "moderation_status": "FLAGGED",
-            "moderation_reason": SUNO_FREE_PLAN_REJECTION_REASON,
+            "moderation_reason": policy_rejection_reason,
             "moderation_checked_at": now,
-            "moderation_details": suno_free_plan_rejection_details({**release, **update_dict}),
+            "moderation_details": policy_rejection_details,
             "is_exported": False,
             "exported_at": None,
         })
@@ -49531,10 +49581,10 @@ async def update_release(
             "$set": update_dict,
             **({"$push": {"moderation_history": {
                 "status": "auto_rejected",
-                "reason": SUNO_FREE_PLAN_REJECTION_REASON,
+                "reason": policy_rejection_reason,
                 "checked_at": now,
                 "source": "trb_ai_policy",
-            }}} if suno_free_plan_release and not save_as_draft and not defer_review_submission else {}),
+            }}} if prohibited_ai_release and not save_as_draft and not defer_review_submission else {}),
         },
     )
     ensure_toolost_safe_release_mutation(update_result)
@@ -49560,9 +49610,9 @@ async def update_release(
             "payment_type": "cover_song_license",
         }
 
-    if suno_free_plan_release and not save_as_draft and not defer_review_submission:
+    if prohibited_ai_release and not save_as_draft and not defer_review_submission:
         return {
-            "message": SUNO_FREE_PLAN_REJECTION_REASON,
+            "message": update_dict.get("rejection_reason") or PROHIBITED_AI_POLICY_REASON,
             "status": "rejected",
             "moderation_status": "FLAGGED",
             "auto_rejected": True,
