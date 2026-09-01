@@ -8693,6 +8693,13 @@ def build_public_upload_url(file_path: Optional[str], *, allow_streaming_media: 
     return f"{PUBLIC_API_BASE_URL}/uploads/{normalized}"
 
 
+SUPPORTED_DETECTOR_AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".mp4", ".flac", ".ogg", ".opus", ".x-wav"}
+
+
+def is_supported_detector_audio_path(file_path: Optional[str]) -> bool:
+    return bool(file_path) and Path(str(file_path)).suffix.lower() in SUPPORTED_DETECTOR_AUDIO_EXTENSIONS
+
+
 def get_release_public_artwork_url(release: Optional[dict]) -> str:
     if not release:
         return ""
@@ -8743,8 +8750,11 @@ def media_type_for_upload_path(path: Path) -> str:
         ".webp": "image/webp",
         ".mp3": "audio/mpeg",
         ".wav": "audio/wav",
+        ".x-wav": "audio/x-wav",
         ".flac": "audio/flac",
         ".m4a": "audio/mp4",
+        ".ogg": "audio/ogg",
+        ".opus": "audio/ogg",
         ".aif": "audio/aiff",
         ".aiff": "audio/aiff",
         ".pdf": "application/pdf",
@@ -33309,8 +33319,11 @@ async def serve_public_upload(category: str, filename: str):
         ".webp": "image/webp",
         ".mp3": "audio/mpeg",
         ".wav": "audio/wav",
+        ".x-wav": "audio/x-wav",
         ".flac": "audio/flac",
         ".m4a": "audio/mp4",
+        ".ogg": "audio/ogg",
+        ".opus": "audio/ogg",
         ".mp4": "video/mp4",
         ".mov": "video/quicktime",
         ".m4v": "video/x-m4v",
@@ -59481,12 +59494,18 @@ async def get_admin_queue(
     serialized_releases = []
     for release in releases:
         serialized = serialize_release(release)
-        for track in serialized.get("tracks") or []:
-            if track.get("audio_path"):
-                track["detector_audio_url"] = build_public_upload_url(
-                    track.get("audio_path"),
-                    allow_streaming_media=True,
-                )
+        for index, track in enumerate(serialized.get("tracks") or []):
+            source_track = (release.get("tracks") or [])[index] if index < len(release.get("tracks") or []) else track
+            if not isinstance(source_track, dict):
+                source_track = track
+            audio_path = track.get("audio_path") or source_track.get("audio_path")
+            if not audio_path:
+                audio_path = resolve_track_audio_path(release.get("id"), source_track)
+            if audio_path and is_supported_detector_audio_path(audio_path):
+                detector_url = build_public_upload_url(audio_path, allow_streaming_media=True)
+                if detector_url.startswith("/"):
+                    detector_url = f"{str(request.base_url).rstrip('/')}{detector_url}"
+                track["detector_audio_url"] = detector_url
         serialized["owner"] = owner_map.get(str(release.get("user_id") or ""))
         serialized_releases.append(serialized)
     return serialized_releases

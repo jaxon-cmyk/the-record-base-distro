@@ -36,6 +36,14 @@ const formatQueueAge = (release, now = Date.now()) => {
   const totalDays = Math.floor(totalHours / 24);
   return `${totalDays} day${totalDays === 1 ? '' : 's'} in queue`;
 };
+const hasDetectorAudioExtension = (value) => {
+  if (!value) return false;
+  try {
+    return /\.(mp3|wav|m4a|mp4|flac|ogg|opus|x-wav)$/i.test(new URL(value, window.location.origin).pathname);
+  } catch (error) {
+    return /\.(mp3|wav|m4a|mp4|flac|ogg|opus|x-wav)$/i.test(String(value).split(/[?#]/)[0]);
+  }
+};
 const AccountPriorityBadge = ({ level }) => {
   if (level === 'vip') {
     return (
@@ -1573,7 +1581,9 @@ export default function AdminQueue({ sandboxMode = false }) {
                         <p className="text-xs text-gray-400 mb-3">Open or copy any track link in a browser or paste it into the AI music detector.</p>
                         <div className="space-y-3">
                           {(release.tracks || []).filter((track) => track.detector_audio_url || track.audio_url).map((track, trackIndex) => {
-                            const detectorAudioUrl = track.detector_audio_url || track.audio_url;
+                            const detectorAudioUrl = track.detector_audio_url || '';
+                            const previewAudioUrl = detectorAudioUrl || track.audio_url;
+                            const detectorUrlReady = hasDetectorAudioExtension(detectorAudioUrl);
                             return (
                             <div key={track.id || `${release.id}-audio-${trackIndex}`} className="rounded-lg border border-white/10 bg-black/20 p-3">
                               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -1581,16 +1591,22 @@ export default function AdminQueue({ sandboxMode = false }) {
                                   Track {track.track_number || trackIndex + 1}{track.title ? ` • ${track.title}` : ''}
                                 </p>
                                 <div className="flex flex-wrap gap-2">
-                                  <a href={detectorAudioUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-[#66a8ff] hover:text-white">
-                                    <ExternalLink className="h-3.5 w-3.5" /> Open audio link
-                                  </a>
-                                  <button type="button" onClick={() => handleCopyAudioUrl(detectorAudioUrl)} className="text-xs text-gray-300 hover:text-white">
-                                    {copiedAudioUrl === detectorAudioUrl ? 'Copied' : 'Copy URL'}
-                                  </button>
+                                  {detectorUrlReady ? (
+                                    <>
+                                      <a href={detectorAudioUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-[#66a8ff] hover:text-white">
+                                        <ExternalLink className="h-3.5 w-3.5" /> Open detector link
+                                      </a>
+                                      <button type="button" onClick={() => handleCopyAudioUrl(detectorAudioUrl)} className="text-xs text-gray-300 hover:text-white">
+                                        {copiedAudioUrl === detectorAudioUrl ? 'Copied' : 'Copy detector URL'}
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <span className="text-xs text-amber-300">Detector URL unavailable: supported file extension required</span>
+                                  )}
                                 </div>
                               </div>
-                              <audio controls preload="none" src={detectorAudioUrl} className="mt-2 w-full h-10" />
-                              <p className="mt-2 truncate font-mono text-[11px] text-gray-500" title={detectorAudioUrl}>{detectorAudioUrl}</p>
+                              <audio controls preload="none" src={previewAudioUrl} className="mt-2 w-full h-10" />
+                              <p className="mt-2 truncate font-mono text-[11px] text-gray-500" title={detectorAudioUrl || previewAudioUrl}>{detectorAudioUrl || previewAudioUrl}</p>
                             </div>
                             );
                           })}
