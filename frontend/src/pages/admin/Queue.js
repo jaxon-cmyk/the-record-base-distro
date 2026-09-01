@@ -120,7 +120,7 @@ const getRejectTrackIndex = (release) => {
 };
 
 const NEEDS_FIXES_TEMPLATES = [
-  'AI policy: Remove AI-generated or AI-assisted material from this release. Google Flow is the only permitted exception under the current TRB Terms.',
+  'AI policy: Suno-generated or Suno-assisted music is no longer accepted, regardless of plan. Remove the Suno material before resubmitting. Google Flow is the only permitted exception under the current TRB Terms.',
   'Rights review: Provide complete ownership or license information for the flagged recording, composition, beat, sample, or other material.',
   'Metadata: Correct the release title, artist, contributor, copyright, label, language, or other metadata before resubmitting.',
   'Artwork: Replace the artwork with a compliant, high-quality image that meets the store requirements.',

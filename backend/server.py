@@ -3437,6 +3437,10 @@ PROHIBITED_AI_POLICY_REASON = (
     "Automatically rejected: AI-generated or AI-assisted release material is not accepted by TRB. "
     "Google Flow is the only permitted exception under the current Terms."
 )
+SUNO_POLICY_REJECTION_REASON = (
+    "Automatically rejected: Suno-generated or Suno-assisted music is no longer accepted by TRB, "
+    "regardless of whether it was created with a free or paid Suno plan. Google Flow is the only permitted exception."
+)
 
 
 def has_suno_free_ai_plan(release: dict) -> bool:
@@ -3450,6 +3454,14 @@ def has_suno_free_ai_plan(release: dict) -> bool:
 
 def is_google_flow_tool(value: Any) -> bool:
     return "google flow" in str(value or "").strip().casefold()
+
+
+def has_suno_ai_material(release: dict) -> bool:
+    return any(
+        str(track.get("ai_tool") or track.get("aiTool") or "").strip().casefold().startswith("suno")
+        for track in (release.get("tracks") or [])
+        if isinstance(track, dict)
+    )
 
 
 def has_prohibited_ai_material(release: dict) -> bool:
@@ -19178,7 +19190,7 @@ async def run_automated_release_preflight(release: dict) -> dict:
     """Return deterministic reasons before an approved release can be API-delivered."""
     reasons = []
     if has_prohibited_ai_material(release):
-        reasons.append(SUNO_FREE_PLAN_REJECTION_REASON if has_suno_free_ai_plan(release) else PROHIBITED_AI_POLICY_REASON)
+        reasons.append(SUNO_FREE_PLAN_REJECTION_REASON if has_suno_free_ai_plan(release) else SUNO_POLICY_REJECTION_REASON if has_suno_ai_material(release) else PROHIBITED_AI_POLICY_REASON)
     if is_video_distribution_release(release):
         reasons.append("Video releases are not eligible for the automated music delivery lane.")
     if (release.get("moderation_status") or "").strip().upper() != "CLEARED":
@@ -19425,7 +19437,7 @@ async def run_release_moderation_pipeline(release_id: str):
         if has_prohibited_ai_material(release):
             now = datetime.now(timezone.utc).isoformat()
             suno_free_plan_release = has_suno_free_ai_plan(release)
-            rejection_reason = SUNO_FREE_PLAN_REJECTION_REASON if suno_free_plan_release else PROHIBITED_AI_POLICY_REASON
+            rejection_reason = SUNO_FREE_PLAN_REJECTION_REASON if suno_free_plan_release else SUNO_POLICY_REJECTION_REASON if has_suno_ai_material(release) else PROHIBITED_AI_POLICY_REASON
             rejection_details = suno_free_plan_rejection_details(release) if suno_free_plan_release else prohibited_ai_policy_details(release)
             rejection_result = await db.releases.update_one(
                 toolost_release_unlocked_query(release_id),
@@ -38514,7 +38526,7 @@ async def create_release_for_user(
         "rights_certified": rights_certified,
         **ai_disclosure_summary,
         "ai_policy_auto_reject": prohibited_ai_release,
-        "ai_policy_rejection_reason": PROHIBITED_AI_POLICY_REASON if prohibited_ai_release else None,
+        "ai_policy_rejection_reason": SUNO_POLICY_REJECTION_REASON if has_suno_ai_material({"tracks": tracks}) else PROHIBITED_AI_POLICY_REASON if prohibited_ai_release else None,
         "social_media_sound_pack": bool(release_data.social_media_sound_pack),
         "social_media_sound_pack_rights_confirmed": bool(release_data.social_media_sound_pack_rights_confirmed),
         "assigned_artist_key": (release_data.assigned_artist_key or "").strip() or None,
@@ -49556,8 +49568,9 @@ async def update_release(
 
     if prohibited_ai_release and not save_as_draft and not defer_review_submission:
         should_resubmit_for_review = False
-        policy_rejection_reason = SUNO_FREE_PLAN_REJECTION_REASON if has_suno_free_ai_plan({**release, **update_dict}) else PROHIBITED_AI_POLICY_REASON
-        policy_rejection_details = suno_free_plan_rejection_details({**release, **update_dict}) if has_suno_free_ai_plan({**release, **update_dict}) else prohibited_ai_policy_details({**release, **update_dict})
+        policy_release = {**release, **update_dict}
+        policy_rejection_reason = SUNO_FREE_PLAN_REJECTION_REASON if has_suno_free_ai_plan(policy_release) else SUNO_POLICY_REJECTION_REASON if has_suno_ai_material(policy_release) else PROHIBITED_AI_POLICY_REASON
+        policy_rejection_details = suno_free_plan_rejection_details(policy_release) if has_suno_free_ai_plan(policy_release) else prohibited_ai_policy_details(policy_release)
         update_dict.update({
             "status": "rejected",
             "edit_pending_review": False,
