@@ -22,7 +22,7 @@ const defaultPage = {
   eyebrow: 'Master Agreement',
   title: 'Master Digital Distribution and Terms of Service Agreement',
   subtitle: null,
-  last_updated: 'Version 8.0 - Effective August 30, 2026',
+  last_updated: 'Version 8.1 - Effective August 31, 2026',
   intro: `JW Systems LLC ("The Record Base," "TRB," "we," "us," or "our") is the distributor, technology platform, and service provider for The Record Base. This Agreement governs your use of the platform, your account, your releases, your uploaded content, your royalty participation, your use of ${SOCIAL_PRODUCT_NAME}, and any distribution, Content ID, API, video, artist, label, or enterprise tools made available through the Service.`,
   badge_text: null,
   callout_title: 'Important Notice',
@@ -79,7 +79,7 @@ const defaultPage = {
     },
     {
       title: 'AI-Generated and AI-Assisted Music',
-      body: 'You must disclose whether any submitted track was created, assisted, modified, or generated using artificial intelligence tools, including Suno, Udio, Boomy, AIVA, voice cloning tools, AI stem tools, AI lyric tools, or other generative audio platforms. You may only submit AI-generated or AI-assisted music if you have the full legal right to commercially use, distribute, monetize, and license the submitted work. For AI-generated music, the work must have been generated under a plan or license that allowed commercial use at the time the work was created. Commercial use rights from an AI platform do not guarantee copyright registration, publishing ownership, YouTube Content ID eligibility, collection society acceptance, DSP acceptance, or protection from third-party claims.',
+      body: 'You must disclose whether any submitted material was created, assisted, modified, or generated using artificial intelligence. TRB does not accept releases containing AI-generated or AI-assisted music, audio, vocals, lyrics, artwork, video, or other release material from any AI tool, including Suno, Udio, Boomy, AIVA, voice cloning tools, AI stem tools, AI lyric tools, or other generative platforms. Google Flow is the sole exception, and only material actually created through Google Flow may be submitted under this exception. Any permitted Google Flow material must still comply with all rights, disclosure, store, and TRB policy requirements. Commercial-use rights from an AI platform do not guarantee copyright registration, publishing ownership, YouTube Content ID eligibility, collection society acceptance, DSP acceptance, or protection from third-party claims.',
     },
     {
       title: 'Content ID, Fingerprinting, and Rights Management',
