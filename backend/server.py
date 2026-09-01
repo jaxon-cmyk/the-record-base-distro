@@ -3470,7 +3470,7 @@ def has_prohibited_ai_material(release: dict) -> bool:
             str(track.get("ai_usage") or "none").strip().casefold() != "none"
             or bool(track.get("ai_generated_vocals"))
             or bool(track.get("ai_generated_instrumental"))
-            or bool(track.get("ai_tool") or track.get("aiTool"))
+            or bool(str(track.get("ai_tool") or track.get("aiTool") or "").strip())
         )
         and not is_google_flow_tool(track.get("ai_tool") or track.get("aiTool"))
         for track in (release.get("tracks") or [])
@@ -59481,6 +59481,12 @@ async def get_admin_queue(
     serialized_releases = []
     for release in releases:
         serialized = serialize_release(release)
+        for track in serialized.get("tracks") or []:
+            if track.get("audio_path"):
+                track["detector_audio_url"] = build_public_upload_url(
+                    track.get("audio_path"),
+                    allow_streaming_media=True,
+                )
         serialized["owner"] = owner_map.get(str(release.get("user_id") or ""))
         serialized_releases.append(serialized)
     return serialized_releases

@@ -121,6 +121,7 @@ const getRejectTrackIndex = (release) => {
 
 const NEEDS_FIXES_TEMPLATES = [
   'AI policy: Suno-generated or Suno-assisted music is no longer accepted, regardless of plan. Remove the Suno material before resubmitting. Google Flow is the only permitted exception under the current TRB Terms.',
+  'AI disclosure: An AI-related signal was found, but the tool used was not identified. Confirm the tool and applicable rights before resubmitting.',
   'Rights review: Provide complete ownership or license information for the flagged recording, composition, beat, sample, or other material.',
   'Metadata: Correct the release title, artist, contributor, copyright, label, language, or other metadata before resubmitting.',
   'Artwork: Replace the artwork with a compliant, high-quality image that meets the store requirements.',
@@ -152,7 +153,8 @@ const getQueueRejectReasonPresets = (release, track) => {
   }
 
   const disclosedAiTool = String(track?.ai_tool || track?.aiTool || '').trim().toLowerCase();
-  if ((track?.ai_usage && track.ai_usage !== 'none' || track?.ai_generated_vocals || track?.ai_generated_instrumental || disclosedAiTool) && !disclosedAiTool.includes('google flow')) {
+  const hasAiSignal = (track?.ai_usage && track.ai_usage !== 'none') || track?.ai_generated_vocals || track?.ai_generated_instrumental;
+  if (hasAiSignal && !disclosedAiTool.includes('google flow')) {
     presets.push(NEEDS_FIXES_TEMPLATES[0]);
   }
 
@@ -335,6 +337,7 @@ export default function AdminQueue({ sandboxMode = false }) {
   const [approvalChecklists, setApprovalChecklists] = useState({});
   const [assistantChats, setAssistantChats] = useState({});
   const [aiSummaryLoading, setAiSummaryLoading] = useState({});
+  const [copiedAudioUrl, setCopiedAudioUrl] = useState('');
   const [queueAgeNow, setQueueAgeNow] = useState(() => Date.now());
   const aiSummaryRequestedRef = useRef(new Set());
   const queueType = searchParams.get('type') === 'video' ? 'video' : 'music';
@@ -455,6 +458,17 @@ export default function AdminQueue({ sandboxMode = false }) {
       console.error('Failed to reject:', err);
     } finally {
       setActionLoading(false);
+    }
+  };
+
+  const handleCopyAudioUrl = async (audioUrl) => {
+    if (!audioUrl || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(audioUrl);
+      setCopiedAudioUrl(audioUrl);
+      window.setTimeout(() => setCopiedAudioUrl((current) => (current === audioUrl ? '' : current)), 1800);
+    } catch (err) {
+      console.error('Failed to copy audio URL:', err);
     }
   };
 
@@ -1249,7 +1263,6 @@ export default function AdminQueue({ sandboxMode = false }) {
         ) : (
           <div className="space-y-4">
             {filteredReleases.map((release, i) => {
-              const previewTrack = (release.tracks || []).find((track) => track.audio_url);
               const artworkUrl = release.download_artwork_url || release.artwork_url || release.artwork_external_url;
               const isVideoRelease = (release.distribution_mode || '').toLowerCase() === 'video';
               const videoPreviewUrl = release.video_preview_url || release.download_video_url;
@@ -1551,16 +1564,37 @@ export default function AdminQueue({ sandboxMode = false }) {
                           </a>
                         )}
                       </div>
-                    ) : previewTrack?.audio_url && (
+                    ) : (release.tracks || []).some((track) => track.detector_audio_url || track.audio_url) && (
                       <div className="mt-3 p-3 rounded bg-surface-elevated border border-white/5">
                         <div className="flex items-center gap-2 mb-2">
                           <Play className="w-4 h-4 text-[#66a8ff]" />
-                          <p className="text-xs text-gray-500 uppercase tracking-[0.2em]">Preview Audio</p>
+                          <p className="text-xs text-gray-500 uppercase tracking-[0.2em]">Audio &amp; AI detector links</p>
                         </div>
-                        <p className="text-xs text-gray-400 mb-2">
-                          Track {previewTrack.track_number || 1}{previewTrack.title ? ` • ${previewTrack.title}` : ''}
-                        </p>
-                        <audio controls preload="none" src={previewTrack.audio_url} className="w-full h-10" />
+                        <p className="text-xs text-gray-400 mb-3">Open or copy any track link in a browser or paste it into the AI music detector.</p>
+                        <div className="space-y-3">
+                          {(release.tracks || []).filter((track) => track.detector_audio_url || track.audio_url).map((track, trackIndex) => {
+                            const detectorAudioUrl = track.detector_audio_url || track.audio_url;
+                            return (
+                            <div key={track.id || `${release.id}-audio-${trackIndex}`} className="rounded-lg border border-white/10 bg-black/20 p-3">
+                              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                                <p className="text-sm font-medium text-white">
+                                  Track {track.track_number || trackIndex + 1}{track.title ? ` • ${track.title}` : ''}
+                                </p>
+                                <div className="flex flex-wrap gap-2">
+                                  <a href={detectorAudioUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-[#66a8ff] hover:text-white">
+                                    <ExternalLink className="h-3.5 w-3.5" /> Open audio link
+                                  </a>
+                                  <button type="button" onClick={() => handleCopyAudioUrl(detectorAudioUrl)} className="text-xs text-gray-300 hover:text-white">
+                                    {copiedAudioUrl === detectorAudioUrl ? 'Copied' : 'Copy URL'}
+                                  </button>
+                                </div>
+                              </div>
+                              <audio controls preload="none" src={detectorAudioUrl} className="mt-2 w-full h-10" />
+                              <p className="mt-2 truncate font-mono text-[11px] text-gray-500" title={detectorAudioUrl}>{detectorAudioUrl}</p>
+                            </div>
+                            );
+                          })}
+                        </div>
                       </div>
                     )}
 
