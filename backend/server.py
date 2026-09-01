@@ -13678,7 +13678,7 @@ def _run_shlabs_detect(audio_path: str) -> dict:
             response = requests.post(
                 SHLABS_API_URL,
                 headers={"X-API-Key": SHLABS_API_KEY},
-                files={"file": (path.name, audio_handle, "application/octet-stream")},
+                files={"file": (path.name, audio_handle, media_type_for_upload_path(path))},
                 timeout=60,
             )
         try:
@@ -18801,6 +18801,19 @@ def build_release_audio_scan_decision(track_results: List[dict]) -> dict:
             "evidence_type": evidence_type,
         }
 
+    if shlabs_ai_detected:
+        return {
+            "passed": True,
+            "scan_status": "needs_review",
+            "reason": "SH Labs detected a likely AI-generated or AI-assisted signal; review the artist disclosure and commercial-use rights before approval.",
+            "confidence": confidence,
+            "sources_checked": sources_checked,
+            "risk_signals": [item for item in evidence if item.get("provider") == "shlabs"] or evidence,
+            "evidence": evidence,
+            "evidence_type": "ai_detection_signal",
+            "shlabs_ai_detected": True,
+        }
+
     if confidence >= MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD and len(sources_checked) >= MODERATION_AUTO_CLEAR_MIN_SOURCES and not provider_unavailable:
         return {
             "passed": True,
@@ -18823,19 +18836,6 @@ def build_release_audio_scan_decision(track_results: List[dict]) -> dict:
             "risk_signals": [item for item in evidence if item.get("scan_status") == "provider_unavailable"],
             "evidence": evidence,
             "evidence_type": "provider_unavailable",
-        }
-
-    if shlabs_ai_detected:
-        return {
-            "passed": True,
-            "scan_status": "needs_review",
-            "reason": "SH Labs detected a likely AI-generated or AI-assisted signal; review the artist disclosure and commercial-use rights before approval.",
-            "confidence": confidence,
-            "sources_checked": sources_checked,
-            "risk_signals": [item for item in evidence if item.get("provider") == "shlabs"] or evidence,
-            "evidence": evidence,
-            "evidence_type": "ai_detection_signal",
-            "shlabs_ai_detected": True,
         }
 
     return {
@@ -28162,35 +28162,38 @@ async def run_content_id_application_acrcloud_scan(case_id: str) -> None:
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
     else:
+        acrcloud_result = None
+        shlabs_result = None
+        acrcloud_error = None
+        shlabs_error = None
         try:
-            result = await acrcloud_identify_audio(audio_path)
-            shlabs_result = await shlabs_detect_audio(audio_path) if shlabs_is_configured() else None
-            update_doc = {
-                **_content_id_acrcloud_payload(result),
-                **(_content_id_shlabs_payload(shlabs_result) if shlabs_result else {
-                    "content_id_shlabs_status": "unavailable",
-                    "content_id_shlabs_reason": "SH Labs detection is not enabled or configured.",
-                    "content_id_shlabs_probability": 0.0,
-                    "content_id_shlabs_confidence": 0.0,
-                }),
-                "content_id_acrcloud_scanned_at": datetime.now(timezone.utc).isoformat(),
-                "content_id_shlabs_scanned_at": datetime.now(timezone.utc).isoformat() if shlabs_result else None,
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-            }
+            acrcloud_result = await acrcloud_identify_audio(audio_path)
         except Exception as exc:
-            update_doc = {
+            acrcloud_error = exc
+        if shlabs_is_configured():
+            try:
+                shlabs_result = await shlabs_detect_audio(audio_path)
+            except Exception as exc:
+                shlabs_error = exc
+        update_doc = {
+            **(_content_id_acrcloud_payload(acrcloud_result) if acrcloud_result else {
                 "content_id_acrcloud_status": "unavailable",
-                "content_id_acrcloud_reason": f"ACRCloud scan failed: {exc}",
+                "content_id_acrcloud_reason": f"ACRCloud scan failed: {acrcloud_error}",
                 "content_id_acrcloud_confidence": 0.0,
                 "content_id_acrcloud_matches": [],
                 "content_id_acrcloud_warnings": [],
+            }),
+            **(_content_id_shlabs_payload(shlabs_result) if shlabs_result else {
                 "content_id_shlabs_status": "unavailable",
-                "content_id_shlabs_reason": f"SH Labs detection failed: {exc}",
+                "content_id_shlabs_reason": f"SH Labs detection failed: {shlabs_error}" if shlabs_error else "SH Labs detection is not enabled or configured.",
                 "content_id_shlabs_probability": 0.0,
                 "content_id_shlabs_confidence": 0.0,
-                "content_id_acrcloud_scanned_at": datetime.now(timezone.utc).isoformat(),
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-            }
+                "content_id_shlabs_warnings": [],
+            }),
+            "content_id_acrcloud_scanned_at": datetime.now(timezone.utc).isoformat(),
+            "content_id_shlabs_scanned_at": datetime.now(timezone.utc).isoformat() if shlabs_result else None,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
     await db.youtube_content_id_cases.update_one({"id": case_id}, {"$set": update_doc})
 
 
