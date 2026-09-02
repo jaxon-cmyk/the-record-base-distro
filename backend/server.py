@@ -19683,11 +19683,10 @@ async def run_release_moderation_pipeline(release_id: str):
             audio_scan_decision["reason"],
             moderation_details,
         )
+        # Automatic approval is intentionally disabled. A cleared moderation result
+        # must remain available for an authorized staff member to approve manually.
         if cleared:
-            try:
-                await maybe_auto_approve_music_queue_release(release_id)
-            except Exception as exc:
-                logger.exception("Automatic music queue approval failed for %s; leaving it cleared for manual approval: %s", release_id, exc)
+            logger.info("Release %s cleared by moderation and held for manual staff approval", release_id)
     except Exception as e:
         logger.error(f"Moderation pipeline failed for {release_id}: {e}")
         await log_scan_health_issue(release_id, f"Moderation pipeline failed: {e}")

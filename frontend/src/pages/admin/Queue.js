@@ -1069,7 +1069,7 @@ export default function AdminQueue({ sandboxMode = false }) {
             ))}
           </div>
         ) : (
-          <p className="mt-2 text-sm text-emerald-100">Audio, source-match, metadata, and file checks passed. This release can be auto-approved when all approval safeguards are satisfied.</p>
+          <p className="mt-2 text-sm text-emerald-100">Audio, source-match, metadata, and file checks passed. An authorized staff member must still approve this release manually.</p>
         )}
       </div>
     );
