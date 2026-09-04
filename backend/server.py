@@ -64067,6 +64067,8 @@ async def update_user(user_id: str, request: Request):
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
     require_safe_admin_user_update(admin, target, user_id, body)
+    previous_plan = (target.get("plan") or "artist").strip().lower()
+    previous_priority = normalize_account_priority_level(target.get("account_priority_level"))
     
     allowed_plans = ["artist", "musician", "trb_core", "trb_grow", "trb_select", "musician_pro", "label", "api_portal", "enterprise", "partner", "manager", "growth"]
     allowed_roles = [
@@ -64228,6 +64230,7 @@ async def update_user(user_id: str, request: Request):
     updated_user = await db.users.find_one({"_id": ObjectId(user_id)})
     motion_artwork_invitation = None
     ai_mastering_invitation = None
+    account_change_email = None
     if updated_user:
         await log_audit_event(
             actor_user=admin,
@@ -64273,12 +64276,43 @@ async def update_user(user_id: str, request: Request):
                 recipient=updated_user,
                 granted_at=update_fields["updated_at"],
             )
+
+        updated_plan = (updated_user.get("plan") or previous_plan).strip().lower()
+        updated_priority = normalize_account_priority_level(updated_user.get("account_priority_level"))
+        plan_changed = updated_plan != previous_plan
+        priority_changed = updated_priority != previous_priority
+        if plan_changed or priority_changed:
+            change_lines = []
+            if plan_changed:
+                change_lines.append(f"Plan: {get_plan_display_name(previous_plan)} → {get_plan_display_name(updated_plan)}")
+            if priority_changed:
+                priority_labels = {"default": "Default", "priority": "Priority Account", "vip": "Priority VIP"}
+                change_lines.append(f"Account priority: {priority_labels[previous_priority]} → {priority_labels[updated_priority]}")
+            account_change_email = await send_lifecycle_email_once(
+                event_key=(
+                    f"account-entitlement-change:{updated_user.get('_id') or user_id}:"
+                    f"{previous_plan}:{updated_plan}:{previous_priority}:{updated_priority}:{update_fields['updated_at']}"
+                ),
+                recipient=updated_user,
+                subject="Your The Record Base account was updated",
+                heading="Account update",
+                message=(
+                    "An administrator updated your The Record Base account. "
+                    "Your release review eligibility and queue handling follow the current plan and priority settings shown below."
+                ),
+                category=None,
+                essential=True,
+                action_label="Open your dashboard",
+                action_url=f"{FRONTEND_URL}/dashboard",
+                details=[("Changes", "\n".join(change_lines))],
+            )
     
     return {
         "message": "User updated",
         "updated_fields": list(update_fields.keys()),
         "apple_motion_artwork_invitation": motion_artwork_invitation,
         "ai_mastering_invitation": ai_mastering_invitation,
+        "account_change_email": account_change_email,
     }
 
 
