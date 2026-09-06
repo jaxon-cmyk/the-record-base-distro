@@ -1,3 +1,8 @@
+if __package__:
+    from .ticket_visibility import customer_ticket_view
+else:
+    from ticket_visibility import customer_ticket_view
+
 from dotenv import load_dotenv
 load_dotenv()
 
@@ -47,7 +52,7 @@ import math
 import requests
 import resend
 import stripe
-from email.utils import parseaddr
+from email.utils import parseaddr, formataddr
 from http import HTTPStatus
 from functools import lru_cache
 from contextlib import asynccontextmanager
@@ -20030,6 +20035,12 @@ async def send_release_owner_lifecycle_email_once(*, release: dict, **kwargs) ->
         owner = await get_release_owner(release)
         if not owner:
             return {"sent": False, "reason": "missing_release_owner"}
+        artist_name = (owner.get("artist_name") or owner.get("name") or "Artist").strip()
+        release_title = (release.get("title") or "your song").strip()
+        for field in ("subject", "heading", "message"):
+            value = kwargs.get(field)
+            if isinstance(value, str):
+                kwargs[field] = value.replace("{{artist_name}}", artist_name).replace("{{release_title}}", release_title)
         return await send_lifecycle_email_once(recipient=owner, **kwargs)
     except Exception as exc:
         logger.warning("Could not prepare release-owner lifecycle email for %s: %s", release.get("id"), exc)
@@ -22283,7 +22294,7 @@ def build_ticket_timeline(ticket: dict) -> List[dict]:
     return normalized
 
 
-def serialize_ticket(ticket: dict, messages: Optional[List[dict]] = None) -> dict:
+def serialize_ticket(ticket: dict, messages: Optional[List[dict]] = None, *, include_internal: bool = False) -> dict:
     serialized = dict(ticket)
     if "_id" in serialized:
         serialized.pop("_id", None)
@@ -22311,7 +22322,7 @@ def serialize_ticket(ticket: dict, messages: Optional[List[dict]] = None) -> dic
     else:
         serialized["last_message_at"] = serialized.get("created_at")
         serialized["last_message"] = serialized.get("message")
-    return serialized
+    return serialized if include_internal else customer_ticket_view(serialized)
 
 
 def serialize_admin_staff_option(user: dict) -> dict:
@@ -22353,7 +22364,10 @@ async def send_ticket_reply_email(
     recipient_email: str,
     is_admin_recipient: bool = False,
     reply_message: Optional[str] = None,
-) -> None:
+    from_email: Optional[str] = None,
+    from_name: Optional[str] = None,
+    headers: Optional[dict] = None,
+):
     ticket_link = f"{ADMIN_FRONTEND_URL}/admin/tickets" if is_admin_recipient else f"{FRONTEND_URL}/support/tickets/{ticket.get('id')}"
     ticket_label = f"#{ticket.get('ticket_number')}" if ticket.get("ticket_number") else f"#{ticket.get('id')}"
     safe_label = escape(ticket_label)
@@ -22368,7 +22382,7 @@ async def send_ticket_reply_email(
         return escape(text) if text else "No message excerpt available."
 
     customer_excerpt = excerpt(ticket.get("message"))
-    reply_excerpt = excerpt(reply_message)
+    reply_excerpt = escape(str(reply_message or "").strip()) or "No message available."
     html = f"""
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
         <p style="color: #9cc7ff; font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em; margin: 0 0 8px 0;">TRB Desk</p>
@@ -22395,7 +22409,13 @@ async def send_ticket_reply_email(
         </p>
     </div>
     """
-    await send_notification_email(recipient_email, subject, html)
+    sender_name = re.sub(r"[\r\n]+", " ", from_name or "TRB Desk").strip()
+    return await send_notification_email(
+        recipient_email, subject, html,
+        from_email=formataddr((sender_name, from_email)) if from_email else None,
+        reply_to_email=from_email,
+        headers=headers,
+    )
 
 
 async def send_ticket_received_email(ticket: dict) -> None:
@@ -23063,6 +23083,52 @@ def mailbox_can_send(user: dict, mailbox: dict) -> bool:
     return bool(staff_mail_user_keys(user) & {str(value).lower() for value in (mailbox.get("owner_staff_ids") or []) + (mailbox.get("sender_staff_ids") or [])})
 
 
+async def ticket_delivery_message_id(delivery: Any, fallback: str) -> str:
+    """Capture Resend's transport Message-ID, which can differ from our header."""
+    if not isinstance(delivery, dict) or delivery.get("provider") == "smtp":
+        return fallback
+    if delivery.get("message_id"):
+        return str(delivery["message_id"])
+    if not delivery.get("id") or not resend.api_key:
+        return fallback
+
+    def retrieve():
+        response = requests.get(
+            f"https://api.resend.com/emails/{quote_plus(str(delivery['id']))}",
+            headers={"Authorization": f"Bearer {resend.api_key}"}, timeout=10,
+        )
+        response.raise_for_status()
+        return response.json().get("message_id")
+
+    try:
+        return str(await asyncio.to_thread(retrieve) or fallback)
+    except Exception:
+        logger.warning("Could not retrieve transport Message-ID for ticket email %s", delivery.get("id"))
+        return fallback
+
+
+async def get_ticket_sender_options(user: dict) -> List[dict]:
+    allowed = {parseaddr(address)[1].lower() for address in staff_mail_from_addresses()}
+    mailboxes = await db.staff_mailboxes.find({"active": True}, {"_id": 0}).sort("address", 1).to_list(100)
+    return [
+        {"address": mailbox["address"], "display_name": mailbox.get("display_name") or mailbox["address"],
+         "mailbox_type": mailbox.get("mailbox_type", "shared"), "signature": mailbox.get("default_signature") or ""}
+        for mailbox in mailboxes
+        if mailbox_can_send(user, mailbox) and mailbox.get("address", "").lower() in allowed
+    ]
+
+
+async def resolve_ticket_sender(user: dict, from_email: Optional[str]) -> Optional[dict]:
+    if not from_email:
+        return None  # Preserve the existing TRB default for older clients.
+    address = str(from_email).strip().lower()
+    mailbox = await db.staff_mailboxes.find_one({"address": address, "active": True}, {"_id": 0})
+    allowed = {parseaddr(item)[1].lower() for item in staff_mail_from_addresses()}
+    if not mailbox or not mailbox_can_send(user, mailbox) or address not in allowed:
+        raise HTTPException(status_code=403, detail="You cannot send from this staff mailbox. Refresh the inbox or ask an administrator to check your send access.")
+    return mailbox
+
+
 async def ensure_default_staff_mailboxes() -> None:
     defaults = [
         {"address": "support@therecordbase.com", "display_name": "TRB Support", "department": "Support", "create_ticket": True, "ticket_category": "general"},
@@ -23076,72 +23142,6 @@ async def ensure_default_staff_mailboxes() -> None:
             {"$setOnInsert": {"id": str(uuid.uuid4()), "mailbox_type": item.get("mailbox_type", "shared"), "owner_staff_ids": [], "reader_staff_ids": [], "sender_staff_ids": [], "default_signature": "", "active": True, "created_at": datetime.now(timezone.utc).isoformat(), **item}},
             upsert=True,
         )
-
-
-@api_router.get("/admin/staff-mailboxes")
-async def list_staff_mailboxes(request: Request):
-    user = await get_current_user(request)
-    require_staff_mail_admin(user)
-    await ensure_default_staff_mailboxes()
-    mailboxes = await db.staff_mailboxes.find({}, {"_id": 0}).sort("address", 1).to_list(100)
-    return {"items": [serialize_staff_mailbox(item) for item in mailboxes], "staff": await get_admin_ticket_staff_options(), "from_addresses": staff_mail_from_addresses()}
-
-
-@api_router.post("/admin/staff-mailboxes")
-async def create_staff_mailbox(payload: StaffMailboxCreate, request: Request):
-    user = await get_current_user(request)
-    require_staff_mail_admin(user)
-    address = str(payload.address).strip().lower()
-    if await db.staff_mailboxes.find_one({"address": address}, {"_id": 1}):
-        raise HTTPException(status_code=409, detail="That staff mailbox already exists")
-    now = datetime.now(timezone.utc).isoformat()
-    doc = {"id": str(uuid.uuid4()), **payload.model_dump(), "address": address, "created_by": str(user.get("_id") or user.get("email") or ""), "created_at": now, "updated_at": now}
-    await db.staff_mailboxes.insert_one(doc)
-    return serialize_staff_mailbox(doc)
-
-
-@api_router.patch("/admin/staff-mailboxes/{mailbox_id}")
-async def update_staff_mailbox(mailbox_id: str, payload: StaffMailboxUpdate, request: Request):
-    user = await get_current_user(request)
-    require_staff_mail_admin(user)
-    update = payload.model_dump(exclude_unset=True)
-    if "address" in update:
-        update["address"] = str(update["address"]).strip().lower()
-        duplicate = await db.staff_mailboxes.find_one({"address": update["address"], "id": {"$ne": mailbox_id}}, {"_id": 1})
-        if duplicate:
-            raise HTTPException(status_code=409, detail="That staff mailbox already exists")
-    if not update:
-        raise HTTPException(status_code=400, detail="No mailbox updates were provided")
-    update["updated_at"] = datetime.now(timezone.utc).isoformat()
-    result = await db.staff_mailboxes.update_one({"id": mailbox_id}, {"$set": update})
-    if not result.matched_count:
-        raise HTTPException(status_code=404, detail="Staff mailbox not found")
-    mailbox = await db.staff_mailboxes.find_one({"id": mailbox_id}, {"_id": 0})
-    return serialize_staff_mailbox(mailbox)
-
-
-@api_router.delete("/admin/staff-mailboxes/{mailbox_id}")
-async def delete_staff_mailbox(mailbox_id: str, request: Request):
-    user = await get_current_user(request)
-    require_staff_mail_admin(user)
-    result = await db.staff_mailboxes.update_one({"id": mailbox_id}, {"$set": {"active": False, "updated_at": datetime.now(timezone.utc).isoformat()}})
-    if not result.matched_count:
-        raise HTTPException(status_code=404, detail="Staff mailbox not found")
-    return {"disabled": True, "id": mailbox_id}
-
-
-@api_router.get("/admin/staff-mailboxes/{mailbox_id}/messages")
-async def get_staff_mailbox_messages(mailbox_id: str, request: Request, folder: str = Query("inbox")):
-    user = await get_current_user(request)
-    require_staff_mail_access(user)
-    mailbox = await db.staff_mailboxes.find_one({"id": mailbox_id}, {"_id": 0})
-    if not mailbox or not mailbox.get("active") or not mailbox_can_read(user, mailbox):
-        raise HTTPException(status_code=404, detail="Staff mailbox not found")
-    query = {"mailbox_id": mailbox_id}
-    if folder in {"inbox", "sent", "archive", "trash"}:
-        query["mail_folder"] = folder
-    messages = await db.staff_mail_messages.find(query, {"_id": 0}).sort("updated_at", -1).to_list(200)
-    return {"mailbox": serialize_staff_mailbox(mailbox), "items": messages}
 
 
 async def create_staff_mail_ticket(mailbox: dict, doc: dict) -> Optional[dict]:
@@ -31865,6 +31865,7 @@ class GptAccountSupportLookup(BaseModel):
 
 class TicketReplyCreate(BaseModel):
     message: str
+    from_email: Optional[EmailStr] = None
 
 
 class StaffMailSend(BaseModel):
@@ -33027,6 +33028,72 @@ class ResetPasswordRequest(BaseModel):
 # Create the app
 app = FastAPI(title="The Record Base API")
 api_router = APIRouter(prefix="/api")
+
+
+@api_router.get("/admin/staff-mailboxes")
+async def list_staff_mailboxes(request: Request):
+    user = await get_current_user(request)
+    require_staff_mail_admin(user)
+    await ensure_default_staff_mailboxes()
+    mailboxes = await db.staff_mailboxes.find({}, {"_id": 0}).sort("address", 1).to_list(100)
+    return {"items": [serialize_staff_mailbox(item) for item in mailboxes], "staff": await get_admin_ticket_staff_options(), "from_addresses": staff_mail_from_addresses()}
+
+
+@api_router.post("/admin/staff-mailboxes")
+async def create_staff_mailbox(payload: StaffMailboxCreate, request: Request):
+    user = await get_current_user(request)
+    require_staff_mail_admin(user)
+    address = str(payload.address).strip().lower()
+    if await db.staff_mailboxes.find_one({"address": address}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="That staff mailbox already exists")
+    now = datetime.now(timezone.utc).isoformat()
+    doc = {"id": str(uuid.uuid4()), **payload.model_dump(), "address": address, "created_by": str(user.get("_id") or user.get("email") or ""), "created_at": now, "updated_at": now}
+    await db.staff_mailboxes.insert_one(doc)
+    return serialize_staff_mailbox(doc)
+
+
+@api_router.patch("/admin/staff-mailboxes/{mailbox_id}")
+async def update_staff_mailbox(mailbox_id: str, payload: StaffMailboxUpdate, request: Request):
+    user = await get_current_user(request)
+    require_staff_mail_admin(user)
+    update = payload.model_dump(exclude_unset=True)
+    if "address" in update:
+        update["address"] = str(update["address"]).strip().lower()
+        duplicate = await db.staff_mailboxes.find_one({"address": update["address"], "id": {"$ne": mailbox_id}}, {"_id": 1})
+        if duplicate:
+            raise HTTPException(status_code=409, detail="That staff mailbox already exists")
+    if not update:
+        raise HTTPException(status_code=400, detail="No mailbox updates were provided")
+    update["updated_at"] = datetime.now(timezone.utc).isoformat()
+    result = await db.staff_mailboxes.update_one({"id": mailbox_id}, {"$set": update})
+    if not result.matched_count:
+        raise HTTPException(status_code=404, detail="Staff mailbox not found")
+    mailbox = await db.staff_mailboxes.find_one({"id": mailbox_id}, {"_id": 0})
+    return serialize_staff_mailbox(mailbox)
+
+
+@api_router.delete("/admin/staff-mailboxes/{mailbox_id}")
+async def delete_staff_mailbox(mailbox_id: str, request: Request):
+    user = await get_current_user(request)
+    require_staff_mail_admin(user)
+    result = await db.staff_mailboxes.update_one({"id": mailbox_id}, {"$set": {"active": False, "updated_at": datetime.now(timezone.utc).isoformat()}})
+    if not result.matched_count:
+        raise HTTPException(status_code=404, detail="Staff mailbox not found")
+    return {"disabled": True, "id": mailbox_id}
+
+
+@api_router.get("/admin/staff-mailboxes/{mailbox_id}/messages")
+async def get_staff_mailbox_messages(mailbox_id: str, request: Request, folder: str = Query("inbox")):
+    user = await get_current_user(request)
+    require_staff_mail_access(user)
+    mailbox = await db.staff_mailboxes.find_one({"id": mailbox_id}, {"_id": 0})
+    if not mailbox or not mailbox.get("active") or not mailbox_can_read(user, mailbox):
+        raise HTTPException(status_code=404, detail="Staff mailbox not found")
+    query = {"mailbox_id": mailbox_id}
+    if folder in {"inbox", "sent", "archive", "trash"}:
+        query["mail_folder"] = folder
+    messages = await db.staff_mail_messages.find(query, {"_id": 0}).sort("updated_at", -1).to_list(200)
+    return {"mailbox": serialize_staff_mailbox(mailbox), "items": messages}
 
 
 _catalog_reconciliation_task: Optional[asyncio.Task] = None
@@ -40524,8 +40591,8 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 release=response_release,
                 event_key=f"sent_to_distributor:{source_release_id}:{updated_job.get('toolost_production_submitted_at')}",
                 subject=f"Sent to distribution: {response_release.get('title', 'Untitled Release')}",
-                heading="Your release was sent to our distributor",
-                message="The release is now awaiting processing by our distribution partner and the selected stores. Store delivery times can vary.",
+                heading="Hey {{artist_name}}, we have good news!",
+                message='Your song "{{release_title}}" has been sent into distribution.',
                 category="release_updates",
                 action_label="Track Release Status",
                 action_url=f"{FRONTEND_URL}/music/{source_release_id}/command-center",
@@ -55343,7 +55410,7 @@ async def get_tickets(request: Request):
     for ticket in tickets:
         ticket = await ensure_ticket_number(ticket)
         messages = await get_ticket_thread(ticket)
-        serialized.append(serialize_ticket(ticket, messages))
+        serialized.append(serialize_ticket(ticket, messages, include_internal=user["role"] in INTERNAL_ROLES))
     return serialized
 
 
@@ -55366,7 +55433,7 @@ async def get_ticket(ticket_id: str, request: Request):
 
     ticket = await ensure_ticket_number(ticket)
     messages = await get_ticket_thread(ticket)
-    return serialize_ticket(ticket, messages)
+    return serialize_ticket(ticket, messages, include_internal=user["role"] in INTERNAL_ROLES)
 
 
 @api_router.get("/mobile/support/tickets/{ticket_id}")
@@ -55391,6 +55458,15 @@ async def reply_to_ticket(ticket_id: str, payload: TicketReplyCreate, request: R
     if not message:
         raise HTTPException(status_code=400, detail="Reply message is required")
 
+    if payload.from_email and not is_admin_reply:
+        raise HTTPException(status_code=403, detail="Only staff can choose a sender address")
+    mailbox = await resolve_ticket_sender(user, payload.from_email) if is_admin_reply else None
+    sender_address = (mailbox["address"] if mailbox else parseaddr(SENDER_EMAIL)[1] or SENDER_EMAIL) if is_admin_reply else None
+    sender_name = (mailbox.get("display_name") or user.get("name") or "TRB Desk") if mailbox else "TRB Desk"
+    signature = str((mailbox or {}).get("default_signature") or "").strip()
+    if signature and not message.endswith(signature):
+        message = f"{message}\n\n{signature}"
+
     created_at = datetime.now(timezone.utc).isoformat()
     next_status = "waiting_on_artist" if is_admin_reply else "waiting_on_staff"
     message_doc = {
@@ -55401,6 +55477,8 @@ async def reply_to_ticket(ticket_id: str, payload: TicketReplyCreate, request: R
         "created_at": created_at,
         "is_admin_reply": is_admin_reply,
     }
+    if is_admin_reply:
+        message_doc.update({"from_email": sender_address, "sender_name": sender_name, "sender_mailbox_id": (mailbox or {}).get("id")})
     await db.ticket_messages.insert_one(message_doc)
     updated_ticket = await db.tickets.find_one({"id": ticket["id"]})
     status_history = list(updated_ticket.get("status_history") or []) if updated_ticket else []
@@ -55436,13 +55514,46 @@ async def reply_to_ticket(ticket_id: str, payload: TicketReplyCreate, request: R
         admin_email = os.environ.get("ADMIN_NOTIFICATION_EMAIL")
         recipient_email = admin_email or None
 
+    delivery_status = "not_requested"
     if recipient_email:
-        await send_ticket_reply_email(
-            ticket,
-            recipient_email,
-            is_admin_recipient=not is_admin_reply,
-            reply_message=message,
-        )
+        outbound_id = str(uuid.uuid4())
+        outbound_message_id = f"<{uuid.uuid4()}@therecordbase.com>"
+        headers = {"Message-ID": outbound_message_id}
+        references = [str(item) for item in ticket.get("inbound_message_ids", []) if item and "\r" not in str(item) and "\n" not in str(item)][-20:]
+        if references:
+            headers.update({"In-Reply-To": references[-1], "References": " ".join(references)})
+        if is_admin_reply:
+            # Register before sending so a fast inbound reply can find this ticket.
+            await db.staff_mail_messages.insert_one({
+                "id": outbound_id, "thread_id": f"ticket:{ticket['id']}", "ticket_id": ticket["id"],
+                "mailbox_id": (mailbox or {}).get("id"), "message_id": outbound_message_id,
+                "message_ids": [outbound_message_id], "from": sender_address, "from_name": sender_name,
+                "to": [recipient_email], "cc": [], "subject": f"New reply on ticket #{ticket.get('ticket_number')}: {ticket.get('subject') or 'Support Ticket'}",
+                "text": message, "html": f'<div style="white-space:pre-wrap">{escape(message)}</div>',
+                "headers": headers, "attachments": [], "direction": "outbound", "mail_folder": "sent",
+                "mail_read": True, "mail_starred": False, "email_delivery_status": "sending",
+                "created_at": created_at, "updated_at": created_at,
+            })
+            await db.tickets.update_one({"id": ticket["id"]}, {"$addToSet": {"inbound_message_ids": outbound_message_id}})
+        try:
+            delivery = await send_ticket_reply_email(
+                ticket, recipient_email, is_admin_recipient=not is_admin_reply, reply_message=message,
+                from_email=sender_address, from_name=sender_name, headers=headers,
+            )
+            delivery_status = "accepted" if delivery else "failed"
+        except Exception:
+            logger.exception("Ticket reply email failed for ticket %s", ticket["id"])
+            delivery = None
+            delivery_status = "failed"
+        await db.ticket_messages.update_one({"id": message_doc["id"]}, {"$set": {"email_delivery_status": delivery_status}})
+        if is_admin_reply:
+            transport_message_id = await ticket_delivery_message_id(delivery, outbound_message_id)
+            await db.staff_mail_messages.update_one({"id": outbound_id}, {"$set": {
+                "email_delivery_status": delivery_status,
+                "provider_email_id": delivery.get("id") if isinstance(delivery, dict) else None,
+                "message_id": transport_message_id,
+            }, "$addToSet": {"message_ids": transport_message_id}})
+            await db.tickets.update_one({"id": ticket["id"]}, {"$addToSet": {"inbound_message_ids": transport_message_id}})
         if is_admin_reply:
             await create_user_notification(
                 user_id=ticket.get("user_id"),
@@ -55457,7 +55568,10 @@ async def reply_to_ticket(ticket_id: str, payload: TicketReplyCreate, request: R
     updated_ticket = await db.tickets.find_one({"id": ticket["id"]}, {"_id": 0})
     updated_ticket = await ensure_ticket_number(updated_ticket)
     messages = await get_ticket_thread(updated_ticket)
-    return serialize_ticket(updated_ticket, messages)
+    result = serialize_ticket(updated_ticket, messages, include_internal=user["role"] in INTERNAL_ROLES)
+    if is_admin_reply:
+        result["reply_email_delivery"] = {"status": delivery_status, "from_email": sender_address}
+    return result
 
 
 @api_router.post("/mobile/support/tickets/{ticket_id}/reply")
@@ -61245,10 +61359,12 @@ async def get_admin_tickets(request: Request):
     for ticket in tickets:
         ticket = await ensure_ticket_number(ticket)
         messages = await get_ticket_thread(ticket)
-        serialized.append(serialize_ticket(ticket, messages))
+        serialized.append(serialize_ticket(ticket, messages, include_internal=True))
     return {
         "items": serialized,
         "staff": await get_admin_ticket_staff_options(),
+        "sender_options": await get_ticket_sender_options(user),
+        "default_sender": parseaddr(SENDER_EMAIL)[1] or SENDER_EMAIL,
     }
 
 
@@ -61423,7 +61539,7 @@ async def update_ticket(
     )
     updated_ticket = await db.tickets.find_one({"id": ticket["id"]}, {"_id": 0})
     messages = await get_ticket_thread(updated_ticket)
-    return serialize_ticket(updated_ticket, messages)
+    return serialize_ticket(updated_ticket, messages, include_internal=True)
 
 
 def admin_search_text_regex(query: str) -> dict:
@@ -61621,6 +61737,85 @@ async def admin_global_search(request: Request, q: str = Query("", min_length=1)
     return {"query": query, "sections": sections, "total": total}
 
 # Admin Users Management
+class AdminUserEmailCreate(BaseModel):
+    subject: str = Field(min_length=1, max_length=200)
+    message: str = Field(min_length=1, max_length=50000)
+    from_email: Optional[EmailStr] = None
+    recipient_email: EmailStr
+    request_id: str = Field(pattern=r"^[a-zA-Z0-9-]{16,64}$")
+
+
+async def admin_email_target(user_id: str, request: Request):
+    admin = await get_current_user(request)
+    if not has_admin_panel_access(admin, "users_admin"):
+        raise HTTPException(status_code=403, detail="User administration access required")
+    if not ObjectId.is_valid(user_id):
+        raise HTTPException(status_code=400, detail="Invalid user id")
+    target = await db.users.find_one({"_id": ObjectId(user_id)}, {"email": 1, "name": 1})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    if not target.get("email"):
+        raise HTTPException(status_code=400, detail="This user has no email address")
+    return admin, target
+
+
+@api_router.get("/admin/users/{user_id}/email-options")
+async def get_user_email_options(user_id: str, request: Request):
+    admin, target = await admin_email_target(user_id, request)
+    return {"recipient_email": target["email"], "sender_options": await get_ticket_sender_options(admin),
+            "default_sender": parseaddr(SENDER_EMAIL)[1]}
+
+
+@api_router.post("/admin/users/{user_id}/email")
+async def send_user_email(user_id: str, payload: AdminUserEmailCreate, request: Request):
+    admin, target = await admin_email_target(user_id, request)
+    if target["email"].lower() != str(payload.recipient_email).lower():
+        raise HTTPException(status_code=409, detail="The user's email changed. Close and reopen the composer before sending.")
+    subject, message = payload.subject.strip(), payload.message.strip()
+    if not subject or not message or "\r" in subject or "\n" in subject:
+        raise HTTPException(status_code=400, detail="Enter a subject on one line and a message")
+    mailbox = await resolve_ticket_sender(admin, payload.from_email)
+    address = mailbox["address"] if mailbox else parseaddr(SENDER_EMAIL)[1]
+    name = re.sub(r"[\r\n]+", " ", (mailbox.get("display_name") or "TRB Desk") if mailbox else "TRB Desk")
+    signature = (mailbox.get("default_signature") or "").strip() if mailbox else ""
+    if signature and not message.endswith(signature):
+        message += "\n\n" + signature
+    event_id = f"user-email:{admin.get('_id') or admin.get('id')}:{user_id}:{payload.request_id}"
+    now = datetime.now(timezone.utc).isoformat()
+    message_id = f"<{uuid.uuid4()}@therecordbase.com>"
+    record = {"_id": event_id, "id": str(uuid.uuid4()), "user_id": user_id,
+              "actor_id": str(admin.get("_id") or admin.get("id")),
+              "thread_id": event_id, "mailbox_id": mailbox.get("id") if mailbox else None,
+              "from": address, "from_name": name, "to": [target["email"]], "cc": [],
+              "subject": subject, "text": message, "html": "<div style='white-space:pre-wrap'>" + escape(message) + "</div>",
+              "message_id": message_id, "message_ids": [message_id], "headers": {"Message-ID": message_id},
+              "direction": "outbound", "mail_folder": "sent", "mail_read": True, "attachments": [],
+              "email_delivery_status": "sending", "created_at": now, "updated_at": now}
+    try:
+        await db.staff_mail_messages.insert_one(record)
+    except DuplicateKeyError:
+        previous = await db.staff_mail_messages.find_one({"_id": event_id})
+        if previous and previous.get("email_delivery_status") == "accepted":
+            return {"status": "accepted", "from_email": previous["from"], "recipient_email": previous["to"][0]}
+        raise HTTPException(status_code=409, detail="This send was already attempted. Check Sent mail before composing another email.")
+    try:
+        delivery = await send_notification_email(target["email"], subject, record["html"],
+                                                from_email=formataddr((name, address)), reply_to_email=address,
+                                                headers=record["headers"])
+    except Exception:
+        delivery = None
+        logger.exception("Individual user email send failed for message %s", record["id"])
+    status = "accepted" if delivery else "failed"
+    transport_id = await ticket_delivery_message_id(delivery, message_id)
+    await db.staff_mail_messages.update_one({"_id": event_id}, {"$set": {
+        "email_delivery_status": status, "provider_email_id": delivery.get("id") if isinstance(delivery, dict) else None,
+        "message_id": transport_id, "updated_at": datetime.now(timezone.utc).isoformat()},
+        "$addToSet": {"message_ids": transport_id}})
+    if not delivery:
+        raise HTTPException(status_code=502, detail="Email sending was not confirmed. Your draft is preserved; check Sent mail before composing another email.")
+    return {"status": status, "from_email": address, "recipient_email": target["email"]}
+
+
 @api_router.get("/admin/users")
 async def get_all_users(request: Request):
     user = await get_current_user(request)
@@ -66265,7 +66460,7 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
         event_key=f"sent_to_distributor:{release_id}:{exported_at}",
         subject=f"Sent to distribution: {release.get('title', 'Untitled Release')}",
         heading="Your release was sent to distribution",
-        message="The Record Base marked this release as sent without API. It is now awaiting distributor and store processing.",
+        message="We have sent this release into distribution without using the delivery API. It is now awaiting distributor and store processing.",
         category="release_updates",
         action_label="Track Release Status",
         action_url=f"{FRONTEND_URL}/music/{release_id}/command-center",
@@ -70409,7 +70604,7 @@ async def update_admin_release_status(release_id: str, payload: AdminReleaseStat
                 event_key=f"sent_to_distributor:{release_id}:{updated_release.get('exported_at') or now}",
                 subject=f"Sent to distribution: {updated_release.get('title', 'Untitled Release')}",
                 heading="Your release was sent to distribution",
-                message="The release is now awaiting distributor and store processing.",
+                message="We have sent your release into distribution. It is now awaiting distributor and store processing.",
                 category="release_updates",
                 action_label="Track Release Status",
                 action_url=f"{FRONTEND_URL}/music/{release_id}/command-center",

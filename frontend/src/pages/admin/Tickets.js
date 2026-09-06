@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { motion } from 'framer-motion';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Textarea } from '../../components/ui/textarea';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
-import { AlertCircle, Bot, CheckCircle2, Clock3, Loader2, Mail, MessageSquare, RefreshCw, Search, Send, ShieldAlert, Sparkles, User, UserCheck, UserPlus } from 'lucide-react';
+import { DeskConversation } from '../../components/DeskConversation';
+import '../../styles/supportDeskWorkspace.css';
+import { ArrowLeft, ArrowUpRight, Bot, CheckCircle2, ChevronRight, Clock3, Disc3, Inbox, Loader2, LockKeyhole, MessageSquare, RefreshCw, Search, Send, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { getDeskStatus, getSupportCategory, supportCategories } from '../../lib/supportDesk';
 import { fillSupportTemplate, supportReplyTemplates } from '../../lib/supportTemplates';
@@ -78,6 +79,9 @@ export default function AdminTickets() {
   const { user } = useAuth();
   const [tickets, setTickets] = useState([]);
   const [staffOptions, setStaffOptions] = useState([]);
+  const [senderOptions, setSenderOptions] = useState([]);
+  const [defaultSender, setDefaultSender] = useState('');
+  const [fromEmail, setFromEmail] = useState('');
   const [loading, setLoading] = useState(true);
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [replyMessage, setReplyMessage] = useState('');
@@ -89,15 +93,30 @@ export default function AdminTickets() {
   const [query, setQuery] = useState('');
   const [aiAssist, setAiAssist] = useState(null);
   const [aiLoading, setAiLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [composerMode, setComposerMode] = useState('reply');
+  const drafts = useRef({});
+  const headingRef = useRef(null);
+  const busy = replying || updatingStatus || aiLoading;
+
+  useEffect(() => {
+    if (threadOpen) headingRef.current?.focus({ preventScroll: true });
+  }, [threadOpen, selectedTicket?.id]);
 
   const loadTickets = useCallback(async () => {
+    setLoading(true);
+    setError('');
     try {
       const { data } = await adminAPI.getTickets();
       const list = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : [];
       setTickets(list);
+      setSelectedTicket((current) => current ? list.find((item) => item.id === current.id) || current : null);
       setStaffOptions(Array.isArray(data?.staff) ? data.staff : []);
-    } catch (err) {
-      console.error('Failed to load tickets:', err);
+      setSenderOptions(Array.isArray(data?.sender_options) ? data.sender_options : []);
+      setDefaultSender(data?.default_sender || '');
+    } catch {
+      setError('Could not refresh the inbox. Try again; your current conversation is still here.');
     } finally {
       setLoading(false);
     }
@@ -168,96 +187,85 @@ export default function AdminTickets() {
   }, [activeQueue, query, tickets, user?._id, user?.email, user?.id]);
 
   const openTicket = (ticket) => {
+    if (busy) return;
+    if (selectedTicket) drafts.current[selectedTicket.id] = { reply: replyMessage, note: internalNote, fromEmail };
+    const saved = drafts.current[ticket.id] || {};
     setSelectedTicket(ticket);
-    setReplyMessage('');
-    setInternalNote('');
+    setReplyMessage(saved.reply || '');
+    setFromEmail(saved.fromEmail || '');
+    setInternalNote(saved.note || '');
+    setComposerMode('reply');
     setAiAssist(ticket.ai_assist || null);
+    setError('');
+    setNotice('');
     setThreadOpen(true);
   };
 
   const replaceTicket = (nextTicket) => {
     if (!nextTicket?.id) return;
     setSelectedTicket(nextTicket);
-    setTickets((current) => current.map((ticket) => (ticket.id === nextTicket.id ? nextTicket : ticket)));
+    setTickets((current) => current.map((ticket) => (ticket.id === nextTicket.id ? nextTicket : ticket)).sort((a, b) => new Date(b.updated_at || b.created_at) - new Date(a.updated_at || a.created_at)));
   };
 
   const handleReply = async () => {
-    if (!selectedTicket || !replyMessage.trim()) return;
+    if (!selectedTicket || !replyMessage.trim() || busy || senderUnavailable) return;
     setReplying(true);
+    setError('');
+    setNotice('');
     try {
-      const { data } = await adminAPI.replyToTicket(selectedTicket.id, { message: replyMessage.trim() });
-      setSelectedTicket(data);
+      const { data } = await adminAPI.replyToTicket(selectedTicket.id, { message: replyMessage.trim(), ...(fromEmail ? { from_email: fromEmail } : {}) });
+      replaceTicket(data);
       setReplyMessage('');
-      await loadTickets();
+      if (drafts.current[data.id]) drafts.current[data.id].reply = '';
+      const delivery = data.reply_email_delivery;
+      if (delivery?.status === 'failed') {
+        setError('Reply saved to the ticket, but its email could not be sent. The artist can still read this reply in their ticket.');
+      } else if (delivery?.status === 'accepted') {
+        setNotice(`Reply saved. Email accepted for sending from ${delivery.from_email}.`);
+      } else {
+        setNotice('Reply saved to the conversation.');
+      }
     } catch (err) {
-      console.error('Failed to reply to ticket:', err);
+      const detail = err.response?.data?.detail;
+      setError(typeof detail === 'string' ? `${detail} Your draft is still here.` : 'Your reply could not be sent. Your draft is still here—please try again.');
     } finally {
       setReplying(false);
     }
   };
 
   const handleTicketUpdate = async (patch) => {
-    if (!selectedTicket) return;
+    if (!selectedTicket || busy) return false;
     setUpdatingStatus(true);
+    setError('');
+    setNotice('');
     try {
       const { data } = await adminAPI.updateTicket(selectedTicket.id, patch);
       replaceTicket(data);
-      await loadTickets();
-    } catch (err) {
-      console.error('Failed to update ticket:', err);
+      setNotice(patch.internal_note ? 'Private note saved for staff.' : 'Ticket details updated.');
+      return true;
+    } catch {
+      setError('The ticket update could not be saved. Please try again.');
+      return false;
     } finally {
       setUpdatingStatus(false);
     }
   };
 
-  const handleStatusChange = async (status) => {
-    await handleTicketUpdate({
-      status,
-      internal_note: internalNote.trim() || undefined,
-    });
-    setInternalNote('');
-  };
-
-  const handleAssigneeChange = async (assignedTo) => {
-    await handleTicketUpdate({
-      assigned_to: assignedTo === 'unassigned' ? '' : assignedTo,
-      internal_note: internalNote.trim() || undefined,
-    });
-    setInternalNote('');
-  };
-
-  const handlePriorityChange = async (priority) => {
-    await handleTicketUpdate({
-      priority,
-      internal_note: internalNote.trim() || undefined,
-    });
-    setInternalNote('');
-  };
-
-  const handleCategoryChange = async (category) => {
-    await handleTicketUpdate({
-      category,
-      internal_note: internalNote.trim() || undefined,
-    });
-    setInternalNote('');
-  };
-
-  const handleDepartmentChange = async (department) => {
-    await handleTicketUpdate({
-      department,
-      internal_note: internalNote.trim() || undefined,
-    });
-    setInternalNote('');
-  };
-
+  const handleStatusChange = (status) => handleTicketUpdate({ status });
+  const handleAssigneeChange = (assignedTo) => handleTicketUpdate({ assigned_to: assignedTo === 'unassigned' ? '' : assignedTo });
+  const handlePriorityChange = (priority) => handleTicketUpdate({ priority });
+  const handleCategoryChange = (category) => handleTicketUpdate({ category });
+  const handleDepartmentChange = (department) => handleTicketUpdate({ department });
   const handleInternalNote = async () => {
     if (!internalNote.trim()) return;
-    await handleTicketUpdate({ internal_note: internalNote.trim() });
-    setInternalNote('');
+    if (await handleTicketUpdate({ internal_note: internalNote.trim() })) {
+      setInternalNote('');
+      if (drafts.current[selectedTicket.id]) drafts.current[selectedTicket.id].note = '';
+    }
   };
 
   const handleAiAssist = async () => {
-    if (!selectedTicket) return;
+    if (!selectedTicket || busy) return;
     setAiLoading(true);
     try {
       const { data } = await adminAPI.generateTicketAiAssist(selectedTicket.id);
@@ -288,6 +296,7 @@ export default function AdminTickets() {
 
   const insertTemplate = (template) => {
     if (!selectedTicket || !template) return;
+    setComposerMode('reply');
     const filled = fillSupportTemplate(template.body, selectedTicket);
     setReplyMessage((current) => {
       const existing = current.trim();
@@ -297,465 +306,343 @@ export default function AdminTickets() {
 
   const insertDraftReply = (draft) => {
     if (!draft?.body) return;
+    setComposerMode('reply');
     setReplyMessage((current) => {
       const existing = current.trim();
       return existing ? `${existing}\n\n${draft.body}` : draft.body;
     });
   };
 
+  const selectedSender = senderOptions.find((sender) => sender.address === fromEmail);
+  const senderUnavailable = Boolean(fromEmail && !selectedSender);
+  const activeQueueLabel = queueFilters.find((item) => item.key === activeQueue)?.label;
+  const isInactive = ['resolved', 'closed'].includes(selectedTicket?.status);
+  const statusLabel = (status) => ['waiting_on_artist', 'waiting_on_user'].includes(status) ? 'Waiting on artist' : getDeskStatus(status).label;
+  const queueCounts = { all: summary.total, waiting_on_staff: summary.waiting, unassigned: summary.unassigned, overdue: summary.overdue, release_blocking: summary.blockers, escalated: summary.escalated };
+  const field = (label, value, onChange, options) => (
+    <label className="desk-field">
+      <span>
+        {label}
+      </span>
+      <select value={value} onChange={(event) => onChange(event.target.value)} disabled={busy}>
+        {options.map(([key, text]) => <option key={key} value={key}>
+          {text}
+        </option>)}
+      </select>
+    </label>
+  );
+
   return (
     <Layout>
-      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-        <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-amber-500/20">
-              <MessageSquare className="h-5 w-5 text-amber-400" />
-            </div>
+      <div className="trb-desk">
+        <header className="desk-heading">
+          <div className="desk-brand">
+            <span className="desk-mark">
+              <MessageSquare size={21} />
+            </span>
             <div>
-              <h1 className="font-unbounded text-2xl font-bold text-white" data-testid="admin-tickets-title">
-                TRB Desk
+              <p className="desk-eyebrow">THE RECORD BASE / SUPPORT</p>
+              <h1 data-testid="admin-tickets-title">TRB Desk<span>Agent workspace</span>
               </h1>
-              <p className="text-sm text-gray-400">
-                Music-specific support queues with release, store, payout, and account context.
+            </div>
+          </div>
+          <Button variant="outline" onClick={loadTickets} disabled={loading || busy} className="desk-refresh">
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Refresh inbox</Button>
+        </header>
+        {error && <div className="desk-feedback desk-error" role="alert">
+          {error}
+        </div>}
+        {notice && <div className="desk-feedback" role="status">
+          {notice}
+        </div>}
+        <div className={`desk-workspace ${threadOpen ? 'desk-thread-open' : ''}`}>
+          <nav className="desk-queues" aria-label="Ticket queues">
+            <p className="desk-eyebrow">WORKSPACE</p>
+            <div className="desk-queue-title">
+              <Inbox size={17} /> Inbox</div>
+            <p className="desk-section-label">Views</p>
+            <div className="desk-queue-items">
+              {queueFilters.map((filter) => <button key={filter.key} type="button" aria-pressed={activeQueue === filter.key} onClick={() => { setActiveQueue(filter.key); setThreadOpen(false); }} className={activeQueue === filter.key ? 'is-active' : ''}>
+                <span>
+                  {filter.label}
+                </span>
+                {queueCounts[filter.key] !== undefined && <span className="desk-count">
+                  {queueCounts[filter.key]}
+                </span>}
+              </button>)}
+            </div>
+            <div className="desk-queue-footer">
+              <Disc3 size={19} />
+              <p>Every conversation.<br />
+                <strong>A release behind it.</strong>
               </p>
             </div>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={loadTickets}
-            className="border-white/10 bg-white/5 text-white hover:bg-white/10"
-          >
-            <RefreshCw className="mr-2 h-4 w-4" />
-            Refresh
-          </Button>
-        </div>
+          </nav>
 
-        <div className="mb-6 grid gap-4 md:grid-cols-3 xl:grid-cols-6">
-          {[
-            ['Total', summary.total, MessageSquare],
-            ['Waiting on TRB', summary.waiting, Clock3],
-            ['Release blockers', summary.blockers, ShieldAlert],
-            ['Escalated', summary.escalated, AlertCircle],
-            ['Unassigned', summary.unassigned, UserPlus],
-            ['Aging', summary.overdue, Clock3],
-          ].map(([label, value, Icon]) => (
-            <div key={label} className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
-              <div className="flex items-center gap-2 text-gray-400">
-                <Icon className="h-4 w-4 text-[#66a8ff]" />
-                <span className="text-xs uppercase tracking-[0.18em]">{label}</span>
+          <section className="desk-inbox" aria-label="Ticket inbox">
+            <div className="desk-inbox-header">
+              <div>
+                <p className="desk-eyebrow">CURRENT VIEW</p>
+                <h2>
+                  {activeQueueLabel} <span>
+                    {filteredTickets.length}
+                  </span>
+                </h2>
               </div>
-              <p className="mt-2 font-unbounded text-2xl text-white">{value}</p>
+              <SlidersHorizontal size={16} aria-hidden="true" />
             </div>
-          ))}
-        </div>
+            <div className="desk-search">
+              <Search size={15} />
+              <Input aria-label="Search loaded tickets" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search artist, ticket, UPC…" />
+            </div>
+            <p className="desk-list-caption">Recent tickets · {query ? 'Matching your search' : 'Latest updates first'}
+            </p>
+            <div className="desk-ticket-list" aria-busy={loading}>
+              {loading && tickets.length === 0 ? <div className="desk-empty">
+                <Loader2 className="animate-spin" />
+                <p>Loading your inbox…</p>
+              </div> : filteredTickets.length === 0 ? <div className="desk-empty">
+                <CheckCircle2 />
+                <h3>
+                  {query ? 'No matching tickets' : 'You’re clear here'}
+                </h3>
+                <p>
+                  {query ? 'Try another name or ticket number.' : 'Tickets that match this view will appear here.'}
+                </p>
+                {query && <button onClick={() => setQuery('')}>Clear search</button>}
+              </div> : filteredTickets.map((ticket) => (
+                <button className={`desk-ticket-row ${selectedTicket?.id === ticket.id ? 'is-selected' : ''}`} key={ticket.id} type="button" disabled={busy} onClick={() => openTicket(ticket)} aria-current={selectedTicket?.id === ticket.id ? 'true' : undefined}>
+                  <div className="desk-row-top">
+                    <span className="desk-avatar">
+                      {(ticket.user_name || ticket.user_email || 'A').slice(0, 2).toUpperCase()}
+                    </span>
+                    <strong>
+                      {ticket.user_name || ticket.user_email || 'Artist'}
+                    </strong>
+                    <time title={new Date(getTicketUpdatedAt(ticket)).toLocaleString()}>
+                      {formatTicketAge(ticket)}
+                    </time>
+                  </div>
+                  <h3>
+                    {ticket.subject}
+                  </h3>
+                  <p className="desk-row-preview">
+                    {ticket.last_message || ticket.message || 'Open conversation'}
+                  </p>
+                  <div className="desk-row-tags">
+                    <span className={`desk-pill ${getDeskStatus(ticket.status).pill}`}>
+                      {statusLabel(ticket.status)}
+                    </span>
+                    {['high', 'urgent', 'release_blocking'].includes(ticket.priority) && <span className={`desk-pill ${priorityStyles[ticket.priority]}`}>
+                      {formatPriority(ticket.priority)}
+                    </span>}
+                  </div>
+                  <div className="desk-row-bottom">
+                    <span>
+                      {ticket.ticket_label || `#${ticket.ticket_number || 'Pending'}`}
+                    </span>
+                    <span>
+                      {ticket.assigned_to_name || 'Unassigned'}{isTicketOverdue(ticket) ? ' · Aging' : ''}
+                    </span>
+                  </div>
+                </button>
+              ))}
+            </div>
+            <div className="desk-inbox-footer">Counts reflect the tickets loaded in this inbox.</div>
+          </section>
 
-        <div className="mb-5 grid gap-3 xl:grid-cols-[1fr_320px] xl:items-center">
-          <div className="flex flex-wrap gap-2">
-            {queueFilters.map((filter) => (
-              <button
-                key={filter.key}
-                type="button"
-                onClick={() => setActiveQueue(filter.key)}
-                className={`rounded-full border px-4 py-2 text-sm transition-colors ${activeQueue === filter.key ? 'border-[#66a8ff]/40 bg-[#0070f3]/15 text-white' : 'border-white/10 bg-white/5 text-gray-300 hover:text-white'}`}
-              >
-                {filter.label}
+          {selectedTicket ? <section className="desk-detail" aria-label="Selected ticket">
+            <header className="desk-ticket-heading">
+              <button className="desk-back" onClick={() => setThreadOpen(false)} aria-label="Back to ticket list">
+                <ArrowLeft size={18} />
               </button>
-            ))}
-          </div>
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-500" />
-            <Input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search tickets, artist, UPC..."
-              className="border-white/10 bg-surface-elevated pl-10 text-white"
-            />
-          </div>
-        </div>
-
-        {loading ? (
-          <div className="flex items-center justify-center py-20">
-            <Loader2 className="h-8 w-8 animate-spin text-[#0070f3]" />
-          </div>
-        ) : filteredTickets.length === 0 ? (
-          <div className="rounded-3xl border border-dashed border-white/10 bg-surface p-12 text-center">
-            <MessageSquare className="mx-auto mb-4 h-14 w-14 text-gray-600" />
-            <h3 className="mb-2 text-xl font-semibold text-white">No tickets in this queue</h3>
-            <p className="text-gray-400">New TRB Desk tickets will appear here when they match this queue.</p>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {filteredTickets.map((ticket, index) => {
-              const status = getDeskStatus(ticket.status);
-              const category = getSupportCategory(ticket.category);
-              const priorityClass = priorityStyles[ticket.priority] || priorityStyles.normal;
-              const needsStaff = ['new', 'triaged', 'waiting_on_staff', 'waiting_on_admin'].includes(ticket.status);
-
-              return (
-                <motion.button
-                  key={ticket.id}
-                  type="button"
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: index * 0.03 }}
-                  onClick={() => openTicket(ticket)}
-                  className={`w-full rounded-2xl border bg-surface p-5 text-left transition-colors ${needsStaff ? 'border-amber-500/35' : 'border-white/10 hover:border-[#66a8ff]/35'}`}
-                >
-                  <div className="grid gap-4 lg:grid-cols-[240px_1fr_220px] lg:items-start">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${needsStaff ? 'bg-amber-500/10' : 'bg-[#0070f3]/20'}`}>
-                        <User className={`h-5 w-5 ${needsStaff ? 'text-amber-300' : 'text-[#66a8ff]'}`} />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="truncate font-medium text-white">{ticket.user_name}</p>
-                        <p className="flex items-center gap-1 truncate text-xs text-gray-400">
-                          <Mail className="h-3 w-3" />
-                          {ticket.user_email}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="min-w-0">
-                      <div className="mb-2 flex flex-wrap items-center gap-2">
-                        <span className="rounded-full border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-gray-300">{category.label}</span>
-                        <span className={`rounded-full border px-2 py-1 text-[11px] font-semibold ${status.pill}`}>{status.label}</span>
-                        <span className={`rounded-full border px-2 py-1 text-[11px] font-semibold capitalize ${priorityClass}`}>{formatPriority(ticket.priority)}</span>
-                      </div>
-                      <h3 className="font-semibold text-white">{ticket.ticket_label} / {ticket.subject}</h3>
-                      <p className="mt-1 line-clamp-2 text-sm text-gray-400">{ticket.last_message || ticket.message}</p>
-                      {ticket.release_context && (
-                        <p className="mt-2 text-xs text-[#9cc7ff]">
-                          {ticket.release_context.title} / {ticket.release_context.status || 'status pending'}
-                        </p>
-                      )}
-                      <div className="mt-3 flex flex-wrap gap-2 text-xs text-gray-400">
-                        <span className={`rounded-full border px-2 py-1 ${ticket.assigned_to ? 'border-emerald-400/20 bg-emerald-500/10 text-emerald-200' : 'border-white/10 bg-white/5'}`}>
-                          {ticket.assigned_to_name ? `Assigned to ${ticket.assigned_to_name}` : 'Unassigned'}
+              <div>
+                <p className="desk-eyebrow">
+                  {selectedTicket.ticket_label || 'TICKET'} <ChevronRight size={12} /> {getSupportCategory(selectedTicket.category).label}
+                </p>
+                <h2 ref={headingRef} tabIndex={-1}>
+                  {selectedTicket.subject}
+                </h2>
+                <p className="desk-ticket-subtitle">
+                  {selectedTicket.user_name || 'Artist'} <span>·</span> {selectedTicket.user_email}
+                </p>
+              </div>
+              <span className={`desk-pill ${getDeskStatus(selectedTicket.status).pill}`}>
+                {statusLabel(selectedTicket.status)}
+              </span>
+            </header>
+            <div className="desk-detail-body">
+              <div className="desk-conversation-column">
+                <div className="desk-conversation-title">
+                  <MessageSquare size={15} />
+                  <h3>Conversation</h3>
+                  <span>
+                    {selectedTicket.messages?.length || 0} messages</span>
+                </div>
+                <DeskConversation ticket={selectedTicket} staffView />
+                <div className={`desk-composer ${composerMode === 'note' ? 'is-private' : ''}`}>
+                  <div className="desk-composer-tabs" role="group" aria-label="Message visibility">
+                    <button aria-pressed={composerMode === 'reply'} onClick={() => setComposerMode('reply')}>
+                      <MessageSquare size={14} /> Public reply</button>
+                    <button aria-pressed={composerMode === 'note'} onClick={() => setComposerMode('note')}>
+                      <LockKeyhole size={14} /> Internal note</button>
+                  </div>
+                  {composerMode === 'reply' && <div className="desk-sender-picker">
+                    <label className="desk-field"><span>From</span>
+                      <select aria-label="Send email from" value={fromEmail} onChange={(event) => setFromEmail(event.target.value)} disabled={busy}>
+                        <option value="">Default TRB sender{defaultSender ? ` · ${defaultSender}` : ''}</option>
+                        {senderUnavailable && <option value={fromEmail}>{fromEmail} · access unavailable</option>}
+                        {senderOptions.map((sender) => <option key={sender.address} value={sender.address}>{sender.display_name} · {sender.address}{sender.mailbox_type === 'private' ? ' (Personal)' : ''}</option>)}
+                      </select>
+                    </label>
+                    {senderUnavailable ? <p role="alert">This address is no longer available. Select an authorized sender.</p> : <p>Shared and personal staff addresses appear when you have send access.</p>}
+                    {selectedSender?.signature && <details><summary>Signature added to this reply</summary><p className="desk-signature-preview">{selectedSender.signature}</p></details>}
+                  </div>}
+                  <p className="desk-composer-recipient">
+                    {composerMode === 'note' ? 'Only visible to TRB staff. No email is sent.' : `To: ${selectedTicket.user_email || 'Artist'}`}
+                  </p>
+                  {composerMode === 'note' || !isInactive ? <>
+                    <Textarea aria-label={composerMode === 'note' ? 'Internal note' : 'Public reply'} value={composerMode === 'note' ? internalNote : replyMessage} onChange={(event) => composerMode === 'note' ? setInternalNote(event.target.value) : setReplyMessage(event.target.value)} disabled={busy} rows={5} placeholder={composerMode === 'note' ? 'Leave context for the next teammate…' : 'Write a thoughtful reply to the artist…'} />
+                    {composerMode === 'reply' && <details className="desk-templates">
+                      <summary>
+                        <Sparkles size={14} /> Insert a reply template <span>
+                          {matchingTemplates.length}
                         </span>
-                        {isTicketOverdue(ticket) && (
-                          <span className="rounded-full border border-red-400/25 bg-red-500/10 px-2 py-1 text-red-200">
-                            Aging
-                          </span>
-                        )}
+                      </summary>
+                      <div>
+                        {matchingTemplates.map((template) => <button key={template.key} onClick={() => insertTemplate(template)} disabled={busy}>
+                          {template.label}
+                        </button>)}
                       </div>
+                    </details>}
+                    <div className="desk-composer-actions">
+                      <span>
+                        {composerMode === 'note' ? 'Private staff note' : 'Review before sending'}
+                      </span>
+                      <Button onClick={composerMode === 'note' ? handleInternalNote : handleReply} disabled={busy || (composerMode === 'reply' && senderUnavailable) || !(composerMode === 'note' ? internalNote : replyMessage).trim()} className={composerMode === 'note' ? 'desk-note-send' : 'desk-send'}>
+                        {busy ? <Loader2 size={15} className="animate-spin" /> : composerMode === 'note' ? <LockKeyhole size={15} /> : <Send size={15} />}{composerMode === 'note' ? 'Save note' : 'Send reply'}
+                      </Button>
                     </div>
-
-                    <div className="text-left lg:text-right">
-                      <p className="text-xs text-gray-500">
-                        Updated {new Date(getTicketUpdatedAt(ticket)).toLocaleString()}
-                      </p>
-                      <p className={`mt-2 text-xs ${isTicketOverdue(ticket) ? 'text-red-300' : 'text-gray-400'}`}>{formatTicketAge(ticket)}</p>
-                      {ticket.store_name && <p className="mt-2 text-xs text-gray-400">Store: {ticket.store_name}</p>}
-                      {ticket.impact && <p className="mt-1 text-xs text-gray-400">{ticket.impact}</p>}
-                    </div>
+                  </> : <p className="desk-resolved">
+                    <CheckCircle2 size={17} /> This ticket is {selectedTicket.status}. Change its status to resume replies.</p>}
+                </div>
+                {!isInactive && <button className="desk-resolve" disabled={busy} onClick={() => handleStatusChange('resolved')}>
+                  <CheckCircle2 size={15} /> Mark resolved</button>}
+                <details className="desk-activity">
+                  <summary>
+                    <Clock3 size={15} /> Ticket activity <span>
+                      {selectedTicket.status_history?.length || 0}
+                    </span>
+                  </summary>
+                  <div>
+                    {(selectedTicket.status_history || []).slice().reverse().map((event) => <article key={event.id}>
+                      <strong>
+                        {(event.type || 'update').replace(/_/g, ' ')}
+                      </strong>
+                      {event.note && <p>
+                        {event.note}
+                      </p>}<time>
+                        {new Date(event.created_at).toLocaleString()}
+                      </time>
+                    </article>)}
                   </div>
-                </motion.button>
-              );
-            })}
-          </div>
-        )}
-
-        <Dialog open={threadOpen} onOpenChange={setThreadOpen}>
-          <DialogContent className="max-w-5xl border-white/10 bg-surface">
-            <DialogHeader>
-              <DialogTitle className="text-white">{selectedTicket?.subject || 'Support Thread'}</DialogTitle>
-            </DialogHeader>
-
-            <div className="mt-4 grid gap-4 lg:grid-cols-[0.85fr_1.15fr]">
-              <aside className="space-y-4">
-                <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
-                  <p className="text-sm text-gray-400">Ticket {selectedTicket?.ticket_label || '#pending'}</p>
-                  <p className="mt-1 text-white">{selectedTicket?.user_name}</p>
-                  <p className="text-sm text-gray-400">{selectedTicket?.user_email}</p>
-                </div>
-
-                {selectedTicket && (
-                  <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
-                    <p className="mb-3 text-sm font-semibold text-white">Routing</p>
-                    <div className="space-y-2 text-sm text-gray-300">
-                      <p>Department: {selectedTicket.department || getSupportCategory(selectedTicket.category).department}</p>
-                      <p>Category: {getSupportCategory(selectedTicket.category).label}</p>
-                      <p>Priority: {formatPriority(selectedTicket.priority)}</p>
-                      {selectedTicket.store_name && <p>Store: {selectedTicket.store_name}</p>}
-                    </div>
-                  </div>
-                )}
-
-                {selectedTicket?.release_context && (
-                  <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
-                    <p className="mb-3 text-sm font-semibold text-white">Release context</p>
-                    <p className="text-sm font-medium text-white">{selectedTicket.release_context.title}</p>
-                    <p className="mt-1 text-xs text-gray-400">{selectedTicket.release_context.artist || 'Artist not set'}</p>
-                    <p className="mt-2 text-xs text-[#9cc7ff]">{selectedTicket.release_context.status || 'Status pending'}</p>
-                    {selectedTicket.release_context.upc && <p className="mt-2 text-xs text-gray-500">UPC {selectedTicket.release_context.upc}</p>}
-                  </div>
-                )}
-
-                <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
-                  <p className="mb-2 text-sm font-semibold text-white">Category</p>
-                  <select
-                    value={selectedTicket?.category || 'general'}
-                    onChange={(event) => handleCategoryChange(event.target.value)}
-                    disabled={updatingStatus || !selectedTicket}
-                    className="h-10 w-full rounded-md border border-white/10 bg-surface px-3 text-sm text-white"
-                  >
-                    {supportCategories.map((category) => (
-                      <option key={category.key} value={category.key}>{category.label}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
-                  <p className="mb-2 text-sm font-semibold text-white">Department</p>
-                  <select
-                    value={selectedTicket?.department || getSupportCategory(selectedTicket?.category).department}
-                    onChange={(event) => handleDepartmentChange(event.target.value)}
-                    disabled={updatingStatus || !selectedTicket}
-                    className="h-10 w-full rounded-md border border-white/10 bg-surface px-3 text-sm text-white"
-                  >
-                    {[...new Set(supportCategories.map((category) => category.department))].map((department) => (
-                      <option key={department} value={department}>{department}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
-                  <p className="mb-2 text-sm font-semibold text-white">Status</p>
-                  <select
-                    value={selectedTicket?.status || 'waiting_on_staff'}
-                    onChange={(event) => handleStatusChange(event.target.value)}
-                    disabled={updatingStatus || !selectedTicket}
-                    className="h-10 w-full rounded-md border border-white/10 bg-surface px-3 text-sm text-white"
-                  >
-                    {statusOptions.map((status) => (
-                      <option key={status} value={status}>{getDeskStatus(status).label}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
-                  <p className="mb-2 text-sm font-semibold text-white">Owner</p>
-                  <select
-                    value={selectedTicket?.assigned_to || 'unassigned'}
-                    onChange={(event) => handleAssigneeChange(event.target.value)}
-                    disabled={updatingStatus || !selectedTicket}
-                    className="h-10 w-full rounded-md border border-white/10 bg-surface px-3 text-sm text-white"
-                  >
-                    <option value="unassigned">Unassigned</option>
-                    {staffOptions.map((staff) => (
-                      <option key={staff.id} value={staff.id}>{staff.name} / {staff.role}</option>
-                    ))}
-                  </select>
-                  {selectedTicket?.assigned_to_email && (
-                    <p className="mt-2 flex items-center gap-1 text-xs text-gray-500">
-                      <UserCheck className="h-3 w-3" />
+                </details>
+              </div>
+              <aside className="desk-context" aria-label="Ticket details">
+                <details open className="desk-context-section">
+                  <summary>
+                    <SlidersHorizontal size={15} /> Ticket details</summary>
+                  <div className="desk-context-fields">
+                    {field('Assignee', selectedTicket.assigned_to || 'unassigned', handleAssigneeChange, [['unassigned', 'Unassigned'], ...staffOptions.map((staff) => [staff.id, `${staff.name} / ${staff.role}`])])}
+                    {selectedTicket.assigned_to_email && <p className="desk-context-note">
                       {selectedTicket.assigned_to_email}
-                    </p>
-                  )}
-                </div>
-
-                <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
-                  <p className="mb-2 text-sm font-semibold text-white">Priority</p>
-                  <select
-                    value={selectedTicket?.priority || 'normal'}
-                    onChange={(event) => handlePriorityChange(event.target.value)}
-                    disabled={updatingStatus || !selectedTicket}
-                    className="h-10 w-full rounded-md border border-white/10 bg-surface px-3 text-sm text-white"
-                  >
-                    {Object.keys(priorityStyles).map((priority) => (
-                      <option key={priority} value={priority}>{formatPriority(priority)}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
-                  <p className="mb-2 text-sm font-semibold text-white">Internal note</p>
-                  <Textarea
-                    value={internalNote}
-                    onChange={(event) => setInternalNote(event.target.value)}
-                    rows={3}
-                    placeholder="Add context for staff only..."
-                    className="resize-none border-white/10 bg-surface text-white"
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={handleInternalNote}
-                    disabled={updatingStatus || !internalNote.trim()}
-                    className="mt-3 bg-white text-black hover:bg-white/90"
-                  >
-                    Save Note
-                  </Button>
-                </div>
-
-                {(selectedTicket?.status_history || []).length > 0 && (
-                  <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
-                    <p className="mb-3 text-sm font-semibold text-white">Timeline</p>
-                    <div className="max-h-56 space-y-3 overflow-y-auto">
-                      {(selectedTicket.status_history || []).slice().reverse().map((event) => (
-                        <div key={event.id} className="border-l border-white/10 pl-3">
-                          <p className="text-xs font-medium text-gray-200">{(event.type || 'update').replace(/_/g, ' ')}</p>
-                          {event.note && <p className="mt-1 text-xs leading-5 text-gray-400">{event.note}</p>}
-                          <p className="mt-1 text-[11px] text-gray-500">
-                            {event.actor_name || event.actor_role || 'System'} / {event.created_at ? new Date(event.created_at).toLocaleString() : 'N/A'}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
+                    </p>}
+                    {field('Status', selectedTicket.status || 'waiting_on_staff', handleStatusChange, [...new Set([selectedTicket.status, ...statusOptions].filter(Boolean))].map((status) => [status, statusLabel(status)]))}
+                    {field('Priority', selectedTicket.priority || 'normal', handlePriorityChange, Object.keys(priorityStyles).map((priority) => [priority, formatPriority(priority)]))}
+                    {field('Category', selectedTicket.category || 'general', handleCategoryChange, supportCategories.map((category) => [category.key, category.label]))}
+                    {field('Department', selectedTicket.department || getSupportCategory(selectedTicket.category).department, handleDepartmentChange, [...new Set(supportCategories.map((category) => category.department))].map((department) => [department, department]))}
                   </div>
-                )}
-
-                <div className="rounded-2xl border border-[#66a8ff]/20 bg-[#0070f3]/10 p-4">
-                  <div className="mb-3 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2">
-                      <Bot className="h-4 w-4 text-[#9cc7ff]" />
-                      <p className="text-sm font-semibold text-white">AI Assist</p>
-                    </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={handleAiAssist}
-                      disabled={aiLoading || !selectedTicket}
-                      className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
-                    >
-                      {aiLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
-                      Draft reply
+                </details>
+                <section className="desk-context-section">
+                  <h3>
+                    <Disc3 size={16} /> Release context</h3>
+                  {selectedTicket.release_context ? <div className="desk-release-card">
+                    <strong>
+                      {selectedTicket.release_context.title}
+                    </strong>
+                    <p>
+                      {selectedTicket.release_context.artist || 'Artist not set'}
+                    </p>
+                    <span>
+                      {(selectedTicket.release_context.status || 'Status pending').replace(/_/g, ' ')}
+                    </span>
+                    {selectedTicket.release_context.upc && <p className="desk-upc">UPC {selectedTicket.release_context.upc}
+                    </p>}{selectedTicket.release_context.id && <Link to={`/music/${selectedTicket.release_context.id}/command-center`}>Open release <ArrowUpRight size={13} />
+                    </Link>}
+                  </div> : <p className="desk-context-note">No release linked to this ticket.</p>}{selectedTicket.store_name && <p className="desk-context-note">Store: {selectedTicket.store_name}
+                  </p>}{selectedTicket.impact && <p className="desk-impact">
+                    {selectedTicket.impact}
+                  </p>}
+                </section>
+                <details className="desk-context-section desk-ai">
+                  <summary>
+                    <Bot size={16} /> AI Assist</summary>
+                  <div>
+                    <p className="desk-context-note">Suggestions for staff to review.</p>
+                    <Button variant="outline" disabled={busy} onClick={handleAiAssist}>
+                      <Sparkles size={14} />
+                      {aiLoading ? 'Reviewing…' : 'Review this ticket'}
                     </Button>
-                  </div>
-                  {aiAssist ? (
-                    <div className="space-y-3">
-                      <p className="text-sm leading-6 text-gray-200">{aiAssist.summary}</p>
-                      <div className="grid gap-2 text-xs text-gray-300">
-                        {aiAssist.suggested_category && <p>Category: {getSupportCategory(aiAssist.suggested_category).label}</p>}
-                        {aiAssist.suggested_department && <p>Department: {aiAssist.suggested_department}</p>}
-                        {aiAssist.suggested_priority && <p>Priority: {formatPriority(aiAssist.suggested_priority)}</p>}
-                        {aiAssist.suggested_status && <p>Status: {getDeskStatus(aiAssist.suggested_status).label}</p>}
-                      </div>
-                      {(aiAssist.signal_notes || []).length > 0 && (
-                        <div className="rounded-xl border border-white/10 bg-black/15 p-3">
-                          <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#9cc7ff]">Why AI thinks this</p>
-                          <div className="space-y-1">
-                            {(aiAssist.signal_notes || []).map((note) => (
-                              <p key={note} className="text-xs leading-5 text-gray-300">- {note}</p>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                      {(aiAssist.missing_information || []).length > 0 && (
-                        <div className="rounded-xl border border-amber-400/20 bg-amber-400/10 p-3">
-                          <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-amber-200">Still needed</p>
-                          <div className="space-y-1">
-                            {(aiAssist.missing_information || []).map((item) => (
-                              <p key={item} className="text-xs leading-5 text-amber-100/80">- {item}</p>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                      {(aiAssist.recommended_actions || []).length > 0 && (
-                        <div className="space-y-1">
-                          {(aiAssist.recommended_actions || []).map((action) => (
-                            <p key={action} className="text-xs leading-5 text-gray-400">- {action}</p>
-                          ))}
-                        </div>
-                      )}
-                      <p className="text-[11px] uppercase tracking-[0.18em] text-gray-500">
-                        {aiAssist.provider || 'ai'}{aiAssist.model ? ` / ${aiAssist.model}` : ''}
+                    {aiAssist && <div className="desk-ai-result">
+                      <p>
+                        {aiAssist.summary}
                       </p>
-                    </div>
-                  ) : (
-                    <p className="text-sm leading-6 text-gray-300">
-                      Review the thread for routing guidance and ready-to-edit reply drafts.
-                    </p>
-                  )}
-                </div>
+                      {[['Category', aiAssist.suggested_category], ['Priority', aiAssist.suggested_priority], ['Department', aiAssist.suggested_department], ['Status', aiAssist.suggested_status]].filter(([, value]) => value).map(([label, value]) => <p key={label}>
+                        <strong>
+                          {label}:</strong> {value.replace(/_/g, ' ')}
+                      </p>)}{(aiAssist.signal_notes || []).length > 0 && <>
+                        <strong>Why AI suggests this</strong>
+                        <ul>
+                          {aiAssist.signal_notes.map((note) => <li key={note}>
+                            {note}
+                          </li>)}
+                        </ul>
+                      </>}{(aiAssist.missing_information || []).length > 0 && <>
+                        <strong>Still needed</strong>
+                        <ul>
+                          {aiAssist.missing_information.map((item) => <li key={item}>
+                            {item}
+                          </li>)}
+                        </ul>
+                      </>}{(aiAssist.recommended_actions || []).map((action) => <p key={action}>
+                        {action}
+                      </p>)}{(aiAssist.draft_replies || []).map((draft, index) => <button className="desk-ai-draft" key={index} disabled={busy || isInactive} onClick={() => insertDraftReply(draft)}>
+                        <strong>
+                          {draft.label}
+                        </strong>
+                        <span>
+                          {draft.body}
+                        </span>
+                        <em>Insert into public reply</em>
+                      </button>)}<small>
+                        {aiAssist.provider}{aiAssist.model ? ` / ${aiAssist.model}` : ''}
+                      </small>
+                    </div>}
+                  </div>
+                </details>
               </aside>
-
-              <section className="space-y-4">
-                <div className="max-h-[420px] space-y-4 overflow-y-auto rounded-2xl border border-white/10 bg-surface-elevated p-4">
-                  {(selectedTicket?.messages || []).map((entry) => {
-                    const isAdmin = entry.is_admin_reply;
-                    return (
-                      <div key={entry.id} className={`flex ${isAdmin ? 'justify-start' : 'justify-end'}`}>
-                        <div className={`max-w-[82%] rounded-2xl px-4 py-3 ${isAdmin ? 'border border-white/10 bg-white/5 text-gray-100' : 'bg-[#0070f3] text-white'}`}>
-                          <p className="whitespace-pre-wrap text-sm">{entry.message}</p>
-                          <p className={`mt-2 text-[11px] ${isAdmin ? 'text-gray-500' : 'text-white/70'}`}>
-                            {isAdmin ? 'TRB Desk' : selectedTicket?.user_name} / {new Date(entry.created_at).toLocaleString()}
-                          </p>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {!['resolved', 'closed'].includes(selectedTicket?.status) ? (
-                  <div className="space-y-3">
-                    {aiAssist?.draft_replies?.length > 0 && (
-                      <div className="rounded-2xl border border-[#66a8ff]/20 bg-[#0070f3]/10 p-3">
-                        <div className="mb-3 flex items-center justify-between gap-3">
-                          <p className="text-sm font-semibold text-white">AI draft replies</p>
-                          <span className="text-xs text-gray-400">Review before sending</span>
-                        </div>
-                        <div className="grid gap-2">
-                          {aiAssist.draft_replies.map((draft, index) => (
-                            <button
-                              key={`${draft.label}-${index}`}
-                              type="button"
-                              onClick={() => insertDraftReply(draft)}
-                              className="rounded-xl border border-white/10 bg-surface-elevated px-3 py-2 text-left text-sm text-gray-200 transition-colors hover:border-[#66a8ff]/35 hover:text-white"
-                            >
-                              <span className="font-semibold">{draft.label}</span>
-                              <span className="mt-1 block line-clamp-2 text-xs leading-5 text-gray-400">{draft.body}</span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                    <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
-                      <div className="mb-3 flex items-center justify-between gap-3">
-                        <p className="text-sm font-semibold text-white">Reply templates</p>
-                        <span className="text-xs text-gray-500">{matchingTemplates.length} available</span>
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        {matchingTemplates.map((template) => (
-                          <button
-                            key={template.key}
-                            type="button"
-                            onClick={() => insertTemplate(template)}
-                            className="rounded-full border border-white/10 bg-surface-elevated px-3 py-1.5 text-xs text-gray-300 transition-colors hover:border-[#66a8ff]/35 hover:text-white"
-                          >
-                            {template.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <Textarea
-                      value={replyMessage}
-                      onChange={(event) => setReplyMessage(event.target.value)}
-                      rows={4}
-                      placeholder="Reply to the artist..."
-                      className="resize-none border-white/10 bg-surface-elevated text-white"
-                    />
-                    <div className="flex flex-col gap-3 sm:flex-row">
-                      <Button type="button" onClick={handleReply} disabled={replying || !replyMessage.trim()} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
-                        {replying ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
-                        Send Reply
-                      </Button>
-                      <Button type="button" variant="outline" onClick={() => handleStatusChange('resolved')} disabled={updatingStatus} className="border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10">
-                        <CheckCircle2 className="mr-2 h-4 w-4" />
-                        Mark Resolved
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
-                    This ticket is no longer active.
-                  </div>
-                )}
-              </section>
             </div>
-          </DialogContent>
-        </Dialog>
+          </section> : <div className="desk-welcome">
+            <div className="desk-welcome-mark">
+              <MessageSquare size={30} />
+            </div>
+            <p className="desk-eyebrow">A LITTLE CONTEXT GOES A LONG WAY</p>
+            <h2>Good support starts here.</h2>
+            <p>Select a ticket to see the conversation,<br />release details, and your next steps together.</p>
+            <span>
+              <LockKeyhole size={13} /> Private workspace for TRB staff</span>
+          </div>}
+        </div>
       </div>
     </Layout>
   );

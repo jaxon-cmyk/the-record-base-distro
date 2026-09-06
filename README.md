@@ -28,6 +28,12 @@ In Resend, add an `email.received` webhook pointing to:
 
 Administrators manage identities, staff readers/senders, signatures, active status, and ticket routing at `/admin/receiving/settings`. Staff use `/admin/receiving` to access only authorized mailboxes. The endpoint rejects unsigned requests and ignores duplicate webhook deliveries. Resend must separately verify the domain/addresses for sending; the settings screen exposes whether each address is present in the configured sending allowlist.
 
+### Ticket reply sender identities
+
+TRB Desk's public-reply composer includes a **From** selector. The inbox loads active mailboxes that the current staff member owns or has permission to send from, limited to `STAFF_MAIL_FROM_ADDRESSES`. Mailbox administrators retain their existing mailbox permissions. Configure shared identities (such as support and billing) and personal staff identities at `/admin/receiving/settings`; a login email alone does not grant sending access.
+
+The selected mailbox supplies the From name/address, Reply-To address, and signature. Signatures are previewed before sending. Sender identity is recorded with each reply, and email failures are shown separately from saving the ticket message. The default TRB sender remains available for existing workflows. Sender domains must be verified with the email provider, and receiving/webhooks must be configured for email replies to return to tickets. Internal notes never use the sender selector or send email.
+
 ## Compliance Storage
 
 Tax forms are stored locally on the server under:
@@ -54,3 +60,7 @@ The owner-only `Booking Calendar` admin page connects the public `/book` schedul
 - `GOOGLE_CALENDAR_REDIRECT_URI` (optional; defaults to `${PUBLIC_API_BASE_URL}/api/admin/calendar/oauth/callback`)
 
 Add the exact redirect URI shown on `/admin/calendar` to the OAuth client's authorized redirect URIs. The OAuth consent screen must include the Calendar events and free/busy scopes requested by the app.
+
+### Individual user emails
+
+In Admin → Users, choose **Send email** on a user row. Staff with `users_admin` access can write a subject and message and select the same authorized sender mailboxes used for ticket replies, including automatic mailbox signatures. The server reads the recipient from the user account and rejects an address changed since the composer opened. Outgoing messages record the actor, recipient, sender, and provider acceptance status in staff mail; repeated attempts with the same request ID cannot send twice. “Accepted for sending” is provider acceptance, not proof of inbox delivery. After an unconfirmed attempt, use **Check send status** before composing another message.

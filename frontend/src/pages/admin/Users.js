@@ -1,3 +1,4 @@
+import UserEmailComposer from '../../components/UserEmailComposer';
 import { useState, useEffect } from 'react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
@@ -12,7 +13,7 @@ import {
 } from '../../components/ui/dialog';
 import {
   Users2, Search, Loader2, Check, Shield, Crown, Mic2, Eye, 
-  Building2, Headphones, UserCog, ChevronDown, Ban, DollarSign, Trash2, FileSignature, Clock3, MailCheck, ShieldAlert, LogIn, KeyRound
+  Building2, Headphones, UserCog, Ban, DollarSign, Trash2, FileSignature, Clock3, MailCheck, ShieldAlert, LogIn, KeyRound
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -156,6 +157,7 @@ const formatBanCountdown = (bannedUntil) => {
 };
 
 export default function AdminUsers() {
+  const [emailUser, setEmailUser] = useState(null);
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -794,6 +796,9 @@ export default function AdminUsers() {
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex flex-wrap items-center justify-end gap-2">
+                          <Button size="sm" variant="ghost" disabled={!u.email} onClick={() => setEmailUser(u)} className="text-sky-300 hover:bg-sky-500/10">
+                            Send email
+                          </Button>
                           <Button
                             size="sm"
                             variant="ghost"
@@ -1602,6 +1607,7 @@ export default function AdminUsers() {
           </DialogContent>
         </Dialog>
       </div>
+      {emailUser && <UserEmailComposer userRecord={emailUser} onClose={() => setEmailUser(null)} />}
     </Layout>
   );
 }
