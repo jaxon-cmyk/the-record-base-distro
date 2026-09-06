@@ -82,6 +82,7 @@ export default function AdminTickets() {
   const [senderOptions, setSenderOptions] = useState([]);
   const [defaultSender, setDefaultSender] = useState('');
   const [fromEmail, setFromEmail] = useState('');
+  const [customEmail, setCustomEmail] = useState('');
   const [loading, setLoading] = useState(true);
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [replyMessage, setReplyMessage] = useState('');
@@ -188,11 +189,12 @@ export default function AdminTickets() {
 
   const openTicket = (ticket) => {
     if (busy) return;
-    if (selectedTicket) drafts.current[selectedTicket.id] = { reply: replyMessage, note: internalNote, fromEmail };
+    if (selectedTicket) drafts.current[selectedTicket.id] = { reply: replyMessage, note: internalNote, fromEmail, customEmail };
     const saved = drafts.current[ticket.id] || {};
     setSelectedTicket(ticket);
     setReplyMessage(saved.reply || '');
     setFromEmail(saved.fromEmail || '');
+    setCustomEmail(saved.customEmail || '');
     setInternalNote(saved.note || '');
     setComposerMode('reply');
     setAiAssist(ticket.ai_assist || null);
@@ -213,7 +215,7 @@ export default function AdminTickets() {
     setError('');
     setNotice('');
     try {
-      const { data } = await adminAPI.replyToTicket(selectedTicket.id, { message: replyMessage.trim(), ...(fromEmail ? { from_email: fromEmail } : {}) });
+      const { data } = await adminAPI.replyToTicket(selectedTicket.id, { message: replyMessage.trim(), ...(effectiveFromEmail ? { from_email: effectiveFromEmail } : {}) });
       replaceTicket(data);
       setReplyMessage('');
       if (drafts.current[data.id]) drafts.current[data.id].reply = '';
@@ -313,8 +315,10 @@ export default function AdminTickets() {
     });
   };
 
-  const selectedSender = senderOptions.find((sender) => sender.address === fromEmail);
-  const senderUnavailable = Boolean(fromEmail && !selectedSender);
+  const effectiveFromEmail = fromEmail === '__custom__' ? customEmail.trim().toLowerCase() : fromEmail;
+  const selectedSender = senderOptions.find((sender) => sender.address === effectiveFromEmail);
+  const customInvalid = fromEmail === '__custom__' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(effectiveFromEmail);
+  const senderUnavailable = customInvalid || Boolean(fromEmail && fromEmail !== '__custom__' && !selectedSender);
   const activeQueueLabel = queueFilters.find((item) => item.key === activeQueue)?.label;
   const isInactive = ['resolved', 'closed'].includes(selectedTicket?.status);
   const statusLabel = (status) => ['waiting_on_artist', 'waiting_on_user'].includes(status) ? 'Waiting on artist' : getDeskStatus(status).label;
@@ -491,11 +495,13 @@ export default function AdminTickets() {
                     <label className="desk-field"><span>From</span>
                       <select aria-label="Send email from" value={fromEmail} onChange={(event) => setFromEmail(event.target.value)} disabled={busy}>
                         <option value="">Default TRB sender{defaultSender ? ` · ${defaultSender}` : ''}</option>
-                        {senderUnavailable && <option value={fromEmail}>{fromEmail} · access unavailable</option>}
+                        {senderUnavailable && fromEmail !== '__custom__' && <option value={fromEmail}>{fromEmail} · access unavailable</option>}
+                        <option value="__custom__">Custom email address…</option>
                         {senderOptions.map((sender) => <option key={sender.address} value={sender.address}>{sender.display_name} · {sender.address}{sender.mailbox_type === 'private' ? ' (Personal)' : ''}</option>)}
                       </select>
                     </label>
-                    {senderUnavailable ? <p role="alert">This address is no longer available. Select an authorized sender.</p> : <p>Shared and personal staff addresses appear when you have send access.</p>}
+                    {fromEmail === '__custom__' && <label className="desk-field"><span>Custom sender email</span><input type="email" aria-label="Custom sender email" placeholder="name@therecordbase.com" value={customEmail} onChange={(event) => setCustomEmail(event.target.value)} disabled={busy} /></label>}
+                    {fromEmail === '__custom__' ? <p>Use an @therecordbase.com address. Existing mailbox permissions still apply.</p> : senderUnavailable ? <p role="alert">This address is no longer available. Select an authorized sender.</p> : <p>Shared and personal staff addresses appear when you have send access.</p>}
                     {selectedSender?.signature && <details><summary>Signature added to this reply</summary><p className="desk-signature-preview">{selectedSender.signature}</p></details>}
                   </div>}
                   <p className="desk-composer-recipient">

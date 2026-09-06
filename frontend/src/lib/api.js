@@ -787,7 +787,7 @@ export const ticketsAPI = {
   aiAssist: (data) => api.post('/tickets/ai-assist', data),
   getAll: () => api.get('/tickets'),
   getOne: (id) => api.get(`/tickets/${id}`),
-  reply: (id, data) => api.post(`/tickets/${id}/reply`, data),
+  reply: (id, data) => api.post(`/tickets/${id}/reply`, { ...data, reply_as: 'customer' }),
 };
 
 // Tools
@@ -1007,7 +1007,7 @@ export const adminAPI = {
   getTicketSummary: () => api.get('/admin/tickets/summary'),
   updateTicket: (id, data) => api.patch(`/admin/tickets/${id}`, data),
   generateTicketAiAssist: (id) => api.post(`/admin/tickets/${id}/ai-assist`),
-  replyToTicket: (id, data) => api.post(`/tickets/${id}/reply`, data),
+  replyToTicket: (id, data) => api.post(`/tickets/${id}/reply`, { ...data, reply_as: 'staff' }),
   search: (query, limit = 6) => api.get('/admin/search', { params: { q: query, limit } }),
   getBankSummary: () => api.get('/admin/bank/summary'),
   completeWithdrawal: (id) => api.post(`/admin/withdrawals/${id}/complete`),

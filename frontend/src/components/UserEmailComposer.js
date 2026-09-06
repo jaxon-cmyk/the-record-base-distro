@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 export default function UserEmailComposer({ userRecord, onClose }) {
   const [options, setOptions] = useState(null);
   const [fromEmail, setFromEmail] = useState('');
+  const [customEmail, setCustomEmail] = useState('');
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -27,10 +28,12 @@ export default function UserEmailComposer({ userRecord, onClose }) {
     return () => { active = false; };
   }, [userRecord.id]);
 
-  const sender = options?.sender_options?.find(item => item.address === fromEmail);
+  const effectiveFromEmail = fromEmail === '__custom__' ? customEmail.trim().toLowerCase() : fromEmail;
+  const customInvalid = fromEmail === '__custom__' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(effectiveFromEmail);
+  const sender = options?.sender_options?.find(item => item.address === effectiveFromEmail);
   const send = async (event) => {
     event.preventDefault();
-    if (sendingRef.current || !options || sent) return;
+    if (sendingRef.current || !options || sent || customInvalid) return;
     sendingRef.current = true;
     setSending(true);
     setAttempted(true);
@@ -38,7 +41,7 @@ export default function UserEmailComposer({ userRecord, onClose }) {
     try {
       const { data } = await adminAPI.sendUserEmail(userRecord.id, {
         subject: subject.trim(), message: message.trim(), recipient_email: options.recipient_email,
-        request_id: requestId.current, ...(fromEmail ? { from_email: fromEmail } : {}),
+        request_id: requestId.current, ...(effectiveFromEmail ? { from_email: effectiveFromEmail } : {}),
       });
       setSent(data);
     } catch (err) {
@@ -68,9 +71,14 @@ export default function UserEmailComposer({ userRecord, onClose }) {
             <label className="block text-sm">From
               <select aria-label="From" className={`${fieldClass} mt-1`} value={fromEmail} onChange={event => setFromEmail(event.target.value)} disabled={sending || attempted}>
                 <option value="">TRB default — {options.default_sender}</option>
+                <option value="__custom__">Custom email address…</option>
                 {options.sender_options.map(item => <option key={item.address} value={item.address}>{item.display_name} — {item.address}{item.mailbox_type === 'private' ? ' (Personal)' : ''}</option>)}
               </select>
             </label>
+            {fromEmail === '__custom__' && <label className="block text-sm">Custom sender email
+              <Input type="email" aria-label="Custom sender email" placeholder="name@therecordbase.com" value={customEmail} onChange={event => setCustomEmail(event.target.value)} required disabled={sending || attempted} className="mt-1 bg-[#141414] border-white/15" />
+              <span className="block mt-1 text-xs text-gray-400">Use an @therecordbase.com address. Existing mailbox permissions still apply.</span>
+            </label>}
             <label className="block text-sm">Subject
               <Input aria-label="Subject" value={subject} onChange={event => setSubject(event.target.value)} maxLength={200} required disabled={sending || attempted} className="mt-1 bg-[#141414] border-white/15" />
             </label>
@@ -80,7 +88,7 @@ export default function UserEmailComposer({ userRecord, onClose }) {
             {sender?.signature && <details className="text-sm text-gray-400"><summary>Signature added automatically</summary><p className="whitespace-pre-wrap mt-2">{sender.signature}</p></details>}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="ghost" disabled={sending} onClick={onClose}>Close</Button>
-              <Button type="submit" disabled={sending || !subject.trim() || !message.trim()}>{sending ? 'Sending…' : attempted ? 'Check send status' : 'Send email'}</Button>
+              <Button type="submit" disabled={sending || customInvalid || !subject.trim() || !message.trim()}>{sending ? 'Sending…' : attempted ? 'Check send status' : 'Send email'}</Button>
             </div>
           </form>
         )}

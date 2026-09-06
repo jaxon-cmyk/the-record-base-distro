@@ -80,3 +80,12 @@ def test_provider_failure_recorded_and_not_reported_as_sent(monkeypatch):
         asyncio.run(server.send_user_email(USER_ID, payload(), None))
     assert error.value.status_code == 502
     assert messages.update_one.await_args.args[1]['$set']['email_delivery_status'] == 'failed'
+
+
+def test_individual_email_default_is_support(monkeypatch):
+    _, send = setup(monkeypatch, {'id': 'provider-id'})
+    server.resolve_ticket_sender.return_value = None
+    result = asyncio.run(server.send_user_email(USER_ID, payload(from_email=None), None))
+    assert result['from_email'] == 'support@therecordbase.com'
+    assert send.await_args.kwargs['reply_to_email'] == 'support@therecordbase.com'
+    assert 'support@therecordbase.com' in send.await_args.kwargs['from_email']

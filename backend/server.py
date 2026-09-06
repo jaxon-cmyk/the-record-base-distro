@@ -23107,26 +23107,37 @@ async def ticket_delivery_message_id(delivery: Any, fallback: str) -> str:
         return fallback
 
 
+DESK_DEFAULT_SENDER = "support@therecordbase.com"
+
+
+def desk_sender_address_allowed(address: str) -> bool:
+    allowed = {parseaddr(item)[1].lower() for item in staff_mail_from_addresses()}
+    return address.rsplit("@", 1)[-1] == "therecordbase.com" or address in allowed
+
+
 async def get_ticket_sender_options(user: dict) -> List[dict]:
-    allowed = {parseaddr(address)[1].lower() for address in staff_mail_from_addresses()}
     mailboxes = await db.staff_mailboxes.find({"active": True}, {"_id": 0}).sort("address", 1).to_list(100)
     return [
         {"address": mailbox["address"], "display_name": mailbox.get("display_name") or mailbox["address"],
          "mailbox_type": mailbox.get("mailbox_type", "shared"), "signature": mailbox.get("default_signature") or ""}
         for mailbox in mailboxes
-        if mailbox_can_send(user, mailbox) and mailbox.get("address", "").lower() in allowed
+        if mailbox_can_send(user, mailbox) and desk_sender_address_allowed(mailbox.get("address", "").lower())
     ]
 
 
 async def resolve_ticket_sender(user: dict, from_email: Optional[str]) -> Optional[dict]:
     if not from_email:
-        return None  # Preserve the existing TRB default for older clients.
+        return None  # Desk callers use the support address by default.
     address = str(from_email).strip().lower()
-    mailbox = await db.staff_mailboxes.find_one({"address": address, "active": True}, {"_id": 0})
-    allowed = {parseaddr(item)[1].lower() for item in staff_mail_from_addresses()}
-    if not mailbox or not mailbox_can_send(user, mailbox) or address not in allowed:
-        raise HTTPException(status_code=403, detail="You cannot send from this staff mailbox. Refresh the inbox or ask an administrator to check your send access.")
-    return mailbox
+    # Include disabled mailboxes so a custom entry cannot bypass a revoked identity.
+    mailbox = await db.staff_mailboxes.find_one({"address": address}, {"_id": 0})
+    if not desk_sender_address_allowed(address):
+        raise HTTPException(status_code=403, detail="Use an @therecordbase.com sender address or an administrator-configured sending address.")
+    if mailbox:
+        if not mailbox.get("active") or not mailbox_can_send(user, mailbox):
+            raise HTTPException(status_code=403, detail="You cannot send from this staff mailbox. Refresh the inbox or ask an administrator to check your send access.")
+        return mailbox
+    return {"address": address, "display_name": "TRB Support" if address == DESK_DEFAULT_SENDER else user.get("name") or "TRB Desk", "default_signature": ""}
 
 
 async def ensure_default_staff_mailboxes() -> None:
@@ -31866,6 +31877,7 @@ class GptAccountSupportLookup(BaseModel):
 class TicketReplyCreate(BaseModel):
     message: str
     from_email: Optional[EmailStr] = None
+    reply_as: Optional[Literal["customer", "staff"]] = None
 
 
 class StaffMailSend(BaseModel):
@@ -55450,8 +55462,14 @@ async def reply_to_ticket(ticket_id: str, payload: TicketReplyCreate, request: R
         raise HTTPException(status_code=404, detail="Ticket not found")
     ticket = await ensure_ticket_number(ticket)
 
-    is_admin_reply = user["role"] in INTERNAL_ROLES
-    if not is_admin_reply and ticket.get("user_id") != user["_id"]:
+    is_staff = user["role"] in INTERNAL_ROLES
+    owns_ticket = str(ticket.get("user_id")) == str(user["_id"])
+    if payload.reply_as == "staff" and not is_staff:
+        raise HTTPException(status_code=403, detail="Only staff can reply as support")
+    # A staff member may also be the customer. Legacy owner replies default to
+    # the customer identity; the admin composer explicitly chooses staff.
+    is_admin_reply = is_staff and (payload.reply_as == "staff" or (payload.reply_as is None and not owns_ticket))
+    if not is_admin_reply and not owns_ticket:
         raise HTTPException(status_code=403, detail="Access denied")
 
     message = payload.message.strip()
@@ -55461,7 +55479,7 @@ async def reply_to_ticket(ticket_id: str, payload: TicketReplyCreate, request: R
     if payload.from_email and not is_admin_reply:
         raise HTTPException(status_code=403, detail="Only staff can choose a sender address")
     mailbox = await resolve_ticket_sender(user, payload.from_email) if is_admin_reply else None
-    sender_address = (mailbox["address"] if mailbox else parseaddr(SENDER_EMAIL)[1] or SENDER_EMAIL) if is_admin_reply else None
+    sender_address = (mailbox["address"] if mailbox else DESK_DEFAULT_SENDER) if is_admin_reply else None
     sender_name = (mailbox.get("display_name") or user.get("name") or "TRB Desk") if mailbox else "TRB Desk"
     signature = str((mailbox or {}).get("default_signature") or "").strip()
     if signature and not message.endswith(signature):
@@ -55568,7 +55586,7 @@ async def reply_to_ticket(ticket_id: str, payload: TicketReplyCreate, request: R
     updated_ticket = await db.tickets.find_one({"id": ticket["id"]}, {"_id": 0})
     updated_ticket = await ensure_ticket_number(updated_ticket)
     messages = await get_ticket_thread(updated_ticket)
-    result = serialize_ticket(updated_ticket, messages, include_internal=user["role"] in INTERNAL_ROLES)
+    result = serialize_ticket(updated_ticket, messages, include_internal=is_admin_reply)
     if is_admin_reply:
         result["reply_email_delivery"] = {"status": delivery_status, "from_email": sender_address}
     return result
@@ -55576,7 +55594,7 @@ async def reply_to_ticket(ticket_id: str, payload: TicketReplyCreate, request: R
 
 @api_router.post("/mobile/support/tickets/{ticket_id}/reply")
 async def mobile_support_ticket_reply(ticket_id: str, payload: TicketReplyCreate, request: Request):
-    return {"ticket": await reply_to_ticket(ticket_id, payload, request)}
+    return {"ticket": await reply_to_ticket(ticket_id, payload.model_copy(update={"reply_as": "customer"}), request)}
 
 
 @api_router.get("/admin/help-articles")
@@ -61364,7 +61382,7 @@ async def get_admin_tickets(request: Request):
         "items": serialized,
         "staff": await get_admin_ticket_staff_options(),
         "sender_options": await get_ticket_sender_options(user),
-        "default_sender": parseaddr(SENDER_EMAIL)[1] or SENDER_EMAIL,
+        "default_sender": DESK_DEFAULT_SENDER,
     }
 
 
@@ -61763,7 +61781,7 @@ async def admin_email_target(user_id: str, request: Request):
 async def get_user_email_options(user_id: str, request: Request):
     admin, target = await admin_email_target(user_id, request)
     return {"recipient_email": target["email"], "sender_options": await get_ticket_sender_options(admin),
-            "default_sender": parseaddr(SENDER_EMAIL)[1]}
+            "default_sender": DESK_DEFAULT_SENDER}
 
 
 @api_router.post("/admin/users/{user_id}/email")
@@ -61775,7 +61793,7 @@ async def send_user_email(user_id: str, payload: AdminUserEmailCreate, request: 
     if not subject or not message or "\r" in subject or "\n" in subject:
         raise HTTPException(status_code=400, detail="Enter a subject on one line and a message")
     mailbox = await resolve_ticket_sender(admin, payload.from_email)
-    address = mailbox["address"] if mailbox else parseaddr(SENDER_EMAIL)[1]
+    address = mailbox["address"] if mailbox else DESK_DEFAULT_SENDER
     name = re.sub(r"[\r\n]+", " ", (mailbox.get("display_name") or "TRB Desk") if mailbox else "TRB Desk")
     signature = (mailbox.get("default_signature") or "").strip() if mailbox else ""
     if signature and not message.endswith(signature):

@@ -16,7 +16,7 @@ MAILBOX = {'id': 'billing', 'address': 'billing@therecordbase.com', 'active': Tr
 
 
 def test_sender_options_only_include_active_allowed_mailboxes_with_send_access(monkeypatch):
-    mailboxes = [MAILBOX, {**MAILBOX, 'address': 'private@therecordbase.com', 'sender_staff_ids': ['other']}, {**MAILBOX, 'address': 'unconfigured@therecordbase.com'}]
+    mailboxes = [MAILBOX, {**MAILBOX, 'address': 'private@therecordbase.com', 'sender_staff_ids': ['other']}, {**MAILBOX, 'address': 'unconfigured@example.com'}]
     cursor = SimpleNamespace(to_list=AsyncMock(return_value=mailboxes))
     collection = SimpleNamespace(find=lambda *args: SimpleNamespace(sort=lambda *args: cursor))
     monkeypatch.setattr(server, 'db', SimpleNamespace(staff_mailboxes=collection))
@@ -26,15 +26,23 @@ def test_sender_options_only_include_active_allowed_mailboxes_with_send_access(m
     assert result[0]['signature'] == MAILBOX['default_signature']
 
 
-@pytest.mark.parametrize('mailbox,allowed', [(None, True), ({**MAILBOX, 'sender_staff_ids': ['someone-else']}, True), (MAILBOX, False)])
-def test_revoked_missing_or_unconfigured_sender_is_rejected(monkeypatch, mailbox, allowed):
+@pytest.mark.parametrize('mailbox,address', [({**MAILBOX, 'active': False}, MAILBOX['address']), ({**MAILBOX, 'sender_staff_ids': ['someone-else']}, MAILBOX['address']), (None, 'outsider@example.com')])
+def test_revoked_or_unapproved_sender_is_rejected(monkeypatch, mailbox, address):
     collection = SimpleNamespace(find_one=AsyncMock(return_value=mailbox))
     monkeypatch.setattr(server, 'db', SimpleNamespace(staff_mailboxes=collection))
-    monkeypatch.setattr(server, 'staff_mail_from_addresses', lambda: [MAILBOX['address']] if allowed else [])
+    monkeypatch.setattr(server, 'staff_mail_from_addresses', lambda: [])
     with pytest.raises(server.HTTPException) as error:
-        asyncio.run(server.resolve_ticket_sender(STAFF, MAILBOX['address']))
+        asyncio.run(server.resolve_ticket_sender(STAFF, address))
     assert error.value.status_code == 403
-    assert collection.find_one.await_args.args[0]['active'] is True
+    assert 'active' not in collection.find_one.await_args.args[0]
+
+
+def test_custom_trb_sender_needs_no_mailbox_or_individual_allowlist(monkeypatch):
+    monkeypatch.setattr(server, 'db', SimpleNamespace(staff_mailboxes=SimpleNamespace(find_one=AsyncMock(return_value=None))))
+    monkeypatch.setattr(server, 'staff_mail_from_addresses', lambda: [])
+    result = asyncio.run(server.resolve_ticket_sender(STAFF, 'Team@therecordbase.com'))
+    assert result['address'] == 'team@therecordbase.com'
+    assert result['display_name'] == STAFF['name']
 
 
 def test_personal_mailbox_owner_can_send_without_a_separate_sender_grant(monkeypatch):
@@ -125,3 +133,46 @@ def test_transport_message_id_is_retrieved_after_resend_acceptance(monkeypatch):
 
 def test_smtp_retains_the_outbound_message_id_without_resend_lookup(monkeypatch):
     assert asyncio.run(server.ticket_delivery_message_id({'sent': True, 'provider': 'smtp'}, '<local@test>')) == '<local@test>'
+
+
+@pytest.mark.parametrize('from_email', [None, 'new-team@therecordbase.com'])
+def test_reply_uses_support_default_or_custom_sender(monkeypatch, from_email):
+    db, send = setup_reply(monkeypatch)
+    db.staff_mailboxes.find_one.return_value = None
+    result = asyncio.run(server.reply_to_ticket('ticket-1', server.TicketReplyCreate(message='Hello', from_email=from_email), None))
+    expected = from_email or 'support@therecordbase.com'
+    assert send.await_args.kwargs['from_email'] == expected
+    assert result['reply_email_delivery']['from_email'] == expected
+
+
+@pytest.mark.parametrize('reply_as', [None, 'customer'])
+def test_staff_account_replying_to_own_ticket_is_customer(monkeypatch, reply_as):
+    db, send = setup_reply(monkeypatch, user={**STAFF, '_id': 'artist-1'})
+    monkeypatch.setenv('ADMIN_NOTIFICATION_EMAIL', 'support@example.com')
+    result = asyncio.run(server.reply_to_ticket('ticket-1', server.TicketReplyCreate(message='My customer reply', reply_as=reply_as), None))
+    stored = db.ticket_messages.insert_one.await_args.args[0]
+    assert stored['is_admin_reply'] is False
+    assert not stored.get('from_email')
+    update = next(call.args[1]['$set'] for call in db.tickets.update_one.await_args_list if 'status' in call.args[1].get('$set', {}))
+    assert update['status'] == 'waiting_on_staff'
+    assert send.await_args.kwargs['is_admin_recipient'] is True
+    assert send.await_args.args[1] == 'support@example.com'
+    db.staff_mail_messages.insert_one.assert_not_awaited()
+    assert 'reply_email_delivery' not in result
+
+
+def test_staff_composer_can_explicitly_reply_as_support_on_own_ticket(monkeypatch):
+    db, send = setup_reply(monkeypatch, user={**STAFF, '_id': 'artist-1'})
+    asyncio.run(server.reply_to_ticket('ticket-1', server.TicketReplyCreate(message='Staff reply', reply_as='staff'), None))
+    assert db.ticket_messages.insert_one.await_args.args[0]['is_admin_reply'] is True
+    assert send.await_args.kwargs['is_admin_recipient'] is False
+
+
+@pytest.mark.parametrize('user,reply_as', [({'_id': 'artist-1', 'role': 'artist'}, 'staff'), (STAFF, 'customer')])
+def test_reply_identity_cannot_bypass_role_or_ownership(monkeypatch, user, reply_as):
+    db, send = setup_reply(monkeypatch, user=user)
+    with pytest.raises(server.HTTPException) as error:
+        asyncio.run(server.reply_to_ticket('ticket-1', server.TicketReplyCreate(message='Hello', reply_as=reply_as), None))
+    assert error.value.status_code == 403
+    db.ticket_messages.insert_one.assert_not_awaited()
+    send.assert_not_awaited()
