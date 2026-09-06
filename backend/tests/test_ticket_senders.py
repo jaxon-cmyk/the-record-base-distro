@@ -176,3 +176,29 @@ def test_reply_identity_cannot_bypass_role_or_ownership(monkeypatch, user, reply
     assert error.value.status_code == 403
     db.ticket_messages.insert_one.assert_not_awaited()
     send.assert_not_awaited()
+
+
+def test_custom_sender_name_is_saved_and_sent(monkeypatch):
+    db, send = setup_reply(monkeypatch)
+    asyncio.run(server.reply_to_ticket('ticket-1', server.TicketReplyCreate(message='Hello', reply_as='staff', from_name='Jaxon at TRB'), None))
+    assert db.ticket_messages.insert_one.await_args.args[0]['sender_name'] == 'Jaxon at TRB'
+    assert db.staff_mail_messages.insert_one.await_args.args[0]['from_name'] == 'Jaxon at TRB'
+    assert send.await_args.kwargs['from_name'] == 'Jaxon at TRB'
+
+
+@pytest.mark.parametrize('name', ['Jaxon\r\nBcc: someone@example.com', 'Jaxon\x00'])
+def test_sender_name_control_characters_rejected_before_saving(monkeypatch, name):
+    db, send = setup_reply(monkeypatch)
+    with pytest.raises(server.HTTPException) as error:
+        asyncio.run(server.reply_to_ticket('ticket-1', server.TicketReplyCreate(message='Hello', from_name=name), None))
+    assert error.value.status_code == 400
+    db.ticket_messages.insert_one.assert_not_awaited()
+    send.assert_not_awaited()
+
+
+def test_customer_cannot_override_sender_name(monkeypatch):
+    db, send = setup_reply(monkeypatch, user={'_id': 'artist-1', 'role': 'artist'})
+    with pytest.raises(server.HTTPException) as error:
+        asyncio.run(server.reply_to_ticket('ticket-1', server.TicketReplyCreate(message='Hello', from_name='TRB Support', reply_as='customer'), None))
+    assert error.value.status_code == 403
+    send.assert_not_awaited()

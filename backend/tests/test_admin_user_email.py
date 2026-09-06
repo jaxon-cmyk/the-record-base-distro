@@ -89,3 +89,10 @@ def test_individual_email_default_is_support(monkeypatch):
     assert result['from_email'] == 'support@therecordbase.com'
     assert send.await_args.kwargs['reply_to_email'] == 'support@therecordbase.com'
     assert 'support@therecordbase.com' in send.await_args.kwargs['from_email']
+
+
+def test_individual_email_uses_chosen_display_name(monkeypatch):
+    messages, send = setup(monkeypatch, {'id': 'provider-id'})
+    asyncio.run(server.send_user_email(USER_ID, payload(from_name='Jaxon at TRB'), None))
+    assert send.await_args.kwargs['from_email'] == 'Jaxon at TRB <billing@example.com>'
+    assert messages.insert_one.await_args.args[0]['from_name'] == 'Jaxon at TRB'

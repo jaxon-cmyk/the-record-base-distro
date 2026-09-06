@@ -18,7 +18,8 @@ Subscribe that Stripe webhook to `invoice.paid`, `invoice.payment_failed`, `invo
 
 TRB Mail is a separate staff mailbox system. It does not replace the existing support-ticket workspace; only mailboxes explicitly configured with ticket routing create or update a ticket. Configure these production variables:
 
-- `RESEND_API_KEY` for retrieving received email content
+- `RESEND_API_KEY` for outgoing mail
+- `RESEND_RECEIVING_API_KEY` with Full access for retrieving received email content and transport message IDs; falls back to `RESEND_API_KEY` if omitted, but a Sending access key cannot receive
 - `RESEND_RECEIVING_WEBHOOK_SECRET` with the `whsec_...` signing secret from the Resend webhook
 - `STAFF_MAIL_FROM_ADDRESSES` as a comma-separated allowlist of verified Resend sending addresses, such as `support@therecordbase.com,billing@therecordbase.com,info@therecordbase.com,jaxon@therecordbase.com`
 

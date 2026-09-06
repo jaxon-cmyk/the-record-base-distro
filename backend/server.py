@@ -52,7 +52,7 @@ import math
 import requests
 import resend
 import stripe
-from email.utils import parseaddr, formataddr
+from email.utils import parseaddr, formataddr, getaddresses
 from http import HTTPStatus
 from functools import lru_cache
 from contextlib import asynccontextmanager
@@ -23017,7 +23017,7 @@ def _received_email_message_ids(headers: Any) -> List[str]:
 
 
 async def fetch_resend_received_email(email_id: str) -> dict:
-    api_key = (os.environ.get("RESEND_API_KEY") or "").strip()
+    api_key = (os.environ.get("RESEND_RECEIVING_API_KEY") or os.environ.get("RESEND_API_KEY") or "").strip()
     if not api_key:
         raise HTTPException(status_code=503, detail="Resend receiving is not configured")
 
@@ -23089,13 +23089,14 @@ async def ticket_delivery_message_id(delivery: Any, fallback: str) -> str:
         return fallback
     if delivery.get("message_id"):
         return str(delivery["message_id"])
-    if not delivery.get("id") or not resend.api_key:
+    read_api_key = (os.environ.get("RESEND_RECEIVING_API_KEY") or resend.api_key or "").strip()
+    if not delivery.get("id") or not read_api_key:
         return fallback
 
     def retrieve():
         response = requests.get(
             f"https://api.resend.com/emails/{quote_plus(str(delivery['id']))}",
-            headers={"Authorization": f"Bearer {resend.api_key}"}, timeout=10,
+            headers={"Authorization": f"Bearer {read_api_key}"}, timeout=10,
         )
         response.raise_for_status()
         return response.json().get("message_id")
@@ -23123,6 +23124,12 @@ async def get_ticket_sender_options(user: dict) -> List[dict]:
         for mailbox in mailboxes
         if mailbox_can_send(user, mailbox) and desk_sender_address_allowed(mailbox.get("address", "").lower())
     ]
+
+
+def desk_sender_display_name(value: Optional[str], fallback: str) -> str:
+    if value and any(ord(char) < 32 or ord(char) == 127 for char in value):
+        raise HTTPException(status_code=400, detail="Sender name must be on one line without control characters")
+    return (value or "").strip() or fallback
 
 
 async def resolve_ticket_sender(user: dict, from_email: Optional[str]) -> Optional[dict]:
@@ -23164,7 +23171,7 @@ async def create_staff_mail_ticket(mailbox: dict, doc: dict) -> Optional[dict]:
     ticket_id = str(uuid.uuid4())
     ticket_number = await get_next_ticket_number()
     ticket = {
-        "id": ticket_id, "ticket_number": ticket_number, "user_id": sender.get("_id") if sender else None,
+        "id": ticket_id, "ticket_number": ticket_number, "user_id": str(sender["_id"]) if sender else None,
         "user_email": doc["from"], "user_name": doc.get("from_name") or (sender.get("name") if sender else doc["from"]),
         "subject": doc["subject"], "message": doc["text"], "category": normalize_ticket_category(mailbox.get("ticket_category") or "general"),
         "department": normalize_ticket_department(mailbox.get("department"), mailbox.get("ticket_category") or "general"), "priority": normalize_ticket_priority(None, mailbox.get("ticket_category") or "general"),
@@ -31877,6 +31884,7 @@ class GptAccountSupportLookup(BaseModel):
 class TicketReplyCreate(BaseModel):
     message: str
     from_email: Optional[EmailStr] = None
+    from_name: Optional[str] = Field(default=None, max_length=120)
     reply_as: Optional[Literal["customer", "staff"]] = None
 
 
@@ -34308,8 +34316,11 @@ async def staff_mail_webhook(request: Request):
     in_reply_to = _received_email_header(headers, "In-Reply-To")
     thread_message_ids = _received_email_message_ids(headers)
     existing = await db.staff_mail_messages.find_one({"message_ids": {"$in": thread_message_ids}}, {"thread_id": 1, "ticket_id": 1}) if thread_message_ids else None
-    recipients = [str(item).strip().lower() for item in (email.get("to") or metadata.get("to") or []) if item]
-    recipients.extend(str(item).strip().lower() for item in (metadata.get("received_for") or []) if item)
+    raw_recipients = email.get("to") or metadata.get("to") or []
+    raw_recipients = [raw_recipients] if isinstance(raw_recipients, str) else list(raw_recipients)
+    received_for = metadata.get("received_for") or []
+    raw_recipients.extend([received_for] if isinstance(received_for, str) else received_for)
+    recipients = list(dict.fromkeys(address.strip().lower() for _, address in getaddresses([str(item) for item in raw_recipients if item]) if address))
     mailbox = await db.staff_mailboxes.find_one({"address": {"$in": recipients}, "active": True}, {"_id": 0}) if recipients else None
     now = datetime.now(timezone.utc).isoformat()
     doc = {
@@ -34332,7 +34343,7 @@ async def staff_mail_webhook(request: Request):
         await db.tickets.update_one({"id": existing["ticket_id"]}, {"$set": {"status": "waiting_on_staff", "customer_status": get_ticket_customer_status("waiting_on_staff"), "internal_status": "waiting_on_staff", "updated_at": now, "last_message_at": now}, "$addToSet": {"staff_mail_ids": doc["id"]}})
         await db.staff_mail_messages.update_one({"id": doc["id"]}, {"$set": {"ticket_id": existing["ticket_id"]}})
     await send_admin_alert_email(f"New staff email: {doc['subject']}", f"<p><strong>Mailbox:</strong> {escape(mailbox.get('address') if mailbox else 'Unassigned')}</p><p><strong>From:</strong> {escape(doc['from'])}</p><p>{escape(body[:2000])}</p>")
-    return {"received": True, "email_id": email_id, "thread_id": doc["thread_id"], "mailbox_id": doc["mailbox_id"], "ticket_id": ticket.get("id") if ticket else None}
+    return {"received": True, "email_id": email_id, "thread_id": doc["thread_id"], "mailbox_id": doc["mailbox_id"], "ticket_id": existing.get("ticket_id") if existing and existing.get("ticket_id") else ticket.get("id") if ticket else None}
 
 
 def staff_mail_from_addresses() -> List[str]:
@@ -55476,11 +55487,11 @@ async def reply_to_ticket(ticket_id: str, payload: TicketReplyCreate, request: R
     if not message:
         raise HTTPException(status_code=400, detail="Reply message is required")
 
-    if payload.from_email and not is_admin_reply:
+    if (payload.from_email or payload.from_name) and not is_admin_reply:
         raise HTTPException(status_code=403, detail="Only staff can choose a sender address")
     mailbox = await resolve_ticket_sender(user, payload.from_email) if is_admin_reply else None
     sender_address = (mailbox["address"] if mailbox else DESK_DEFAULT_SENDER) if is_admin_reply else None
-    sender_name = (mailbox.get("display_name") or user.get("name") or "TRB Desk") if mailbox else "TRB Desk"
+    sender_name = desk_sender_display_name(payload.from_name, (mailbox.get("display_name") or user.get("name") or "TRB Support") if mailbox else "TRB Support") if is_admin_reply else None
     signature = str((mailbox or {}).get("default_signature") or "").strip()
     if signature and not message.endswith(signature):
         message = f"{message}\n\n{signature}"
@@ -61759,6 +61770,7 @@ class AdminUserEmailCreate(BaseModel):
     subject: str = Field(min_length=1, max_length=200)
     message: str = Field(min_length=1, max_length=50000)
     from_email: Optional[EmailStr] = None
+    from_name: Optional[str] = Field(default=None, max_length=120)
     recipient_email: EmailStr
     request_id: str = Field(pattern=r"^[a-zA-Z0-9-]{16,64}$")
 
@@ -61794,7 +61806,7 @@ async def send_user_email(user_id: str, payload: AdminUserEmailCreate, request: 
         raise HTTPException(status_code=400, detail="Enter a subject on one line and a message")
     mailbox = await resolve_ticket_sender(admin, payload.from_email)
     address = mailbox["address"] if mailbox else DESK_DEFAULT_SENDER
-    name = re.sub(r"[\r\n]+", " ", (mailbox.get("display_name") or "TRB Desk") if mailbox else "TRB Desk")
+    name = desk_sender_display_name(payload.from_name, (mailbox.get("display_name") or "TRB Support") if mailbox else "TRB Support")
     signature = (mailbox.get("default_signature") or "").strip() if mailbox else ""
     if signature and not message.endswith(signature):
         message += "\n\n" + signature

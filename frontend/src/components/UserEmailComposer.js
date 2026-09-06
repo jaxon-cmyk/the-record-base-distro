@@ -8,6 +8,7 @@ export default function UserEmailComposer({ userRecord, onClose }) {
   const [options, setOptions] = useState(null);
   const [fromEmail, setFromEmail] = useState('');
   const [customEmail, setCustomEmail] = useState('');
+  const [senderName, setSenderName] = useState('');
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -31,6 +32,7 @@ export default function UserEmailComposer({ userRecord, onClose }) {
   const effectiveFromEmail = fromEmail === '__custom__' ? customEmail.trim().toLowerCase() : fromEmail;
   const customInvalid = fromEmail === '__custom__' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(effectiveFromEmail);
   const sender = options?.sender_options?.find(item => item.address === effectiveFromEmail);
+  const effectiveSenderName = senderName.trim() || sender?.display_name || 'TRB Support';
   const send = async (event) => {
     event.preventDefault();
     if (sendingRef.current || !options || sent || customInvalid) return;
@@ -40,7 +42,7 @@ export default function UserEmailComposer({ userRecord, onClose }) {
     setError('');
     try {
       const { data } = await adminAPI.sendUserEmail(userRecord.id, {
-        subject: subject.trim(), message: message.trim(), recipient_email: options.recipient_email,
+        from_name: effectiveSenderName, subject: subject.trim(), message: message.trim(), recipient_email: options.recipient_email,
         request_id: requestId.current, ...(effectiveFromEmail ? { from_email: effectiveFromEmail } : {}),
       });
       setSent(data);
@@ -79,6 +81,10 @@ export default function UserEmailComposer({ userRecord, onClose }) {
               <Input type="email" aria-label="Custom sender email" placeholder="name@therecordbase.com" value={customEmail} onChange={event => setCustomEmail(event.target.value)} required disabled={sending || attempted} className="mt-1 bg-[#141414] border-white/15" />
               <span className="block mt-1 text-xs text-gray-400">Use an @therecordbase.com address. Existing mailbox permissions still apply.</span>
             </label>}
+            <label className="block text-sm">Sender name
+              <Input aria-label="Sender name" placeholder={sender?.display_name || 'TRB Support'} value={senderName} onChange={event => setSenderName(event.target.value)} maxLength={120} disabled={sending || attempted} className="mt-1 bg-[#141414] border-white/15" />
+            </label>
+            <div className="rounded-md border border-white/10 bg-white/5 p-3 text-sm break-words"><span className="block text-xs text-gray-400">Recipient sees</span><strong className="block mt-1">{effectiveSenderName}</strong><span className="text-gray-400">{effectiveFromEmail || options.default_sender}</span></div>
             <label className="block text-sm">Subject
               <Input aria-label="Subject" value={subject} onChange={event => setSubject(event.target.value)} maxLength={200} required disabled={sending || attempted} className="mt-1 bg-[#141414] border-white/15" />
             </label>
