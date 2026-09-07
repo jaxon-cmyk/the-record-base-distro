@@ -25373,6 +25373,24 @@ async def sync_user_subscription_from_stripe_event(event: dict) -> Optional[dict
         payment_status = "failed"
 
     transaction_purpose = (txn.get("purpose") or "").strip().lower()
+    if transaction_purpose == "customer_case_fee":
+        checkout_paid = (
+            event_type in {"checkout.session.completed", "checkout.session.async_payment_succeeded"}
+            and str(data_object.get("payment_status") or "").strip().lower() in {"paid", "no_payment_required"}
+        )
+        effective_paid = payment_status == "paid" or checkout_paid
+        update = {"stripe_event_type": event_type, "stripe_last_event_at": now, "updated_at": now}
+        if effective_paid:
+            update["payment_status"] = "paid"
+            await db.customer_cases.update_one(
+                {"id": txn.get("account_case_id")},
+                {"$set": {"payment_status": "paid", "status": "resolved", "paid_at": now, "updated_at": now}},
+            )
+        elif payment_status:
+            update["payment_status"] = payment_status
+        await db.payment_transactions.update_one({"id": txn.get("id")}, {"$set": update})
+        return {**txn, **update}
+
     if transaction_purpose in {"mastering_song", "mastering_unlimited"}:
         checkout_paid = (
             event_type in {"checkout.session.completed", "checkout.session.async_payment_succeeded"}
@@ -30178,6 +30196,11 @@ def serialize_release(release: dict) -> dict:
             "audio_url": build_track_audio_url(serialized.get("id"), track.get("track_number") or index + 1)
             if track.get("audio_path")
             else None,
+            # This is intentionally the public export URL. The authenticated
+            # playback route above must not be copied into third-party tools.
+            "detector_audio_url": build_export_track_audio_url(
+                serialized, track, track.get("track_number") or index + 1
+            ) or None,
             "atmos_audio_url": build_track_atmos_url(serialized.get("id"), track.get("track_number") or index + 1)
             if track.get("atmos_audio_path")
             else None,
@@ -36765,6 +36788,174 @@ async def submit_vevo_channel_signup(payload: VevoChannelSignupCreate, request: 
     return {"message": "TRB Managed Channel request submitted", "signup_id": signup["id"], "review_status": "pending"}
 
 
+class CustomerCaseCreate(BaseModel):
+    title: str = Field(min_length=3, max_length=160)
+    customer_message: str = Field(min_length=3, max_length=4000)
+    requires_payment: bool = False
+    amount_cents: int = Field(default=0, ge=0, le=10000000)
+    category: str = Field(default="takedown_fee", max_length=40)
+    due_date: Optional[str] = Field(default=None, max_length=40)
+    internal_notes: Optional[str] = Field(default=None, max_length=4000)
+
+
+class CustomerCaseStatusUpdate(BaseModel):
+    status: str = Field(min_length=3, max_length=40)
+
+
+CUSTOMER_CASE_STATUSES = {"draft", "investigating", "customer_visible", "payment_due", "resolved", "closed"}
+
+
+def customer_case_requires_payment(case: dict) -> bool:
+    if "requires_payment" in case:
+        return case.get("requires_payment") is True
+    return int(case.get("amount_cents") or 0) > 0
+
+
+def serialize_customer_case(case: dict, include_internal: bool = False) -> dict:
+    case_status = case.get("status") or "draft"
+    if case_status == "open":
+        case_status = "payment_due"
+    result = {
+        "id": case.get("id"),
+        "title": case.get("title"),
+        "customer_message": case.get("customer_message"),
+        "category": case.get("category"),
+        "amount_cents": int(case.get("amount_cents") or 0),
+        "requires_payment": customer_case_requires_payment(case),
+        "currency": case.get("currency") or "usd",
+        "status": case_status,
+        "payment_status": case.get("payment_status") or "pending",
+        "due_date": case.get("due_date"),
+        "created_at": case.get("created_at"),
+        "updated_at": case.get("updated_at"),
+        "paid_at": case.get("paid_at"),
+    }
+    if include_internal:
+        result["internal_notes"] = case.get("internal_notes")
+    return result
+
+
+async def get_customer_case_target(user_id: str) -> dict:
+    if not ObjectId.is_valid(user_id):
+        raise HTTPException(status_code=400, detail="Invalid user id")
+    target = await db.users.find_one({"_id": ObjectId(user_id)}, {"password_hash": 0})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    return target
+
+
+@api_router.get("/admin/users/{user_id}/cases")
+async def get_admin_user_cases(user_id: str, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "users_admin")
+    target = await get_customer_case_target(user_id)
+    cases = await db.customer_cases.find({"user_id": str(target["_id"])}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    return {"cases": [serialize_customer_case(item, include_internal=True) for item in cases]}
+
+
+@api_router.post("/admin/users/{user_id}/cases")
+async def create_admin_user_case(user_id: str, payload: CustomerCaseCreate, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "users_admin")
+    target = await get_customer_case_target(user_id)
+    category = re.sub(r"[^a-z0-9_-]", "", payload.category.strip().lower()) or "other"
+    if payload.requires_payment and payload.amount_cents < 50:
+        raise HTTPException(status_code=400, detail="Payment cases require an amount of at least $0.50")
+    now = datetime.now(timezone.utc).isoformat()
+    case = {
+        "id": str(uuid.uuid4()),
+        "user_id": str(target["_id"]),
+        "user_email": target.get("email"),
+        "title": payload.title.strip(),
+        "customer_message": payload.customer_message.strip(),
+        "requires_payment": payload.requires_payment,
+        "amount_cents": payload.amount_cents if payload.requires_payment else 0,
+        "currency": "usd",
+        "category": category,
+        "due_date": (payload.due_date or "").strip() or None,
+        "internal_notes": (payload.internal_notes or "").strip() or None,
+        "status": "draft",
+        "payment_status": "not_requested",
+        "created_at": now,
+        "updated_at": now,
+        "created_by_user_id": str(admin.get("_id") or ""),
+        "created_by_email": admin.get("email"),
+    }
+    await db.customer_cases.insert_one(case)
+    return {"case": serialize_customer_case(case, include_internal=True)}
+
+
+@api_router.patch("/admin/users/{user_id}/cases/{case_id}")
+async def update_admin_user_case_status(user_id: str, case_id: str, payload: CustomerCaseStatusUpdate, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "users_admin")
+    target = await get_customer_case_target(user_id)
+    status = payload.status.strip().lower()
+    if status not in CUSTOMER_CASE_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid case status")
+    case = await db.customer_cases.find_one({"id": case_id, "user_id": str(target["_id"])}, {"_id": 0})
+    if not case:
+        raise HTTPException(status_code=404, detail="Case not found")
+    if case.get("payment_status") == "paid" and status not in {"resolved", "closed"}:
+        raise HTTPException(status_code=400, detail="A paid case can only be resolved or closed")
+    requires_payment = customer_case_requires_payment(case)
+    if status == "payment_due" and not requires_payment:
+        raise HTTPException(status_code=400, detail="Enable payment on this case before marking it payment due")
+    now = datetime.now(timezone.utc).isoformat()
+    update = {"status": status, "updated_at": now}
+    if status == "payment_due" and case.get("payment_status") != "paid":
+        update["payment_status"] = "pending"
+    elif status in {"draft", "investigating", "customer_visible"} and case.get("payment_status") != "paid":
+        update["payment_status"] = "not_requested"
+    await db.customer_cases.update_one({"id": case_id}, {"$set": update})
+    updated = {**case, **update}
+    if status in {"customer_visible", "payment_due"} and case.get("status") != status:
+        await create_user_notification(
+            user_id=str(target["_id"]),
+            title="Payment requested for an account case" if status == "payment_due" else "Account case update",
+            body=f"Review the {'payment request' if status == 'payment_due' else 'case update'} for: {case['title']}.",
+            notification_type="account_case",
+            link="/billing",
+            metadata={"case_id": case_id},
+        )
+    return {"case": serialize_customer_case(updated, include_internal=True)}
+
+
+@api_router.post("/account/cases/{case_id}/checkout")
+async def create_customer_case_checkout(case_id: str, request: Request):
+    user = await get_current_user(request)
+    body = await request.json()
+    origin_url = await resolve_checkout_origin(body.get("origin_url", ""))
+    case = await db.customer_cases.find_one({"id": case_id, "user_id": str(user["_id"])}, {"_id": 0})
+    if not case:
+        raise HTTPException(status_code=404, detail="Case not found")
+    if case.get("status") not in {"payment_due", "open"} or not customer_case_requires_payment(case) or case.get("payment_status") == "paid":
+        raise HTTPException(status_code=400, detail="This case cannot be paid online")
+    amount_cents = int(case.get("amount_cents") or 0)
+    if amount_cents <= 0:
+        raise HTTPException(status_code=400, detail="This case does not require payment")
+    if not STRIPE_API_KEY:
+        raise HTTPException(status_code=500, detail="Stripe not configured")
+    metadata = build_stripe_metadata({"user_id": str(user["_id"]), "account_case_id": case_id, "purpose": "customer_case_fee"})
+    try:
+        session = await asyncio.to_thread(stripe.checkout.Session.create,
+            mode="payment",
+            success_url=f"{origin_url}/payment/success?session_id={{CHECKOUT_SESSION_ID}}",
+            cancel_url=f"{origin_url}/billing",
+            customer_email=user.get("email"),
+            client_reference_id=str(user["_id"]),
+            metadata=metadata,
+            line_items=[{"price_data": {"currency": "usd", "unit_amount": amount_cents, "product_data": {"name": case.get("title") or "Account case payment", "description": (case.get("customer_message") or "Account case payment")[:500]}}, "quantity": 1}],
+        )
+    except Exception as exc:
+        logger.exception("Case checkout failed for %s", case_id)
+        raise HTTPException(status_code=502, detail="Stripe checkout could not be started") from exc
+    now = datetime.now(timezone.utc).isoformat()
+    await db.payment_transactions.insert_one({"id": str(uuid.uuid4()), "session_id": session.id, "user_id": user["_id"], "user_email": user.get("email"), "amount_total": amount_cents, "currency": "usd", "plan": "account_case", "purpose": "customer_case_fee", "account_case_id": case_id, "payment_status": "pending", "status": "pending", "created_at": now, "updated_at": now})
+    await db.customer_cases.update_one({"id": case_id}, {"$set": {"checkout_session_id": session.id, "updated_at": now}})
+    return {"url": session.url, "session_id": session.id}
+
+
 @api_router.get("/billing/summary")
 async def get_billing_summary(request: Request):
     user = await get_current_user(request)
@@ -36831,6 +37022,10 @@ async def get_billing_summary(request: Request):
                 renewal_date = None
 
     paid_transaction_count = len(paid_transactions)
+    open_cases = await db.customer_cases.find(
+        {"user_id": str(billing_owner_id), "status": {"$in": ["customer_visible", "payment_due", "open"]}, "payment_status": {"$ne": "paid"}},
+        {"_id": 0},
+    ).sort("created_at", -1).to_list(50)
 
     return {
         "current_plan": display_plan,
@@ -36870,6 +37065,7 @@ async def get_billing_summary(request: Request):
             for item in paid_transactions
         ],
         "recommended_upgrades": recommended_upgrades,
+        "open_cases": [serialize_customer_case(item) for item in open_cases],
     }
 
 
@@ -51607,6 +51803,12 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
         totals = result[0] if result else {"total_streams": 0, "total_revenue": 0}
         total_streams = int(totals.get("total_streams", 0) or 0)
     estimated_streams = sum(count for platform_name, count in platform_streams.items() if platform_name != "other")
+    open_case_query = {"user_id": str(user.get("_id")), "status": {"$in": ["customer_visible", "payment_due", "open"]}, "payment_status": {"$ne": "paid"}}
+    open_case_count = await db.customer_cases.count_documents(open_case_query)
+    open_cases = await db.customer_cases.find(
+        open_case_query,
+        {"_id": 0},
+    ).sort("created_at", -1).to_list(3)
 
     return {
         "total_releases": total_releases,
@@ -51632,6 +51834,8 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
         "roster_ready": roster_ready,
         "roster_active": roster_active,
         "assigned_artists": [{"name": entry.get("_id"), "count": entry.get("count", 0)} for entry in assigned_artists],
+        "open_cases": [serialize_customer_case(item) for item in open_cases],
+        "open_case_count": open_case_count,
     }
 
 

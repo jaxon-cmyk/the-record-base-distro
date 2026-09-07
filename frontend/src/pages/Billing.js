@@ -3,7 +3,7 @@ import { Layout } from '../components/Layout';
 import { billingAPI, paymentsAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
-import { Loader2, CreditCard, Receipt, Sparkles, ArrowRight } from 'lucide-react';
+import { AlertTriangle, Loader2, CreditCard, Receipt, Sparkles, ArrowRight } from 'lucide-react';
 import { toast } from '../components/ui/sonner';
 import { PLAN_CATALOG as SHARED_PLAN_CATALOG, PUBLIC_PAID_PLANS, formatPlanName } from '../lib/entitlements';
 import ManualReviewNotice from '../components/ManualReviewNotice';
@@ -38,6 +38,7 @@ export default function Billing() {
   const [cancelConfirmationArmed, setCancelConfirmationArmed] = useState(false);
   const [billingActionMessage, setBillingActionMessage] = useState('');
   const [billingActionError, setBillingActionError] = useState('');
+  const [caseCheckoutId, setCaseCheckoutId] = useState('');
   const displayPlanSlug = (summary?.current_plan || summary?.active_paid_plan || user?.active_paid_plan || user?.plan || 'artist').toLowerCase();
   const displayPlan = formatPlanName(displayPlanSlug);
   const planStatus = (summary?.billing_status || summary?.subscription_status || (summary?.has_paid_subscription ? 'active' : 'free')).toLowerCase();
@@ -109,6 +110,18 @@ export default function Billing() {
     } finally {
       setCheckoutPlan('');
       setBillingActionMessage('');
+    }
+  };
+
+  const startCaseCheckout = async (caseItem) => {
+    setCaseCheckoutId(caseItem.id);
+    try {
+      const { data } = await billingAPI.createCaseCheckout(caseItem.id, window.location.origin);
+      if (!data?.url) throw new Error('Stripe checkout did not return a redirect URL.');
+      window.location.href = data.url;
+    } catch (err) {
+      toast.error(err.response?.data?.detail || err.message || 'Could not start case payment.');
+      setCaseCheckoutId('');
     }
   };
 
@@ -212,6 +225,39 @@ export default function Billing() {
           <p className="text-gray-400 mt-1">Track your plan, payment activity, and subscription controls in one place.</p>
         </div>
         {manualReviewLocked && <ManualReviewNotice user={user} className="mb-6" />}
+
+        {(summary?.open_cases || []).length > 0 && (
+          <section className="mb-6 rounded-xl border border-amber-400/30 bg-amber-400/10 p-5">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-300" />
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-200">Account cases</p>
+                <div className="mt-3 space-y-3">
+                  {summary.open_cases.map((caseItem) => (
+                    <div key={caseItem.id} className="rounded-lg border border-amber-200/15 bg-black/20 p-4">
+                      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+                        <div>
+                          <p className="font-semibold text-white">{caseItem.title}</p>
+                          <p className="mt-1 text-sm leading-6 text-amber-50/80">{caseItem.customer_message}</p>
+                          {caseItem.due_date && <p className="mt-2 text-xs text-amber-200">Due {new Date(caseItem.due_date + 'T12:00:00').toLocaleDateString()}</p>}
+                        </div>
+                        <div className="shrink-0 text-left sm:text-right">
+                          {caseItem.requires_payment && <p className="font-unbounded text-xl text-white">{'$'}{(caseItem.amount_cents / 100).toFixed(2)}</p>}
+                          {caseItem.requires_payment && caseItem.status === 'payment_due' && (
+                            <Button type="button" onClick={() => startCaseCheckout(caseItem)} disabled={caseCheckoutId === caseItem.id} className="mt-2 bg-amber-400 text-black hover:bg-amber-300">
+                              {caseCheckoutId === caseItem.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                              Pay securely
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
 
         {loading && !summary ? (
           <div className="flex items-center justify-center py-24">

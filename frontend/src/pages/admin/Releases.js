@@ -7,7 +7,7 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import TrackList from '../../components/TrackList';
 import { motion } from 'framer-motion';
-import { AlertTriangle, Building2, CheckCheck, Disc3, FileUp, Loader2, Pencil, Search, Users } from 'lucide-react';
+import { AlertTriangle, Building2, CheckCheck, Copy, Disc3, FileUp, Loader2, Pencil, Search, Users } from 'lucide-react';
 
 const categoryStyles = {
   manager_managed: {
@@ -195,6 +195,7 @@ export default function AdminReleases() {
   const [catalogLinkingKey, setCatalogLinkingKey] = useState('');
   const [releaseCodeDrafts, setReleaseCodeDrafts] = useState({});
   const [codeSavingId, setCodeSavingId] = useState('');
+  const [copiedDetectorUrl, setCopiedDetectorUrl] = useState('');
 
   const loadLibrary = useCallback(async () => {
     setError('');
@@ -644,6 +645,16 @@ export default function AdminReleases() {
       setCodeSavingId('');
     }
   }, [loadLibrary, releaseCodeDrafts]);
+
+  const copyDetectorUrl = useCallback(async (url, trackTitle) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedDetectorUrl(url);
+      setCatalogSuccess(`Copied the public audio URL for ${trackTitle || 'this track'}.`);
+    } catch {
+      setError('Could not copy the audio URL. Please copy it from a supported browser.');
+    }
+  }, []);
 
   return (
     <Layout>
@@ -1129,6 +1140,22 @@ export default function AdminReleases() {
                                 {release.tracks?.length > 0 && (
                                   <div className="mt-4 max-w-2xl">
                                     <TrackList tracks={release.tracks} title="Songs in this album" />
+                                  </div>
+                                )}
+                                {(release.tracks || []).some((track) => track.detector_audio_url) && (
+                                  <div className="mt-4 max-w-2xl rounded-xl border border-cyan-400/20 bg-cyan-500/5 p-4">
+                                    <p className="text-xs uppercase tracking-[0.18em] text-cyan-200">AI detector audio</p>
+                                    <p className="mt-1 text-xs text-gray-400">Copy a public audio URL to paste into a detector that accepts URLs. Detector results still need staff review and evidence.</p>
+                                    <div className="mt-3 space-y-2">
+                                      {release.tracks.filter((track) => track.detector_audio_url).map((track, index) => (
+                                        <div key={track.track_number || index} className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-black/20 px-3 py-2">
+                                          <span className="min-w-0 truncate text-sm text-white">{track.title || `Track ${track.track_number || index + 1}`}</span>
+                                          <Button type="button" variant="outline" size="sm" onClick={() => copyDetectorUrl(track.detector_audio_url, track.title)} className="shrink-0 border-cyan-300/25 text-cyan-100 hover:bg-cyan-500/10">
+                                            <Copy className="mr-2 h-3.5 w-3.5" />{copiedDetectorUrl === track.detector_audio_url ? 'Copied' : 'Copy audio URL'}
+                                          </Button>
+                                        </div>
+                                      ))}
+                                    </div>
                                   </div>
                                 )}
                                 <div className="mt-4 rounded-xl border border-white/10 bg-black/20 p-4">

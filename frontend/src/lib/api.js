@@ -585,6 +585,7 @@ export const vevoAPI = {
 
 export const billingAPI = {
   getSummary: () => api.get('/billing/summary'),
+  createCaseCheckout: (caseId, originUrl) => api.post(`/account/cases/${caseId}/checkout`, { origin_url: originUrl }),
   cancelMySubscription: (reason) => api.post('/billing/cancel-my-subscription', {
     reason: reason || undefined,
   }),
@@ -1089,6 +1090,9 @@ export const adminAPI = {
   deleteCareerApplication: (id) => api.delete(`/admin/careers/applications/${id}`),
   bulkDeleteCareerApplications: (ids) => api.post('/admin/careers/applications/bulk-delete', { ids }),
   getUsers: () => api.get('/admin/users'),
+  getUserCases: (id) => api.get(`/admin/users/${id}/cases`),
+  createUserCase: (id, data) => api.post(`/admin/users/${id}/cases`, data),
+  updateUserCase: (id, caseId, data) => api.patch(`/admin/users/${id}/cases/${caseId}`, data),
   getUserEmailOptions: (id) => api.get(`/admin/users/${id}/email-options`),
   sendUserEmail: (id, data) => api.post(`/admin/users/${id}/email`, data),
   getUserTosSigning: (id) => api.get(`/admin/users/${id}/tos-signing`),

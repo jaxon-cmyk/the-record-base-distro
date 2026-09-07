@@ -407,6 +407,28 @@ export default function Dashboard() {
 
         <ManualReviewNotice user={user} className="mb-8" />
 
+        {(stats?.open_cases || []).length > 0 && (
+          <motion.section
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="mb-8 rounded-xl border border-red-400/30 bg-red-500/10 p-5"
+            aria-label="Account case notice"
+          >
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-red-200">Account case requiring attention</p>
+                <h2 className="mt-2 font-unbounded text-lg font-semibold text-white">
+                  You have {stats.open_case_count === 1 ? 'an account case' : 'account cases'} to review.
+                </h2>
+                <p className="mt-2 text-sm text-red-50/80">{stats.open_cases[0].title}: {stats.open_cases[0].customer_message}</p>
+              </div>
+              <Link to="/billing" className="shrink-0">
+                <Button className="bg-white text-black hover:bg-gray-100">Review case</Button>
+              </Link>
+            </div>
+          </motion.section>
+        )}
+
         {showFreeArtistNotice && (
           <motion.section
             initial={{ opacity: 0, y: 10 }}

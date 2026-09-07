@@ -1,4 +1,5 @@
 import UserEmailComposer from '../../components/UserEmailComposer';
+import AdminUserCasesPanel from '../../components/AdminUserCasesPanel';
 import { useState, useEffect } from 'react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
@@ -163,6 +164,7 @@ export default function AdminUsers() {
   const [search, setSearch] = useState('');
   const [filterPlan, setFilterPlan] = useState('all');
   const [editUser, setEditUser] = useState(null);
+  const [editUserTab, setEditUserTab] = useState('account');
   const [editPlan, setEditPlan] = useState('');
   const [editPlanTouched, setEditPlanTouched] = useState(false);
   const [editRole, setEditRole] = useState('');
@@ -232,6 +234,7 @@ export default function AdminUsers() {
 
   const openEdit = (user) => {
     setEditUser(user);
+    setEditUserTab('account');
     setEditPlan(user.plan || user.active_paid_plan || 'artist');
     setEditPlanTouched(false);
     setEditRole(user.role || 'artist');
@@ -916,7 +919,7 @@ export default function AdminUsers() {
 
         {/* Edit User Dialog */}
         <Dialog open={!!editUser} onOpenChange={(open) => !open && setEditUser(null)}>
-          <DialogContent className="bg-surface border-white/10 max-w-lg">
+          <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto border-white/10 bg-surface">
             <DialogHeader>
               <DialogTitle className="text-white font-unbounded">Edit User</DialogTitle>
             </DialogHeader>
@@ -927,6 +930,12 @@ export default function AdminUsers() {
                   <p className="text-gray-500 text-sm">{editUser.email}</p>
                 </div>
 
+                <div className="grid grid-cols-2 rounded-lg border border-white/10 bg-black/20 p-1">
+                  <button type="button" onClick={() => setEditUserTab('account')} className={'rounded-md px-3 py-2 text-sm ' + (editUserTab === 'account' ? 'bg-[#0070f3] text-white' : 'text-gray-400')}>Account</button>
+                  <button type="button" onClick={() => setEditUserTab('cases')} className={'rounded-md px-3 py-2 text-sm ' + (editUserTab === 'cases' ? 'bg-[#0070f3] text-white' : 'text-gray-400')}>Cases</button>
+                </div>
+
+                {editUserTab === 'cases' ? <AdminUserCasesPanel user={editUser} /> : <>
                 {canCancelSubscription ? (
                   <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-4">
                     <div className="flex items-start justify-between gap-4">
@@ -1225,6 +1234,7 @@ export default function AdminUsers() {
                 >
                   {saving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Saving...</> : <><Check className="w-4 h-4 mr-2" /> Save Changes</>}
                 </Button>
+                </>}
               </div>
             )}
           </DialogContent>
