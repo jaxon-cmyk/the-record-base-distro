@@ -36798,8 +36798,15 @@ class CustomerCaseCreate(BaseModel):
     internal_notes: Optional[str] = Field(default=None, max_length=4000)
 
 
-class CustomerCaseStatusUpdate(BaseModel):
-    status: str = Field(min_length=3, max_length=40)
+class CustomerCaseUpdate(BaseModel):
+    status: Optional[str] = Field(default=None, min_length=3, max_length=40)
+    title: Optional[str] = Field(default=None, min_length=3, max_length=160)
+    customer_message: Optional[str] = Field(default=None, min_length=3, max_length=4000)
+    requires_payment: Optional[bool] = None
+    amount_cents: Optional[int] = Field(default=None, ge=0, le=10000000)
+    category: Optional[str] = Field(default=None, max_length=40)
+    due_date: Optional[str] = Field(default=None, max_length=40)
+    internal_notes: Optional[str] = Field(default=None, max_length=4000)
 
 
 CUSTOMER_CASE_STATUSES = {"draft", "investigating", "customer_visible", "payment_due", "resolved", "closed"}
@@ -36886,23 +36893,43 @@ async def create_admin_user_case(user_id: str, payload: CustomerCaseCreate, requ
 
 
 @api_router.patch("/admin/users/{user_id}/cases/{case_id}")
-async def update_admin_user_case_status(user_id: str, case_id: str, payload: CustomerCaseStatusUpdate, request: Request):
+async def update_admin_user_case(user_id: str, case_id: str, payload: CustomerCaseUpdate, request: Request):
     admin = await get_current_user(request)
     require_admin_panel_access(admin, "users_admin")
     target = await get_customer_case_target(user_id)
-    status = payload.status.strip().lower()
-    if status not in CUSTOMER_CASE_STATUSES:
-        raise HTTPException(status_code=400, detail="Invalid case status")
     case = await db.customer_cases.find_one({"id": case_id, "user_id": str(target["_id"])}, {"_id": 0})
     if not case:
         raise HTTPException(status_code=404, detail="Case not found")
-    if case.get("payment_status") == "paid" and status not in {"resolved", "closed"}:
+    status = payload.status.strip().lower() if payload.status is not None else None
+    status = status or case.get("status") or "draft"
+    if status not in CUSTOMER_CASE_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid case status")
+    requires_payment = payload.requires_payment if payload.requires_payment is not None else customer_case_requires_payment(case)
+    amount_cents = payload.amount_cents if payload.amount_cents is not None else int(case.get("amount_cents") or 0)
+    if requires_payment and amount_cents < 50:
+        raise HTTPException(status_code=400, detail="Payment cases require an amount of at least $0.50")
+    payment_fields_changed = payload.requires_payment is not None or payload.amount_cents is not None
+    if case.get("payment_status") == "paid" and (status not in {"resolved", "closed"} or payment_fields_changed):
         raise HTTPException(status_code=400, detail="A paid case can only be resolved or closed")
-    requires_payment = customer_case_requires_payment(case)
     if status == "payment_due" and not requires_payment:
         raise HTTPException(status_code=400, detail="Enable payment on this case before marking it payment due")
     now = datetime.now(timezone.utc).isoformat()
-    update = {"status": status, "updated_at": now}
+    update = {
+        "status": status,
+        "requires_payment": requires_payment,
+        "amount_cents": amount_cents if requires_payment else 0,
+        "updated_at": now,
+    }
+    if payload.title is not None:
+        update["title"] = payload.title.strip()
+    if payload.customer_message is not None:
+        update["customer_message"] = payload.customer_message.strip()
+    if payload.category is not None:
+        update["category"] = re.sub(r"[^a-z0-9_-]", "", payload.category.strip().lower()) or "other"
+    if payload.due_date is not None:
+        update["due_date"] = payload.due_date.strip() or None
+    if payload.internal_notes is not None:
+        update["internal_notes"] = payload.internal_notes.strip() or None
     if status == "payment_due" and case.get("payment_status") != "paid":
         update["payment_status"] = "pending"
     elif status in {"draft", "investigating", "customer_visible"} and case.get("payment_status") != "paid":
@@ -36913,7 +36940,7 @@ async def update_admin_user_case_status(user_id: str, case_id: str, payload: Cus
         await create_user_notification(
             user_id=str(target["_id"]),
             title="Payment requested for an account case" if status == "payment_due" else "Account case update",
-            body=f"Review the {'payment request' if status == 'payment_due' else 'case update'} for: {case['title']}.",
+            body=f"Review the {'payment request' if status == 'payment_due' else 'case update'} for: {updated['title']}.",
             notification_type="account_case",
             link="/billing",
             metadata={"case_id": case_id},
