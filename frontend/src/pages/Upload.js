@@ -266,6 +266,19 @@ const uploadWorkspaceSections = [
   },
 ];
 
+const simpleUploadWorkspaceSections = uploadWorkspaceSections
+  .filter((section) => ['metadata', 'artists', 'artwork', 'tracks', 'review'].includes(section.key))
+  .map((section) => ({
+    ...section,
+    label: {
+      metadata: 'Release Setup',
+      artists: 'Primary Artists',
+      artwork: 'Artwork',
+      tracks: 'Track Essentials',
+      review: 'Final Review',
+    }[section.key] || section.label,
+  }));
+
 const uploadWorkspaceGroups = [
   { key: 'basic', label: 'Basic Information', icon: Info, sections: ['metadata', 'artists'] },
   { key: 'artwork', label: 'Artwork', icon: Image, sections: ['artwork'] },
@@ -988,6 +1001,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const isEditMode = Boolean(editingReleaseId);
   const [currentStep, setCurrentStep] = useState(1);
   const [stepFiveView, setStepFiveView] = useState('artwork');
+  const [uploadExperience, setUploadExperience] = useState(() => (isEditMode ? 'normal' : null));
   const [uploadGuideOpen, setUploadGuideOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitMode, setSubmitMode] = useState('');
@@ -1007,6 +1021,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     || (isEditMode && (existingRelease?.distribution_mode || '').toLowerCase() === 'video')
   ) ? 'video' : 'music';
   const isVideoDistribution = selectedMode === 'video';
+  const isSimpleUpload = uploadExperience === 'simple' && !isVideoDistribution;
   const shellProps = isEnterprisePortal ? {
     title: isEditMode ? 'Edit Enterprise Release' : isVideoDistribution ? 'Enterprise Video Upload' : 'Enterprise Release Upload',
     subtitle: isEditMode
@@ -1372,7 +1387,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     return step;
   }), [isVideoDistribution]);
   const activeWorkspaceSections = useMemo(() => {
-    if (!isVideoDistribution) return uploadWorkspaceSections;
+    if (!isVideoDistribution) return isSimpleUpload ? simpleUploadWorkspaceSections : uploadWorkspaceSections;
     return flowSteps.map((step) => ({
       key: `video-${step.id}`,
       step: step.id,
@@ -1381,7 +1396,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       label: step.name,
       description: step.description,
     }));
-  }, [flowSteps, isVideoDistribution]);
+  }, [flowSteps, isSimpleUpload, isVideoDistribution]);
   const activeWorkspaceSectionKeys = activeWorkspaceSections.map((section) => section.key);
   const currentWorkspaceSection = activeWorkspaceSections.find((section) => (
     section.step === currentStep
@@ -1657,6 +1672,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           ? await adminAPI.getReleaseForEdit(editingReleaseId)
           : await releasesAPI.getOne(editingReleaseId);
         setExistingRelease(data);
+        setUploadExperience(data.upload_mode === 'simple' ? 'simple' : 'normal');
         setMotionArtworkEnabled(Boolean(data.apple_motion_artwork_enabled));
         setMotionArtworkFiles({ '1x1': null, '3x4': null });
         setMotionArtworkUploadStatus(Object.fromEntries(
@@ -3420,6 +3436,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         vevo_channel_action: isVideoDistribution ? vevoChannelAction : null,
         vevo_channel_reference: isVideoDistribution ? (vevoChannelReference.trim() || null) : null,
         video_beta_acknowledged: isVideoDistribution ? videoBetaAcknowledged : null,
+        upload_mode: uploadExperience || 'normal',
         save_as_draft: isDraftSave,
         delivery_store_mode: hasLimitedDeliveryPlan ? 'limited' : (deliveryStoreMode === 'manual' ? 'manual' : 'all_stores'),
         selected_delivery_stores: hasLimitedDeliveryPlan
@@ -3979,6 +3996,18 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     setError('');
   };
 
+  const switchUploadExperience = (nextExperience) => {
+    if (nextExperience === uploadExperience || isSubmitting) return;
+    setUploadExperience(nextExperience);
+    if (nextExperience === 'simple') setActiveTrackPanel('information');
+    if (nextExperience === 'simple' && !simpleUploadWorkspaceSections.some((section) => section.key === currentWorkspaceSectionKey)) {
+      setCurrentStep(1);
+      setStepFiveView('artwork');
+    }
+    setError('');
+    setSuccessMessage('');
+  };
+
   const renderStep = () => {
     switch (currentStep) {
       case 1:
@@ -4060,7 +4089,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   data-testid="upload-title"
                 />
               </div>
-              {!isVideoDistribution && (
+              {!isVideoDistribution && !isSimpleUpload && (
                 <div>
                   <Label htmlFor="releaseVersion" className="text-gray-300">Release Version</Label>
                   <Input
@@ -4137,7 +4166,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 </p>
               </div>
 
-              <div>
+              {!isSimpleUpload && <div>
                 <Label className="text-gray-300">Secondary Genre</Label>
                 <Select value={secondaryGenre} onValueChange={(value) => {
                   setSecondaryGenre(value);
@@ -4166,7 +4195,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     />
                   </div>
                 )}
-              </div>
+              </div>}
 
               <div>
                 <Label className="text-gray-300">Language</Label>
@@ -4258,7 +4287,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               </div>
             )}
 
-            {!cmgMode && canUseReleaseBranding && (
+            {!cmgMode && canUseReleaseBranding && !isSimpleUpload && (
               <div>
                 <Label htmlFor="sublabelName" className="text-gray-300">Sublabel / Imprint</Label>
                 <Input
@@ -4275,7 +4304,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               </div>
             )}
 
-            {hasArtistRosterAccess && (
+            {hasArtistRosterAccess && !isSimpleUpload && (
               <div className="grid sm:grid-cols-2 gap-6">
                 <div>
                   <Label className="text-gray-300">Assigned Roster Artist</Label>
@@ -4361,7 +4390,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               </div>
             </div>
 
-            {!isVideoDistribution && (
+            {!isVideoDistribution && !isSimpleUpload && (
               <div className="grid gap-6 sm:grid-cols-2">
                 <div>
                   <Label htmlFor="originalReleaseDate" className="text-gray-300">Original Release Date</Label>
@@ -4426,7 +4455,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               </div>
             )}
 
-            <div className="rounded-lg border border-[#0070f3]/25 bg-[#0070f3]/10 p-4">
+            {!isSimpleUpload && <div className="rounded-lg border border-[#0070f3]/25 bg-[#0070f3]/10 p-4">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                 <div className="max-w-2xl">
                   <div className="flex flex-wrap items-center gap-2">
@@ -4469,7 +4498,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               ) : priorityReleaseRequested ? (
                 <p className="mt-3 text-xs text-emerald-300">ASAP review is included with your plan and will be applied when you submit.</p>
               ) : null}
-            </div>
+            </div>}
 
             {/* Explicit Content Toggle */}
             <div className="p-4 rounded-lg bg-surface-elevated border border-white/10">
@@ -4505,7 +4534,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               )}
             </div>
 
-            <div className="p-4 rounded-lg bg-surface-elevated border border-white/10">
+            {!isSimpleUpload && <div className="p-4 rounded-lg bg-surface-elevated border border-white/10">
               <div className="flex items-center justify-between">
                 <div>
                   <div className="flex items-center gap-2">
@@ -4592,7 +4621,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   </div>
                 </div>
               )}
-            </div>
+            </div>}
 
             <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
               <div className="flex items-center justify-between gap-4 mb-4">
@@ -5599,14 +5628,25 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                             <Music className="h-4 w-4" aria-hidden="true" />
                             Information
                           </TabsTrigger>
-                          <TabsTrigger
-                            value={isParticipantTrackPanel ? activeTrackPanel : 'artists'}
-                            className="shrink-0 justify-start gap-2 text-gray-400 data-[state=active]:bg-[#0070f3]/15 data-[state=active]:text-white lg:w-full"
-                            data-testid={`track-${trackIndex + 1}-participants-tab`}
-                          >
-                            <Users className="h-4 w-4" aria-hidden="true" />
-                            Participants
-                          </TabsTrigger>
+                          {isSimpleUpload ? (
+                            <TabsTrigger
+                              value="writers"
+                              className="shrink-0 justify-start gap-2 text-gray-400 data-[state=active]:bg-[#0070f3]/15 data-[state=active]:text-white lg:w-full"
+                              data-testid={`track-${trackIndex + 1}-writers-tab`}
+                            >
+                              <Users className="h-4 w-4" aria-hidden="true" />
+                              Writers
+                            </TabsTrigger>
+                          ) : (
+                            <TabsTrigger
+                              value={isParticipantTrackPanel ? activeTrackPanel : 'artists'}
+                              className="shrink-0 justify-start gap-2 text-gray-400 data-[state=active]:bg-[#0070f3]/15 data-[state=active]:text-white lg:w-full"
+                              data-testid={`track-${trackIndex + 1}-participants-tab`}
+                            >
+                              <Users className="h-4 w-4" aria-hidden="true" />
+                              Participants
+                            </TabsTrigger>
+                          )}
                           <TabsTrigger
                             value="audio"
                             className="shrink-0 justify-start gap-2 text-gray-400 data-[state=active]:bg-[#0070f3]/15 data-[state=active]:text-white lg:w-full"
@@ -5625,7 +5665,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                       </div>
 
                       <div className="min-w-0">
-                        {isParticipantTrackPanel && (
+                        {isParticipantTrackPanel && !isSimpleUpload && (
                           <div
                             className="mb-5 flex w-full gap-1 overflow-x-auto rounded-lg border border-white/10 bg-black/20 p-1"
                             role="tablist"
@@ -5858,7 +5898,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     )}
                   </div>
 
-                  <div className={`${activeTrackPanel === 'audio' ? 'block' : 'hidden'} rounded-lg border border-white/10 bg-surface p-4`}>
+                  <div className={`${activeTrackPanel === 'audio' && !isSimpleUpload ? 'block' : 'hidden'} rounded-lg border border-white/10 bg-surface p-4`}>
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                       <div>
                         <p className="text-sm font-medium text-white">Dolby Atmos / Spatial Audio</p>
@@ -5981,7 +6021,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     )}
                   </div>
 
-                  <div className={`${activeTrackPanel === 'audio' ? 'block' : 'hidden'} rounded-lg border border-white/10 bg-surface p-4`}>
+                  <div className={`${activeTrackPanel === 'audio' && !isSimpleUpload ? 'block' : 'hidden'} rounded-lg border border-white/10 bg-surface p-4`}>
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                       <div>
                         <p className="text-sm font-medium text-white">Instrumental Alternate</p>
@@ -6026,7 +6066,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                     )}
                   </div>
 
-                  <div className={`${activeTrackPanel === 'audio' ? 'block' : 'hidden'} rounded-lg border border-white/10 bg-surface p-4`}>
+                  <div className={`${activeTrackPanel === 'audio' && !isSimpleUpload ? 'block' : 'hidden'} rounded-lg border border-white/10 bg-surface p-4`}>
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                       <div>
                         <p className="text-sm font-medium text-white">Apple Digital Master</p>
@@ -6215,7 +6255,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   </div>
 
                   {trackIndex === 0 && (
-                    <div className={activeTrackPanel === 'audio' ? 'block' : 'hidden'}>
+                    <div className={activeTrackPanel === 'audio' && !isSimpleUpload ? 'block' : 'hidden'}>
                       <Label className="text-gray-300">Beat / License Agreement</Label>
                       <p className="text-xs text-gray-400 mt-1">
                         Optional. Upload the beat lease, producer agreement, or license paperwork for this release.
@@ -7158,6 +7198,44 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     );
   }
 
+  if (!isEditMode && !cmgMode && !isVideoDistribution && uploadExperience === null) {
+    return (
+      <Shell {...shellProps}>
+        <div className="mx-auto max-w-4xl px-4 py-12 sm:px-6 lg:px-8" data-testid="upload-experience-chooser">
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#66a8ff]">New release</p>
+          <h1 className="mt-3 font-unbounded text-3xl font-bold text-white">Choose your upload experience</h1>
+          <p className="mt-3 max-w-2xl text-sm leading-6 text-gray-400">
+            Both paths use the same TRB delivery checks and review queue. Choose the layout that fits this release.
+          </p>
+          <div className="mt-8 grid gap-5 md:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => setUploadExperience('simple')}
+              className="rounded-2xl border border-[#0070f3]/45 bg-[#0070f3]/10 p-6 text-left transition-colors hover:bg-[#0070f3]/15"
+              data-testid="choose-simple-upload"
+            >
+              <Badge className="bg-[#0070f3] text-white">Recommended</Badge>
+              <h2 className="mt-4 font-unbounded text-xl font-semibold text-white">Simple Upload</h2>
+              <p className="mt-2 text-sm leading-6 text-gray-300">A five-step path for release setup, artist mapping, files, track essentials, and final review.</p>
+              <p className="mt-5 flex items-center text-sm font-medium text-[#9fc8ff]">Start simple <ArrowRight className="ml-2 h-4 w-4" /></p>
+            </button>
+            <button
+              type="button"
+              onClick={() => setUploadExperience('normal')}
+              className="rounded-2xl border border-white/10 bg-surface p-6 text-left transition-colors hover:bg-white/[0.05]"
+              data-testid="choose-normal-upload"
+            >
+              <Badge variant="outline" className="border-white/15 text-gray-300">Full workspace</Badge>
+              <h2 className="mt-4 font-unbounded text-xl font-semibold text-white">Normal Upload</h2>
+              <p className="mt-2 text-sm leading-6 text-gray-300">Use every available release setting, including transfers, splits, specialized delivery choices, and detailed track roles.</p>
+              <p className="mt-5 flex items-center text-sm font-medium text-gray-200">Open full workspace <ArrowRight className="ml-2 h-4 w-4" /></p>
+            </button>
+          </div>
+        </div>
+      </Shell>
+    );
+  }
+
   return (
     <Shell {...shellProps}>
       <div className="mx-auto max-w-[1600px] px-4 py-8 sm:px-6 lg:px-8">
@@ -7187,6 +7265,32 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             <BookOpen className="mr-2 h-4 w-4" />
             How to upload
           </Button>
+          {!cmgMode && !isVideoDistribution && uploadExperience && (
+            <div className="flex w-full rounded-lg border border-white/10 bg-black/20 p-1 sm:w-auto" aria-label="Upload experience">
+              <Button
+                type="button"
+                size="sm"
+                variant={isSimpleUpload ? 'default' : 'ghost'}
+                onClick={() => switchUploadExperience('simple')}
+                disabled={isSubmitting}
+                className={isSimpleUpload ? 'bg-[#0070f3] text-white hover:bg-[#328bf6]' : 'text-gray-300 hover:text-white'}
+                data-testid="switch-simple-upload"
+              >
+                Simple
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={!isSimpleUpload ? 'default' : 'ghost'}
+                onClick={() => switchUploadExperience('normal')}
+                disabled={isSubmitting}
+                className={!isSimpleUpload ? 'bg-[#0070f3] text-white hover:bg-[#328bf6]' : 'text-gray-300 hover:text-white'}
+                data-testid="switch-normal-upload"
+              >
+                Normal
+              </Button>
+            </div>
+          )}
           {adminEditMode && (
             <Button
               type="button"
@@ -7300,7 +7404,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
               <nav className="hidden p-3 lg:block" aria-label="Release upload side sections">
                 <div className="space-y-2">
-                  {isVideoDistribution ? activeWorkspaceSections.map((section) => {
+                  {isVideoDistribution || isSimpleUpload ? activeWorkspaceSections.map((section) => {
                     const isActive = currentWorkspaceSectionKey === section.key;
                     const isComplete = section.step < currentStep;
                     return (
@@ -7513,6 +7617,24 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   </p>
                 </div>
               </div>
+            </div>
+          )}
+
+          {isSimpleUpload && (
+            <div className="mb-6 flex flex-col gap-3 rounded-xl border border-[#0070f3]/25 bg-[#0070f3]/5 p-4 sm:flex-row sm:items-center sm:justify-between" data-testid="simple-upload-advanced-callout">
+              <p className="text-sm leading-6 text-blue-100/80">
+                Need a transfer, royalty splits, specialized delivery services, or detailed track roles? Your entered release details stay here when you switch.
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => switchUploadExperience('normal')}
+                disabled={isSubmitting}
+                className="shrink-0 border-[#0070f3]/35 text-[#b8d8ff] hover:bg-[#0070f3]/10 hover:text-white"
+              >
+                Switch to Normal
+              </Button>
             </div>
           )}
 

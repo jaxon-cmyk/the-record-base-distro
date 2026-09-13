@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 
 os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
@@ -475,3 +476,18 @@ def test_bio_links_are_included_only_with_a_paid_entitlement():
     }) is False
     assert server.has_bio_links_access({"role": "artist", "plan": "artist"}) is False
     assert server.has_bio_links_access({"role": "artist", "plan": "trb_select"}) is True
+
+
+def test_release_upload_mode_defaults_to_normal_and_accepts_simple():
+    required_fields = {
+        "title": "Mode test release",
+        "genre": "Pop",
+        "language": "English",
+        "release_date": "2026-10-01",
+    }
+
+    assert server.ReleaseCreate(**required_fields).upload_mode == "normal"
+    assert server.ReleaseCreate(**required_fields, upload_mode="simple").upload_mode == "simple"
+
+    with pytest.raises(ValidationError):
+        server.ReleaseCreate(**required_fields, upload_mode="advanced")

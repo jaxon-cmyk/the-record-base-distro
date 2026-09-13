@@ -29463,6 +29463,7 @@ class ReleaseCreate(BaseModel):
     additional_delivery_services: Optional[List[str]] = []
     additional_delivery_rights_confirmations: Optional[dict] = {}
     marketing_settings: Optional[MarketingSettings] = None
+    upload_mode: Literal["simple", "normal"] = "normal"
     save_as_draft: Optional[bool] = False
 
 
@@ -29559,6 +29560,7 @@ class ReleaseUpdate(BaseModel):
     additional_delivery_services: Optional[List[str]] = None
     additional_delivery_rights_confirmations: Optional[dict] = None
     marketing_settings: Optional[MarketingSettings] = None
+    upload_mode: Optional[Literal["simple", "normal"]] = None
     save_as_draft: Optional[bool] = False
     defer_review_submission: Optional[bool] = False
 
@@ -38897,6 +38899,7 @@ async def create_release_for_user(
         "admin_priority": initial_admin_priority,
         "admin_internal_notes": None,
         "marketing_settings": normalize_marketing_settings(release_data.marketing_settings.model_dump() if release_data.marketing_settings else None),
+        "upload_mode": release_data.upload_mode,
         "owner_approval_required": requires_label_owner_qc(user),
         "rights_certified_at": datetime.now(timezone.utc).isoformat() if rights_certified else None,
         "rights_certified_ip": request.client.host if rights_certified and request.client else None,
