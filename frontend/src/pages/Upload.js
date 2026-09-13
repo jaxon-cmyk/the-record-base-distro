@@ -2850,16 +2850,16 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     return validateTrackCreditRequirements();
   };
 
-  const validateStep = () => {
+  const validateStep = (step = currentStep, view = stepFiveView) => {
     setError('');
-    if (!isVideoDistribution && currentStep === 5 && stepFiveView === 'tracks' && !validateTrackCreditRequirements()) {
+    if (!isVideoDistribution && step === 5 && view === 'tracks' && !validateTrackCreditRequirements()) {
       return false;
     }
-    if (currentStep === 6 && !validatePublishRequirements()) {
+    if (step === 6 && !validatePublishRequirements()) {
       return false;
     }
     
-    switch (currentStep) {
+    switch (step) {
       case 1:
         if (!title.trim()) { setError('Title is required'); return false; }
         if (!effectiveGenre) { setError('Genre is required'); return false; }
@@ -2968,7 +2968,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           }
           break;
         }
-        if (stepFiveView === 'artwork') {
+        if (view === 'artwork') {
           if (!artworkFile && !existingRelease?.artwork_path) { setError('Artwork is required'); return false; }
           if (artworkFile) {
             const artworkValidationError = validateArtworkFile(artworkFile);
@@ -3024,19 +3024,19 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       default:
         break;
     }
-    if (isVideoDistribution && currentStep === 6 && !videoBetaAcknowledged) {
+    if (isVideoDistribution && step === 6 && !videoBetaAcknowledged) {
       return failReleaseValidation(6, 'Please acknowledge the video distribution checklist.');
     }
-    if (currentStep === 6 && !rightsCertified) {
+    if (step === 6 && !rightsCertified) {
       return failReleaseValidation(6, 'You must certify that you own all rights to this audio and artwork and agree to the Distribution Terms');
     }
-    if (currentStep === 6 && !aiDisclosureReady) {
+    if (step === 6 && !aiDisclosureReady) {
       return failReleaseValidation(6, 'Complete the AI disclosure for every track made with AI before submitting.');
     }
-    if (currentStep === 6 && !isVideoDistribution && !hasLimitedDeliveryPlan && deliveryStoreMode === 'manual' && selectedDeliveryStores.length === 0) {
+    if (step === 6 && !isVideoDistribution && !hasLimitedDeliveryPlan && deliveryStoreMode === 'manual' && selectedDeliveryStores.length === 0) {
       return failReleaseValidation(6, 'Choose at least one delivery store or switch back to all-store delivery.');
     }
-    if (currentStep === 6 && !isVideoDistribution) {
+    if (step === 6 && !isVideoDistribution) {
       const missingRights = additionalDeliveryServices.find((serviceId) => additionalDeliveryRights[serviceId] !== true);
       if (missingRights) {
         const service = additionalDeliveryOptions.find((item) => item.id === missingRights);
@@ -3057,6 +3057,14 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         handleStepNavigation(nextSectionKey);
       }
     }
+  };
+
+  const handleSimplePublish = () => {
+    setError('');
+    setSuccessMessage('');
+    if (!validateStep(1) || !validateStep(2) || !validateStep(5, 'artwork') || !validateStep(5, 'tracks') || !validateStep(6)) return;
+    setCurrentStep(6);
+    setPublishConfirmOpen(true);
   };
 
   const handleStepNavigation = (targetSectionKey) => {
@@ -3181,7 +3189,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   };
 
   const renderAdditionalDeliveryCard = () => {
-    if (isVideoDistribution) return null;
+    if (isVideoDistribution || isSimpleUpload) return null;
 
     const toggleService = (serviceId, checked) => {
       setAdditionalDeliveryServices((current) => (
@@ -4008,8 +4016,9 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     setSuccessMessage('');
   };
 
-  const renderStep = () => {
-    switch (currentStep) {
+  const renderStep = (step = currentStep, options = {}) => {
+    const showAllSimpleSections = Boolean(options.showAllSimpleSections);
+    switch (step) {
       case 1:
         return (
           <div className="space-y-6">
@@ -4623,7 +4632,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               )}
             </div>}
 
-            <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+            {!isSimpleUpload && <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
               <div className="flex items-center justify-between gap-4 mb-4">
                 <div>
                   <Label className="text-gray-300 text-base font-semibold">Track Metadata *</Label>
@@ -4683,7 +4692,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   </div>
                 ))}
               </div>
-            </div>
+            </div>}
           </div>
         );
 
@@ -5267,7 +5276,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         return (
           <div className="space-y-6">
             {/* Artwork */}
-            <div className={stepFiveView === 'artwork' ? 'block' : 'hidden'}>
+            <div className={showAllSimpleSections || stepFiveView === 'artwork' ? 'block' : 'hidden'}>
               {isTransfer && existingRelease?.catalog_migration_spotify_artwork_url && (
                 <div className="mb-5 flex items-center gap-4 rounded-xl border border-[#66a8ff]/25 bg-[#66a8ff]/[0.06] p-4">
                   <img
@@ -5443,7 +5452,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               )}
             </div>
 
-            <div className={stepFiveView === 'tracks' ? 'space-y-4' : 'hidden'}>
+            <div className={showAllSimpleSections || stepFiveView === 'tracks' ? 'space-y-4' : 'hidden'}>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div>
                   <Label className="text-gray-300">Track Uploads *</Label>
@@ -6665,13 +6674,13 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               ))}
             </div>
 
-            {stepFiveView === 'tracks' && audioProcessingMessage && (
+            {(showAllSimpleSections || stepFiveView === 'tracks') && audioProcessingMessage && (
               <Badge className="border-[#66a8ff]/30 bg-[#0070f3]/10 text-[#9fc8ff]" data-testid="audio-processing-badge">
                 {audioProcessingMessage}
               </Badge>
             )}
 
-            {stepFiveView === 'tracks' && uploadProgress > 0 && uploadProgress < 100 && (
+            {(showAllSimpleSections || stepFiveView === 'tracks') && uploadProgress > 0 && uploadProgress < 100 && (
               <div>
                 <Progress value={uploadProgress} aria-label="Release upload progress" className="h-2" />
                 <p className="text-sm text-gray-400 mt-2">{uploadPhase} {uploadProgress}%</p>
@@ -6964,7 +6973,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               </div>
             )}
 
-            <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+            <div className={`${isSimpleUpload ? 'hidden' : ''} rounded-lg border border-white/10 bg-surface-elevated p-5`}>
               <div className="flex items-start justify-between gap-4">
                 <div className="max-w-2xl">
                   <p className="text-xs uppercase tracking-[0.2em] text-emerald-300">Publishing</p>
@@ -7011,7 +7020,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               ) : null}
             </div>
 
-            <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+            <div className={`${isSimpleUpload ? 'hidden' : ''} rounded-lg border border-white/10 bg-surface-elevated p-5`}>
               <div className="flex items-start justify-between gap-4">
                 <div className="max-w-2xl">
                   <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Queue priority</p>
@@ -7356,8 +7365,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           )}
         </div>
 
-        <div className="grid min-w-0 gap-6 lg:grid-cols-[220px_minmax(0,1fr)] 2xl:grid-cols-[220px_minmax(0,1fr)_280px]">
-          <aside className="min-w-0 self-start lg:sticky lg:top-24 lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-1">
+        <div className={isSimpleUpload ? 'min-w-0' : 'grid min-w-0 gap-6 lg:grid-cols-[220px_minmax(0,1fr)] 2xl:grid-cols-[220px_minmax(0,1fr)_280px]'}>
+          <aside className={`${isSimpleUpload ? 'hidden' : ''} min-w-0 self-start lg:sticky lg:top-24 lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-1`}>
             <div className="overflow-hidden rounded-xl border border-white/10 bg-surface">
               <div className="hidden border-b border-white/10 p-4 lg:block">
                 <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Upload Workspace</p>
@@ -7584,13 +7593,13 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         >
           <div className="mb-6 border-b border-white/10 pb-5">
             <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#66a8ff]">
-              {currentWorkspaceSection.parentLabel}
+              {isSimpleUpload ? 'Simple Upload' : currentWorkspaceSection.parentLabel}
             </p>
             <h2 ref={workspaceSectionHeadingRef} tabIndex={-1} className="font-unbounded text-xl font-semibold text-white focus:outline-none">
-              {currentWorkspaceSection.label}
+              {isSimpleUpload ? 'Build your release' : currentWorkspaceSection.label}
             </h2>
             <p className="mt-1 text-sm leading-6 text-gray-400">
-              {isVideoDistribution ? flowSteps[currentStep - 1].description : currentWorkspaceSection.description}
+              {isSimpleUpload ? 'Complete the release from top to bottom. Your draft saves the same way as Normal Upload.' : isVideoDistribution ? flowSteps[currentStep - 1].description : currentWorkspaceSection.description}
             </p>
           </div>
 
@@ -7638,9 +7647,30 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             </div>
           )}
 
-          {renderStep()}
+          {isSimpleUpload ? (
+            <div className="space-y-10" data-testid="simple-upload-one-page">
+              {!isVideoDistribution && (
+                <details className="rounded-xl border border-white/10 bg-black/20 p-4" data-testid="simple-upload-stores-summary">
+                  <summary className="cursor-pointer list-none">
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#66a8ff]">Eligible stores</p>
+                        <p className="mt-1 text-sm text-white">{hasLimitedDeliveryPlan ? selectedDeliveryStoreLabels.join(', ') : deliveryStoreMode === 'manual' ? `${selectedDeliveryStoreLabels.length} selected store${selectedDeliveryStoreLabels.length === 1 ? '' : 's'}` : `All ${availableDeliveryStoreIds.length} eligible stores`}</p>
+                      </div>
+                      <span className="text-xs text-gray-400">Change</span>
+                    </div>
+                  </summary>
+                  <div className="mt-4">{renderStoreDeliveryCard()}</div>
+                </details>
+              )}
+              <div><div className="mb-5"><p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#66a8ff]">1. Release setup</p><p className="mt-1 text-sm text-gray-400">Release type, title, genre, language, and schedule.</p></div>{renderStep(1)}</div>
+              <div className="border-t border-white/10 pt-8"><div className="mb-5"><p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#66a8ff]">2. Primary artists</p><p className="mt-1 text-sm text-gray-400">Map each primary artist to the right store profiles.</p></div>{renderStep(2)}</div>
+              <div className="border-t border-white/10 pt-8"><div className="mb-5"><p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#66a8ff]">3. Artwork and track masters</p><p className="mt-1 text-sm text-gray-400">Add your cover art, audio, and the essentials for every track.</p></div>{renderStep(5, { showAllSimpleSections: true })}</div>
+              <div className="border-t border-white/10 pt-8"><div className="mb-5"><p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#66a8ff]">4. Final review</p><p className="mt-1 text-sm text-gray-400">Confirm delivery, rights, and the release preview before submitting.</p></div>{renderStep(6)}</div>
+            </div>
+          ) : renderStep()}
 
-          {currentStep === 6 && complianceStatus !== 'VERIFIED' && (
+          {(!isSimpleUpload && currentStep === 6) && complianceStatus !== 'VERIFIED' && (
             <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
               W-9 is optional for release submission. Upload it later from the Dashboard if you want payouts to be active.
             </div>
@@ -7702,7 +7732,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
           {/* Navigation */}
           <div className="flex justify-between mt-8 pt-6 border-t border-white/10">
-              <Button
+              {!isSimpleUpload && <Button
                 type="button"
                 variant="ghost"
                 onClick={handleBack}
@@ -7712,7 +7742,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               >
                 <ArrowLeft className="w-4 h-4 mr-2" />
                 Back
-              </Button>
+              </Button>}
               <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center">
                 {canSaveAsDraft && (
                   <Button
@@ -7731,7 +7761,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                 )}
                 <Button
                   type="button"
-                  onClick={handleNext}
+                  onClick={isSimpleUpload ? handleSimplePublish : handleNext}
                   disabled={isSubmitting}
                   className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
                   data-testid="upload-next"
@@ -7749,7 +7779,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                       <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                       {currentStep === 6 ? (uploadPhase || 'Creating...') : 'Processing...'}
                     </>
-                  ) : currentStep === 6 ? (
+                  ) : (isSimpleUpload || currentStep === 6) ? (
                     <>
                       {isVideoDistribution
                         ? videoSubmitButtonLabel
