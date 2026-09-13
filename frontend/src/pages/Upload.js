@@ -7059,7 +7059,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             </div>
 
             {/* Branding Preview */}
-            <div className="p-6 rounded-lg bg-surface-elevated border border-white/10">
+            <div className={`${isSimpleUpload ? 'hidden' : ''} p-6 rounded-lg bg-surface-elevated border border-white/10`}>
               <h3 className="font-semibold text-white mb-4">Branding Preview</h3>
               <div className="space-y-2 text-sm">
                 {cmgMode ? (
@@ -7581,11 +7581,11 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             </div>
           </aside>
 
-          <section className="min-w-0" aria-label={`${currentWorkspaceSection.label} upload section`}>
+          <section className="min-w-0" aria-label={isSimpleUpload ? 'Simple upload form' : `${currentWorkspaceSection.label} upload section`}>
 
         {/* Form */}
         <motion.div
-          key={currentWorkspaceSectionKey}
+          key={isSimpleUpload ? 'simple-upload-one-page' : currentWorkspaceSectionKey}
           initial={{ opacity: 0, x: 20 }}
           animate={{ opacity: 1, x: 0 }}
           transition={{ duration: 0.3 }}
