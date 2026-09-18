@@ -768,6 +768,15 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
   const canManageLabelBranding = hasBrandingAccess(user);
   const hasW9 = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING')).toUpperCase() === 'VERIFIED';
   const effectivePlan = getEffectivePlan(user);
+  const releaseOptions = useMemo(
+    () => [...releases].sort((a, b) => new Date(b.updated_at || b.created_at || 0).getTime() - new Date(a.updated_at || a.created_at || 0).getTime()),
+    [releases],
+  );
+  const ownerQcReleases = useMemo(
+    () => releaseOptions.filter((release) => release.status === 'owner_review' && release.owner_approval_required),
+    [releaseOptions],
+  );
+  const ownerQcPreviewReleases = useMemo(() => ownerQcReleases.slice(0, 4), [ownerQcReleases]);
   const nextUnlocks = {
     artist: ['All-store delivery with Musician', 'Roster slots with Musician Pro', 'Custom branding with Label'],
     musician: ['Roster slots with Musician Pro', 'Custom label branding with Musician Pro', 'Unlimited artists with Label'],
@@ -924,15 +933,6 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
     [releases],
   );
 
-  const releaseOptions = useMemo(
-    () => [...releases].sort((a, b) => new Date(b.updated_at || b.created_at || 0).getTime() - new Date(a.updated_at || a.created_at || 0).getTime()),
-    [releases],
-  );
-  const ownerQcReleases = useMemo(
-    () => releaseOptions.filter((release) => release.status === 'owner_review' && release.owner_approval_required),
-    [releaseOptions],
-  );
-  const ownerQcPreviewReleases = useMemo(() => ownerQcReleases.slice(0, 4), [ownerQcReleases]);
   const timelineReleases = useMemo(
     () => releaseOptions
       .filter((release) => release.status !== 'deleted')
