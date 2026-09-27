@@ -25,7 +25,7 @@ const fallbackPlans = {
 };
 
 const planFeatureLabels = {
-  branded_portal:'White-label portal and tenant branding', artist_self_service:'Artist sign-in and self-service release drafts', artist_invites:'Artist invitations and roster management', team_roles:'Staff invitations, roles, and permissions', release_metadata:'Sectioned metadata editing and validation', label_review:'Label approval before quality review', automatic_quality_review:'Quality checks and automatic clean approval', delivery_tracking:'Store-level delivery status and exceptions',
+  branded_portal:'White-label portal and tenant branding', custom_domain:'Custom domain and managed SSL', artist_self_service:'Artist sign-in and self-service release drafts', artist_invites:'Artist invitations and roster management', team_roles:'Staff invitations, roles, and permissions', release_metadata:'Sectioned metadata editing and validation', label_review:'Label approval before quality review', automatic_quality_review:'Quality checks and automatic clean approval', delivery_tracking:'Store-level delivery status and exceptions',
   test_live_environments:'Separate test and live environments', release_api:'Release creation and reads', asset_api:'Artwork and audio asset APIs', metadata_api:'Validated metadata operations', submission_api:'Release submission and status', delivery_reads:'Delivery and store-status reads', catalog_reads:'Tenant catalog reads', royalty_reads:'Royalty statement reads', signed_webhooks:'HMAC-signed webhooks',
 };
 
@@ -201,7 +201,7 @@ function WorkspaceShell({children,user,tenant,entitlements,onLogout,basePath='/w
 
 function WorkspaceOverview({ session, releases, onLogout, preview = false, basePath='/workspace' }) {
   const counts={review:releases.filter(r=>r.status==='label_review').length,moderation:releases.filter(r=>['PENDING','PROCESSING','REVIEW'].includes(r.moderation_status)).length,live:releases.filter(r=>r.status==='live').length};
-  const canWrite=preview||canCreateRelease(session.user);
+  const canWrite=canCreateRelease(session.user);
   const limits=session.entitlements?.limits||{};
   const planLabel=value=>value?value.replaceAll('_',' ').replace(/\b\w/g,letter=>letter.toUpperCase()):'Not included';
   const health = preview
@@ -317,7 +317,7 @@ function DemoReleaseBuilder() {
 function DemoReleases() {
   const [query,setQuery]=useState('');
   const rows=demoReleases.filter(r=>`${r.title} ${r.primary_artists.join(' ')}`.toLowerCase().includes(query.toLowerCase()));
-  return <><DemoHeader eyebrow="CATALOG WORKFLOW" title="Releases" description="Review every release from draft through store delivery." action={<Link className="dg-button" to="/demo/releases/new"><Plus/>New release</Link>}/><section className="dg-panel dg-demo-table"><header><div><h2>All releases</h2><p>{rows.length} of {demoReleases.length} releases</p></div><div className="dg-demo-search"><Search/><input aria-label="Search releases" placeholder="Search releases" value={query} onChange={e=>setQuery(e.target.value)}/></div></header><div className="dg-release-table"><div className="head"><span>Release</span><span>Label state</span><span>quality review</span><span>Delivery</span></div>{rows.map(r=><Link to={`/demo/releases/${r.id}`} key={r.id}><span><i>{r.title.slice(0,2).toUpperCase()}</i><b>{r.title}<small>{r.primary_artists.join(', ')}</small></b></span><span className="dg-pill">{r.distrogrid_label_status}</span><span className="dg-pill">{r.moderation_status}</span><span>{r.delivery_status} <ChevronRight/></span></Link>)}{!rows.length&&<div className="dg-empty"><Search/><b>No matching releases</b><p>Try another title or artist.</p></div>}</div></section></>;
+  return <><DemoHeader eyebrow="RELEASE QUEUE" title="Release queue" description="Review artist submissions, request changes, approve for quality review, or reject with a reason."/><section className="dg-panel dg-demo-table"><header><div><h2>All releases</h2><p>{rows.length} of {demoReleases.length} releases</p></div><div className="dg-demo-search"><Search/><input aria-label="Search releases" placeholder="Search releases" value={query} onChange={e=>setQuery(e.target.value)}/></div></header><div className="dg-release-table"><div className="head"><span>Release</span><span>Label state</span><span>quality review</span><span>Delivery</span></div>{rows.map(r=><Link to={`/demo/releases/${r.id}`} key={r.id}><span><i>{r.title.slice(0,2).toUpperCase()}</i><b>{r.title}<small>{r.primary_artists.join(', ')}</small></b></span><span className="dg-pill">{r.distrogrid_label_status}</span><span className="dg-pill">{r.moderation_status}</span><span>{r.delivery_status} <ChevronRight/></span></Link>)}{!rows.length&&<div className="dg-empty"><Search/><b>No matching releases</b><p>Try another title or artist.</p></div>}</div></section></>;
 }
 
 function DemoReleaseDetail({release}) {
@@ -345,7 +345,7 @@ function DemoSettings() {
 function DemoAccount() {
   const nav=useNavigate(); const wildcard=useParams()['*']||''; const view=wildcard.split('/')[0]||'overview';
   if(!wildcard||view==='overview') return <WorkspaceOverview session={demoSession} releases={demoReleases} preview basePath="/demo" onLogout={()=>nav('/')}/>;
-  if(wildcard==='releases/new') return <WorkspaceShell {...demoSession} basePath="/demo" active="releases" demo onLogout={()=>nav('/')}><DemoReleaseBuilder/></WorkspaceShell>;
+  if(wildcard==='releases/new') return <Navigate to="/demo/releases" replace/>;
   const selectedRelease=wildcard.startsWith('releases/')?demoReleases.find(item=>item.id===wildcard.split('/')[1]):null;
   if(selectedRelease) return <WorkspaceShell {...demoSession} basePath="/demo" active="releases" demo onLogout={()=>nav('/')}><div className="dg-preview-note"><span>Demo account</span><p>Representative data only. Changes remain inside this demonstration.</p></div><DemoReleaseDetail release={selectedRelease}/></WorkspaceShell>;
   if(view==='settings') return <WorkspaceShell {...demoSession} basePath="/demo" active="settings" demo onLogout={()=>nav('/')}><DemoSettings/></WorkspaceShell>;
