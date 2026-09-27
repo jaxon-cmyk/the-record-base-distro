@@ -39,6 +39,7 @@ export const uploadBrandingFavicon = (file, onUploadProgress) => {
 };
 export const getTenantEmailIdentity = () => distroGridApi.get('/tenant/email-identity');
 export const updateTenantEmailIdentity = (payload) => distroGridApi.put('/tenant/email-identity', payload);
+export const verifyTenantEmailIdentity = () => distroGridApi.post('/tenant/email-identity/verify');
 export const updatePortalSlug = (portal_slug) => distroGridApi.patch('/tenant/portal-slug', { portal_slug });
 export const requestPortalDomain = (hostname) => distroGridApi.post('/tenant/portal-domain', { hostname });
 export const checkPortalDomain = (hostname) => distroGridApi.post('/tenant/portal-domain/check', { hostname });

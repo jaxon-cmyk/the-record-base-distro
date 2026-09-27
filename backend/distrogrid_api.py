@@ -12,12 +12,14 @@ import os
 import re
 import secrets
 import uuid
+import asyncio
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Literal, Optional
 
 import bcrypt
 import jwt
+import requests
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Query, Request, Response, UploadFile
 from pydantic import BaseModel, EmailStr, Field
 
@@ -736,7 +738,79 @@ async def get_tenant_email_identity(user=Depends(require_tenant_roles("owner", "
     require_tenant_permission(user, "branding:manage")
     tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]}, {"email_identity": 1})
     identity = (tenant or {}).get("email_identity") or {}
-    return {"configured": bool(identity.get("api_key_ciphertext")), "from_email": identity.get("from_email"), "reply_to_email": identity.get("reply_to_email"), "api_key_suffix": identity.get("api_key_suffix"), "configured_at": identity.get("configured_at")}
+    return {
+        "configured": bool(identity.get("api_key_ciphertext")),
+        "from_email": identity.get("from_email"),
+        "reply_to_email": identity.get("reply_to_email"),
+        "api_key_suffix": identity.get("api_key_suffix"),
+        "configured_at": identity.get("configured_at"),
+        "verification": identity.get("verification"),
+    }
+
+
+@router.post("/tenant/email-identity/verify")
+async def verify_tenant_email_identity(request: Request, user=Depends(require_tenant_roles("owner", "admin"))):
+    """Check the saved Resend key and sending-domain status without sending mail.
+
+    This deliberately queries Resend's domain inventory instead of sending a
+    probe message.  It keeps verification free of recipient consent, avoids
+    accidental mail, and never returns the stored credential to the browser.
+    """
+    require_tenant_permission(user, "branding:manage")
+    if not _credential_decryptor:
+        raise HTTPException(503, "Secure tenant email storage is not configured")
+    tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]})
+    identity = (tenant or {}).get("email_identity") or {}
+    ciphertext = identity.get("api_key_ciphertext")
+    from_email = str(identity.get("from_email") or "").strip().lower()
+    if not ciphertext or "@" not in from_email:
+        raise HTTPException(409, "Save a From email and Resend API key before verifying")
+    try:
+        api_key = _credential_decryptor(ciphertext)
+        response = await asyncio.to_thread(
+            requests.get,
+            "https://api.resend.com/domains",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=15,
+        )
+    except Exception as exc:
+        raise HTTPException(503, "Could not reach Resend. Please try again.") from exc
+    if response.status_code in {401, 403}:
+        raise HTTPException(422, "Resend rejected this API key or it lacks domain-read access")
+    if response.status_code >= 400:
+        raise HTTPException(502, "Resend could not verify this sender right now")
+    try:
+        domains = (response.json() or {}).get("data") or []
+    except ValueError as exc:
+        raise HTTPException(502, "Resend returned an invalid verification response") from exc
+    from_domain = from_email.rsplit("@", 1)[1]
+    matching_domain = next((item for item in domains if str(item.get("name") or "").lower() == from_domain), None)
+    status = str((matching_domain or {}).get("status") or "not_found").lower()
+    capabilities = (matching_domain or {}).get("capabilities") or {}
+    sending_enabled = capabilities.get("sending") in {None, "enabled"}
+    verified = status == "verified" and sending_enabled
+    verification = {
+        "status": "verified" if verified else status,
+        "from_domain": from_domain,
+        "checked_at": now_iso(),
+        "sending_enabled": sending_enabled if matching_domain else False,
+    }
+    await db.distrogrid_tenants.update_one(
+        {"id": user["tenant_id"]},
+        {"$set": {"email_identity.verification": verification, "updated_at": now_iso()}},
+    )
+    await audit(
+        action="tenant.email_identity.verified",
+        actor=user["id"],
+        tenant_id=user["tenant_id"],
+        after={"from_domain": from_domain, "status": verification["status"]},
+        request_id=request.headers.get("x-request-id"),
+    )
+    return {
+        "verified": verified,
+        "verification": verification,
+        "message": "Sender is verified and ready to send" if verified else "Resend does not show this sending domain as verified yet",
+    }
 
 
 @router.patch("/tenant/portal-slug")
