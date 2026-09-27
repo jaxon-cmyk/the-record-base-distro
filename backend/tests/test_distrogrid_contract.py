@@ -235,6 +235,13 @@ def test_tenant_can_claim_only_its_own_managed_therecordbase_portal_hostname():
     assert 'host.endswith(MANAGED_PORTAL_DOMAIN_SUFFIX) and not is_managed_portal_hostname(tenant, host)' in source
 
 
+def test_managed_therecordbase_portals_load_the_white_label_frontend():
+    host_routing = (REPO_ROOT / "frontend" / "src" / "lib" / "portalHost.js").read_text(encoding="utf-8")
+    assert 'RESERVED_RECORD_BASE_SUBDOMAINS' in host_routing
+    assert 'isManagedDistroGridPortalSubdomain' in host_routing
+    assert 'isPortalSubdomain(host) || isManagedDistroGridPortalSubdomain(host)' in host_routing
+
+
 def test_branding_logo_is_a_validated_tenant_upload_not_an_external_link():
     source = SOURCE_PATH.read_text(encoding="utf-8")
     server = (REPO_ROOT / "backend" / "server.py").read_text(encoding="utf-8")
