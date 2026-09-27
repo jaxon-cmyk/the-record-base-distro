@@ -1595,6 +1595,67 @@ async def api_get_release(release_id: str, principal=Depends(require_scope("rele
     return release_projection(await scoped_release(release_id, principal["tenant"]["id"]))
 
 
+@public_api.get("/releases/{release_id}/assets")
+async def api_release_assets(release_id: str, principal=Depends(require_scope("releases:read"))):
+    """Return the asset manifest for a release the calling tenant owns.
+
+    The API intentionally returns metadata and canonical asset references only.
+    Binary artwork and audio continue to use the authenticated portal upload
+    flow, which enforces the same validation and storage rules as TRB.
+    """
+    release = await scoped_release(release_id, principal["tenant"]["id"])
+    tracks = release.get("tracks") or []
+    return {
+        "release_id": release_id,
+        "artwork": {
+            "path": release.get("artwork_path"),
+            "url": release.get("artwork_url"),
+            "filename": release.get("artwork_filename"),
+        },
+        "tracks": [
+            {
+                "number": index,
+                "title": track.get("title"),
+                "isrc": track.get("isrc"),
+                "audio_path": track.get("audio_path"),
+                "audio_url": track.get("audio_url"),
+                "audio_filename": track.get("audio_filename"),
+            }
+            for index, track in enumerate(tracks, start=1)
+            if isinstance(track, dict)
+        ],
+    }
+
+
+@public_api.get("/artists")
+async def api_artists(limit: int = Query(50, ge=1, le=100), after: Optional[str] = None, principal=Depends(require_scope("releases:read"))):
+    query: dict[str, Any] = {"tenant_id": principal["tenant"]["id"]}
+    if after:
+        query["id"] = {"$gt": after}
+    rows = await db.distrogrid_artists.find(query).sort("id", 1).limit(limit).to_list(limit)
+    result = [json_safe(row) for row in rows]
+    return {"data": result, "next_cursor": result[-1]["id"] if len(result) == limit else None}
+
+
+@public_api.get("/catalog")
+async def api_catalog(limit: int = Query(50, ge=1, le=100), after: Optional[str] = None, principal=Depends(require_scope("releases:read"))):
+    """Read the tenant's canonical catalog with tracks, metadata, and state."""
+    rows = await list_tenant_releases(principal["tenant"]["id"], limit=limit, after=after)
+    return {"data": rows, "next_cursor": rows[-1]["id"] if len(rows) == limit else None}
+
+
+@public_api.get("/labels")
+async def api_labels(principal=Depends(require_scope("releases:read"))):
+    """List label names observed in the caller's tenant-scoped catalog."""
+    tenant_id = principal["tenant"]["id"]
+    names = await db.releases.distinct("label_name", {"distrogrid_tenant_id": tenant_id, "label_name": {"$nin": [None, ""]}})
+    tenant = principal["tenant"]
+    default_name = (tenant.get("branding") or {}).get("brand_name") or tenant.get("company_name")
+    if default_name and default_name not in names:
+        names.append(default_name)
+    return {"data": [{"name": name} for name in sorted(names, key=lambda value: value.lower())]}
+
+
 @public_api.post("/releases/{release_id}/submit")
 async def api_submit_release(
     release_id: str,
