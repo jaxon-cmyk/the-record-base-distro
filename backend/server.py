@@ -59842,7 +59842,23 @@ async def get_admin_queue(
         limit=250,
     )
     for index, release in enumerate(releases):
+        # DistroGrid releases are canonical TRB releases. Backfill older portal
+        # records as staff opens the normal queue so their existing nested
+        # portal metadata is visible in the exact same quality-control UI used
+        # for every other pending release.
+        if release.get("distrogrid_tenant_id"):
+            portal_user = await db.distrogrid_users.find_one({"id": release.get("distrogrid_submitter_id")})
+            canonical_fields = distrogrid_api.distrogrid_canonical_fields(release, actor=portal_user)
+            changed_fields = {
+                key: value for key, value in canonical_fields.items()
+                if release.get(key) != value
+            }
+            if changed_fields:
+                changed_fields["updated_at"] = datetime.now(timezone.utc).isoformat()
+                await db.releases.update_one({"id": release.get("id"), "distrogrid_tenant_id": release.get("distrogrid_tenant_id")}, {"$set": changed_fields})
+                release = {**release, **changed_fields}
         if not release.get("edit_baseline_snapshot"):
+            releases[index] = release
             continue
         if not release.get("edit_change_summary"):
             release = await sync_release_edit_change_summary(release.get("id")) or release

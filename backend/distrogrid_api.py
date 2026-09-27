@@ -1233,6 +1233,41 @@ def release_projection(release: dict) -> dict:
     return result
 
 
+def distrogrid_canonical_fields(release: dict, *, actor: Optional[dict] = None) -> dict:
+    """Mirror portal metadata into the canonical fields read by TRB staff tools.
+
+    DistroGrid owns tenant access and label review, but it never owns a second
+    release schema.  Keeping these values at the canonical locations is what
+    makes a tenant-approved release appear with the same record, upload state,
+    and quality-control details in the main TRB queue.
+    """
+    metadata = release.get("metadata") if isinstance(release.get("metadata"), dict) else {}
+    territories = release.get("territories") or []
+    if isinstance(territories, (list, tuple, set)):
+        territory_text = ", ".join(str(value).strip() for value in territories if str(value).strip()) or "Worldwide"
+    else:
+        territory_text = str(territories or "Worldwide").strip() or "Worldwide"
+    primary_artists = [str(value).strip() for value in (release.get("primary_artists") or []) if str(value).strip()]
+    return {
+        "distribution_mode": "music",
+        "genre": metadata.get("genre") or release.get("genre") or None,
+        "language": metadata.get("language") or release.get("language") or "English",
+        "release_format": metadata.get("release_format") or release.get("release_format") or "Single",
+        "release_version": metadata.get("version") or release.get("release_version") or None,
+        "license_type": metadata.get("license_type") or release.get("license_type") or "Copyright",
+        "upc": metadata.get("upc") or release.get("upc") or None,
+        "territories_display": territory_text,
+        "rights_certified": bool(metadata.get("rights_certified")),
+        "rights_certified_at": release.get("rights_certified_at") or (now_iso() if metadata.get("rights_certified") else None),
+        "primary_artists_full": [{"name": name, "isNewArtist": False} for name in primary_artists],
+        "artist_name": primary_artists[0] if primary_artists else None,
+        "contact_name": (actor or {}).get("name") or release.get("contact_name"),
+        "user_email": (actor or {}).get("email") or release.get("user_email"),
+        "owner_approval_required": False,
+        "distrogrid_quality_control": True,
+    }
+
+
 async def list_tenant_releases(tenant_id: str, *, limit: int = 50, after: Optional[str] = None, owner_user_id: Optional[str] = None, queue_only: bool = False) -> list[dict]:
     query: dict[str, Any] = {"distrogrid_tenant_id": tenant_id}
     if owner_user_id:
@@ -1247,8 +1282,12 @@ async def list_tenant_releases(tenant_id: str, *, limit: int = 50, after: Option
 
 async def create_canonical_release(tenant_id: str, actor_id: str, payload: ReleaseCreate, environment: str = "live") -> dict:
     timestamp = now_iso()
+    actor = await db.distrogrid_users.find_one({"id": actor_id})
+    payload_data = payload.model_dump()
     release = {
-        "id": str(uuid.uuid4()), **payload.model_dump(), "status": "draft", "moderation_status": "NOT_STARTED",
+        "id": str(uuid.uuid4()), **payload_data,
+        **distrogrid_canonical_fields(payload_data, actor=actor),
+        "status": "draft", "moderation_status": "NOT_STARTED",
         "distrogrid_tenant_id": tenant_id, "distrogrid_environment": environment,
         "distrogrid_label_status": "draft", "distrogrid_submitter_id": actor_id,
         "distrogrid_last_editor": actor_id, "created_at": timestamp, "updated_at": timestamp,
@@ -1316,7 +1355,12 @@ async def update_release(release_id: str, payload: ReleaseUpdate, request: Reque
         await audit(action="release.revision.requested", actor=user["id"], tenant_id=user["tenant_id"], target=release_id, after=changes, reason=payload.reason, request_id=request.headers.get("x-request-id"))
         return {"revision": json_safe(revision), "release": release_projection(release)}
     before = {key: release.get(key) for key in changes}
-    update: dict[str, Any] = {**changes, "updated_at": now_iso(), "distrogrid_last_editor": user["id"]}
+    merged_release = {**release, **changes}
+    update: dict[str, Any] = {
+        **changes,
+        **distrogrid_canonical_fields(merged_release, actor=user),
+        "updated_at": now_iso(), "distrogrid_last_editor": user["id"],
+    }
     if MATERIAL_FIELDS.intersection(changes) and release.get("distrogrid_label_status") in {"submitted", "approved", "changes_requested"}:
         update.update({"distrogrid_label_status": "draft", "status": "draft", "moderation_status": "NOT_STARTED", "edit_pending_review": True})
     await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": user["tenant_id"]}, {"$set": update, "$push": {"metadata_history": {"actor": user["id"], "changes": list(changes), "at": update["updated_at"]}}})
@@ -1449,7 +1493,12 @@ async def label_decision(release_id: str, payload: DecisionRequest, background_t
     elif payload.decision == "reject":
         update = {"distrogrid_label_status": "rejected", "status": "rejected", "distrogrid_label_reason": payload.reason, "distrogrid_label_rejected_at": timestamp, "distrogrid_label_rejected_by": user["id"], "updated_at": timestamp}
     else:
-        update = {"distrogrid_label_status": "approved", "distrogrid_label_approved_at": timestamp, "distrogrid_label_approved_by": user["id"], "status": "pending", "moderation_status": "PENDING", "updated_at": timestamp}
+        update = {
+            **distrogrid_canonical_fields(release),
+            "distrogrid_label_status": "approved", "distrogrid_label_approved_at": timestamp,
+            "distrogrid_label_approved_by": user["id"], "distrogrid_quality_queue_at": timestamp,
+            "status": "pending", "moderation_status": "PENDING", "updated_at": timestamp,
+        }
     await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": user["tenant_id"]}, {"$set": update, "$push": {"distrogrid_label_decisions": {"decision": payload.decision, "reason": payload.reason, "actor": user["id"], "at": timestamp}}})
     await audit(action=f"release.label_{payload.decision}", actor=user["id"], tenant_id=user["tenant_id"], target=release_id, reason=payload.reason)
     if payload.decision == "approve" and _moderation_runner and release.get("distrogrid_environment") != "test":
