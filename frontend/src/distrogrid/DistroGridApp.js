@@ -3,7 +3,7 @@ import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams, use
 import {
   Activity, ArrowRight, BarChart3, Boxes, Check, CheckCircle2, ChevronRight,
   CircleAlert, Code2, FileAudio2, Globe2, Image, KeyRound, Layers3, LogOut, Menu,
-  Music2, PencilLine, Plus, RadioTower, Search, Settings2, ShieldCheck, Sparkles, UserPlus, Users2, WalletCards, X,
+  Mail, Music2, PencilLine, Plus, RadioTower, Search, Settings2, ShieldCheck, Sparkles, UserPlus, Users2, WalletCards, X,
 } from 'lucide-react';
 import * as dg from './api';
 import './distrogrid.css';
@@ -43,7 +43,7 @@ const comparisonRows = {
 const tenantPermissionOptions = [
   ['releases:view','View releases'], ['releases:create','Create and edit releases'],
   ['releases:approve','Approve label submissions'], ['artists:manage','Manage artist identities'],
-  ['team:manage','Invite users and set access'], ['branding:manage','Manage white-label branding'],
+  ['team:manage','Invite users and set access'], ['branding:manage','Manage white-label branding'], ['emails:send','Send operational portal email'],
   ['api:manage','Create and revoke API keys'], ['billing:view','View subscription billing'],
   ['royalties:view','View earnings and payout requests'], ['content_id:request','Request Content ID'],
 ];
@@ -212,8 +212,8 @@ function WorkspaceShell({children,user,tenant,entitlements,onLogout,basePath='/w
     ['artists','/artists',Users2,'Artists','artists:manage'], ['catalog','/catalog',Layers3,'Catalog','releases:view'],
     ['delivery','/delivery',RadioTower,'Delivery','releases:view'], ['api','/api',Code2,'API & webhooks','api:manage','api'],
     ['bank','/bank',WalletCards,isArtistAccount(user)?'Earnings & payouts':'Bank & payouts','royalties:view'],
-    ['content-id','/content-id',ShieldCheck,'Content ID','content_id:request'],
-    ['branding','/branding',Globe2,'Branding & domains','branding:manage'], ['appearance','/appearance',Image,'Portal appearance','branding:manage'], ['email','/email',Sparkles,'Branded email','branding:manage'], ['settings','/settings',Settings2,'Settings',null],
+  ['content-id','/content-id',ShieldCheck,'Content ID','content_id:request'],
+    ['branding','/branding',Globe2,'Branding & domains','branding:manage'], ['appearance','/appearance',Image,'Portal appearance','branding:manage'], ['email','/email',Sparkles,'Branded email','branding:manage'], ['send-email','/send-email',Mail,'Send email','emails:send'], ['settings','/settings',Settings2,'Settings',null],
   ].filter(([key, , , , permission, product])=>(!permission||tenantCan(user,permission))&&(!product||!!entitlements?.api_plan)&&(!isArtistAccount(user)||!['catalog','delivery','api','branding','appearance','email'].includes(key)));
   return <div className="dg-workspace"><aside><Brand/>{demo&&<span className="dg-demo-account-label">Demo account</span>}<nav>{items.map(([key,path,Icon,label])=><Link key={key} className={`${active===key?'active ':''}nav-${key}`.trim()} to={`${basePath}${path}`}><Icon/>{label}</Link>)}</nav><div className="dg-account"><span>{(user?.name||'DG').slice(0,2).toUpperCase()}</span><div><b>{user?.name}</b><small>{demo?'Demo account':tenant?.company_name}</small></div><button onClick={onLogout}><LogOut/></button></div></aside><main>{children}</main></div>;
 }
@@ -300,6 +300,17 @@ function WorkspacePortalAppearance() {
   if(!session)return <div className="dg-loading"><div/></div>;if(!tenantCan(session.user,'branding:manage'))return <Navigate to={basePath} replace/>;
   const favicon=session.tenant.branding?.favicon_url;
   return <WorkspaceShell {...session} basePath={basePath} active="appearance" onLogout={()=>dg.logout().then(()=>nav('/'))}><DemoHeader eyebrow="PORTAL APPEARANCE" title="Browser favicon" description="Use your own square portal icon in browser tabs and bookmarks. It stays separate from your primary logo."/>{message&&<div className="dg-notice">{message}</div>}<section className="dg-panel dg-demo-brand"><h2>Upload favicon</h2><label className="dg-logo-drop" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();upload(e.dataTransfer.files?.[0])}}><span>Portal favicon</span><input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>upload(e.target.files?.[0])}/>{favicon?<img src={favicon} alt="Current portal favicon"/>:<Globe2/>}<b>{uploading?'Uploading favicon…':'Drop an image here or choose a file'}</b><small>PNG, JPG, or WebP. Use a square image with clear contrast at 32px.</small></label></section></WorkspaceShell>;
+}
+
+function WorkspaceSendEmail() {
+  const nav=useNavigate(); const location=useLocation(); const basePath=location.pathname.startsWith('/admin/workspace')?'/admin/workspace':'/workspace';
+  const [session,setSession]=useState(); const [members,setMembers]=useState([]); const [identity,setIdentity]=useState(); const [form,setForm]=useState({recipient_user_id:'',subject:'',body:''}); const [message,setMessage]=useState(''); const [sending,setSending]=useState(false); const [sendKey,setSendKey]=useState('');
+  useEffect(()=>{Promise.all([dg.getMe(),dg.getMembers(),dg.getTenantEmailIdentity()]).then(([me,users,email])=>{setSession(me.data);setMembers((users.data.data||[]).filter(item=>item.status==='active'));setIdentity(email.data);setSendKey(window.crypto?.randomUUID?.()||`portal-email-${Date.now()}-${Math.random().toString(36).slice(2)}`)}).catch(error=>setMessage(error.response?.data?.detail||'Could not load portal email settings.'))},[]);
+  const send=async event=>{event.preventDefault();setSending(true);setMessage('');try{const {data}=await dg.sendTenantPortalEmail({...form,idempotency_key:sendKey});setMessage(data.message);setForm({recipient_user_id:'',subject:'',body:''});setSendKey(window.crypto?.randomUUID?.()||`portal-email-${Date.now()}-${Math.random().toString(36).slice(2)}`)}catch(error){setMessage(error.response?.data?.detail||'Could not send this portal email.')}finally{setSending(false)}};
+  if(!session)return <div className="dg-loading"><div/></div>;
+  if(isArtistAccount(session.user)||!tenantCan(session.user,'emails:send'))return <Navigate to={basePath} replace/>;
+  const ready=identity?.verification?.status==='verified'&&identity?.verification?.sending_enabled;
+  return <WorkspaceShell {...session} basePath={basePath} active="send-email" onLogout={()=>dg.logout().then(()=>nav('/'))}><DemoHeader eyebrow="PORTAL COMMUNICATIONS" title="Send email" description="Send a one-to-one operational message from your verified portal sender."/>{message&&<div className="dg-notice">{message}</div>}<div className="dg-demo-two dg-live-settings"><section className="dg-panel dg-demo-brand"><h2>Compose operational email</h2><p>Use this for release, account, payout, or support updates to people already active in your portal. It is not a marketing broadcast tool.</p>{!ready?<div className="dg-callout"><CircleAlert/><span><b>Verified sender required</b><small>Connect and verify your Resend sender in Branded email before sending.</small></span><Link className="dg-secondary" to={`${basePath}/email`}>Set up sender</Link></div>:<form className="dg-stack-form" onSubmit={send}><label>Recipient<select required value={form.recipient_user_id} onChange={event=>setForm({...form,recipient_user_id:event.target.value})}><option value="">Choose an active portal user</option>{members.map(member=><option key={member.id} value={member.id}>{member.name} · {member.email}</option>)}</select></label><label>Subject<input required maxLength="180" value={form.subject} onChange={event=>setForm({...form,subject:event.target.value})}/></label><label>Message<textarea required rows="9" maxLength="6000" placeholder="Write an expected operational update. The recipient can reply to your configured reply-to address." value={form.body} onChange={event=>setForm({...form,body:event.target.value})}/></label><small>Messages are sent once per request, logged for your tenant, and use your verified From and Reply-to settings.</small><button className="dg-button" disabled={sending}>{sending?'Sending…':'Send email'} <ArrowRight/></button></form>}</section><section className="dg-panel dg-health"><header><div><h2>Sending status</h2><p>{ready?`From ${identity?.from_email}`:'Sender setup needed'}</p></div><b className={`dg-pill ${ready?'green':''}`}>{ready?'Ready':'Action needed'}</b></header>{[['Verified From address',ready?identity?.from_email:'Verify in Branded email'],['Reply-to address',identity?.reply_to_email||'Uses the From address'],['Recipients','Active users in this portal only'],['Message type','One-to-one operational email'],['Send record','Tenant audit log']].map(([name,status])=><div key={name}><i/><span><b>{name}</b><small>{status}</small></span></div>)}</section></div></WorkspaceShell>;
 }
 
 function WorkspaceEmailIdentity() {
@@ -523,6 +534,7 @@ export default function DistroGridApp({ initialPortalContext = null, portalSlug 
     <Route path="/workspace/bank" element={<WorkspaceGate><WorkspaceBank/></WorkspaceGate>}/>
     <Route path="/workspace/content-id" element={<WorkspaceGate><WorkspaceContentId/></WorkspaceGate>}/>
     <Route path="/workspace/email" element={<WorkspaceGate><WorkspaceEmailIdentity/></WorkspaceGate>}/>
+    <Route path="/workspace/send-email" element={<WorkspaceGate><WorkspaceSendEmail/></WorkspaceGate>}/>
     <Route path="/workspace/appearance" element={<WorkspaceGate><WorkspacePortalAppearance/></WorkspaceGate>}/>
     <Route path="/workspace/catalog" element={<WorkspaceGate><WorkspaceOperations type="catalog"/></WorkspaceGate>}/>
     <Route path="/workspace/delivery" element={<WorkspaceGate><WorkspaceOperations type="delivery"/></WorkspaceGate>}/>
@@ -533,6 +545,7 @@ export default function DistroGridApp({ initialPortalContext = null, portalSlug 
     <Route path="/admin/workspace/bank" element={<WorkspaceGate staff><WorkspaceBank/></WorkspaceGate>}/>
     <Route path="/admin/workspace/content-id" element={<WorkspaceGate staff><WorkspaceContentId/></WorkspaceGate>}/>
     <Route path="/admin/workspace/email" element={<WorkspaceGate staff><WorkspaceEmailIdentity/></WorkspaceGate>}/>
+    <Route path="/admin/workspace/send-email" element={<WorkspaceGate staff><WorkspaceSendEmail/></WorkspaceGate>}/>
     <Route path="/admin/workspace/appearance" element={<WorkspaceGate staff><WorkspacePortalAppearance/></WorkspaceGate>}/>
     <Route path="/admin/workspace/catalog" element={<WorkspaceGate staff><WorkspaceOperations type="catalog"/></WorkspaceGate>}/>
     <Route path="/admin/workspace/delivery" element={<WorkspaceGate staff><WorkspaceOperations type="delivery"/></WorkspaceGate>}/>

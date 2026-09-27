@@ -13,6 +13,7 @@ import re
 import secrets
 import uuid
 import asyncio
+from html import escape
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Literal, Optional
@@ -63,7 +64,7 @@ API_SCOPES = {
 }
 TENANT_PERMISSIONS = {
     "releases:view", "releases:create", "releases:approve", "artists:manage",
-    "team:manage", "branding:manage", "api:manage", "billing:view", "royalties:view", "content_id:request",
+    "team:manage", "branding:manage", "emails:send", "api:manage", "billing:view", "royalties:view", "content_id:request",
 }
 ROLE_PERMISSIONS = {
     "owner": TENANT_PERMISSIONS - {"releases:create"},
@@ -472,6 +473,15 @@ class TenantEmailIdentityUpdate(BaseModel):
     from_email: EmailStr
     reply_to_email: Optional[EmailStr] = None
     resend_api_key: str = Field(min_length=12, max_length=500)
+
+
+class TenantPortalEmailSend(BaseModel):
+    """An auditable, single-recipient operational email from a portal."""
+
+    recipient_user_id: str = Field(min_length=1, max_length=100)
+    subject: str = Field(min_length=1, max_length=180)
+    body: str = Field(min_length=1, max_length=6000)
+    idempotency_key: str = Field(min_length=12, max_length=160)
 
 
 class ContentIdRequest(BaseModel):
@@ -1016,11 +1026,93 @@ async def send_tenant_transactional_email(tenant: dict, *, to_email: str, subjec
             reply_to_email=identity.get("reply_to_email"),
             from_email=identity.get("from_email"),
             resend_api_key=api_key,
+            include_standard_footer=False,
             headers={"Idempotency-Key": event_key},
         )
         return bool(result)
     except Exception:
         return False
+
+
+def portal_operational_email_html(tenant: dict, *, subject: str, body: str) -> str:
+    """Render safe, branded plaintext content without exposing tenant HTML input."""
+    branding = tenant.get("branding") or {}
+    brand = str(branding.get("brand_name") or tenant.get("company_name") or "Your label")
+    support_email = str(branding.get("support_email") or "").strip()
+    safe_body = "<br/>".join(escape(line) or "&nbsp;" for line in body.strip().splitlines())
+    support_line = f'<p style="margin:24px 0 0;color:#667085;font-size:14px">Questions? Reply to this email{f" or contact {escape(support_email)}" if support_email else ""}.</p>'
+    return (
+        "<!doctype html><html lang=\"en\" dir=\"ltr\"><head>"
+        f"<title>{escape(subject)}</title></head><body style=\"margin:0;background:#f5f7fb;color:#1e2430;font-family:Arial,sans-serif\">"
+        "<main lang=\"en\" dir=\"ltr\" style=\"max-width:620px;margin:24px auto;padding:32px;background:#fff;border:1px solid #e5e7eb;border-radius:16px\">"
+        f"<p style=\"margin:0 0 20px;font-size:14px;font-weight:700;letter-spacing:.08em;color:#6d5dfb\">{escape(brand)}</p>"
+        f"<h1 style=\"margin:0 0 20px;font-size:28px;line-height:1.25\">{escape(subject)}</h1>"
+        f"<div style=\"font-size:16px;line-height:1.6;color:#344054\">{safe_body}</div>{support_line}"
+        "<p style=\"margin:28px 0 0;padding-top:18px;border-top:1px solid #eaecf0;color:#98a2b3;font-size:12px\">This is an operational message from your distribution portal.</p>"
+        "</main></body></html>"
+    )
+
+
+@router.post("/tenant/emails/send")
+async def send_tenant_portal_email(payload: TenantPortalEmailSend, request: Request, user=Depends(require_tenant_roles("owner", "admin", "staff", "reviewer", "support", "finance"))):
+    """Send one audited operational email to an active member of this tenant."""
+    require_tenant_permission(user, "emails:send")
+    recipient = await db.distrogrid_users.find_one({
+        "id": payload.recipient_user_id,
+        "tenant_id": user["tenant_id"],
+        "status": "active",
+    })
+    if not recipient:
+        raise HTTPException(404, "Choose an active portal user from this tenant")
+    tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]}) or {}
+    identity = tenant.get("email_identity") or {}
+    verification = identity.get("verification") or {}
+    if not identity.get("api_key_ciphertext"):
+        raise HTTPException(409, "Connect a branded email identity before sending portal email")
+    if verification.get("status") != "verified" or not verification.get("sending_enabled"):
+        raise HTTPException(409, "Verify the branded sender before sending portal email")
+    subject = payload.subject.strip()
+    body = payload.body.strip()
+    if not subject or not body:
+        raise HTTPException(422, "Subject and message are required")
+    existing = await db.distrogrid_portal_email_log.find_one({
+        "tenant_id": user["tenant_id"], "idempotency_key": payload.idempotency_key,
+    })
+    if existing and existing.get("status") == "sent":
+        return {"sent": True, "message": "This email was already sent.", "email_id": existing.get("id")}
+    if existing:
+        raise HTTPException(409, "A send with this idempotency key is already being processed. Refresh before trying again.")
+    sent_today = await db.distrogrid_portal_email_log.count_documents({
+        "tenant_id": user["tenant_id"], "created_at": {"$gte": (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()}, "status": "sent",
+    })
+    if sent_today >= 100:
+        raise HTTPException(429, "Daily portal email limit reached. Try again tomorrow.")
+    email_id = str(uuid.uuid4())
+    log = {
+        "id": email_id, "tenant_id": user["tenant_id"], "recipient_user_id": recipient["id"],
+        "recipient_email": str(recipient.get("email") or ""), "subject": subject,
+        "body_character_count": len(body), "sender_user_id": user["id"],
+        "idempotency_key": payload.idempotency_key, "status": "sending", "created_at": now_iso(),
+    }
+    await db.distrogrid_portal_email_log.insert_one(log)
+    delivered = await send_tenant_transactional_email(
+        tenant,
+        to_email=log["recipient_email"],
+        subject=subject,
+        html=portal_operational_email_html(tenant, subject=subject, body=body),
+        event_key=f"distrogrid-portal-email-{email_id}",
+    )
+    status = "sent" if delivered else "failed"
+    await db.distrogrid_portal_email_log.update_one({"id": email_id}, {"$set": {"status": status, "sent_at": now_iso() if delivered else None}})
+    await audit(
+        action="tenant.portal_email.sent" if delivered else "tenant.portal_email.failed",
+        actor=user["id"], tenant_id=user["tenant_id"], target=recipient["id"],
+        after={"email_id": email_id, "recipient_email": log["recipient_email"], "subject": subject, "status": status},
+        request_id=request.headers.get("x-request-id"),
+    )
+    if not delivered:
+        raise HTTPException(502, "The portal email could not be sent. Check the verified sender and try again.")
+    return {"sent": True, "message": "Email sent from your verified portal sender.", "email_id": email_id}
 
 
 def require_role(user: dict, allowed_roles: set[str], message: str) -> None:

@@ -134,7 +134,7 @@ def test_tenant_permissions_and_self_service_api_keys_are_enforced():
     assert '@router.post("/tenant/api-keys/{key_id}/revoke")' in source
 
 
-def test_tenant_staff_can_only_review_the_submission_queue():
+def test_tenant_staff_can_browse_the_catalog_but_only_approve_the_submission_queue():
     source = SOURCE_PATH.read_text(encoding="utf-8")
     ui = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "DistroGridApp.js").read_text(encoding="utf-8")
     assert '"owner": TENANT_PERMISSIONS - {"releases:create"}' in source
@@ -142,13 +142,30 @@ def test_tenant_staff_can_only_review_the_submission_queue():
     assert '"staff": {"releases:view", "releases:approve", "artists:manage"}' in source
     assert 'RELEASE_WRITE_ROLES = ARTIST_ROLES' in source
     assert 'permissions.discard("releases:create")' in source
-    assert 'queue_only=not owner_user_id' in source
-    assert 'release.get("distrogrid_label_status") != "submitted"' in source
+    assert 'queue_only=False' in source
+    assert "const queue=artistAccount?releases:releases.filter(r=>r.distrogrid_label_status==='submitted');" in ui
     assert 'decision: Literal["approve", "request_changes", "reject"]' in source
     assert 'A reason is required for this decision' in source
     assert 'const canCreateRelease = user => isArtistAccount(user)' in ui
     assert "const title=artistAccount?'Releases':'Release queue'" in ui
     assert "decide('reject')" in ui
+
+
+def test_portal_operational_email_is_verified_scoped_and_audited():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    portal = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "DistroGridApp.js").read_text(encoding="utf-8")
+    api = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "api.js").read_text(encoding="utf-8")
+    assert "emails:send" in module_constants()["TENANT_PERMISSIONS"]
+    assert '@router.post("/tenant/emails/send")' in source
+    assert 'recipient_user_id' in source
+    assert '"tenant_id": user["tenant_id"]' in source
+    assert 'verification.get("status") != "verified"' in source
+    assert 'idempotency_key' in source
+    assert 'db.distrogrid_portal_email_log' in source
+    assert 'include_standard_footer=False' in source
+    assert 'sendTenantPortalEmail' in api
+    assert 'Send email' in portal
+    assert 'marketing broadcast tool' in portal
 
 
 def test_artist_home_hides_tenant_operations_and_prioritizes_release_upload():
