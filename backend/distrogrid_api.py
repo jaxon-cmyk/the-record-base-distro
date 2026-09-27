@@ -1501,8 +1501,10 @@ async def label_decision(release_id: str, payload: DecisionRequest, background_t
         }
     await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": user["tenant_id"]}, {"$set": update, "$push": {"distrogrid_label_decisions": {"decision": payload.decision, "reason": payload.reason, "actor": user["id"], "at": timestamp}}})
     await audit(action=f"release.label_{payload.decision}", actor=user["id"], tenant_id=user["tenant_id"], target=release_id, reason=payload.reason)
-    if payload.decision == "approve" and _moderation_runner and release.get("distrogrid_environment") != "test":
-        background_tasks.add_task(_moderation_runner, release_id)
+    # Portal approvals deliberately enter the same pending staff queue as a
+    # first-party TRB submission.  Do not advance them through the automatic
+    # runner here: staff must have a chance to inspect the complete canonical
+    # record in /admin/queue before any quality-control action occurs.
     return {"status": update["status"], "moderation_status": update.get("moderation_status")}
 
 
@@ -1744,8 +1746,9 @@ async def api_submit_release(
     result = {"id": release_id, "status": update["status"], "moderation_status": "PENDING", "environment": principal["environment"]}
     await db.distrogrid_idempotency.insert_one({"tenant_id": tenant_id, "key": idempotency_key, "operation": f"release.submit:{release_id}", "response": result, "created_at": timestamp})
     await audit(action="release.api_submitted", actor=principal["key"]["id"], tenant_id=tenant_id, target=release_id)
-    if not is_test and _moderation_runner:
-        background_tasks.add_task(_moderation_runner, release_id)
+    # Live API submissions use the same staff-review handoff as portal
+    # submissions.  This preserves one authoritative quality-control queue
+    # instead of silently advancing a DistroGrid release past it.
     return result
 
 
