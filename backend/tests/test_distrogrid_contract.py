@@ -227,6 +227,14 @@ def test_custom_domains_have_automatic_dns_and_certificate_provisioning_contract
     assert 'OnUnitActiveSec=10min' in timer
 
 
+def test_tenant_can_claim_only_its_own_managed_therecordbase_portal_hostname():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    assert 'MANAGED_PORTAL_DOMAIN_SUFFIX = ".therecordbase.com"' in source
+    assert 'def is_managed_portal_hostname(tenant: dict, hostname: str)' in source
+    assert 'host == f"{slug}{MANAGED_PORTAL_DOMAIN_SUFFIX}"' in source
+    assert 'host.endswith(MANAGED_PORTAL_DOMAIN_SUFFIX) and not is_managed_portal_hostname(tenant, host)' in source
+
+
 def test_branding_logo_is_a_validated_tenant_upload_not_an_external_link():
     source = SOURCE_PATH.read_text(encoding="utf-8")
     server = (REPO_ROOT / "backend" / "server.py").read_text(encoding="utf-8")

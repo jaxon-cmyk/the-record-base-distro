@@ -78,6 +78,7 @@ MATERIAL_FIELDS = {"title", "primary_artists", "label_name", "release_date", "tr
 LOCKED_RELEASE_STATES = {"approved", "delivering", "delivered", "live", "submitted_to_provider", "rejected"}
 DOMAIN_CNAME_TARGET = os.getenv("DISTROGRID_DOMAIN_CNAME_TARGET", "wl.therecordbase.com").strip().lower().rstrip(".")
 DOMAIN_QUEUE_DIR = Path(os.getenv("DISTROGRID_DOMAIN_QUEUE_DIR", "/var/lib/therecordbase/distrogrid-domain-queue"))
+MANAGED_PORTAL_DOMAIN_SUFFIX = ".therecordbase.com"
 
 
 def configure(mongo_db, *, moderation_runner=None, admin_resolver=None, asset_uploader=None, branding_logo_uploader=None, email_sender=None) -> None:
@@ -105,6 +106,19 @@ def normalize_portal_slug(value: Optional[str]) -> str:
     slug = str(value or "").strip().lower()
     slug = re.sub(r"[^a-z0-9]+", "-", slug).strip("-")
     return slug[:48].strip("-")
+
+
+def is_managed_portal_hostname(tenant: dict, hostname: str) -> bool:
+    """Allow only the tenant's own first-party portal hostname.
+
+    This keeps reserved TRB services (admin, API, marketing, etc.) out of the
+    tenant-domain flow while allowing a provisioned name such as
+    ``trbmusicgroup.therecordbase.com`` to use the regular CNAME and HTTPS
+    automation.
+    """
+    slug = normalize_portal_slug(tenant.get("portal_slug"))
+    host = normalize_hostname(hostname)
+    return bool(slug) and host == f"{slug}{MANAGED_PORTAL_DOMAIN_SUFFIX}"
 
 
 def tenant_has_hostname(tenant: dict, hostname: str) -> bool:
@@ -653,15 +667,17 @@ async def update_portal_slug(payload: PortalSlugUpdate, request: Request, user=D
 @router.post("/tenant/portal-domain")
 async def request_portal_domain(payload: PortalDomainRequest, request: Request, user=Depends(require_tenant_roles("owner", "admin"))):
     host = normalize_hostname(payload.hostname)
-    if not host or "." not in host or host.endswith("therecordbase.com"):
-        raise HTTPException(422, "Enter a custom domain outside therecordbase.com")
     tenant_id = user["tenant_id"]
-    conflict = await db.distrogrid_tenants.find_one({"id": {"$ne": tenant_id}, "$or": [{"primary_domain": host}, {"domains.hostname": host}]})
-    if conflict:
-        raise HTTPException(409, "That domain is already assigned to another portal")
     tenant = await db.distrogrid_tenants.find_one({"id": tenant_id})
     if not tenant:
         raise HTTPException(404, "DistroGrid tenant not found")
+    if not host or "." not in host:
+        raise HTTPException(422, "Enter a complete portal hostname")
+    if host.endswith(MANAGED_PORTAL_DOMAIN_SUFFIX) and not is_managed_portal_hostname(tenant, host):
+        raise HTTPException(422, f"Use {tenant.get('portal_slug')}.therecordbase.com for this portal, or enter a domain you control")
+    conflict = await db.distrogrid_tenants.find_one({"id": {"$ne": tenant_id}, "$or": [{"primary_domain": host}, {"domains.hostname": host}]})
+    if conflict:
+        raise HTTPException(409, "That domain is already assigned to another portal")
     if not tenant.get("portal_plan"):
         raise HTTPException(409, "A white-label portal plan is required to connect a custom domain")
     domains = [entry for entry in (tenant.get("domains") or []) if normalize_hostname(entry.get("hostname")) != host]
@@ -1546,14 +1562,16 @@ async def admin_create_tenant(payload: TenantCreate, request: Request):
 async def admin_set_tenant_domain(tenant_id: str, payload: TenantDomainUpdate, request: Request):
     admin = await require_admin(request, "distrogrid_domains")
     host = normalize_hostname(payload.hostname)
-    if not host or "." not in host or host.endswith("therecordbase.com"):
-        raise HTTPException(422, "Enter the tenant's external portal hostname")
-    conflict = await db.distrogrid_tenants.find_one({"id": {"$ne": tenant_id}, "$or": [{"primary_domain": host}, {"domains.hostname": host}]})
-    if conflict:
-        raise HTTPException(409, "This domain belongs to another DistroGrid tenant")
+    if not host or "." not in host:
+        raise HTTPException(422, "Enter a complete portal hostname")
     tenant = await db.distrogrid_tenants.find_one({"id": tenant_id})
     if not tenant:
         raise HTTPException(404, "DistroGrid tenant not found")
+    if host.endswith(MANAGED_PORTAL_DOMAIN_SUFFIX) and not is_managed_portal_hostname(tenant, host):
+        raise HTTPException(422, f"Use {tenant.get('portal_slug')}.therecordbase.com for this portal, or enter a domain the tenant controls")
+    conflict = await db.distrogrid_tenants.find_one({"id": {"$ne": tenant_id}, "$or": [{"primary_domain": host}, {"domains.hostname": host}]})
+    if conflict:
+        raise HTTPException(409, "This domain belongs to another DistroGrid tenant")
     domains = [entry for entry in (tenant.get("domains") or []) if normalize_hostname(entry.get("hostname")) != host]
     instructions = domain_connection_instructions(host)
     entry = {"hostname": host, "status": payload.status, "updated_at": now_iso()}
