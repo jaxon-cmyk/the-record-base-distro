@@ -29,6 +29,10 @@ export const createInvitation = (payload) => distroGridApi.post('/tenant/invitat
 export const cancelInvitation = (id) => distroGridApi.post(`/tenant/invitations/${id}/cancel`);
 export const acceptInvitation = (payload) => distroGridApi.post('/public/invitations/accept', payload);
 export const updateBranding = (payload) => distroGridApi.patch('/tenant/branding', payload);
+export const uploadBrandingLogo = (file, onUploadProgress) => {
+  const data = new FormData(); data.append('file', file);
+  return distroGridApi.post('/tenant/branding/logo', data, { headers: { 'Content-Type': 'multipart/form-data' }, onUploadProgress });
+};
 export const updatePortalSlug = (portal_slug) => distroGridApi.patch('/tenant/portal-slug', { portal_slug });
 export const requestPortalDomain = (hostname) => distroGridApi.post('/tenant/portal-domain', { hostname });
 export const checkPortalDomain = (hostname) => distroGridApi.post('/tenant/portal-domain/check', { hostname });

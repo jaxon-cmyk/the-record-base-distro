@@ -197,7 +197,7 @@ def test_tenant_portal_slug_routing_and_custom_domain_controls_are_wired():
     assert 'artistCanSeeAdminLinks' not in portal
     assert 'TRB moderation' not in portal
     assert 'TRB-STYLE UPLOAD' not in portal
-    assert 'Request custom domain' in portal
+    assert 'Connect a custom domain' in portal
     assert 'Portal URL name' in admin and 'Set portal URL' in admin
 
 
@@ -225,3 +225,22 @@ def test_custom_domains_have_automatic_dns_and_certificate_provisioning_contract
     assert 'temporary HTTP-only vhost before ACME runs' in provisioner
     assert 'User=root' in service
     assert 'OnUnitActiveSec=10min' in timer
+
+
+def test_branding_logo_is_a_validated_tenant_upload_not_an_external_link():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    server = (REPO_ROOT / "backend" / "server.py").read_text(encoding="utf-8")
+    portal = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "DistroGridApp.js").read_text(encoding="utf-8")
+    api = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "api.js").read_text(encoding="utf-8")
+    assert '@router.post("/tenant/branding/logo")' in source
+    assert 'DistroGrid logo uploads are not configured' in source
+    assert 'tenant.branding.logo_uploaded' in source
+    assert 'branding_logo_uploader=store_distrogrid_branding_logo' in server
+    assert 'DISTROGRID_BRANDING_UPLOAD_DIR' in server
+    assert 'url_prefix="/uploads/distrogrid-branding"' in server
+    assert 'label="Portal logo"' in server
+    assert 'uploadBrandingLogo' in api
+    assert 'Drop a logo here or choose a file' in portal
+    assert 'image/jpeg,image/png,image/webp' in portal
+    assert 'Before you request it' in portal
+    assert 'wl.therecordbase.com' in portal

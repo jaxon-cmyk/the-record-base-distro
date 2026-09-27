@@ -31,6 +31,7 @@ db = None
 _moderation_runner: Optional[Callable[[str], Awaitable[None]]] = None
 _admin_resolver: Optional[Callable[[Request, str], Awaitable[dict]]] = None
 _asset_uploader: Optional[Callable[..., Awaitable[dict]]] = None
+_branding_logo_uploader: Optional[Callable[..., Awaitable[dict]]] = None
 _email_sender: Optional[Callable[..., Awaitable[Optional[dict]]]] = None
 
 ACCESS_COOKIE = "distrogrid_access_token"
@@ -79,12 +80,13 @@ DOMAIN_CNAME_TARGET = os.getenv("DISTROGRID_DOMAIN_CNAME_TARGET", "wl.therecordb
 DOMAIN_QUEUE_DIR = Path(os.getenv("DISTROGRID_DOMAIN_QUEUE_DIR", "/var/lib/therecordbase/distrogrid-domain-queue"))
 
 
-def configure(mongo_db, *, moderation_runner=None, admin_resolver=None, asset_uploader=None, email_sender=None) -> None:
-    global db, _moderation_runner, _admin_resolver, _asset_uploader, _email_sender
+def configure(mongo_db, *, moderation_runner=None, admin_resolver=None, asset_uploader=None, branding_logo_uploader=None, email_sender=None) -> None:
+    global db, _moderation_runner, _admin_resolver, _asset_uploader, _branding_logo_uploader, _email_sender
     db = mongo_db
     _moderation_runner = moderation_runner
     _admin_resolver = admin_resolver
     _asset_uploader = asset_uploader
+    _branding_logo_uploader = branding_logo_uploader
     _email_sender = email_sender
 
 
@@ -604,9 +606,30 @@ async def get_tenant(user=Depends(current_user)):
 async def update_branding(payload: BrandingUpdate, request: Request, user=Depends(require_tenant_roles("owner", "admin"))):
     changes = {key: value for key, value in payload.model_dump().items() if value is not None}
     before = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]}, {"branding": 1})
-    await db.distrogrid_tenants.update_one({"id": user["tenant_id"]}, {"$set": {"branding": changes, "updated_at": now_iso()}})
+    if not before:
+        raise HTTPException(404, "DistroGrid tenant not found")
+    branding = {**((before or {}).get("branding") or {}), **changes}
+    await db.distrogrid_tenants.update_one({"id": user["tenant_id"]}, {"$set": {"branding": branding, "updated_at": now_iso()}})
     await audit(action="tenant.branding.updated", actor=user["id"], tenant_id=user["tenant_id"], before=(before or {}).get("branding"), after=changes, request_id=request.headers.get("x-request-id"))
-    return {"branding": changes}
+    return {"branding": branding}
+
+
+@router.post("/tenant/branding/logo")
+async def upload_branding_logo(request: Request, file: UploadFile = File(...), user=Depends(require_tenant_roles("owner", "admin"))):
+    """Store a tenant logo after canonical image validation; no remote logo URL is required."""
+    if not _branding_logo_uploader:
+        raise HTTPException(503, "DistroGrid logo uploads are not configured")
+    tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]})
+    if not tenant:
+        raise HTTPException(404, "DistroGrid tenant not found")
+    result = await _branding_logo_uploader(tenant, user, file=file)
+    logo_url = str(result.get("url") or result.get("image_url") or "")
+    if not logo_url:
+        raise HTTPException(503, "DistroGrid logo upload did not return a usable URL")
+    branding = {**(tenant.get("branding") or {}), "logo_url": logo_url}
+    await db.distrogrid_tenants.update_one({"id": user["tenant_id"]}, {"$set": {"branding": branding, "updated_at": now_iso()}})
+    await audit(action="tenant.branding.logo_uploaded", actor=user["id"], tenant_id=user["tenant_id"], after={"filename": result.get("filename")}, request_id=request.headers.get("x-request-id"))
+    return {"url": logo_url, "filename": result.get("filename"), "size_bytes": result.get("size_bytes"), "branding": branding}
 
 
 @router.patch("/tenant/portal-slug")

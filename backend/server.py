@@ -1079,6 +1079,7 @@ ATMOS_UPLOAD_DIR = UPLOADS_ROOT / "atmos"
 MOTION_ARTWORK_UPLOAD_DIR = UPLOADS_ROOT / "motion-artwork"
 TRACK_VARIANT_UPLOAD_DIR = UPLOADS_ROOT / "track-variants"
 ARTWORK_UPLOAD_DIR = UPLOADS_ROOT / "artwork"
+DISTROGRID_BRANDING_UPLOAD_DIR = UPLOADS_ROOT / "distrogrid-branding"
 VIDEO_UPLOAD_DIR = UPLOADS_ROOT / "video"
 RELEASE_DOC_UPLOAD_DIR = UPLOADS_ROOT / "release-docs"
 RESUME_UPLOAD_DIR = UPLOADS_ROOT / "resumes"
@@ -1253,6 +1254,7 @@ DEFAULT_CORS_ORIGINS = (
 PUBLIC_UPLOAD_DIRECTORIES = {
     "audio": AUDIO_UPLOAD_DIR,
     "artwork": ARTWORK_UPLOAD_DIR,
+    "distrogrid-branding": DISTROGRID_BRANDING_UPLOAD_DIR,
     "label-sites": LABEL_SITE_UPLOAD_DIR,
     "artist-sites": ARTIST_SITE_UPLOAD_DIR,
     "bio-links": BIO_LINK_UPLOAD_DIR,
@@ -1411,6 +1413,7 @@ def ensure_upload_dirs() -> None:
     MOTION_ARTWORK_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     TRACK_VARIANT_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     ARTWORK_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    DISTROGRID_BRANDING_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     VIDEO_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     RELEASE_DOC_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     RESUME_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -74249,6 +74252,22 @@ async def resolve_distrogrid_admin(request: Request, permission: str) -> dict:
     return admin
 
 
+async def store_distrogrid_branding_logo(tenant: dict, user: dict, *, file: UploadFile) -> dict:
+    """Store public portal branding art with the same type and signature checks as TRB images."""
+    if not tenant.get("id") or tenant.get("id") != user.get("tenant_id"):
+        raise HTTPException(status_code=404, detail="DistroGrid tenant not found")
+    result = await upload_image_file(
+        file,
+        upload_dir=DISTROGRID_BRANDING_UPLOAD_DIR,
+        url_prefix="/uploads/distrogrid-branding",
+        label="Portal logo",
+    )
+    return {
+        "url": result["image_url"], "filename": result["filename"],
+        "size_bytes": None,
+    }
+
+
 async def store_distrogrid_release_asset(
     asset_type: str,
     release: dict,
@@ -74347,6 +74366,7 @@ distrogrid_api.configure(
     moderation_runner=run_release_moderation_pipeline,
     admin_resolver=resolve_distrogrid_admin,
     asset_uploader=store_distrogrid_release_asset,
+    branding_logo_uploader=store_distrogrid_branding_logo,
     email_sender=send_notification_email,
 )
 
