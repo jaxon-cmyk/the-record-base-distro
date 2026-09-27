@@ -33,6 +33,12 @@ export const uploadBrandingLogo = (file, onUploadProgress) => {
   const data = new FormData(); data.append('file', file);
   return distroGridApi.post('/tenant/branding/logo', data, { headers: { 'Content-Type': 'multipart/form-data' }, onUploadProgress });
 };
+export const uploadBrandingFavicon = (file, onUploadProgress) => {
+  const data = new FormData(); data.append('file', file);
+  return distroGridApi.post('/tenant/branding/favicon', data, { headers: { 'Content-Type': 'multipart/form-data' }, onUploadProgress });
+};
+export const getTenantEmailIdentity = () => distroGridApi.get('/tenant/email-identity');
+export const updateTenantEmailIdentity = (payload) => distroGridApi.put('/tenant/email-identity', payload);
 export const updatePortalSlug = (portal_slug) => distroGridApi.patch('/tenant/portal-slug', { portal_slug });
 export const requestPortalDomain = (hostname) => distroGridApi.post('/tenant/portal-domain', { hostname });
 export const checkPortalDomain = (hostname) => distroGridApi.post('/tenant/portal-domain/check', { hostname });
@@ -47,3 +53,7 @@ export const uploadTrackAudio = (id, trackNumber, file, onUploadProgress) => {
   const data = new FormData(); data.append('file', file);
   return distroGridApi.post(`/releases/${id}/tracks/${trackNumber}/audio`, data, { headers: { 'Content-Type': 'multipart/form-data' }, onUploadProgress });
 };
+export const updateContentIdRequest = (id, payload) => distroGridApi.put(`/releases/${id}/content-id`, payload);
+export const getBankSummary = () => distroGridApi.get('/bank/summary');
+export const getOwnerBankSummary = () => distroGridApi.get('/bank/owner-summary');
+export const createPayoutRequest = (payload) => distroGridApi.post('/bank/payout-requests', payload);

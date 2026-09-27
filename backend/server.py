@@ -74268,6 +74268,35 @@ async def store_distrogrid_branding_logo(tenant: dict, user: dict, *, file: Uplo
     }
 
 
+async def store_distrogrid_branding_favicon(tenant: dict, user: dict, *, file: UploadFile) -> dict:
+    """Use the established raster image validator for portal favicons."""
+    result = await store_distrogrid_branding_logo(tenant, user, file=file)
+    return result
+
+
+DISTROGRID_EMAIL_CREDENTIAL_MAGIC = "dg-email-v1:"
+
+
+def get_distrogrid_email_credential_key() -> bytes:
+    secret = os.environ.get("DISTROGRID_EMAIL_CREDENTIAL_ENCRYPTION_SECRET", "").strip() or get_jwt_secret()
+    return hashlib.sha256(secret.encode("utf-8")).digest()
+
+
+def encrypt_distrogrid_email_credential(value: str) -> str:
+    nonce = secrets.token_bytes(12)
+    ciphertext = AESGCM(get_distrogrid_email_credential_key()).encrypt(nonce, value.encode("utf-8"), b"distrogrid-email-identity")
+    return DISTROGRID_EMAIL_CREDENTIAL_MAGIC + base64.urlsafe_b64encode(nonce + ciphertext).decode("utf-8")
+
+
+def decrypt_distrogrid_email_credential(value: str) -> str:
+    text = (value or "").strip()
+    if not text.startswith(DISTROGRID_EMAIL_CREDENTIAL_MAGIC):
+        raise ValueError("Tenant email credential cannot be decrypted")
+    raw = base64.urlsafe_b64decode(text[len(DISTROGRID_EMAIL_CREDENTIAL_MAGIC):].encode("utf-8"))
+    nonce, ciphertext = raw[:12], raw[12:]
+    return AESGCM(get_distrogrid_email_credential_key()).decrypt(nonce, ciphertext, b"distrogrid-email-identity").decode("utf-8")
+
+
 async def store_distrogrid_release_asset(
     asset_type: str,
     release: dict,
@@ -74367,7 +74396,10 @@ distrogrid_api.configure(
     admin_resolver=resolve_distrogrid_admin,
     asset_uploader=store_distrogrid_release_asset,
     branding_logo_uploader=store_distrogrid_branding_logo,
+    branding_favicon_uploader=store_distrogrid_branding_favicon,
     email_sender=send_notification_email,
+    credential_encryptor=encrypt_distrogrid_email_credential,
+    credential_decryptor=decrypt_distrogrid_email_credential,
 )
 
 # Include routers. DistroGrid owns the replacement tenant platform.

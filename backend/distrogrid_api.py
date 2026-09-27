@@ -32,7 +32,10 @@ _moderation_runner: Optional[Callable[[str], Awaitable[None]]] = None
 _admin_resolver: Optional[Callable[[Request, str], Awaitable[dict]]] = None
 _asset_uploader: Optional[Callable[..., Awaitable[dict]]] = None
 _branding_logo_uploader: Optional[Callable[..., Awaitable[dict]]] = None
+_branding_favicon_uploader: Optional[Callable[..., Awaitable[dict]]] = None
 _email_sender: Optional[Callable[..., Awaitable[Optional[dict]]]] = None
+_credential_encryptor: Optional[Callable[[str], str]] = None
+_credential_decryptor: Optional[Callable[[str], str]] = None
 
 ACCESS_COOKIE = "distrogrid_access_token"
 REFRESH_COOKIE = "distrogrid_refresh_token"
@@ -58,7 +61,7 @@ API_SCOPES = {
 }
 TENANT_PERMISSIONS = {
     "releases:view", "releases:create", "releases:approve", "artists:manage",
-    "team:manage", "branding:manage", "api:manage", "billing:view", "royalties:view",
+    "team:manage", "branding:manage", "api:manage", "billing:view", "royalties:view", "content_id:request",
 }
 ROLE_PERMISSIONS = {
     "owner": TENANT_PERMISSIONS - {"releases:create"},
@@ -67,8 +70,8 @@ ROLE_PERMISSIONS = {
     "reviewer": {"releases:view", "releases:approve"},
     "finance": {"releases:view", "billing:view", "royalties:view"},
     "support": {"releases:view"},
-    "artist": {"releases:view", "releases:create", "artists:manage"},
-    "label_client": {"releases:view", "releases:create", "artists:manage"},
+    "artist": {"releases:view", "releases:create", "artists:manage", "royalties:view", "content_id:request"},
+    "label_client": {"releases:view", "releases:create", "artists:manage", "royalties:view", "content_id:request"},
 }
 STAFF_ROLES = {"owner", "admin", "staff", "reviewer", "finance", "support"}
 ARTIST_ROLES = {"artist", "label_client"}
@@ -81,14 +84,17 @@ DOMAIN_QUEUE_DIR = Path(os.getenv("DISTROGRID_DOMAIN_QUEUE_DIR", "/var/lib/there
 MANAGED_PORTAL_DOMAIN_SUFFIX = ".therecordbase.com"
 
 
-def configure(mongo_db, *, moderation_runner=None, admin_resolver=None, asset_uploader=None, branding_logo_uploader=None, email_sender=None) -> None:
-    global db, _moderation_runner, _admin_resolver, _asset_uploader, _branding_logo_uploader, _email_sender
+def configure(mongo_db, *, moderation_runner=None, admin_resolver=None, asset_uploader=None, branding_logo_uploader=None, branding_favicon_uploader=None, email_sender=None, credential_encryptor=None, credential_decryptor=None) -> None:
+    global db, _moderation_runner, _admin_resolver, _asset_uploader, _branding_logo_uploader, _branding_favicon_uploader, _email_sender, _credential_encryptor, _credential_decryptor
     db = mongo_db
     _moderation_runner = moderation_runner
     _admin_resolver = admin_resolver
     _asset_uploader = asset_uploader
     _branding_logo_uploader = branding_logo_uploader
+    _branding_favicon_uploader = branding_favicon_uploader
     _email_sender = email_sender
+    _credential_encryptor = credential_encryptor
+    _credential_decryptor = credential_decryptor
 
 
 def now_iso() -> str:
@@ -182,6 +188,8 @@ def json_safe(document: Optional[dict]) -> Optional[dict]:
     result.pop("key_hash", None)
     result.pop("secret_hash", None)
     result.pop("token_hash", None)
+    if isinstance(result.get("email_identity"), dict):
+        result["email_identity"] = {key: value for key, value in result["email_identity"].items() if key != "api_key_ciphertext"}
     return result
 
 
@@ -452,6 +460,28 @@ class BrandingUpdate(BaseModel):
     portal_copy: Optional[str] = Field(default=None, max_length=2000)
 
 
+class TenantEmailIdentityUpdate(BaseModel):
+    """A verified sender identity for tenant transactional messages.
+
+    The raw Resend credential is accepted only for this request and is never
+    returned by any tenant or portal response.
+    """
+
+    from_email: EmailStr
+    reply_to_email: Optional[EmailStr] = None
+    resend_api_key: str = Field(min_length=12, max_length=500)
+
+
+class ContentIdRequest(BaseModel):
+    requested: bool
+    rights_certified: bool = False
+    notes: Optional[str] = Field(default=None, max_length=1000)
+
+
+class PayoutRequest(BaseModel):
+    amount_cents: int = Field(ge=1, le=100_000_000)
+
+
 class ReleaseCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     primary_artists: list[str] = Field(min_length=1)
@@ -657,6 +687,58 @@ async def upload_branding_logo(request: Request, file: UploadFile = File(...), u
     return {"url": logo_url, "filename": result.get("filename"), "size_bytes": result.get("size_bytes"), "branding": branding}
 
 
+@router.post("/tenant/branding/favicon")
+async def upload_branding_favicon(request: Request, file: UploadFile = File(...), user=Depends(require_tenant_roles("owner", "admin"))):
+    """Store a safe raster favicon; SVG is intentionally excluded from portal chrome."""
+    require_tenant_permission(user, "branding:manage")
+    if not _branding_favicon_uploader:
+        raise HTTPException(503, "DistroGrid favicon uploads are not configured")
+    tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]})
+    if not tenant:
+        raise HTTPException(404, "DistroGrid tenant not found")
+    result = await _branding_favicon_uploader(tenant, user, file=file)
+    favicon_url = str(result.get("url") or result.get("image_url") or "")
+    if not favicon_url:
+        raise HTTPException(503, "DistroGrid favicon upload did not return a usable URL")
+    branding = {**(tenant.get("branding") or {}), "favicon_url": favicon_url}
+    await db.distrogrid_tenants.update_one({"id": user["tenant_id"]}, {"$set": {"branding": branding, "updated_at": now_iso()}})
+    await audit(action="tenant.branding.favicon_uploaded", actor=user["id"], tenant_id=user["tenant_id"], after={"filename": result.get("filename")}, request_id=request.headers.get("x-request-id"))
+    return {"url": favicon_url, "filename": result.get("filename"), "size_bytes": result.get("size_bytes"), "branding": branding}
+
+
+@router.put("/tenant/email-identity")
+async def update_tenant_email_identity(payload: TenantEmailIdentityUpdate, request: Request, user=Depends(require_tenant_roles("owner", "admin"))):
+    """Save a tenant-owned Resend key encrypted at rest for transactional mail."""
+    require_tenant_permission(user, "branding:manage")
+    if not _credential_encryptor:
+        raise HTTPException(503, "Secure tenant email storage is not configured")
+    api_key = payload.resend_api_key.strip()
+    if not api_key.startswith("re_"):
+        raise HTTPException(422, "Enter a valid Resend API key")
+    tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]})
+    if not tenant:
+        raise HTTPException(404, "DistroGrid tenant not found")
+    identity = {
+        "from_email": str(payload.from_email),
+        "reply_to_email": str(payload.reply_to_email) if payload.reply_to_email else None,
+        "api_key_ciphertext": _credential_encryptor(api_key),
+        "api_key_suffix": api_key[-4:],
+        "configured_at": now_iso(),
+        "configured_by": user["id"],
+    }
+    await db.distrogrid_tenants.update_one({"id": user["tenant_id"]}, {"$set": {"email_identity": identity, "updated_at": now_iso()}})
+    await audit(action="tenant.email_identity.configured", actor=user["id"], tenant_id=user["tenant_id"], after={"from_email": identity["from_email"], "api_key_suffix": identity["api_key_suffix"]}, request_id=request.headers.get("x-request-id"))
+    return {"configured": True, "from_email": identity["from_email"], "reply_to_email": identity["reply_to_email"], "api_key_suffix": identity["api_key_suffix"], "configured_at": identity["configured_at"]}
+
+
+@router.get("/tenant/email-identity")
+async def get_tenant_email_identity(user=Depends(require_tenant_roles("owner", "admin"))):
+    require_tenant_permission(user, "branding:manage")
+    tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]}, {"email_identity": 1})
+    identity = (tenant or {}).get("email_identity") or {}
+    return {"configured": bool(identity.get("api_key_ciphertext")), "from_email": identity.get("from_email"), "reply_to_email": identity.get("reply_to_email"), "api_key_suffix": identity.get("api_key_suffix"), "configured_at": identity.get("configured_at")}
+
+
 @router.patch("/tenant/portal-slug")
 async def update_portal_slug(payload: PortalSlugUpdate, request: Request, user=Depends(require_tenant_roles("owner", "admin"))):
     slug = normalize_portal_slug(payload.portal_slug)
@@ -836,6 +918,32 @@ async def enforce_artist_capacity(tenant_id: str) -> None:
         raise HTTPException(409, "Active artist capacity reached for this portal plan")
 
 
+async def send_tenant_transactional_email(tenant: dict, *, to_email: str, subject: str, html: str, event_key: str) -> bool:
+    """Use a tenant's verified Resend identity when configured.
+
+    The invitation still exists if delivery fails, so the label can safely
+    copy the one-time link without an unsafe retry creating a second account.
+    """
+    if not _email_sender:
+        return False
+    identity = tenant.get("email_identity") or {}
+    ciphertext = identity.get("api_key_ciphertext")
+    try:
+        api_key = _credential_decryptor(ciphertext) if ciphertext and _credential_decryptor else None
+        result = await _email_sender(
+            to_email,
+            subject,
+            html,
+            reply_to_email=identity.get("reply_to_email"),
+            from_email=identity.get("from_email"),
+            resend_api_key=api_key,
+            headers={"Idempotency-Key": event_key},
+        )
+        return bool(result)
+    except Exception:
+        return False
+
+
 def require_role(user: dict, allowed_roles: set[str], message: str) -> None:
     if user.get("role") not in allowed_roles:
         raise HTTPException(403, message)
@@ -917,7 +1025,19 @@ async def create_tenant_invitation(payload: TenantInvitationCreate, request: Req
     }
     await db.distrogrid_invitations.insert_one(invitation)
     await audit(action="tenant.invitation.created", actor=user["id"], tenant_id=user["tenant_id"], target=invitation["id"], after={"email": email, "role": payload.role}, request_id=request.headers.get("x-request-id"))
-    return {"invitation": json_safe(invitation), "token": raw_token, "warning": "The invitation link is shown once."}
+    tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]}) or {}
+    slug = normalize_portal_slug(tenant.get("portal_slug"))
+    invite_url = f"https://distrogrid.therecordbase.com/{slug}/signup?invite={raw_token}" if slug else f"https://distrogrid.therecordbase.com/signup?invite={raw_token}"
+    brand = (tenant.get("branding") or {}).get("brand_name") or tenant.get("company_name") or "your label"
+    delivered = await send_tenant_transactional_email(
+        tenant,
+        to_email=email,
+        subject=f"You're invited to {brand}",
+        html=f"<h2>You’re invited to {brand}</h2><p>Create your portal account to access your releases, requests, and statements.</p><p><a href=\"{invite_url}\">Create your account</a></p><p>This invitation expires in seven days.</p>",
+        event_key=f"distrogrid-invitation-{invitation['id']}",
+    )
+    await db.distrogrid_invitations.update_one({"id": invitation["id"]}, {"$set": {"email_sent_at": now_iso() if delivered else None, "email_delivery_failed": not delivered}})
+    return {"invitation": json_safe(invitation), "token": raw_token, "invite_url": invite_url, "email_sent": delivered, "warning": "The invitation link is shown once."}
 
 
 @router.post("/tenant/invitations/{invitation_id}/cancel")
@@ -1178,6 +1298,67 @@ async def submit_to_label(release_id: str, user=Depends(current_user)):
     await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": user["tenant_id"]}, {"$set": {"distrogrid_label_status": "submitted", "status": "label_review", "updated_at": timestamp}})
     await audit(action="release.submitted_to_label", actor=user["id"], tenant_id=user["tenant_id"], target=release_id)
     return {"status": "label_review", "submitted_at": timestamp}
+
+
+@router.put("/releases/{release_id}/content-id")
+async def request_release_content_id(release_id: str, payload: ContentIdRequest, request: Request, user=Depends(current_user)):
+    """Record a tenant-scoped Content ID request for label review.
+
+    This deliberately does not create a provider claim before the label has
+    approved the release and rights evidence has passed review.
+    """
+    require_role(user, RELEASE_WRITE_ROLES, "Content ID requests are made by the release owner")
+    require_tenant_permission(user, "content_id:request")
+    release = await scoped_release(release_id, user["tenant_id"], user)
+    if payload.requested and not payload.rights_certified:
+        raise HTTPException(422, "Confirm you control the audio and visual rights before requesting Content ID")
+    status = "requested" if payload.requested else "not_requested"
+    content_id = {"status": status, "rights_certified": bool(payload.rights_certified), "notes": (payload.notes or "").strip() or None, "requested_by": user["id"], "requested_at": now_iso()}
+    await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": user["tenant_id"]}, {"$set": {"distrogrid_content_id": content_id, "updated_at": now_iso()}})
+    await audit(action="release.content_id.request_updated", actor=user["id"], tenant_id=user["tenant_id"], target=release_id, after={"status": status}, request_id=request.headers.get("x-request-id"))
+    return {"content_id": content_id}
+
+
+async def _bank_entries_for_user(tenant_id: str, user_id: str) -> list[dict]:
+    rows = await db.distrogrid_royalty_ledger.find({"tenant_id": tenant_id, "beneficiary_user_id": user_id}).sort("created_at", -1).limit(100).to_list(100)
+    return [json_safe(row) for row in rows]
+
+
+def _bank_summary(entries: list[dict]) -> dict:
+    cleared = sum(int(item.get("amount_cents") or 0) for item in entries if item.get("status") == "cleared")
+    pending = sum(int(item.get("amount_cents") or 0) for item in entries if item.get("status") in {"pending", "processing"})
+    paid = sum(int(item.get("amount_cents") or 0) for item in entries if item.get("status") == "paid")
+    return {"currency": "usd", "available_cents": max(0, cleared), "pending_cents": max(0, pending), "paid_cents": max(0, paid), "entries": entries}
+
+
+@router.get("/bank/summary")
+async def bank_summary(user=Depends(current_user)):
+    require_tenant_permission(user, "royalties:view")
+    return _bank_summary(await _bank_entries_for_user(user["tenant_id"], user["id"]))
+
+
+@router.get("/bank/owner-summary")
+async def owner_bank_summary(user=Depends(require_tenant_roles("owner", "admin", "finance"))):
+    require_tenant_permission(user, "royalties:view")
+    rows = await db.distrogrid_royalty_ledger.find({"tenant_id": user["tenant_id"]}).sort("created_at", -1).limit(1000).to_list(1000)
+    grouped: dict[str, list[dict]] = {}
+    for row in rows:
+        grouped.setdefault(str(row.get("beneficiary_user_id") or "unknown"), []).append(json_safe(row))
+    members = {member["id"]: member for member in await db.distrogrid_users.find({"tenant_id": user["tenant_id"]}, {"password_hash": 0}).to_list(1000)}
+    beneficiaries = [{"user_id": user_id, "name": (members.get(user_id) or {}).get("name", "Unknown user"), **_bank_summary(entries)} for user_id, entries in grouped.items()]
+    return {"currency": "usd", "beneficiaries": beneficiaries, "totals": _bank_summary([json_safe(row) for row in rows])}
+
+
+@router.post("/bank/payout-requests", status_code=201)
+async def create_bank_payout_request(payload: PayoutRequest, request: Request, user=Depends(current_user)):
+    require_tenant_permission(user, "royalties:view")
+    summary = _bank_summary(await _bank_entries_for_user(user["tenant_id"], user["id"]))
+    if payload.amount_cents > summary["available_cents"]:
+        raise HTTPException(422, "Payout request exceeds cleared earnings")
+    payout = {"id": str(uuid.uuid4()), "tenant_id": user["tenant_id"], "beneficiary_user_id": user["id"], "amount_cents": payload.amount_cents, "currency": "usd", "status": "requested", "created_at": now_iso()}
+    await db.distrogrid_payout_requests.insert_one(payout)
+    await audit(action="bank.payout_requested", actor=user["id"], tenant_id=user["tenant_id"], target=payout["id"], after={"amount_cents": payload.amount_cents}, request_id=request.headers.get("x-request-id"))
+    return {"payout": json_safe(payout)}
 
 
 @router.post("/releases/{release_id}/label-decision")
