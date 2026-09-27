@@ -192,13 +192,16 @@ def tenant_entitlements(tenant: Optional[dict]) -> dict:
     api_plan_key = tenant.get("api_plan")
     portal = PORTAL_PLANS.get(portal_plan_key, {}) if portal_plan_key else {}
     api = API_PLANS.get(api_plan_key, {}) if api_plan_key else {}
+    artist_limit = tenant.get("artist_limit")
+    if artist_limit is None:
+        artist_limit = portal.get("artists")
     return {
         "portal_plan": portal_plan_key,
         "api_plan": api_plan_key,
         "portal_features": sorted(portal.get("features") or []),
         "api_features": sorted(api.get("features") or []),
         "limits": {
-            "artists": portal.get("artists"),
+            "artists": artist_limit,
             "portal_submissions_per_year": portal.get("submissions"),
             "staff": portal.get("staff"),
             "portals": portal.get("portals"),
@@ -348,6 +351,7 @@ class TenantCreate(BaseModel):
     support_email: Optional[EmailStr] = None
     artist_signup_enabled: bool = True
     label_review_required: bool = True
+    artist_limit: Optional[int] = Field(default=None, ge=0, le=1_000_000)
 
 
 class TenantDomainUpdate(BaseModel):
@@ -419,6 +423,13 @@ class AdminTenantStatusUpdate(BaseModel):
 
 class AdminTenantKybUpdate(BaseModel):
     status: Literal["verified", "rejected", "pending"]
+    reason: str = Field(min_length=3, max_length=1000)
+
+
+class AdminTenantCapacityUpdate(BaseModel):
+    """A tenant-specific roster cap; null returns to its plan's default cap."""
+
+    artist_limit: Optional[int] = Field(default=None, ge=0, le=1_000_000)
     reason: str = Field(min_length=3, max_length=1000)
 
 
@@ -820,8 +831,8 @@ async def enforce_staff_capacity(tenant_id: str, role: str, *, exclude_invitatio
 async def enforce_artist_capacity(tenant_id: str) -> None:
     tenant = await db.distrogrid_tenants.find_one({"id": tenant_id})
     plan = PORTAL_PLANS.get((tenant or {}).get("portal_plan") or "starter", PORTAL_PLANS["starter"])
-    capacity = plan.get("artists")
-    if capacity and await db.distrogrid_artists.count_documents({"tenant_id": tenant_id, "status": {"$ne": "inactive"}}) >= capacity:
+    capacity = tenant.get("artist_limit") if tenant and tenant.get("artist_limit") is not None else plan.get("artists")
+    if capacity is not None and await db.distrogrid_artists.count_documents({"tenant_id": tenant_id, "status": {"$ne": "inactive"}}) >= capacity:
         raise HTTPException(409, "Active artist capacity reached for this portal plan")
 
 
@@ -1477,6 +1488,7 @@ async def admin_create_tenant(payload: TenantCreate, request: Request):
         "id": tenant_id, "company_name": payload.company_name, "status": payload.status,
         "portal_slug": portal_slug if payload.portal_plan else None,
         "portal_plan": payload.portal_plan, "api_plan": payload.api_plan, "kyb_status": "pending",
+        "artist_limit": payload.artist_limit,
         "feature_flags": {}, "branding": branding,
         "artist_signup_enabled": payload.artist_signup_enabled,
         "label_review_required": payload.label_review_required,
@@ -1647,6 +1659,22 @@ async def admin_update_tenant_kyb(tenant_id: str, payload: AdminTenantKybUpdate,
     await db.distrogrid_tenants.update_one({"id": tenant_id}, {"$set": update})
     await audit(action=f"tenant.kyb_{payload.status}", actor=str(admin.get("_id") or admin.get("id")), tenant_id=tenant_id, target=tenant_id, before={"kyb_status": tenant.get("kyb_status")}, after=update, reason=payload.reason)
     return {"id": tenant_id, **update}
+
+
+@router.patch("/admin/tenants/{tenant_id}/capacity")
+async def admin_update_tenant_capacity(tenant_id: str, payload: AdminTenantCapacityUpdate, request: Request):
+    admin = await require_admin(request, "distrogrid_tenants")
+    tenant = await db.distrogrid_tenants.find_one({"id": tenant_id})
+    if not tenant:
+        raise HTTPException(404, "DistroGrid tenant not found")
+    update = {"artist_limit": payload.artist_limit, "updated_at": now_iso()}
+    await db.distrogrid_tenants.update_one({"id": tenant_id}, {"$set": update})
+    await audit(
+        action="tenant.artist_limit.updated", actor=str(admin.get("_id") or admin.get("id")), tenant_id=tenant_id,
+        target=tenant_id, before={"artist_limit": tenant.get("artist_limit")}, after=update,
+        reason=payload.reason, request_id=request.headers.get("x-request-id"),
+    )
+    return {"id": tenant_id, **update, "entitlements": tenant_entitlements({**tenant, **update})}
 
 
 @router.get("/admin/releases")

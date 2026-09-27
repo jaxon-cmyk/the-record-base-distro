@@ -151,6 +151,26 @@ def test_tenant_staff_can_only_review_the_submission_queue():
     assert "decide('reject')" in ui
 
 
+def test_artist_home_hides_tenant_operations_and_prioritizes_release_upload():
+    ui = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "DistroGridApp.js").read_text(encoding="utf-8")
+    assert "const artistAccount=isArtistAccount(session.user);" in ui
+    assert "Upload your release today." in ui
+    assert "{!artistAccount&&<aside className=\"dg-panel dg-health\"" in ui
+    assert "artistAccount?<section className=\"dg-entitlement-card\"" in ui
+
+
+def test_admin_can_apply_a_tenant_specific_artist_capacity():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    admin = (REPO_ROOT / "frontend" / "src" / "pages" / "admin" / "DistroGrid.js").read_text(encoding="utf-8")
+    api = (REPO_ROOT / "frontend" / "src" / "lib" / "api.js").read_text(encoding="utf-8")
+    assert 'class AdminTenantCapacityUpdate(BaseModel)' in source
+    assert '@router.patch("/admin/tenants/{tenant_id}/capacity")' in source
+    assert 'tenant.get("artist_limit") if tenant and tenant.get("artist_limit") is not None' in source
+    assert '"artists": artist_limit' in source
+    assert 'updateDistroGridTenantCapacity' in api
+    assert 'Artist limit' in admin
+
+
 def test_admin_tenant_setup_uses_one_time_owner_onboarding():
     source = SOURCE_PATH.read_text(encoding="utf-8")
     assert "setup_token = secrets.token_urlsafe(40)" in source
