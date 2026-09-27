@@ -23,6 +23,7 @@ import {
   Headphones,
   HeartHandshake,
   KeyRound,
+  Layers3,
   LayoutDashboard,
   Link2,
   Megaphone,
@@ -123,6 +124,7 @@ const sections = [
     description: 'Enterprise access approvals and internal program controls.',
     items: [
       { label: 'Enterprise Access Portals', href: '/admin/enterprise-access-portals', icon: Building2, tone: 'from-[#0070f3]/20 to-cyan-400/10', roles: adminPanelRoles.enterpriseAccess },
+      { label: 'DistroGrid', href: '/admin/distrogrid', icon: Layers3, tone: 'from-violet-500/20 to-emerald-400/10', roles: adminPanelRoles.distroGrid },
       { label: 'Lyrics', href: '/admin/lyrics', icon: Headphones, tone: 'from-rose-500/20 to-red-400/10', roles: adminPanelRoles.lyrics },
     ],
   },

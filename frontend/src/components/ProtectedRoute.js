@@ -202,6 +202,7 @@ export const adminPanelRoles = {
   contentId: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cco', 'admin', 'qc_officer', 'support_agent'],
   acrCloud: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cco', 'admin', 'qc_officer', 'support_agent'],
   needsAttention: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'],
+  distroGrid: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cto', 'cfo', 'cro', 'admin', 'qc_officer', 'support_agent'],
 };
 
 export const adminPanelPermissionKeys = {
@@ -248,6 +249,7 @@ export const adminPanelPermissionKeys = {
   contentId: 'content_id',
   acrCloud: 'acrcloud',
   needsAttention: 'needs_attention',
+  distroGrid: 'distrogrid_overview',
 };
 
 export function getAdminPermissionKeyForRoles(roles) {

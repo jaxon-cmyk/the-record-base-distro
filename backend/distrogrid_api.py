@@ -1,0 +1,1583 @@
+"""DistroGrid tenant, developer API, and administration surface.
+
+The module deliberately stores DistroGrid ownership on the canonical TRB
+``releases`` collection.  It must never grow a second release catalog.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any, Awaitable, Callable, Literal, Optional
+
+import bcrypt
+import jwt
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Query, Request, Response, UploadFile
+from pydantic import BaseModel, EmailStr, Field
+
+
+router = APIRouter(prefix="/api/distrogrid", tags=["DistroGrid"])
+# Nginx maps the public DistroGrid host's /api/v1 path here. Keeping the
+# internal prefix distinct prevents dg_* credentials from granting access to
+# the smaller account-level TRB API Portal mounted at /api/v1.
+public_api = APIRouter(prefix="/api/distrogrid/v1", tags=["DistroGrid API v1"])
+db = None
+_moderation_runner: Optional[Callable[[str], Awaitable[None]]] = None
+_admin_resolver: Optional[Callable[[Request, str], Awaitable[dict]]] = None
+_asset_uploader: Optional[Callable[..., Awaitable[dict]]] = None
+_email_sender: Optional[Callable[..., Awaitable[Optional[dict]]]] = None
+
+ACCESS_COOKIE = "distrogrid_access_token"
+REFRESH_COOKIE = "distrogrid_refresh_token"
+JWT_ALGORITHM = "HS256"
+
+PORTAL_PLANS = {
+    "starter": {"name": "Starter", "monthly": 79, "annual": 790, "artists": 50, "submissions": 250, "staff": 3, "portals": 1, "features": ["branded_portal", "artist_self_service", "artist_invites", "team_roles", "release_metadata", "label_review", "automatic_quality_review", "delivery_tracking"]},
+    "pro": {"name": "Pro", "monthly": 199, "annual": 1990, "artists": 250, "submissions": 2000, "staff": 10, "portals": 1, "features": ["branded_portal", "artist_self_service", "artist_invites", "team_roles", "release_metadata", "label_review", "automatic_quality_review", "delivery_tracking"]},
+    "scale": {"name": "Scale", "monthly": 399, "annual": 3990, "artists": 1000, "submissions": 10000, "staff": None, "portals": None, "features": ["branded_portal", "artist_self_service", "artist_invites", "team_roles", "release_metadata", "label_review", "automatic_quality_review", "delivery_tracking"]},
+    "enterprise": {"name": "Enterprise", "monthly": None, "annual": None, "artists": None, "submissions": None, "staff": None, "portals": None, "features": ["branded_portal", "artist_self_service", "artist_invites", "team_roles", "release_metadata", "label_review", "automatic_quality_review", "delivery_tracking"]},
+}
+
+API_PLANS = {
+    "launch": {"name": "Launch API", "monthly": 149, "annual": 1490, "requests": 25000, "submissions": 500, "labels": 2, "keys": 3, "webhooks": 5, "rpm": 60, "retention_days": 7, "features": ["test_live_environments", "release_api", "asset_api", "metadata_api", "submission_api", "delivery_reads", "catalog_reads", "royalty_reads", "signed_webhooks"]},
+    "growth": {"name": "Growth API", "monthly": 399, "annual": 3990, "requests": 250000, "submissions": 5000, "labels": 10, "keys": 10, "webhooks": 15, "rpm": 300, "retention_days": 30, "features": ["test_live_environments", "release_api", "asset_api", "metadata_api", "submission_api", "delivery_reads", "catalog_reads", "royalty_reads", "signed_webhooks"]},
+    "scale": {"name": "Scale API", "monthly": 899, "annual": 8990, "requests": 1000000, "submissions": 25000, "labels": 25, "keys": 25, "webhooks": 50, "rpm": 1000, "retention_days": 90, "features": ["test_live_environments", "release_api", "asset_api", "metadata_api", "submission_api", "delivery_reads", "catalog_reads", "royalty_reads", "signed_webhooks"]},
+    "enterprise": {"name": "Enterprise API", "monthly": None, "annual": None, "requests": None, "submissions": None, "labels": None, "keys": None, "webhooks": None, "rpm": None, "retention_days": None, "features": ["test_live_environments", "release_api", "asset_api", "metadata_api", "submission_api", "delivery_reads", "catalog_reads", "royalty_reads", "signed_webhooks"]},
+}
+
+API_SCOPES = {
+    "releases:read", "releases:write", "assets:write", "submissions:write",
+    "delivery:read", "royalties:read", "webhooks:manage",
+}
+TENANT_PERMISSIONS = {
+    "releases:view", "releases:create", "releases:approve", "artists:manage",
+    "team:manage", "branding:manage", "api:manage", "billing:view", "royalties:view",
+}
+ROLE_PERMISSIONS = {
+    "owner": TENANT_PERMISSIONS - {"releases:create"},
+    "admin": TENANT_PERMISSIONS - {"releases:create"},
+    "staff": {"releases:view", "releases:approve", "artists:manage"},
+    "reviewer": {"releases:view", "releases:approve"},
+    "finance": {"releases:view", "billing:view", "royalties:view"},
+    "support": {"releases:view"},
+    "artist": {"releases:view", "releases:create", "artists:manage"},
+    "label_client": {"releases:view", "releases:create", "artists:manage"},
+}
+STAFF_ROLES = {"owner", "admin", "staff", "reviewer", "finance", "support"}
+ARTIST_ROLES = {"artist", "label_client"}
+ARTIST_WRITE_ROLES = ARTIST_ROLES | {"owner", "admin", "staff"}
+RELEASE_WRITE_ROLES = ARTIST_ROLES
+MATERIAL_FIELDS = {"title", "primary_artists", "label_name", "release_date", "tracks", "territories", "selected_delivery_stores", "copyright"}
+LOCKED_RELEASE_STATES = {"approved", "delivering", "delivered", "live", "submitted_to_provider", "rejected"}
+
+
+def configure(mongo_db, *, moderation_runner=None, admin_resolver=None, asset_uploader=None, email_sender=None) -> None:
+    global db, _moderation_runner, _admin_resolver, _asset_uploader, _email_sender
+    db = mongo_db
+    _moderation_runner = moderation_runner
+    _admin_resolver = admin_resolver
+    _asset_uploader = asset_uploader
+    _email_sender = email_sender
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def normalize_hostname(value: Optional[str]) -> str:
+    host = str(value or "").strip().lower().split(",", 1)[0]
+    if "://" in host:
+        host = host.split("://", 1)[1]
+    return host.split("/", 1)[0].split(":", 1)[0].strip(".")
+
+
+def normalize_portal_slug(value: Optional[str]) -> str:
+    slug = str(value or "").strip().lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", slug).strip("-")
+    return slug[:48].strip("-")
+
+
+def tenant_has_hostname(tenant: dict, hostname: str) -> bool:
+    host = normalize_hostname(hostname)
+    if not host:
+        return False
+    if host == normalize_hostname(tenant.get("primary_domain")):
+        return True
+    return any(
+        host == normalize_hostname(entry.get("hostname")) and entry.get("status") == "verified"
+        for entry in (tenant.get("domains") or []) if isinstance(entry, dict)
+    )
+
+
+def json_safe(document: Optional[dict]) -> Optional[dict]:
+    if document is None:
+        return None
+    result = dict(document)
+    result.pop("_id", None)
+    result.pop("password_hash", None)
+    result.pop("key_hash", None)
+    result.pop("secret_hash", None)
+    result.pop("token_hash", None)
+    return result
+
+
+def tenant_entitlements(tenant: Optional[dict]) -> dict:
+    """Return the exact plan-backed capabilities available to a tenant."""
+    tenant = tenant or {}
+    portal_plan_key = tenant.get("portal_plan")
+    api_plan_key = tenant.get("api_plan")
+    portal = PORTAL_PLANS.get(portal_plan_key, {}) if portal_plan_key else {}
+    api = API_PLANS.get(api_plan_key, {}) if api_plan_key else {}
+    return {
+        "portal_plan": portal_plan_key,
+        "api_plan": api_plan_key,
+        "portal_features": sorted(portal.get("features") or []),
+        "api_features": sorted(api.get("features") or []),
+        "limits": {
+            "artists": portal.get("artists"),
+            "portal_submissions_per_year": portal.get("submissions"),
+            "staff": portal.get("staff"),
+            "portals": portal.get("portals"),
+            "api_requests_per_month": api.get("requests"),
+            "api_submissions_per_year": api.get("submissions"),
+            "label_nodes": api.get("labels"),
+            "api_keys": api.get("keys"),
+            "webhook_endpoints": api.get("webhooks"),
+            "requests_per_minute": api.get("rpm"),
+            "log_retention_days": api.get("retention_days"),
+        },
+    }
+
+
+def hash_password(value: str) -> str:
+    return bcrypt.hashpw(value.encode(), bcrypt.gensalt()).decode()
+
+
+def verify_password(value: str, hashed: str) -> bool:
+    try:
+        return bcrypt.checkpw(value.encode(), hashed.encode())
+    except Exception:
+        return False
+
+
+def _token(user: dict, token_type: str, lifetime: timedelta) -> str:
+    payload = {
+        "sub": user["id"], "tenant_id": user.get("tenant_id"), "role": user.get("role"),
+        "aud": "distrogrid", "type": token_type,
+        "iat": datetime.now(timezone.utc), "exp": datetime.now(timezone.utc) + lifetime,
+    }
+    return jwt.encode(payload, os.environ["JWT_SECRET"], algorithm=JWT_ALGORITHM)
+
+
+def set_auth_cookies(response: Response, user: dict) -> None:
+    common = {"httponly": True, "secure": True, "samesite": "none", "path": "/"}
+    response.set_cookie(ACCESS_COOKIE, _token(user, "access", timedelta(hours=1)), max_age=3600, **common)
+    response.set_cookie(REFRESH_COOKIE, _token(user, "refresh", timedelta(days=30)), max_age=2592000, **common)
+
+
+async def current_user(request: Request) -> dict:
+    token = request.cookies.get(ACCESS_COOKIE)
+    authorization = request.headers.get("authorization", "")
+    if not token and authorization.startswith("Bearer "):
+        token = authorization[7:]
+    try:
+        payload = jwt.decode(token or "", os.environ["JWT_SECRET"], algorithms=[JWT_ALGORITHM], audience="distrogrid")
+    except jwt.ExpiredSignatureError as exc:
+        raise HTTPException(401, "DistroGrid session expired") from exc
+    except jwt.InvalidTokenError as exc:
+        raise HTTPException(401, "DistroGrid authentication required") from exc
+    if payload.get("type") != "access":
+        raise HTTPException(401, "Invalid token type")
+    user = await db.distrogrid_users.find_one({"id": payload.get("sub"), "status": "active"})
+    if not user:
+        raise HTTPException(401, "DistroGrid user not found")
+    tenant = await db.distrogrid_tenants.find_one({"id": user.get("tenant_id")})
+    if not tenant or tenant.get("status") not in {"active", "sandbox"}:
+        raise HTTPException(403, "DistroGrid tenant is not active")
+    return json_safe(user)
+
+
+def require_tenant_roles(*roles: str):
+    async def dependency(user=Depends(current_user)):
+        if user.get("role") not in roles:
+            raise HTTPException(403, "Tenant permission required")
+        return user
+    return dependency
+
+
+def normalized_permissions(role: str, requested: Optional[list[str]] = None) -> list[str]:
+    if requested is None:
+        return sorted(ROLE_PERMISSIONS.get(role, set()))
+    unknown = set(requested) - TENANT_PERMISSIONS
+    if unknown:
+        raise HTTPException(422, f"Unknown tenant permissions: {', '.join(sorted(unknown))}")
+    permissions = set(requested)
+    if role not in ARTIST_ROLES:
+        permissions.discard("releases:create")
+    return sorted(permissions)
+
+
+def has_tenant_permission(user: dict, permission: str) -> bool:
+    if permission == "releases:create" and user.get("role") not in ARTIST_ROLES:
+        return False
+    if user.get("role") == "owner":
+        return True
+    assigned = user.get("permissions")
+    return permission in (set(assigned) if assigned is not None else ROLE_PERMISSIONS.get(user.get("role"), set()))
+
+
+def require_tenant_permission(user: dict, permission: str) -> None:
+    if not has_tenant_permission(user, permission):
+        raise HTTPException(403, f"Tenant permission required: {permission}")
+
+
+async def require_admin(request: Request, permission: str) -> dict:
+    if not _admin_resolver:
+        raise HTTPException(503, "DistroGrid administration is not configured")
+    return await _admin_resolver(request, permission)
+
+
+async def audit(*, action: str, actor: str, tenant_id: Optional[str] = None, target: Optional[str] = None, before=None, after=None, reason=None, request_id=None) -> None:
+    await db.distrogrid_audit_events.insert_one({
+        "id": str(uuid.uuid4()), "action": action, "actor": actor, "tenant_id": tenant_id,
+        "target": target, "before": before, "after": after, "reason": reason,
+        "request_id": request_id, "created_at": now_iso(),
+    })
+
+
+class ApplicationCreate(BaseModel):
+    company_name: str = Field(min_length=2, max_length=160)
+    contact_name: str = Field(min_length=2, max_length=120)
+    email: EmailStr
+    products: list[Literal["portal", "api"]] = Field(min_length=1)
+    portal_plan: Optional[Literal["starter", "pro", "scale", "enterprise"]] = None
+    api_plan: Optional[Literal["launch", "growth", "scale", "enterprise"]] = None
+    billing_cycle: Literal["monthly", "annual"] = "annual"
+    website: Optional[str] = Field(default=None, max_length=300)
+    expected_artists: Optional[int] = Field(default=None, ge=0)
+    expected_submissions: Optional[int] = Field(default=None, ge=0)
+    notes: Optional[str] = Field(default=None, max_length=3000)
+
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+    audience: Literal["staff", "artist"] = "artist"
+    hostname: Optional[str] = Field(default=None, max_length=255)
+    portal_slug: Optional[str] = Field(default=None, max_length=64)
+    remember_me: bool = False
+
+
+class TenantCreate(BaseModel):
+    company_name: str = Field(min_length=2, max_length=160)
+    owner_name: str = Field(min_length=2, max_length=120)
+    owner_email: EmailStr
+    password: Optional[str] = Field(default=None, min_length=12, max_length=128)
+    onboarding_method: Literal["email", "manual"] = "email"
+    portal_plan: Optional[str] = None
+    api_plan: Optional[str] = None
+    status: Literal["active"] = "active"
+    brand_name: Optional[str] = Field(default=None, max_length=120)
+    portal_slug: Optional[str] = Field(default=None, max_length=64)
+    primary_color: str = Field(default="#6D5DFB", pattern=r"^#[0-9A-Fa-f]{6}$")
+    accent_color: str = Field(default="#38E8C6", pattern=r"^#[0-9A-Fa-f]{6}$")
+    support_email: Optional[EmailStr] = None
+    artist_signup_enabled: bool = True
+    label_review_required: bool = True
+
+
+class TenantDomainUpdate(BaseModel):
+    hostname: str = Field(min_length=4, max_length=255)
+    status: Literal["pending", "verified", "disabled"] = "pending"
+    make_primary: bool = True
+
+
+class PortalSlugUpdate(BaseModel):
+    portal_slug: str = Field(min_length=2, max_length=48, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+
+class PortalDomainRequest(BaseModel):
+    hostname: str = Field(min_length=4, max_length=255)
+
+
+class TenantMemberCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    email: EmailStr
+    password: str = Field(min_length=12, max_length=128)
+    role: Literal["admin", "staff", "reviewer", "finance", "support", "artist", "label_client"]
+    permissions: Optional[list[str]] = None
+
+
+class TenantInvitationCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    email: EmailStr
+    role: Literal["admin", "staff", "reviewer", "finance", "support", "artist", "label_client"] = "artist"
+    permissions: Optional[list[str]] = None
+
+
+class TenantMemberUpdate(BaseModel):
+    role: Optional[Literal["admin", "staff", "reviewer", "finance", "support", "artist", "label_client"]] = None
+    status: Optional[Literal["active", "suspended"]] = None
+    permissions: Optional[list[str]] = None
+
+
+class TenantInvitationAccept(BaseModel):
+    token: str = Field(min_length=24, max_length=300)
+    password: str = Field(min_length=12, max_length=128)
+
+
+class ArtistIdentityCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    spotify_uri: Optional[str] = Field(default=None, max_length=300)
+    apple_artist_id: Optional[str] = Field(default=None, max_length=120)
+
+
+class ArtistIdentityUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    spotify_uri: Optional[str] = Field(default=None, max_length=300)
+    apple_artist_id: Optional[str] = Field(default=None, max_length=120)
+    status: Optional[Literal["active", "inactive"]] = None
+
+
+class AdminTenantStatusUpdate(BaseModel):
+    status: Literal["sandbox", "active", "suspended", "offboarding"]
+    reason: str = Field(min_length=3, max_length=1000)
+
+
+class AdminTenantKybUpdate(BaseModel):
+    status: Literal["verified", "rejected", "pending"]
+    reason: str = Field(min_length=3, max_length=1000)
+
+
+class AdminReleaseAction(BaseModel):
+    action: Literal["rescan", "request_fixes", "approve", "retry_delivery"]
+    reason: str = Field(min_length=3, max_length=1000)
+
+
+class AdminReasonRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=1000)
+
+
+class BrandingUpdate(BaseModel):
+    brand_name: Optional[str] = Field(default=None, max_length=120)
+    logo_url: Optional[str] = Field(default=None, max_length=1000)
+    primary_color: Optional[str] = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
+    accent_color: Optional[str] = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
+    typography: Optional[str] = Field(default=None, max_length=80)
+    support_email: Optional[EmailStr] = None
+    portal_copy: Optional[str] = Field(default=None, max_length=2000)
+
+
+class ReleaseCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    primary_artists: list[str] = Field(min_length=1)
+    label_name: str = Field(min_length=1, max_length=160)
+    release_date: Optional[str] = None
+    tracks: list[dict[str, Any]] = Field(default_factory=list)
+    territories: list[str] = Field(default_factory=lambda: ["worldwide"])
+    selected_delivery_stores: list[str] = Field(default_factory=list)
+    copyright: Optional[str] = Field(default=None, max_length=300)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class ReleaseUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    primary_artists: Optional[list[str]] = None
+    label_name: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    release_date: Optional[str] = None
+    tracks: Optional[list[dict[str, Any]]] = None
+    territories: Optional[list[str]] = None
+    selected_delivery_stores: Optional[list[str]] = None
+    copyright: Optional[str] = None
+    metadata: Optional[dict[str, Any]] = None
+    reason: Optional[str] = Field(default=None, max_length=1000)
+
+
+class DecisionRequest(BaseModel):
+    decision: Literal["approve", "request_changes", "reject"]
+    reason: Optional[str] = Field(default=None, max_length=1000)
+
+
+class AdminApplicationDecision(BaseModel):
+    decision: Literal["approve", "reject", "request_information"]
+    reason: str = Field(min_length=2, max_length=2000)
+
+
+class ApiKeyCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    environment: Literal["test", "live"] = "test"
+    scopes: list[str] = Field(default_factory=lambda: ["releases:read"])
+
+
+class WebhookCreate(BaseModel):
+    url: str = Field(min_length=12, max_length=1000, pattern=r"^https://")
+    events: list[str] = Field(min_length=1)
+    name: str = Field(min_length=1, max_length=100)
+
+
+@router.get("/plans")
+async def plans():
+    return {"portal": PORTAL_PLANS, "api": API_PLANS, "api_access_bundled_with_portal": False, "legacy_trb_api_portal_included": False}
+
+
+@router.post("/applications", status_code=201)
+async def create_application(payload: ApplicationCreate):
+    if "portal" in payload.products and not payload.portal_plan:
+        raise HTTPException(422, "Choose a white-label portal plan")
+    if "api" in payload.products and not payload.api_plan:
+        raise HTTPException(422, "Choose a DistroGrid API plan")
+    application_data = payload.model_dump()
+    if "portal" not in payload.products:
+        application_data["portal_plan"] = None
+    if "api" not in payload.products:
+        application_data["api_plan"] = None
+    application = {"id": str(uuid.uuid4()), **application_data, "email": str(payload.email).lower(), "status": "submitted", "created_at": now_iso(), "updated_at": now_iso()}
+    await db.distrogrid_applications.insert_one(application)
+    return json_safe(application)
+
+
+@router.get("/public/portal-context/{hostname}")
+async def public_portal_context(hostname: str):
+    host = normalize_hostname(hostname)
+    if not host:
+        raise HTTPException(404, "DistroGrid portal not found")
+    tenant = await db.distrogrid_tenants.find_one({
+        "status": {"$in": ["active", "sandbox"]},
+        "$or": [
+            {"primary_domain": host},
+            {"domains": {"$elemMatch": {"hostname": host, "status": "verified"}}},
+        ],
+    })
+    if not tenant:
+        raise HTTPException(404, "DistroGrid portal not found")
+    branding = tenant.get("branding") or {}
+    return {
+        "tenant_id": tenant["id"], "company_name": tenant.get("company_name"),
+        "portal_slug": tenant.get("portal_slug"),
+        "hostname": host, "branding": branding,
+        "artist_signup_enabled": tenant.get("artist_signup_enabled", True),
+        "staff_login_path": "/admin", "artist_login_path": "/login",
+        "support_email": branding.get("support_email"),
+    }
+
+
+@router.get("/public/portal-context/by-slug/{portal_slug}")
+async def public_portal_context_by_slug(portal_slug: str):
+    slug = normalize_portal_slug(portal_slug)
+    tenant = await db.distrogrid_tenants.find_one({
+        "portal_slug": slug,
+        "status": {"$in": ["active", "sandbox"]},
+        "portal_plan": {"$ne": None},
+    })
+    if not tenant:
+        raise HTTPException(404, "DistroGrid portal not found")
+    branding = tenant.get("branding") or {}
+    return {
+        "tenant_id": tenant["id"], "company_name": tenant.get("company_name"),
+        "portal_slug": slug, "hostname": "distrogrid.therecordbase.com", "branding": branding,
+        "artist_signup_enabled": tenant.get("artist_signup_enabled", True),
+        "staff_login_path": "/admin", "artist_login_path": "/login",
+        "support_email": branding.get("support_email"),
+    }
+
+
+@router.post("/auth/login")
+async def login(payload: LoginRequest, response: Response):
+    user = await db.distrogrid_users.find_one({"email": str(payload.email).lower()})
+    if not user or not verify_password(payload.password, user.get("password_hash", "")) or user.get("status") != "active":
+        raise HTTPException(401, "Invalid email or password")
+    tenant = await db.distrogrid_tenants.find_one({"id": user.get("tenant_id")})
+    if not tenant:
+        raise HTTPException(403, "DistroGrid tenant not found")
+    request_host = normalize_hostname(payload.hostname)
+    if payload.portal_slug:
+        route_tenant = await db.distrogrid_tenants.find_one({"portal_slug": normalize_portal_slug(payload.portal_slug), "status": {"$in": ["active", "sandbox"]}})
+        if not route_tenant or route_tenant.get("id") != tenant.get("id"):
+            raise HTTPException(403, "This account does not belong to this portal")
+    if request_host and not request_host.endswith("therecordbase.com") and request_host not in {"localhost", "127.0.0.1"}:
+        if not tenant_has_hostname(tenant, request_host):
+            raise HTTPException(403, "This account does not belong to this portal")
+    allowed_roles = STAFF_ROLES if payload.audience == "staff" else ARTIST_ROLES
+    if user.get("role") not in allowed_roles:
+        raise HTTPException(403, f"Use the {payload.audience} sign-in with an eligible account")
+    set_auth_cookies(response, user)
+    await audit(action="auth.login", actor=user["id"], tenant_id=user.get("tenant_id"))
+    return {"user": json_safe(user)}
+
+
+@router.post("/auth/refresh")
+async def refresh(request: Request, response: Response):
+    try:
+        payload = jwt.decode(request.cookies.get(REFRESH_COOKIE, ""), os.environ["JWT_SECRET"], algorithms=[JWT_ALGORITHM], audience="distrogrid")
+    except jwt.InvalidTokenError as exc:
+        raise HTTPException(401, "Refresh session expired") from exc
+    if payload.get("type") != "refresh":
+        raise HTTPException(401, "Invalid token type")
+    user = await db.distrogrid_users.find_one({"id": payload.get("sub"), "status": "active"})
+    if not user:
+        raise HTTPException(401, "DistroGrid user not found")
+    set_auth_cookies(response, user)
+    return {"user": json_safe(user)}
+
+
+@router.post("/auth/logout")
+async def logout(response: Response):
+    response.delete_cookie(ACCESS_COOKIE, path="/")
+    response.delete_cookie(REFRESH_COOKIE, path="/")
+    return {"ok": True}
+
+
+@router.get("/me")
+async def me(user=Depends(current_user)):
+    tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]})
+    return {
+        "user": {**user, "permissions": normalized_permissions(user.get("role"), user.get("permissions"))},
+        "tenant": json_safe(tenant),
+        "entitlements": tenant_entitlements(tenant),
+    }
+
+
+@router.get("/tenant")
+async def get_tenant(user=Depends(current_user)):
+    tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]})
+    return {**(json_safe(tenant) or {}), "entitlements": tenant_entitlements(tenant)}
+
+
+@router.patch("/tenant/branding")
+async def update_branding(payload: BrandingUpdate, request: Request, user=Depends(require_tenant_roles("owner", "admin"))):
+    changes = {key: value for key, value in payload.model_dump().items() if value is not None}
+    before = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]}, {"branding": 1})
+    await db.distrogrid_tenants.update_one({"id": user["tenant_id"]}, {"$set": {"branding": changes, "updated_at": now_iso()}})
+    await audit(action="tenant.branding.updated", actor=user["id"], tenant_id=user["tenant_id"], before=(before or {}).get("branding"), after=changes, request_id=request.headers.get("x-request-id"))
+    return {"branding": changes}
+
+
+@router.patch("/tenant/portal-slug")
+async def update_portal_slug(payload: PortalSlugUpdate, request: Request, user=Depends(require_tenant_roles("owner", "admin"))):
+    slug = normalize_portal_slug(payload.portal_slug)
+    if len(slug) < 2 or slug in {"admin", "api", "www", "distrogrid", "signin", "signup", "login", "pricing", "developers"}:
+        raise HTTPException(422, "Choose a valid portal URL name")
+    tenant_id = user["tenant_id"]
+    tenant = await db.distrogrid_tenants.find_one({"id": tenant_id})
+    if not tenant or not tenant.get("portal_plan"):
+        raise HTTPException(409, "A white-label portal plan is required to configure portal routing")
+    conflict = await db.distrogrid_tenants.find_one({"portal_slug": slug, "id": {"$ne": tenant_id}})
+    if conflict:
+        raise HTTPException(409, "That portal URL name is already in use")
+    before = await db.distrogrid_tenants.find_one({"id": tenant_id}, {"portal_slug": 1})
+    await db.distrogrid_tenants.update_one({"id": tenant_id}, {"$set": {"portal_slug": slug, "updated_at": now_iso()}})
+    await audit(action="tenant.portal_slug.updated", actor=user["id"], tenant_id=tenant_id, target=slug, before={"portal_slug": (before or {}).get("portal_slug")}, after={"portal_slug": slug}, request_id=request.headers.get("x-request-id"))
+    return {"portal_slug": slug, "portal_url": f"https://distrogrid.therecordbase.com/{slug}"}
+
+
+@router.post("/tenant/portal-domain")
+async def request_portal_domain(payload: PortalDomainRequest, request: Request, user=Depends(require_tenant_roles("owner", "admin"))):
+    host = normalize_hostname(payload.hostname)
+    if not host or "." not in host or host.endswith("therecordbase.com"):
+        raise HTTPException(422, "Enter a custom domain outside therecordbase.com")
+    tenant_id = user["tenant_id"]
+    conflict = await db.distrogrid_tenants.find_one({"id": {"$ne": tenant_id}, "$or": [{"primary_domain": host}, {"domains.hostname": host}]})
+    if conflict:
+        raise HTTPException(409, "That domain is already assigned to another portal")
+    tenant = await db.distrogrid_tenants.find_one({"id": tenant_id})
+    if not tenant:
+        raise HTTPException(404, "DistroGrid tenant not found")
+    if not tenant.get("portal_plan"):
+        raise HTTPException(409, "A white-label portal plan is required to connect a custom domain")
+    domains = [entry for entry in (tenant.get("domains") or []) if normalize_hostname(entry.get("hostname")) != host]
+    domains.append({"hostname": host, "status": "pending", "requested_by": user["id"], "updated_at": now_iso()})
+    await db.distrogrid_tenants.update_one({"id": tenant_id}, {"$set": {"domains": domains, "updated_at": now_iso()}})
+    await audit(action="tenant.domain.requested", actor=user["id"], tenant_id=tenant_id, target=host, after={"status": "pending"}, request_id=request.headers.get("x-request-id"))
+    return {"hostname": host, "status": "pending", "message": "Domain request sent to The Record Base for DNS verification."}
+
+
+@router.get("/tenant/members")
+async def tenant_members(user=Depends(require_tenant_roles("owner", "admin", "support"))):
+    rows = await db.distrogrid_users.find({"tenant_id": user["tenant_id"]}, {"password_hash": 0}).sort("created_at", 1).to_list(1000)
+    return {"data": [json_safe(row) for row in rows]}
+
+
+async def enforce_staff_capacity(tenant_id: str, role: str, *, exclude_invitation_email: Optional[str] = None) -> None:
+    if role not in STAFF_ROLES:
+        return
+    tenant = await db.distrogrid_tenants.find_one({"id": tenant_id})
+    plan = PORTAL_PLANS.get((tenant or {}).get("portal_plan") or "starter", PORTAL_PLANS["starter"])
+    capacity = plan.get("staff")
+    if capacity is None:
+        return
+    active_staff = await db.distrogrid_users.count_documents({
+        "tenant_id": tenant_id, "role": {"$in": list(STAFF_ROLES)}, "status": "active",
+    })
+    invitation_query = {
+        "tenant_id": tenant_id, "role": {"$in": list(STAFF_ROLES)}, "status": "pending",
+    }
+    if exclude_invitation_email:
+        invitation_query["email"] = {"$ne": exclude_invitation_email}
+    pending_staff = await db.distrogrid_invitations.count_documents(invitation_query)
+    if active_staff + pending_staff >= capacity:
+        raise HTTPException(409, f"Staff account capacity reached for the {plan['name']} plan")
+
+
+async def enforce_artist_capacity(tenant_id: str) -> None:
+    tenant = await db.distrogrid_tenants.find_one({"id": tenant_id})
+    plan = PORTAL_PLANS.get((tenant or {}).get("portal_plan") or "starter", PORTAL_PLANS["starter"])
+    capacity = plan.get("artists")
+    if capacity and await db.distrogrid_artists.count_documents({"tenant_id": tenant_id, "status": {"$ne": "inactive"}}) >= capacity:
+        raise HTTPException(409, "Active artist capacity reached for this portal plan")
+
+
+def require_role(user: dict, allowed_roles: set[str], message: str) -> None:
+    if user.get("role") not in allowed_roles:
+        raise HTTPException(403, message)
+
+
+@router.post("/tenant/members", status_code=201)
+async def create_tenant_member(payload: TenantMemberCreate, user=Depends(require_tenant_roles("owner", "admin"))):
+    require_tenant_permission(user, "team:manage")
+    email = str(payload.email).lower()
+    if await db.distrogrid_users.find_one({"email": email}):
+        raise HTTPException(409, "A DistroGrid user already uses this email")
+    await enforce_staff_capacity(user["tenant_id"], payload.role)
+    member = {
+        "id": str(uuid.uuid4()), "tenant_id": user["tenant_id"], "name": payload.name,
+        "email": email, "password_hash": hash_password(payload.password), "role": payload.role,
+        "status": "active", "permissions": normalized_permissions(payload.role, payload.permissions),
+        "created_at": now_iso(), "invited_by": user["id"],
+    }
+    await db.distrogrid_users.insert_one(member)
+    await audit(action="tenant.member.created", actor=user["id"], tenant_id=user["tenant_id"], target=member["id"], after={"role": payload.role, "email": email})
+    return json_safe(member)
+
+
+@router.patch("/tenant/members/{member_id}")
+async def update_tenant_member(member_id: str, payload: TenantMemberUpdate, request: Request, user=Depends(require_tenant_roles("owner", "admin"))):
+    require_tenant_permission(user, "team:manage")
+    member = await db.distrogrid_users.find_one({"id": member_id, "tenant_id": user["tenant_id"]})
+    if not member:
+        raise HTTPException(404, "Portal user not found")
+    if member.get("role") == "owner":
+        raise HTTPException(403, "The portal owner cannot be changed here")
+    if member_id == user["id"] and (payload.status == "suspended" or payload.role is not None):
+        raise HTTPException(409, "You cannot change your own role or suspend your own account")
+    changes = {key: value for key, value in payload.model_dump().items() if value is not None}
+    if not changes:
+        raise HTTPException(422, "Choose a role or account status to update")
+    effective_role = changes.get("role", member.get("role"))
+    if "permissions" in changes:
+        changes["permissions"] = normalized_permissions(effective_role, changes["permissions"])
+    elif "role" in changes:
+        changes["permissions"] = normalized_permissions(effective_role)
+    becomes_active_staff = effective_role in STAFF_ROLES and changes.get("status", member.get("status")) == "active"
+    currently_active_staff = member.get("role") in STAFF_ROLES and member.get("status") == "active"
+    if becomes_active_staff and not currently_active_staff:
+        await enforce_staff_capacity(user["tenant_id"], effective_role)
+    changes["updated_at"] = now_iso()
+    await db.distrogrid_users.update_one({"id": member_id, "tenant_id": user["tenant_id"]}, {"$set": changes})
+    await audit(action="tenant.member.updated", actor=user["id"], tenant_id=user["tenant_id"], target=member_id, before={"role": member.get("role"), "status": member.get("status")}, after=changes, request_id=request.headers.get("x-request-id"))
+    return json_safe(await db.distrogrid_users.find_one({"id": member_id, "tenant_id": user["tenant_id"]}))
+
+
+@router.get("/tenant/invitations")
+async def tenant_invitations(user=Depends(require_tenant_roles("owner", "admin"))):
+    require_tenant_permission(user, "team:manage")
+    rows = await db.distrogrid_invitations.find(
+        {"tenant_id": user["tenant_id"]}, {"token_hash": 0},
+    ).sort("created_at", -1).limit(200).to_list(200)
+    return {"data": [json_safe(row) for row in rows]}
+
+
+@router.post("/tenant/invitations", status_code=201)
+async def create_tenant_invitation(payload: TenantInvitationCreate, request: Request, user=Depends(require_tenant_roles("owner", "admin"))):
+    require_tenant_permission(user, "team:manage")
+    email = str(payload.email).lower()
+    if await db.distrogrid_users.find_one({"email": email}):
+        raise HTTPException(409, "A DistroGrid user already uses this email")
+    await enforce_staff_capacity(user["tenant_id"], payload.role, exclude_invitation_email=email)
+    await db.distrogrid_invitations.update_many(
+        {"tenant_id": user["tenant_id"], "email": email, "status": "pending"},
+        {"$set": {"status": "superseded", "updated_at": now_iso()}},
+    )
+    raw_token = secrets.token_urlsafe(40)
+    invitation = {
+        "id": str(uuid.uuid4()), "tenant_id": user["tenant_id"], "name": payload.name,
+        "email": email, "role": payload.role, "permissions": normalized_permissions(payload.role, payload.permissions),
+        "token_hash": key_digest(raw_token), "status": "pending",
+        "created_by": user["id"], "created_at": now_iso(),
+        "expires_at": (datetime.now(timezone.utc) + timedelta(days=7)).isoformat(),
+    }
+    await db.distrogrid_invitations.insert_one(invitation)
+    await audit(action="tenant.invitation.created", actor=user["id"], tenant_id=user["tenant_id"], target=invitation["id"], after={"email": email, "role": payload.role}, request_id=request.headers.get("x-request-id"))
+    return {"invitation": json_safe(invitation), "token": raw_token, "warning": "The invitation link is shown once."}
+
+
+@router.post("/tenant/invitations/{invitation_id}/cancel")
+async def cancel_tenant_invitation(invitation_id: str, request: Request, user=Depends(require_tenant_roles("owner", "admin"))):
+    require_tenant_permission(user, "team:manage")
+    invitation = await db.distrogrid_invitations.find_one({"id": invitation_id, "tenant_id": user["tenant_id"], "status": "pending"})
+    if not invitation:
+        raise HTTPException(404, "Pending invitation not found")
+    await db.distrogrid_invitations.update_one({"id": invitation_id, "tenant_id": user["tenant_id"], "status": "pending"}, {"$set": {"status": "cancelled", "updated_at": now_iso()}})
+    await audit(action="tenant.invitation.cancelled", actor=user["id"], tenant_id=user["tenant_id"], target=invitation_id, before={"status": "pending"}, after={"status": "cancelled"}, request_id=request.headers.get("x-request-id"))
+    return {"ok": True}
+
+
+@router.post("/public/invitations/accept", status_code=201)
+async def accept_tenant_invitation(payload: TenantInvitationAccept):
+    invitation = await db.distrogrid_invitations.find_one({"token_hash": key_digest(payload.token), "status": "pending"})
+    if not invitation:
+        raise HTTPException(404, "Invitation not found or already used")
+    tenant = await db.distrogrid_tenants.find_one({"id": invitation["tenant_id"], "status": {"$in": ["active", "sandbox"]}})
+    if not tenant:
+        raise HTTPException(403, "This DistroGrid portal is not active")
+    try:
+        expires_at = datetime.fromisoformat(str(invitation.get("expires_at") or "").replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise HTTPException(410, "Invitation expired") from exc
+    if expires_at <= datetime.now(timezone.utc):
+        await db.distrogrid_invitations.update_one({"id": invitation["id"], "status": "pending"}, {"$set": {"status": "expired", "updated_at": now_iso()}})
+        raise HTTPException(410, "Invitation expired")
+    if await db.distrogrid_users.find_one({"email": invitation["email"]}):
+        raise HTTPException(409, "A DistroGrid user already uses this email")
+    claimed = await db.distrogrid_invitations.update_one({"id": invitation["id"], "status": "pending"}, {"$set": {"status": "accepting", "updated_at": now_iso()}})
+    if not claimed.modified_count:
+        raise HTTPException(409, "Invitation is already being accepted")
+    member = {
+        "id": str(uuid.uuid4()), "tenant_id": invitation["tenant_id"], "name": invitation["name"],
+        "email": invitation["email"], "password_hash": hash_password(payload.password), "role": invitation["role"],
+        "permissions": normalized_permissions(invitation["role"], invitation.get("permissions")),
+        "status": "active", "created_at": now_iso(), "invitation_id": invitation["id"],
+    }
+    try:
+        await db.distrogrid_users.insert_one(member)
+    except Exception:
+        await db.distrogrid_invitations.update_one({"id": invitation["id"], "status": "accepting"}, {"$set": {"status": "pending", "updated_at": now_iso()}})
+        raise
+    await db.distrogrid_invitations.update_one({"id": invitation["id"]}, {"$set": {"status": "accepted", "accepted_at": now_iso(), "accepted_by": member["id"]}})
+    await audit(action="tenant.invitation.accepted", actor=member["id"], tenant_id=member["tenant_id"], target=invitation["id"])
+    return {"user": json_safe(member)}
+
+
+def artist_identity_query(user: dict) -> dict:
+    query = {"tenant_id": user["tenant_id"]}
+    if user.get("role") in ARTIST_ROLES:
+        query["owner_user_id"] = user["id"]
+    return query
+
+
+@router.get("/artists")
+async def tenant_artists(user=Depends(current_user)):
+    require_tenant_permission(user, "artists:manage")
+    rows = await db.distrogrid_artists.find(artist_identity_query(user)).sort("name", 1).limit(2000).to_list(2000)
+    return {"data": [json_safe(row) for row in rows]}
+
+
+@router.post("/artists", status_code=201)
+async def create_tenant_artist(payload: ArtistIdentityCreate, request: Request, user=Depends(current_user)):
+    require_role(user, ARTIST_WRITE_ROLES, "Artist management permission required")
+    require_tenant_permission(user, "artists:manage")
+    await enforce_artist_capacity(user["tenant_id"])
+    duplicate = await db.distrogrid_artists.find_one({
+        "tenant_id": user["tenant_id"], "owner_user_id": user["id"], "normalized_name": payload.name.strip().lower(),
+    })
+    if duplicate:
+        raise HTTPException(409, "You already manage this artist identity")
+    artist = {
+        "id": str(uuid.uuid4()), "tenant_id": user["tenant_id"], "owner_user_id": user["id"],
+        "name": payload.name.strip(), "normalized_name": payload.name.strip().lower(),
+        "spotify_uri": payload.spotify_uri, "apple_artist_id": payload.apple_artist_id,
+        "verification_status": "pending", "status": "active", "created_at": now_iso(), "updated_at": now_iso(),
+    }
+    await db.distrogrid_artists.insert_one(artist)
+    await audit(action="artist.created", actor=user["id"], tenant_id=user["tenant_id"], target=artist["id"], after={"name": artist["name"]}, request_id=request.headers.get("x-request-id"))
+    return json_safe(artist)
+
+
+@router.patch("/artists/{artist_id}")
+async def update_tenant_artist(artist_id: str, payload: ArtistIdentityUpdate, request: Request, user=Depends(current_user)):
+    require_role(user, ARTIST_WRITE_ROLES, "Artist management permission required")
+    require_tenant_permission(user, "artists:manage")
+    query = {"id": artist_id, **artist_identity_query(user)}
+    artist = await db.distrogrid_artists.find_one(query)
+    if not artist:
+        raise HTTPException(404, "Artist identity not found")
+    changes = {key: value for key, value in payload.model_dump().items() if value is not None}
+    if not changes:
+        raise HTTPException(422, "Choose artist information to update")
+    if changes.get("status") == "active" and artist.get("status") == "inactive":
+        await enforce_artist_capacity(user["tenant_id"])
+    if "name" in changes:
+        changes["name"] = changes["name"].strip()
+        changes["normalized_name"] = changes["name"].lower()
+        duplicate = await db.distrogrid_artists.find_one({
+            "tenant_id": user["tenant_id"], "owner_user_id": artist["owner_user_id"],
+            "normalized_name": changes["normalized_name"], "id": {"$ne": artist_id},
+        })
+        if duplicate:
+            raise HTTPException(409, "This account already manages an artist with that name")
+    changes["updated_at"] = now_iso()
+    await db.distrogrid_artists.update_one(query, {"$set": changes})
+    await audit(action="artist.updated", actor=user["id"], tenant_id=user["tenant_id"], target=artist_id, before={key: artist.get(key) for key in changes}, after=changes, request_id=request.headers.get("x-request-id"))
+    return json_safe(await db.distrogrid_artists.find_one(query))
+
+
+def release_projection(release: dict) -> dict:
+    result = json_safe(release) or {}
+    result["metadata_state"] = {
+        field: {"valid": bool(result.get(field)), "last_editor": result.get("distrogrid_last_editor"), "updated_at": result.get("updated_at")}
+        for field in sorted(MATERIAL_FIELDS)
+    }
+    return result
+
+
+async def list_tenant_releases(tenant_id: str, *, limit: int = 50, after: Optional[str] = None, owner_user_id: Optional[str] = None, queue_only: bool = False) -> list[dict]:
+    query: dict[str, Any] = {"distrogrid_tenant_id": tenant_id}
+    if owner_user_id:
+        query["distrogrid_submitter_id"] = owner_user_id
+    if queue_only:
+        query["distrogrid_label_status"] = "submitted"
+    if after:
+        query["id"] = {"$gt": after}
+    rows = await db.releases.find(query).sort("id", 1).limit(min(limit, 100)).to_list(min(limit, 100))
+    return [release_projection(row) for row in rows]
+
+
+async def create_canonical_release(tenant_id: str, actor_id: str, payload: ReleaseCreate, environment: str = "live") -> dict:
+    timestamp = now_iso()
+    release = {
+        "id": str(uuid.uuid4()), **payload.model_dump(), "status": "draft", "moderation_status": "NOT_STARTED",
+        "distrogrid_tenant_id": tenant_id, "distrogrid_environment": environment,
+        "distrogrid_label_status": "draft", "distrogrid_submitter_id": actor_id,
+        "distrogrid_last_editor": actor_id, "created_at": timestamp, "updated_at": timestamp,
+        "metadata_history": [], "delivery_status": "not_submitted",
+    }
+    await db.releases.insert_one(release)
+    await audit(action="release.created", actor=actor_id, tenant_id=tenant_id, target=release["id"], after={"title": release["title"]})
+    return release_projection(release)
+
+
+@router.get("/releases")
+async def tenant_releases(limit: int = Query(50, ge=1, le=100), after: Optional[str] = None, user=Depends(current_user)):
+    require_tenant_permission(user, "releases:view")
+    owner_user_id = user["id"] if user.get("role") in ARTIST_ROLES else None
+    rows = await list_tenant_releases(user["tenant_id"], limit=limit, after=after, owner_user_id=owner_user_id, queue_only=not owner_user_id)
+    return {"data": rows, "next_cursor": rows[-1]["id"] if len(rows) == limit else None}
+
+
+@router.post("/releases", status_code=201)
+async def tenant_create_release(payload: ReleaseCreate, user=Depends(current_user)):
+    require_role(user, RELEASE_WRITE_ROLES, "Release creation permission required")
+    require_tenant_permission(user, "releases:create")
+    return await create_canonical_release(user["tenant_id"], user["id"], payload)
+
+
+async def scoped_release(release_id: str, tenant_id: str, user: Optional[dict] = None) -> dict:
+    query = {"id": release_id, "distrogrid_tenant_id": tenant_id}
+    if user and user.get("role") in ARTIST_ROLES:
+        query["distrogrid_submitter_id"] = user["id"]
+    release = await db.releases.find_one(query)
+    if not release:
+        raise HTTPException(404, "Release not found")
+    return release
+
+
+def release_assets_complete(release: dict) -> bool:
+    tracks = release.get("tracks") or []
+    return bool(
+        release.get("artwork_path")
+        and tracks
+        and all(isinstance(track, dict) and (track.get("audio_path") or track.get("audio_url")) for track in tracks)
+    )
+
+
+@router.get("/releases/{release_id}")
+async def get_release(release_id: str, user=Depends(current_user)):
+    require_tenant_permission(user, "releases:view")
+    release = await scoped_release(release_id, user["tenant_id"], user)
+    if user.get("role") not in ARTIST_ROLES and release.get("distrogrid_label_status") != "submitted":
+        raise HTTPException(404, "Release is not awaiting label review")
+    return release_projection(release)
+
+
+@router.patch("/releases/{release_id}")
+async def update_release(release_id: str, payload: ReleaseUpdate, request: Request, user=Depends(current_user)):
+    require_role(user, RELEASE_WRITE_ROLES, "Release editing permission required")
+    require_tenant_permission(user, "releases:create")
+    release = await scoped_release(release_id, user["tenant_id"], user)
+    changes = {key: value for key, value in payload.model_dump(exclude={"reason"}).items() if value is not None}
+    if not changes:
+        return release_projection(release)
+    if release.get("status") in LOCKED_RELEASE_STATES or release.get("delivery_status") not in {None, "not_submitted"}:
+        revision = {"id": str(uuid.uuid4()), "release_id": release_id, "tenant_id": user["tenant_id"], "changes": changes, "reason": payload.reason, "status": "pending", "created_by": user["id"], "created_at": now_iso()}
+        await db.distrogrid_release_revisions.insert_one(revision)
+        await audit(action="release.revision.requested", actor=user["id"], tenant_id=user["tenant_id"], target=release_id, after=changes, reason=payload.reason, request_id=request.headers.get("x-request-id"))
+        return {"revision": json_safe(revision), "release": release_projection(release)}
+    before = {key: release.get(key) for key in changes}
+    update: dict[str, Any] = {**changes, "updated_at": now_iso(), "distrogrid_last_editor": user["id"]}
+    if MATERIAL_FIELDS.intersection(changes) and release.get("distrogrid_label_status") in {"submitted", "approved", "changes_requested"}:
+        update.update({"distrogrid_label_status": "draft", "status": "draft", "moderation_status": "NOT_STARTED", "edit_pending_review": True})
+    await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": user["tenant_id"]}, {"$set": update, "$push": {"metadata_history": {"actor": user["id"], "changes": list(changes), "at": update["updated_at"]}}})
+    await audit(action="release.metadata.updated", actor=user["id"], tenant_id=user["tenant_id"], target=release_id, before=before, after=changes, request_id=request.headers.get("x-request-id"))
+    return release_projection({**release, **update})
+
+
+@router.post("/releases/{release_id}/artwork")
+async def upload_release_artwork(release_id: str, request: Request, file: UploadFile = File(...), user=Depends(current_user)):
+    require_role(user, RELEASE_WRITE_ROLES, "Release editing permission required")
+    require_tenant_permission(user, "releases:create")
+    release = await scoped_release(release_id, user["tenant_id"], user)
+    if release.get("status") in LOCKED_RELEASE_STATES:
+        raise HTTPException(409, "Create a change request before replacing assets on this release")
+    if not _asset_uploader:
+        raise HTTPException(503, "DistroGrid asset uploads are not configured")
+    result = await _asset_uploader("artwork", release, user, file=file)
+    await audit(action="release.artwork.uploaded", actor=user["id"], tenant_id=user["tenant_id"], target=release_id, after={"filename": file.filename}, request_id=request.headers.get("x-request-id"))
+    return result
+
+
+@router.post("/releases/{release_id}/tracks/{track_number}/audio")
+async def upload_release_track_audio(release_id: str, track_number: int, request: Request, file: UploadFile = File(...), user=Depends(current_user)):
+    require_role(user, RELEASE_WRITE_ROLES, "Release editing permission required")
+    require_tenant_permission(user, "releases:create")
+    release = await scoped_release(release_id, user["tenant_id"], user)
+    if release.get("status") in LOCKED_RELEASE_STATES:
+        raise HTTPException(409, "Create a change request before replacing assets on this release")
+    tracks = release.get("tracks") or []
+    if track_number < 1 or track_number > len(tracks):
+        raise HTTPException(404, "Track not found")
+    if not _asset_uploader:
+        raise HTTPException(503, "DistroGrid asset uploads are not configured")
+    result = await _asset_uploader("audio", release, user, file=file, track_number=track_number)
+    await audit(action="release.audio.uploaded", actor=user["id"], tenant_id=user["tenant_id"], target=release_id, after={"track_number": track_number, "filename": file.filename}, request_id=request.headers.get("x-request-id"))
+    return result
+
+
+@router.post("/releases/{release_id}/submit-to-label")
+async def submit_to_label(release_id: str, user=Depends(current_user)):
+    require_role(user, RELEASE_WRITE_ROLES, "Release submission permission required")
+    require_tenant_permission(user, "releases:create")
+    release = await scoped_release(release_id, user["tenant_id"], user)
+    if release.get("distrogrid_label_status") == "rejected":
+        raise HTTPException(409, "This release was rejected and cannot be resubmitted")
+    if not release.get("title") or not release.get("primary_artists") or not release.get("tracks"):
+        raise HTTPException(422, "Title, primary artist, and at least one track are required")
+    if not release_assets_complete(release):
+        raise HTTPException(422, "Artwork and audio for every track are required")
+    if not (release.get("metadata") or {}).get("rights_certified"):
+        raise HTTPException(422, "Confirm the rights declaration before submitting")
+    timestamp = now_iso()
+    await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": user["tenant_id"]}, {"$set": {"distrogrid_label_status": "submitted", "status": "label_review", "updated_at": timestamp}})
+    await audit(action="release.submitted_to_label", actor=user["id"], tenant_id=user["tenant_id"], target=release_id)
+    return {"status": "label_review", "submitted_at": timestamp}
+
+
+@router.post("/releases/{release_id}/label-decision")
+async def label_decision(release_id: str, payload: DecisionRequest, background_tasks: BackgroundTasks, user=Depends(require_tenant_roles("owner", "admin", "staff", "reviewer"))):
+    require_tenant_permission(user, "releases:approve")
+    if payload.decision in {"request_changes", "reject"} and not (payload.reason or "").strip():
+        raise HTTPException(422, "A reason is required for this decision")
+    release = await scoped_release(release_id, user["tenant_id"])
+    if release.get("distrogrid_label_status") != "submitted":
+        raise HTTPException(409, "Release is not awaiting a label decision")
+    timestamp = now_iso()
+    if payload.decision == "request_changes":
+        update = {"distrogrid_label_status": "changes_requested", "status": "draft", "distrogrid_label_reason": payload.reason, "updated_at": timestamp}
+    elif payload.decision == "reject":
+        update = {"distrogrid_label_status": "rejected", "status": "rejected", "distrogrid_label_reason": payload.reason, "distrogrid_label_rejected_at": timestamp, "distrogrid_label_rejected_by": user["id"], "updated_at": timestamp}
+    else:
+        update = {"distrogrid_label_status": "approved", "distrogrid_label_approved_at": timestamp, "distrogrid_label_approved_by": user["id"], "status": "pending", "moderation_status": "PENDING", "updated_at": timestamp}
+    await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": user["tenant_id"]}, {"$set": update, "$push": {"distrogrid_label_decisions": {"decision": payload.decision, "reason": payload.reason, "actor": user["id"], "at": timestamp}}})
+    await audit(action=f"release.label_{payload.decision}", actor=user["id"], tenant_id=user["tenant_id"], target=release_id, reason=payload.reason)
+    if payload.decision == "approve" and _moderation_runner and release.get("distrogrid_environment") != "test":
+        background_tasks.add_task(_moderation_runner, release_id)
+    return {"status": update["status"], "moderation_status": update.get("moderation_status")}
+
+
+def key_digest(raw: str) -> str:
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+async def issue_api_key(tenant: dict, payload: ApiKeyCreate, actor: str) -> dict:
+    if not tenant.get("api_plan"):
+        raise HTTPException(409, "Choose an API plan before creating credentials")
+    unknown = set(payload.scopes) - API_SCOPES
+    if unknown:
+        raise HTTPException(422, f"Unknown scopes: {', '.join(sorted(unknown))}")
+    plan = API_PLANS.get(tenant.get("api_plan"), {})
+    key_limit = plan.get("keys")
+    if key_limit is not None:
+        active_keys = await db.distrogrid_api_keys.count_documents({"tenant_id": tenant["id"], "status": "active"})
+        if active_keys >= key_limit:
+            raise HTTPException(409, f"API key capacity reached for the {plan.get('name', 'selected')} plan")
+    if payload.environment == "live" and tenant.get("status") != "active":
+        raise HTTPException(409, "Activate the tenant before issuing a live API key")
+    prefix = "dg_live_" if payload.environment == "live" else "dg_test_"
+    raw = prefix + secrets.token_urlsafe(32)
+    record = {
+        "id": str(uuid.uuid4()), "tenant_id": tenant["id"], "name": payload.name,
+        "environment": payload.environment, "prefix": raw[:16], "key_hash": key_digest(raw),
+        "scopes": sorted(set(payload.scopes)), "status": "active", "created_at": now_iso(),
+        "created_by": actor,
+    }
+    await db.distrogrid_api_keys.insert_one(record)
+    await audit(action="api_key.created", actor=actor, tenant_id=tenant["id"], target=record["id"], after={"environment": payload.environment, "scopes": record["scopes"]})
+    return {"key": raw, "record": json_safe(record), "warning": "This key is shown once. Store it securely."}
+
+
+@router.get("/tenant/api-keys")
+async def tenant_api_keys(user=Depends(current_user)):
+    require_tenant_permission(user, "api:manage")
+    rows = await db.distrogrid_api_keys.find({"tenant_id": user["tenant_id"]}, {"key_hash": 0}).sort("created_at", -1).to_list(100)
+    return {"data": [json_safe(row) for row in rows]}
+
+
+@router.post("/tenant/api-keys", status_code=201)
+async def tenant_create_api_key(payload: ApiKeyCreate, user=Depends(current_user)):
+    require_tenant_permission(user, "api:manage")
+    tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]})
+    if not tenant:
+        raise HTTPException(404, "DistroGrid tenant not found")
+    return await issue_api_key(tenant, payload, user["id"])
+
+
+@router.post("/tenant/api-keys/{key_id}/revoke")
+async def tenant_revoke_api_key(key_id: str, payload: AdminReasonRequest, user=Depends(current_user)):
+    require_tenant_permission(user, "api:manage")
+    key = await db.distrogrid_api_keys.find_one({"id": key_id, "tenant_id": user["tenant_id"]})
+    if not key:
+        raise HTTPException(404, "DistroGrid API key not found")
+    update = {"status": "revoked", "revoked_at": now_iso(), "revoke_reason": payload.reason}
+    await db.distrogrid_api_keys.update_one({"id": key_id, "tenant_id": user["tenant_id"]}, {"$set": update})
+    await audit(action="api_key.revoked", actor=user["id"], tenant_id=user["tenant_id"], target=key_id, before={"status": key.get("status")}, after=update, reason=payload.reason)
+    return {"id": key_id, **update}
+
+
+async def api_principal(request: Request, response: Response, authorization: Optional[str] = Header(default=None)) -> dict:
+    raw = (authorization or "").removeprefix("Bearer ").strip()
+    if not raw.startswith(("dg_test_", "dg_live_")):
+        raise HTTPException(401, "A DistroGrid API key is required")
+    key = await db.distrogrid_api_keys.find_one({"key_hash": key_digest(raw), "status": "active"})
+    if not key:
+        raise HTTPException(401, "Invalid DistroGrid API key")
+    tenant = await db.distrogrid_tenants.find_one({"id": key["tenant_id"], "status": {"$in": ["active", "sandbox"]}})
+    if not tenant:
+        raise HTTPException(403, "Tenant is not active")
+    plan = API_PLANS.get(tenant.get("api_plan") or "launch", API_PLANS["launch"])
+    month = datetime.now(timezone.utc).strftime("%Y-%m")
+    await db.distrogrid_api_usage.update_one(
+        {"tenant_id": tenant["id"], "month": month}, {"$inc": {"requests": 1}, "$setOnInsert": {"created_at": now_iso()}}, upsert=True,
+    )
+    usage = await db.distrogrid_api_usage.find_one({"tenant_id": tenant["id"], "month": month}, {"requests": 1})
+    used = int((usage or {}).get("requests", 1))
+    limit = plan.get("requests")
+    minute = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M")
+    await db.distrogrid_api_rate_windows.update_one(
+        {"key_id": key["id"], "minute": minute},
+        {"$inc": {"requests": 1}, "$setOnInsert": {"expires_at": datetime.now(timezone.utc) + timedelta(minutes=2)}},
+        upsert=True,
+    )
+    rate_window = await db.distrogrid_api_rate_windows.find_one({"key_id": key["id"], "minute": minute}, {"requests": 1})
+    rpm = plan.get("rpm")
+    response.headers["X-Request-Id"] = request.headers.get("x-request-id") or str(uuid.uuid4())
+    response.headers["X-RateLimit-Limit"] = str(rpm or "custom")
+    response.headers["X-RateLimit-Remaining"] = str(max(0, rpm - int((rate_window or {}).get("requests", 1))) if rpm else "custom")
+    response.headers["X-DistroGrid-Monthly-Limit"] = str(limit or "custom")
+    response.headers["X-DistroGrid-Monthly-Remaining"] = str(max(0, limit - used) if limit else "custom")
+    if limit and used > limit:
+        raise HTTPException(429, "Monthly API request allowance reached")
+    if rpm and int((rate_window or {}).get("requests", 1)) > rpm:
+        raise HTTPException(429, "Per-minute API rate limit reached", headers={"Retry-After": "60"})
+    if limit:
+        percent = used / limit
+        if percent >= 1:
+            response.headers["X-DistroGrid-Usage-Warning"] = "100"
+        elif percent >= .9:
+            response.headers["X-DistroGrid-Usage-Warning"] = "90"
+        elif percent >= .7:
+            response.headers["X-DistroGrid-Usage-Warning"] = "70"
+    await db.distrogrid_api_keys.update_one({"id": key["id"]}, {"$set": {"last_used_at": now_iso()}})
+    return {"tenant": tenant, "key": key, "environment": key["environment"], "scopes": set(key.get("scopes") or [])}
+
+
+def require_scope(scope: str):
+    async def dependency(principal=Depends(api_principal)):
+        if scope not in principal["scopes"]:
+            raise HTTPException(403, f"Missing scope: {scope}")
+        return principal
+    return dependency
+
+
+@public_api.get("/releases")
+async def api_releases(limit: int = Query(50, ge=1, le=100), after: Optional[str] = None, principal=Depends(require_scope("releases:read"))):
+    rows = await list_tenant_releases(principal["tenant"]["id"], limit=limit, after=after)
+    return {"data": rows, "next_cursor": rows[-1]["id"] if len(rows) == limit else None}
+
+
+@public_api.post("/releases", status_code=201)
+async def api_create_release(payload: ReleaseCreate, request: Request, principal=Depends(require_scope("releases:write")), idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key")):
+    if not idempotency_key:
+        raise HTTPException(400, "Idempotency-Key is required")
+    tenant_id = principal["tenant"]["id"]
+    existing = await db.distrogrid_idempotency.find_one({"tenant_id": tenant_id, "key": idempotency_key, "operation": "release.create"})
+    if existing:
+        return existing["response"]
+    result = await create_canonical_release(tenant_id, principal["key"]["id"], payload, principal["environment"])
+    await db.distrogrid_idempotency.insert_one({"tenant_id": tenant_id, "key": idempotency_key, "operation": "release.create", "response": result, "created_at": now_iso()})
+    return result
+
+
+@public_api.get("/releases/{release_id}")
+async def api_get_release(release_id: str, principal=Depends(require_scope("releases:read"))):
+    return release_projection(await scoped_release(release_id, principal["tenant"]["id"]))
+
+
+@public_api.post("/releases/{release_id}/submit")
+async def api_submit_release(
+    release_id: str,
+    background_tasks: BackgroundTasks,
+    principal=Depends(require_scope("submissions:write")),
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+):
+    if not idempotency_key:
+        raise HTTPException(400, "Idempotency-Key is required")
+    tenant_id = principal["tenant"]["id"]
+    existing = await db.distrogrid_idempotency.find_one({"tenant_id": tenant_id, "key": idempotency_key, "operation": f"release.submit:{release_id}"})
+    if existing:
+        return existing["response"]
+    release = await scoped_release(release_id, tenant_id)
+    if not release.get("title") or not release.get("primary_artists") or not release.get("tracks"):
+        raise HTTPException(422, "Release metadata is incomplete")
+    if not release_assets_complete(release):
+        raise HTTPException(422, "Artwork and audio for every track are required")
+    if not (release.get("metadata") or {}).get("rights_certified"):
+        raise HTTPException(422, "Confirm the rights declaration before submitting")
+    is_test = principal["environment"] == "test"
+    year = datetime.now(timezone.utc).strftime("%Y")
+    plan = API_PLANS.get(principal["tenant"].get("api_plan") or "launch", API_PLANS["launch"])
+    if not is_test:
+        usage_key = {"tenant_id": tenant_id, "year": year}
+        current = await db.distrogrid_submission_usage.find_one(usage_key, {"submissions": 1})
+        if plan.get("submissions") and int((current or {}).get("submissions", 0)) >= plan["submissions"]:
+            raise HTTPException(429, "Annual release submission allowance reached")
+        await db.distrogrid_submission_usage.update_one(usage_key, {"$inc": {"submissions": 1}}, upsert=True)
+    timestamp = now_iso()
+    update = {
+        "distrogrid_label_status": "approved", "distrogrid_label_approved_by": principal["key"]["id"],
+        "distrogrid_label_approved_at": timestamp, "status": "sandbox_validating" if is_test else "pending",
+        "moderation_status": "PENDING", "updated_at": timestamp,
+    }
+    await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": tenant_id}, {"$set": update})
+    result = {"id": release_id, "status": update["status"], "moderation_status": "PENDING", "environment": principal["environment"]}
+    await db.distrogrid_idempotency.insert_one({"tenant_id": tenant_id, "key": idempotency_key, "operation": f"release.submit:{release_id}", "response": result, "created_at": timestamp})
+    await audit(action="release.api_submitted", actor=principal["key"]["id"], tenant_id=tenant_id, target=release_id)
+    if not is_test and _moderation_runner:
+        background_tasks.add_task(_moderation_runner, release_id)
+    return result
+
+
+@public_api.get("/delivery/{release_id}")
+async def api_delivery_status(release_id: str, principal=Depends(require_scope("delivery:read"))):
+    release = await scoped_release(release_id, principal["tenant"]["id"])
+    return {
+        "release_id": release_id, "status": release.get("delivery_status") or "not_submitted",
+        "stores": release.get("store_delivery_statuses") or {}, "rejection_reason": release.get("delivery_rejection_reason"),
+        "retry_state": release.get("delivery_retry_state"), "next_action": release.get("delivery_next_action"),
+    }
+
+
+@public_api.get("/statements")
+async def api_statements(limit: int = Query(50, ge=1, le=100), principal=Depends(require_scope("royalties:read"))):
+    rows = await db.distrogrid_statements.find({"tenant_id": principal["tenant"]["id"]}).sort("period", -1).limit(limit).to_list(limit)
+    return {"data": [json_safe(row) for row in rows]}
+
+
+@public_api.get("/webhooks")
+async def api_webhooks(principal=Depends(require_scope("webhooks:manage"))):
+    rows = await db.distrogrid_webhooks.find({"tenant_id": principal["tenant"]["id"]}, {"secret_hash": 0}).sort("created_at", -1).to_list(100)
+    return {"data": [json_safe(row) for row in rows]}
+
+
+@public_api.post("/webhooks", status_code=201)
+async def api_create_webhook(payload: WebhookCreate, principal=Depends(require_scope("webhooks:manage"))):
+    tenant_id = principal["tenant"]["id"]
+    plan = API_PLANS.get(principal["tenant"].get("api_plan") or "launch", API_PLANS["launch"])
+    if plan.get("webhooks") and await db.distrogrid_webhooks.count_documents({"tenant_id": tenant_id, "status": "active"}) >= plan["webhooks"]:
+        raise HTTPException(409, "Webhook endpoint limit reached")
+    secret = "dgwsec_" + secrets.token_urlsafe(32)
+    record = {"id": str(uuid.uuid4()), "tenant_id": tenant_id, **payload.model_dump(), "secret_hash": key_digest(secret), "status": "active", "created_at": now_iso(), "last_delivery_at": None, "failure_count": 0}
+    await db.distrogrid_webhooks.insert_one(record)
+    await audit(action="webhook.created", actor=principal["key"]["id"], tenant_id=tenant_id, target=record["id"], after={"url": payload.url, "events": payload.events})
+    return {"webhook": json_safe(record), "signing_secret": secret, "warning": "The signing secret is shown once."}
+
+
+@router.get("/admin/overview")
+async def admin_overview(request: Request):
+    await require_admin(request, "distrogrid_overview")
+    return {
+        "active_tenants": await db.distrogrid_tenants.count_documents({"status": "active"}),
+        "api_customers": await db.distrogrid_tenants.count_documents({"api_plan": {"$ne": None}, "status": {"$in": ["active", "sandbox"]}}),
+        "applications_pending": await db.distrogrid_applications.count_documents({"status": {"$in": ["submitted", "information_requested"]}}),
+        "releases": await db.releases.count_documents({"distrogrid_tenant_id": {"$exists": True}}),
+        "moderation_pending": await db.releases.count_documents({"distrogrid_tenant_id": {"$exists": True}, "moderation_status": {"$in": ["PENDING", "PROCESSING", "REVIEW"]}}),
+        "provider_failures": await db.releases.count_documents({"distrogrid_tenant_id": {"$exists": True}, "delivery_status": {"$in": ["failed", "rejected"]}}),
+    }
+
+
+@router.get("/admin/applications")
+async def admin_applications(request: Request, status: Optional[str] = None):
+    await require_admin(request, "distrogrid_applications")
+    query = {"status": status} if status else {}
+    return {"data": [json_safe(row) for row in await db.distrogrid_applications.find(query).sort("created_at", -1).limit(200).to_list(200)]}
+
+
+@router.post("/admin/applications/{application_id}/decision")
+async def admin_application_decision(application_id: str, payload: AdminApplicationDecision, request: Request):
+    admin = await require_admin(request, "distrogrid_applications")
+    application = await db.distrogrid_applications.find_one({"id": application_id})
+    if not application:
+        raise HTTPException(404, "Application not found")
+    status = {"approve": "approved", "reject": "rejected", "request_information": "information_requested"}[payload.decision]
+    await db.distrogrid_applications.update_one({"id": application_id}, {"$set": {"status": status, "decision_reason": payload.reason, "decided_by": str(admin.get("_id") or admin.get("id")), "updated_at": now_iso()}})
+    await audit(action=f"application.{status}", actor=str(admin.get("_id") or admin.get("id")), target=application_id, reason=payload.reason)
+    return {"status": status}
+
+
+@router.get("/admin/tenants")
+async def admin_tenants(request: Request):
+    await require_admin(request, "distrogrid_tenants")
+    tenants = await db.distrogrid_tenants.find({}).sort("created_at", -1).limit(500).to_list(500)
+    return {"data": [json_safe(row) for row in tenants]}
+
+
+@router.post("/admin/tenants", status_code=201)
+async def admin_create_tenant(payload: TenantCreate, request: Request):
+    admin = await require_admin(request, "distrogrid_tenants")
+    if payload.portal_plan and payload.portal_plan not in PORTAL_PLANS:
+        raise HTTPException(422, "Unknown portal plan")
+    if payload.api_plan and payload.api_plan not in API_PLANS:
+        raise HTTPException(422, "Unknown API plan")
+    if await db.distrogrid_users.find_one({"email": str(payload.owner_email).lower()}):
+        raise HTTPException(409, "A DistroGrid user already uses this email")
+    if payload.onboarding_method == "manual" and not payload.password:
+        raise HTTPException(422, "Create a password for manual owner setup")
+    if payload.onboarding_method == "email" and payload.password:
+        raise HTTPException(422, "Do not include a password when emailing owner setup")
+    timestamp, tenant_id = now_iso(), str(uuid.uuid4())
+    portal_slug = normalize_portal_slug(payload.portal_slug or payload.company_name)
+    if payload.portal_plan and (len(portal_slug) < 2 or portal_slug in {"admin", "api", "www", "distrogrid", "signin", "signup", "login", "pricing", "developers"}):
+        raise HTTPException(422, "Choose a valid portal URL name")
+    if payload.portal_plan and await db.distrogrid_tenants.find_one({"portal_slug": portal_slug}):
+        raise HTTPException(409, "That portal URL name is already in use")
+    branding = {
+        "brand_name": payload.brand_name or payload.company_name,
+        "primary_color": payload.primary_color,
+        "accent_color": payload.accent_color,
+    }
+    if payload.support_email:
+        branding["support_email"] = str(payload.support_email).lower()
+    tenant = {
+        "id": tenant_id, "company_name": payload.company_name, "status": payload.status,
+        "portal_slug": portal_slug if payload.portal_plan else None,
+        "portal_plan": payload.portal_plan, "api_plan": payload.api_plan, "kyb_status": "pending",
+        "feature_flags": {}, "branding": branding,
+        "artist_signup_enabled": payload.artist_signup_enabled,
+        "label_review_required": payload.label_review_required,
+        "created_at": timestamp, "updated_at": timestamp,
+    }
+    owner_email = str(payload.owner_email).lower()
+    owner = None
+    invitation = None
+    setup_token = None
+    setup_email = {"requested": payload.onboarding_method == "email", "sent": False, "provider": None}
+    await db.distrogrid_tenants.insert_one(tenant)
+    try:
+        if payload.onboarding_method == "manual":
+            owner = {
+                "id": str(uuid.uuid4()), "tenant_id": tenant_id, "name": payload.owner_name,
+                "email": owner_email, "password_hash": hash_password(payload.password), "role": "owner",
+                "permissions": normalized_permissions("owner"), "status": "active", "created_at": timestamp,
+            }
+            await db.distrogrid_users.insert_one(owner)
+        else:
+            setup_token = secrets.token_urlsafe(40)
+            invitation = {
+                "id": str(uuid.uuid4()), "tenant_id": tenant_id, "name": payload.owner_name,
+                "email": owner_email, "role": "owner", "permissions": normalized_permissions("owner"),
+                "token_hash": key_digest(setup_token), "status": "pending",
+                "created_by": str(admin.get("_id") or admin.get("id")), "created_at": timestamp,
+                "expires_at": (datetime.now(timezone.utc) + timedelta(days=14)).isoformat(),
+            }
+            await db.distrogrid_invitations.insert_one(invitation)
+    except Exception:
+        await db.distrogrid_tenants.delete_one({"id": tenant_id})
+        raise
+    portal_base_url = f"https://distrogrid.therecordbase.com/{portal_slug}" if payload.portal_plan else "https://distrogrid.therecordbase.com"
+    setup_url = f"{portal_base_url}/signup?invite={setup_token}" if setup_token else None
+    if setup_url and _email_sender:
+        subject = f"Set up your {payload.company_name} DistroGrid account"
+        safe_company = payload.company_name.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        safe_owner = payload.owner_name.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        html = f"""<!doctype html>
+<html lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Set up your {safe_company} DistroGrid account</title></head>
+<body style="margin:0;background:#f5f6f8;color:#171922;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif"><div lang="en" dir="ltr" style="max-width:600px;margin:0 auto;padding:32px 20px">
+<div style="background:#ffffff;border:1px solid #e5e7eb;border-radius:18px;padding:32px"><p style="margin:0 0 16px;color:#6d5dfb;font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase">DistroGrid</p>
+<h1 style="margin:0 0 14px;font-size:26px;line-height:1.25">Set up your owner account</h1><p style="margin:0 0 14px;font-size:16px;line-height:1.6">Hi {safe_owner}, The Record Base created the live DistroGrid workspace for <strong>{safe_company}</strong>.</p>
+<p style="margin:0 0 24px;font-size:16px;line-height:1.6">Create your password using the secure setup link below. The link expires in 14 days and can only be used once.</p>
+<p style="margin:0 0 24px"><a href="{setup_url}" style="display:inline-block;min-height:44px;box-sizing:border-box;border-radius:10px;background:#6d5dfb;color:#ffffff;padding:13px 20px;font-size:16px;font-weight:700;text-decoration:none">Set up your DistroGrid account</a></p>
+<p style="margin:0 0 8px;color:#5f6470;font-size:14px;line-height:1.6">After setup, staff sign in at <strong>{portal_base_url}/admin</strong> and artists sign in at <strong>{portal_base_url}/login</strong>.</p>
+<p style="margin:18px 0 0;color:#737884;font-size:13px;line-height:1.6">If you were not expecting this invitation, you can ignore this email or reply for help.</p></div></div></body></html>"""
+        text = (
+            f"Hi {payload.owner_name},\n\n"
+            f"The Record Base created the live DistroGrid workspace for {payload.company_name}. "
+            "Create your password with this secure one-time link, which expires in 14 days:\n\n"
+            f"{setup_url}\n\n"
+            f"After setup, staff sign in at {portal_base_url}/admin and artists sign in at {portal_base_url}/login.\n\n"
+            "If you were not expecting this invitation, ignore this email or reply for help."
+        )
+        try:
+            delivery = await _email_sender(
+                owner_email,
+                subject,
+                html,
+                text=text,
+                reply_to_email=str(payload.support_email or "support@therecordbase.com"),
+                include_standard_footer=False,
+                headers={"X-Entity-Ref-ID": f"distrogrid-owner-{invitation['id']}"},
+            )
+            if delivery:
+                setup_email = {"requested": True, "sent": True, "provider": delivery.get("provider") if isinstance(delivery, dict) else "configured"}
+        except Exception:
+            setup_email = {"requested": True, "sent": False, "provider": None}
+        await db.distrogrid_invitations.update_one(
+            {"id": invitation["id"]},
+            {"$set": {"email_sent": setup_email["sent"], "email_provider": setup_email["provider"], "email_attempted_at": now_iso()}},
+        )
+    await audit(action="tenant.created", actor=str(admin.get("_id") or admin.get("id")), tenant_id=tenant_id, target=tenant_id, after={"portal_plan": payload.portal_plan, "api_plan": payload.api_plan, "status": payload.status, "onboarding_method": payload.onboarding_method, "setup_email_sent": setup_email["sent"]})
+    return {
+        "tenant": json_safe(tenant), "owner": json_safe(owner), "invitation": json_safe(invitation), "portal_url": f"https://distrogrid.therecordbase.com/{portal_slug}" if payload.portal_plan else None,
+        "setup_token": setup_token, "setup_url": setup_url, "setup_email": setup_email,
+        "warning": "The owner setup link is shown once." if setup_token else None,
+    }
+
+
+@router.put("/admin/tenants/{tenant_id}/domain")
+async def admin_set_tenant_domain(tenant_id: str, payload: TenantDomainUpdate, request: Request):
+    admin = await require_admin(request, "distrogrid_domains")
+    host = normalize_hostname(payload.hostname)
+    if not host or "." not in host or host.endswith("therecordbase.com"):
+        raise HTTPException(422, "Enter the tenant's external portal hostname")
+    conflict = await db.distrogrid_tenants.find_one({"id": {"$ne": tenant_id}, "$or": [{"primary_domain": host}, {"domains.hostname": host}]})
+    if conflict:
+        raise HTTPException(409, "This domain belongs to another DistroGrid tenant")
+    tenant = await db.distrogrid_tenants.find_one({"id": tenant_id})
+    if not tenant:
+        raise HTTPException(404, "DistroGrid tenant not found")
+    domains = [entry for entry in (tenant.get("domains") or []) if normalize_hostname(entry.get("hostname")) != host]
+    domains.append({"hostname": host, "status": payload.status, "updated_at": now_iso()})
+    update = {"domains": domains, "updated_at": now_iso()}
+    if payload.make_primary and payload.status == "verified":
+        update["primary_domain"] = host
+    await db.distrogrid_tenants.update_one({"id": tenant_id}, {"$set": update})
+    await audit(action="tenant.domain.updated", actor=str(admin.get("_id") or admin.get("id")), tenant_id=tenant_id, target=host, after={"status": payload.status, "primary": payload.make_primary})
+    return {"hostname": host, "status": payload.status, "primary": update.get("primary_domain") == host}
+
+
+@router.put("/admin/tenants/{tenant_id}/portal-slug")
+async def admin_set_tenant_portal_slug(tenant_id: str, payload: PortalSlugUpdate, request: Request):
+    admin = await require_admin(request, "distrogrid_domains")
+    slug = normalize_portal_slug(payload.portal_slug)
+    if len(slug) < 2 or slug in {"admin", "api", "www", "distrogrid", "signin", "signup", "login", "pricing", "developers"}:
+        raise HTTPException(422, "Choose a valid portal URL name")
+    tenant = await db.distrogrid_tenants.find_one({"id": tenant_id})
+    if not tenant or not tenant.get("portal_plan"):
+        raise HTTPException(404, "Portal-enabled DistroGrid tenant not found")
+    conflict = await db.distrogrid_tenants.find_one({"portal_slug": slug, "id": {"$ne": tenant_id}})
+    if conflict:
+        raise HTTPException(409, "That portal URL name is already in use")
+    await db.distrogrid_tenants.update_one({"id": tenant_id}, {"$set": {"portal_slug": slug, "updated_at": now_iso()}})
+    await audit(action="tenant.portal_slug.admin_updated", actor=str(admin.get("_id") or admin.get("id")), tenant_id=tenant_id, target=slug, before={"portal_slug": tenant.get("portal_slug")}, after={"portal_slug": slug})
+    return {"portal_slug": slug, "portal_url": f"https://distrogrid.therecordbase.com/{slug}"}
+
+
+@router.post("/admin/tenants/{tenant_id}/keys", status_code=201)
+async def admin_create_api_key(tenant_id: str, payload: ApiKeyCreate, request: Request):
+    admin = await require_admin(request, "distrogrid_developer")
+    tenant = await db.distrogrid_tenants.find_one({"id": tenant_id})
+    if not tenant or not tenant.get("api_plan"):
+        raise HTTPException(404, "API-enabled tenant not found")
+    return await issue_api_key(tenant, payload, str(admin.get("_id") or admin.get("id")))
+
+
+@router.patch("/admin/tenants/{tenant_id}/status")
+async def admin_update_tenant_status(tenant_id: str, payload: AdminTenantStatusUpdate, request: Request):
+    admin = await require_admin(request, "distrogrid_tenants")
+    tenant = await db.distrogrid_tenants.find_one({"id": tenant_id})
+    if not tenant:
+        raise HTTPException(404, "DistroGrid tenant not found")
+    if payload.status == "active" and tenant.get("kyb_status") != "verified":
+        raise HTTPException(409, "Verify KYB before activating this tenant")
+    update = {"status": payload.status, "status_reason": payload.reason, "updated_at": now_iso()}
+    await db.distrogrid_tenants.update_one({"id": tenant_id}, {"$set": update})
+    await audit(action=f"tenant.{payload.status}", actor=str(admin.get("_id") or admin.get("id")), tenant_id=tenant_id, target=tenant_id, before={"status": tenant.get("status")}, after=update, reason=payload.reason)
+    return {"id": tenant_id, **update}
+
+
+@router.patch("/admin/tenants/{tenant_id}/kyb")
+async def admin_update_tenant_kyb(tenant_id: str, payload: AdminTenantKybUpdate, request: Request):
+    admin = await require_admin(request, "distrogrid_tenants")
+    tenant = await db.distrogrid_tenants.find_one({"id": tenant_id})
+    if not tenant:
+        raise HTTPException(404, "DistroGrid tenant not found")
+    update = {"kyb_status": payload.status, "kyb_reason": payload.reason, "kyb_updated_at": now_iso(), "updated_at": now_iso()}
+    await db.distrogrid_tenants.update_one({"id": tenant_id}, {"$set": update})
+    await audit(action=f"tenant.kyb_{payload.status}", actor=str(admin.get("_id") or admin.get("id")), tenant_id=tenant_id, target=tenant_id, before={"kyb_status": tenant.get("kyb_status")}, after=update, reason=payload.reason)
+    return {"id": tenant_id, **update}
+
+
+@router.get("/admin/releases")
+async def admin_releases(request: Request, status: Optional[str] = None, tenant_id: Optional[str] = None, limit: int = Query(100, ge=1, le=500)):
+    await require_admin(request, "distrogrid_release_ops")
+    query: dict[str, Any] = {"distrogrid_tenant_id": {"$exists": True}}
+    if tenant_id:
+        query["distrogrid_tenant_id"] = tenant_id
+    if status:
+        query["status"] = status
+    rows = await db.releases.find(query).sort("updated_at", -1).limit(limit).to_list(limit)
+    tenant_ids = list({row.get("distrogrid_tenant_id") for row in rows if row.get("distrogrid_tenant_id")})
+    tenants = await db.distrogrid_tenants.find({"id": {"$in": tenant_ids}}, {"id": 1, "company_name": 1}).to_list(len(tenant_ids) or 1)
+    tenant_names = {row["id"]: row.get("company_name") for row in tenants}
+    return {"data": [{**release_projection(row), "tenant_name": tenant_names.get(row.get("distrogrid_tenant_id"), "Unknown tenant")} for row in rows]}
+
+
+@router.post("/admin/releases/{release_id}/action")
+async def admin_release_action(release_id: str, payload: AdminReleaseAction, request: Request, background_tasks: BackgroundTasks):
+    admin = await require_admin(request, "distrogrid_release_ops")
+    release = await db.releases.find_one({"id": release_id, "distrogrid_tenant_id": {"$exists": True}})
+    if not release:
+        raise HTTPException(404, "DistroGrid release not found")
+    timestamp = now_iso()
+    if payload.action == "rescan":
+        update = {"moderation_status": "PENDING", "status": "pending", "updated_at": timestamp}
+        if _moderation_runner and release.get("distrogrid_environment") != "test":
+            background_tasks.add_task(_moderation_runner, release_id)
+    elif payload.action == "request_fixes":
+        update = {"moderation_status": "NEEDS_FIXES", "status": "needs_fixes", "distrogrid_admin_reason": payload.reason, "updated_at": timestamp}
+    elif payload.action == "approve":
+        if not release_assets_complete(release) or not (release.get("metadata") or {}).get("rights_certified"):
+            raise HTTPException(422, "Artwork, track audio, and the rights declaration are required before approval")
+        if release.get("rights_hold") or release.get("verification_required") or release.get("licensing_status") in {"missing", "rejected"}:
+            raise HTTPException(409, "Resolve rights, verification, and licensing requirements before approval")
+        update = {"moderation_status": "APPROVED", "status": "approved", "distrogrid_admin_reason": payload.reason, "updated_at": timestamp}
+    else:
+        if release.get("delivery_status") not in {"failed", "rejected", "blocked"}:
+            raise HTTPException(409, "Only failed, rejected, or blocked deliveries can be retried")
+        update = {"delivery_status": "retry_queued", "delivery_retry_state": "queued", "distrogrid_admin_reason": payload.reason, "updated_at": timestamp}
+    await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": release["distrogrid_tenant_id"]}, {"$set": update})
+    actor = str(admin.get("_id") or admin.get("id"))
+    await audit(action=f"release.admin_{payload.action}", actor=actor, tenant_id=release["distrogrid_tenant_id"], target=release_id, before={"status": release.get("status"), "moderation_status": release.get("moderation_status"), "delivery_status": release.get("delivery_status")}, after=update, reason=payload.reason)
+    return {"id": release_id, **update}
+
+
+@router.get("/admin/api-customers")
+async def admin_api_customers(request: Request):
+    await require_admin(request, "distrogrid_developer")
+    tenants = await db.distrogrid_tenants.find({"api_plan": {"$ne": None}}).sort("created_at", -1).limit(500).to_list(500)
+    month = datetime.now(timezone.utc).strftime("%Y-%m")
+    result = []
+    for tenant in tenants:
+        usage = await db.distrogrid_api_usage.find_one({"tenant_id": tenant["id"], "month": month}) or {}
+        keys = await db.distrogrid_api_keys.find({"tenant_id": tenant["id"]}, {"key_hash": 0}).sort("created_at", -1).to_list(100)
+        webhooks = await db.distrogrid_webhooks.count_documents({"tenant_id": tenant["id"], "status": "active"})
+        result.append({"tenant": json_safe(tenant), "usage": int(usage.get("requests", 0)), "keys": [json_safe(key) for key in keys], "active_webhooks": webhooks})
+    return {"data": result, "month": month}
+
+
+@router.post("/admin/api-keys/{key_id}/revoke")
+async def admin_revoke_api_key(key_id: str, payload: AdminReasonRequest, request: Request):
+    admin = await require_admin(request, "distrogrid_developer")
+    key = await db.distrogrid_api_keys.find_one({"id": key_id})
+    if not key:
+        raise HTTPException(404, "DistroGrid API key not found")
+    update = {"status": "revoked", "revoked_at": now_iso(), "revoke_reason": payload.reason}
+    await db.distrogrid_api_keys.update_one({"id": key_id}, {"$set": update})
+    await audit(action="api_key.revoked", actor=str(admin.get("_id") or admin.get("id")), tenant_id=key.get("tenant_id"), target=key_id, before={"status": key.get("status")}, after=update, reason=payload.reason)
+    return {"id": key_id, **update}
+
+
+@router.get("/admin/pricing")
+async def admin_pricing(request: Request):
+    await require_admin(request, "distrogrid_pricing")
+    return {"portal": PORTAL_PLANS, "api": API_PLANS, "currency": "usd", "versioning": "Stripe prices are immutable; publish new price IDs and grandfather existing subscriptions."}
+
+
+@router.get("/admin/domains")
+async def admin_domains(request: Request):
+    await require_admin(request, "distrogrid_domains")
+    tenants = await db.distrogrid_tenants.find({"$or": [{"portal_slug": {"$ne": None}}, {"primary_domain": {"$ne": None}}, {"domains.0": {"$exists": True}}]}).sort("company_name", 1).limit(500).to_list(500)
+    return {"data": [{"tenant_id": row["id"], "company_name": row.get("company_name"), "portal_slug": row.get("portal_slug"), "primary_domain": row.get("primary_domain"), "domains": row.get("domains") or [], "branding": row.get("branding") or {}} for row in tenants]}
+
+
+@router.get("/admin/billing")
+async def admin_billing(request: Request):
+    await require_admin(request, "distrogrid_billing")
+    tenants = await db.distrogrid_tenants.find({"$or": [{"portal_plan": {"$ne": None}}, {"api_plan": {"$ne": None}}]}).sort("updated_at", -1).limit(500).to_list(500)
+    return {"data": [{"tenant_id": row["id"], "company_name": row.get("company_name"), "portal_plan": row.get("portal_plan"), "api_plan": row.get("api_plan"), "subscription_status": row.get("subscription_status") or "not_connected", "stripe_customer_id": row.get("stripe_customer_id"), "billing_email": row.get("billing_email"), "updated_at": row.get("updated_at")} for row in tenants]}
+
+
+@router.get("/admin/royalties")
+async def admin_royalties(request: Request, limit: int = Query(100, ge=1, le=500)):
+    await require_admin(request, "distrogrid_royalties")
+    statements = await db.distrogrid_statements.find({}).sort("period", -1).limit(limit).to_list(limit)
+    payout_requests = await db.distrogrid_payout_requests.find({}).sort("created_at", -1).limit(limit).to_list(limit)
+    return {"statements": [json_safe(row) for row in statements], "payout_requests": [json_safe(row) for row in payout_requests]}
+
+
+@router.get("/admin/audit")
+async def admin_audit_events(request: Request, tenant_id: Optional[str] = None, action: Optional[str] = None, limit: int = Query(100, ge=1, le=500)):
+    await require_admin(request, "distrogrid_audit")
+    query: dict[str, Any] = {}
+    if tenant_id:
+        query["tenant_id"] = tenant_id
+    if action:
+        query["action"] = {"$regex": action, "$options": "i"}
+    rows = await db.distrogrid_audit_events.find(query).sort("created_at", -1).limit(limit).to_list(limit)
+    return {"data": [json_safe(row) for row in rows]}
+
+
+@router.get("/admin/system-health")
+async def admin_system_health(request: Request):
+    await require_admin(request, "distrogrid_overview")
+    return {
+        "moderation_pending": await db.releases.count_documents({"distrogrid_tenant_id": {"$exists": True}, "moderation_status": {"$in": ["PENDING", "PROCESSING", "REVIEW"]}}),
+        "delivery_failures": await db.releases.count_documents({"distrogrid_tenant_id": {"$exists": True}, "delivery_status": {"$in": ["failed", "rejected"]}}),
+        "webhook_failures": await db.distrogrid_webhooks.count_documents({"failure_count": {"$gt": 0}}),
+        "pending_invitations": await db.distrogrid_invitations.count_documents({"status": "pending"}),
+        "api_keys_active": await db.distrogrid_api_keys.count_documents({"status": "active"}),
+        "updated_at": now_iso(),
+    }
+
+
+async def startup() -> None:
+    if db is None:
+        return
+    await db.distrogrid_users.create_index("email", unique=True)
+    await db.distrogrid_tenants.create_index("portal_slug", unique=True, partialFilterExpression={"portal_slug": {"$type": "string"}})
+    legacy_portals = await db.distrogrid_tenants.find({"portal_plan": {"$ne": None}, "$or": [{"portal_slug": None}, {"portal_slug": {"$exists": False}}]}).to_list(5000)
+    for tenant in legacy_portals:
+        base_slug = normalize_portal_slug(tenant.get("company_name")) or "label"
+        slug = base_slug
+        existing = await db.distrogrid_tenants.find_one({"portal_slug": slug})
+        if existing:
+            suffix = str(tenant.get("id") or uuid.uuid4()).replace("-", "")[:6]
+            slug = f"{base_slug[:41]}-{suffix}"
+        await db.distrogrid_tenants.update_one({"id": tenant["id"]}, {"$set": {"portal_slug": slug, "updated_at": now_iso()}})
+    await db.distrogrid_api_keys.create_index("key_hash", unique=True)
+    await db.distrogrid_idempotency.create_index([("tenant_id", 1), ("key", 1), ("operation", 1)], unique=True)
+    await db.distrogrid_audit_events.create_index([("tenant_id", 1), ("created_at", -1)])
+    await db.distrogrid_artists.create_index([("tenant_id", 1), ("owner_user_id", 1), ("normalized_name", 1)], unique=True)
+    await db.distrogrid_invitations.create_index("token_hash", unique=True)
+    await db.distrogrid_api_rate_windows.create_index("expires_at", expireAfterSeconds=0)
+    await db.releases.create_index([("distrogrid_tenant_id", 1), ("id", 1)])

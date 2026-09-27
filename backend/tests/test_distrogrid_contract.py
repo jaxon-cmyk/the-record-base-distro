@@ -1,0 +1,201 @@
+import ast
+from pathlib import Path
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SOURCE_PATH = REPO_ROOT / "backend" / "distrogrid_api.py"
+
+
+def module_constants():
+    tree = ast.parse(SOURCE_PATH.read_text(encoding="utf-8"))
+    result = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            if node.targets[0].id in {"PORTAL_PLANS", "API_PLANS", "API_SCOPES", "TENANT_PERMISSIONS"}:
+                result[node.targets[0].id] = ast.literal_eval(node.value)
+    return result
+
+
+def test_public_plan_prices_and_capacity_are_stable():
+    constants = module_constants()
+    assert constants["PORTAL_PLANS"]["starter"]["monthly"] == 79
+    assert constants["PORTAL_PLANS"]["pro"]["submissions"] == 2_000
+    assert constants["PORTAL_PLANS"]["scale"]["artists"] == 1_000
+    assert constants["API_PLANS"]["launch"]["monthly"] == 149
+    assert constants["API_PLANS"]["growth"]["requests"] == 250_000
+    assert constants["API_PLANS"]["scale"]["rpm"] == 1_000
+
+
+def test_each_account_plan_exposes_specific_feature_entitlements():
+    constants = module_constants()
+    assert "label_review" in constants["PORTAL_PLANS"]["starter"]["features"]
+    assert "artist_self_service" in constants["PORTAL_PLANS"]["pro"]["features"]
+    assert "api_keys" not in constants["PORTAL_PLANS"]["scale"]["features"]
+    assert "bulk_metadata" not in constants["PORTAL_PLANS"]["pro"]["features"]
+    assert "sso_scim" not in constants["PORTAL_PLANS"]["enterprise"]["features"]
+    assert "release_api" in constants["API_PLANS"]["launch"]["features"]
+    assert "signed_webhooks" in constants["API_PLANS"]["growth"]["features"]
+    assert "batch_operations" not in constants["API_PLANS"]["growth"]["features"]
+    assert "ddex_ingestion" not in constants["API_PLANS"]["enterprise"]["features"]
+    assert constants["PORTAL_PLANS"]["starter"]["staff"] == 3
+    assert constants["PORTAL_PLANS"]["pro"]["staff"] == 10
+    assert constants["API_PLANS"]["scale"]["keys"] == 25
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    assert '"entitlements": tenant_entitlements(tenant)' in source
+
+
+def test_distrogrid_api_is_separate_from_account_api_portal():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    scopes = module_constants()["API_SCOPES"]
+    assert 'public_api = APIRouter(prefix="/api/distrogrid/v1"' in source
+    assert "releases:write" in scopes
+    assert "royalties:read" in scopes
+    assert 'prefix = "dg_live_" if payload.environment == "live" else "dg_test_"' in source
+
+
+def test_distrogrid_uses_canonical_release_collection_only():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    assert "db.releases" in source
+    assert "distrogrid_tenant_id" in source
+    assert "NamespacedMongoDb" not in source
+    assert "distrogrid_releases" not in source
+
+
+def test_old_b2b_router_is_not_mounted():
+    source = (REPO_ROOT / "backend" / "server.py").read_text(encoding="utf-8")
+    assert "include_router(b2b_api.b2b_router)" not in source
+    assert "include_router(distrogrid_api.router)" in source
+
+
+def test_applications_capture_exact_plan_billing_and_capacity():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    assert 'portal_plan: Optional[Literal["starter", "pro", "scale", "enterprise"]]' in source
+    assert 'api_plan: Optional[Literal["launch", "growth", "scale", "enterprise"]]' in source
+    assert 'billing_cycle: Literal["monthly", "annual"]' in source
+    assert "expected_submissions: Optional[int]" in source
+    assert 'HTTPException(422, "Choose a white-label portal plan")' in source
+    assert 'HTTPException(422, "Choose a DistroGrid API plan")' in source
+
+
+def test_artist_identity_and_admin_invitation_contracts_are_tenant_scoped():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    assert '@router.get("/artists")' in source
+    assert '@router.post("/artists", status_code=201)' in source
+    assert '"owner_user_id": user["id"]' in source
+    assert '@router.post("/tenant/invitations", status_code=201)' in source
+    assert 'Depends(require_tenant_roles("owner", "admin"))' in source
+    assert '@router.post("/public/invitations/accept", status_code=201)' in source
+    assert 'result.pop("token_hash", None)' in source
+    assert 'query["distrogrid_submitter_id"] = owner_user_id' in source
+    assert 'query["distrogrid_submitter_id"] = user["id"]' in source
+    assert '@router.patch("/artists/{artist_id}")' in source
+    assert '**artist_identity_query(user)' in source
+    assert '@router.patch("/tenant/members/{member_id}")' in source
+    assert '@router.post("/tenant/invitations/{invitation_id}/cancel")' in source
+    assert 'STAFF_ROLES = {"owner", "admin", "staff", "reviewer", "finance", "support"}' in source
+    assert "enforce_staff_capacity" in source
+
+
+def test_release_upload_requires_trb_style_primary_assets_before_submission():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    assert '@router.post("/releases/{release_id}/artwork")' in source
+    assert '@router.post("/releases/{release_id}/tracks/{track_number}/audio")' in source
+    assert 'Artwork and audio for every track are required' in source
+    assert 'asset_uploader' in source
+    assert 'Confirm the rights declaration before submitting' in source
+
+
+def test_role_mutations_and_admin_control_center_are_server_enforced():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    assert 'ARTIST_WRITE_ROLES = ARTIST_ROLES | {"owner", "admin", "staff"}' in source
+    assert 'RELEASE_WRITE_ROLES = ARTIST_ROLES' in source
+    assert 'Artist management permission required' in source
+    assert 'Release editing permission required' in source
+    assert 'You cannot change your own role or suspend your own account' in source
+    assert 'Verify KYB before activating this tenant' in source
+    for route in [
+        '/admin/releases', '/admin/api-customers', '/admin/pricing', '/admin/domains',
+        '/admin/billing', '/admin/royalties', '/admin/audit', '/admin/system-health',
+    ]:
+        assert route in source
+
+
+def test_tenant_permissions_and_self_service_api_keys_are_enforced():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    constants = module_constants()
+    assert "releases:approve" in constants["TENANT_PERMISSIONS"]
+    assert "team:manage" in constants["TENANT_PERMISSIONS"]
+    assert "api:manage" in constants["TENANT_PERMISSIONS"]
+    assert '"reviewer": {"releases:view", "releases:approve"}' in source
+    assert 'require_tenant_permission(user, "releases:approve")' in source
+    assert 'require_tenant_permission(user, "team:manage")' in source
+    assert '@router.get("/tenant/api-keys")' in source
+    assert '@router.post("/tenant/api-keys", status_code=201)' in source
+    assert '@router.post("/tenant/api-keys/{key_id}/revoke")' in source
+
+
+def test_tenant_staff_can_only_review_the_submission_queue():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    ui = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "DistroGridApp.js").read_text(encoding="utf-8")
+    assert '"owner": TENANT_PERMISSIONS - {"releases:create"}' in source
+    assert '"admin": TENANT_PERMISSIONS - {"releases:create"}' in source
+    assert '"staff": {"releases:view", "releases:approve", "artists:manage"}' in source
+    assert 'RELEASE_WRITE_ROLES = ARTIST_ROLES' in source
+    assert 'permissions.discard("releases:create")' in source
+    assert 'queue_only=not owner_user_id' in source
+    assert 'release.get("distrogrid_label_status") != "submitted"' in source
+    assert 'decision: Literal["approve", "request_changes", "reject"]' in source
+    assert 'A reason is required for this decision' in source
+    assert 'const canCreateRelease = user => isArtistAccount(user)' in ui
+    assert "const title=artistAccount?'Releases':'Release queue'" in ui
+    assert "decide('reject')" in ui
+
+
+def test_admin_tenant_setup_uses_one_time_owner_onboarding():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    assert "setup_token = secrets.token_urlsafe(40)" in source
+    assert '"role": "owner", "permissions": normalized_permissions("owner")' in source
+    assert '"artist_signup_enabled": payload.artist_signup_enabled' in source
+    assert '"label_review_required": payload.label_review_required' in source
+    assert '"warning": "The owner setup link is shown once."' in source
+
+
+def test_admin_tenant_setup_supports_email_or_manual_live_onboarding():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    frontend = (REPO_ROOT / "frontend" / "src" / "pages" / "admin" / "DistroGrid.js").read_text(encoding="utf-8")
+    assert 'onboarding_method: Literal["email", "manual"] = "email"' in source
+    assert 'status: Literal["active"] = "active"' in source
+    assert 'email_sender=send_notification_email' in (REPO_ROOT / "backend" / "server.py").read_text(encoding="utf-8")
+    assert '"setup_url": setup_url, "setup_email": setup_email' in source
+    assert "Create login for them" in frontend
+    assert "Email secure setup" in frontend
+    assert "environment:'live'" in frontend
+    assert "Create live tenant" in frontend
+
+
+def test_tenant_portal_slug_routing_and_custom_domain_controls_are_wired():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    app = (REPO_ROOT / "frontend" / "src" / "App.js").read_text(encoding="utf-8")
+    portal = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "DistroGridApp.js").read_text(encoding="utf-8")
+    admin = (REPO_ROOT / "frontend" / "src" / "pages" / "admin" / "DistroGrid.js").read_text(encoding="utf-8")
+    assert '@router.get("/public/portal-context/by-slug/{portal_slug}")' in source
+    assert '@router.patch("/tenant/portal-slug")' in source
+    assert '@router.post("/tenant/portal-domain")' in source
+    assert '@router.put("/admin/tenants/{tenant_id}/portal-slug")' in source
+    assert 'payload.portal_slug' in source and 'route_tenant.get("id") != tenant.get("id")' in source
+    assert 'getDistroGridPortalBySlug(distroGridPathSlug)' in app
+    assert 'const portalBasePath = window.location.pathname.toLowerCase().startsWith(`/distrogrid/${distroGridPathSlug}`)' in app
+    assert 'BrowserRouter basename={portalBasePath}' in app
+    assert 'window.location.pathname.match(/^\/(?!pricing' in app
+    assert 'portal_slug:portal?.portal_slug||undefined' in portal
+    assert '`${newPrefix}${pathname' in portal
+    assert '"artist_login_path": "/login"' in source
+    assert 'Drop artwork and audio files here' in portal
+    assert "document.addEventListener('drop',drop)" in portal
+    assert 'query = {"id": release_id, "distrogrid_tenant_id": tenant_id}' in source
+    assert 'query["distrogrid_submitter_id"] = user["id"]' in source
+    assert 'artistCanSeeAdminLinks' not in portal
+    assert 'TRB moderation' not in portal
+    assert 'TRB-STYLE UPLOAD' not in portal
+    assert 'Request custom domain' in portal
+    assert 'Portal URL name' in admin and 'Set portal URL' in admin

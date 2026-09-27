@@ -135,11 +135,9 @@ client = AsyncIOMotorClient(
 db = client[os.environ['DB_NAME']]
 
 try:
-    from backend import b2b_api
+    from backend import distrogrid_api
 except ImportError:
-    import b2b_api
-
-b2b_api.attach_db(db)
+    import distrogrid_api
 
 # JWT Config
 JWT_ALGORITHM = "HS256"
@@ -1245,6 +1243,7 @@ DEFAULT_CORS_ORIGINS = (
     "https://status.therecordbase.com",
     "https://store.therecordbase.com",
     "https://admin.therecordbase.com",
+    "https://distrogrid.therecordbase.com",
     "https://jaxonwestmusic.com",
     "https://www.jaxonwestmusic.com",
     "http://localhost:3000",
@@ -1325,6 +1324,17 @@ async def is_allowed_request_origin(origin: str) -> bool:
             {"custom_portal_domain": hostname, "active": {"$ne": False}},
             {"_id": 1},
         )
+        if not site:
+            site = await db.distrogrid_tenants.find_one(
+                {
+                    "status": {"$in": ["active", "sandbox"]},
+                    "$or": [
+                        {"primary_domain": hostname},
+                        {"domains": {"$elemMatch": {"hostname": hostname, "status": "verified"}}},
+                    ],
+                },
+                {"_id": 1},
+            )
     except Exception as exc:
         logger.warning("Custom portal origin lookup failed for %s: %s", hostname, exc)
         return False
@@ -1332,7 +1342,7 @@ async def is_allowed_request_origin(origin: str) -> bool:
 
 
 class LabelSiteCORSMiddleware:
-    """Allow configured origins plus exact active label-site portal domains."""
+    """Allow configured origins plus exact active white-label portal domains."""
 
     def __init__(
         self,
@@ -26782,6 +26792,16 @@ ADMIN_PANEL_ROLE_ACCESS = {
     "needs_attention": {"owner", "coo", "cao", "aceo", "acoo", "cro", "cco", "admin", "qc_officer", "support_agent"},
     "artist_awards": {"owner", "coo", "cao", "aceo", "acoo", "cmo", "cro", "admin"},
     "social": {"owner", "coo", "cao", "aceo", "acoo", "cmo", "cro", "cco", "admin", "qc_officer", "support_agent"},
+    "distrogrid_overview": {"owner", "coo", "cao", "aceo", "acoo", "cto", "cfo", "cro", "admin", "qc_officer", "support_agent"},
+    "distrogrid_applications": {"owner", "coo", "cao", "aceo", "acoo", "cro", "admin", "support_agent"},
+    "distrogrid_tenants": {"owner", "coo", "cao", "aceo", "acoo", "cto", "cro", "admin"},
+    "distrogrid_release_ops": {"owner", "coo", "cao", "aceo", "acoo", "cro", "admin", "qc_officer"},
+    "distrogrid_developer": {"owner", "coo", "cao", "aceo", "acoo", "cto", "admin"},
+    "distrogrid_pricing": {"owner", "coo", "aceo", "acoo", "cfo"},
+    "distrogrid_billing": {"owner", "coo", "aceo", "acoo", "cfo", "admin"},
+    "distrogrid_domains": {"owner", "coo", "cao", "aceo", "acoo", "cto", "admin"},
+    "distrogrid_royalties": {"owner", "coo", "aceo", "acoo", "cfo", "admin"},
+    "distrogrid_audit": {"owner", "coo", "cao", "aceo", "acoo", "cto"},
 }
 
 ADMIN_PANEL_KEYS = set(ADMIN_PANEL_ROLE_ACCESS.keys())
@@ -74223,9 +74243,117 @@ async def get_public_site_status():
         "stale": bool(status_warnings),
     }
 
-# Include router
+async def resolve_distrogrid_admin(request: Request, permission: str) -> dict:
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, permission)
+    return admin
+
+
+async def store_distrogrid_release_asset(
+    asset_type: str,
+    release: dict,
+    user: dict,
+    *,
+    file: UploadFile,
+    track_number: Optional[int] = None,
+) -> dict:
+    """Store tenant-scoped DistroGrid assets with canonical upload validation."""
+    release_id = str(release.get("id") or "")
+    if not release_id or release.get("distrogrid_tenant_id") != user.get("tenant_id"):
+        raise HTTPException(status_code=404, detail="Release not found")
+    upload_id = uuid.uuid4().hex
+    uploaded_at = datetime.now(timezone.utc).isoformat()
+    if asset_type == "artwork":
+        extension = validate_upload_file(
+            file,
+            allowed_extensions={"jpg", "jpeg", "png", "webp"},
+            max_bytes=15 * 1024 * 1024,
+            label="Artwork",
+        )
+        content = await file.read()
+        if len(content) > 15 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Artwork exceeds the 15MB upload limit")
+        validate_upload_content_signature(content[:512], extension, label="Artwork")
+        path = ARTWORK_UPLOAD_DIR / f"{release_id}_artwork.dg-{upload_id}.{extension}"
+        path.write_bytes(content)
+        result = await db.releases.update_one(
+            {"id": release_id, "distrogrid_tenant_id": user["tenant_id"]},
+            {"$set": {
+                "artwork_path": str(path), "artwork_original_filename": file.filename,
+                "artwork_size_bytes": len(content), "artwork_uploaded_at": uploaded_at,
+                "distrogrid_last_editor": user["id"], "updated_at": uploaded_at,
+            }},
+        )
+        if not result.matched_count:
+            remove_file_if_exists(path)
+            raise HTTPException(status_code=409, detail="Release changed while artwork was uploading")
+        for candidate in get_artwork_file_candidates(release_id):
+            if candidate != path:
+                remove_file_if_exists(candidate)
+        return {"message": "Artwork uploaded", "url": build_public_upload_url(str(path)), "filename": file.filename, "size_bytes": len(content)}
+
+    if asset_type != "audio" or not track_number:
+        raise HTTPException(status_code=400, detail="Unsupported DistroGrid asset type")
+    tracks = release.get("tracks") or []
+    if track_number < 1 or track_number > len(tracks):
+        raise HTTPException(status_code=404, detail="Track not found")
+    extension = validate_upload_file(
+        file,
+        allowed_extensions={"wav", "mp3", "flac", "m4a"},
+        max_bytes=AUDIO_UPLOAD_MAX_BYTES,
+        label="Audio file",
+    )
+    base_path = get_track_audio_file_path(release_id, track_number, extension)
+    path = base_path.with_name(f"{base_path.stem}.dg-{upload_id}{base_path.suffix}")
+    temp_path = path.with_name(f"{path.name}.part")
+    try:
+        bytes_written = await stream_upload_file_to_path(
+            file,
+            temp_path,
+            max_bytes=AUDIO_UPLOAD_MAX_BYTES,
+            chunk_size=UPLOAD_STREAM_CHUNK_SIZE_BYTES,
+            size_error_detail="Audio file exceeds the 1GB upload limit",
+            extension=extension,
+            label="Audio file",
+        )
+        os.replace(temp_path, path)
+    except Exception:
+        remove_file_if_exists(temp_path)
+        raise
+    track_index = track_number - 1
+    result = await db.releases.update_one(
+        {"id": release_id, "distrogrid_tenant_id": user["tenant_id"]},
+        {"$set": {
+            f"tracks.{track_index}.audio_path": str(path),
+            f"tracks.{track_index}.audio_url": build_track_audio_url(release_id, track_number),
+            f"tracks.{track_index}.audio_uploaded": True,
+            f"tracks.{track_index}.audio_original_filename": file.filename,
+            f"tracks.{track_index}.audio_size_bytes": bytes_written,
+            f"tracks.{track_index}.audio_uploaded_at": uploaded_at,
+            "distrogrid_last_editor": user["id"], "updated_at": uploaded_at,
+        }},
+    )
+    if not result.matched_count:
+        remove_file_if_exists(path)
+        raise HTTPException(status_code=409, detail="Release changed while audio was uploading")
+    for candidate in get_track_audio_file_candidates(release_id, track_number):
+        if candidate != path:
+            remove_file_if_exists(candidate)
+    return {"message": "Track audio uploaded", "url": build_track_audio_url(release_id, track_number), "filename": file.filename, "size_bytes": bytes_written}
+
+
+distrogrid_api.configure(
+    db,
+    moderation_runner=run_release_moderation_pipeline,
+    admin_resolver=resolve_distrogrid_admin,
+    asset_uploader=store_distrogrid_release_asset,
+    email_sender=send_notification_email,
+)
+
+# Include routers. DistroGrid owns the replacement tenant platform.
 app.include_router(api_router)
-app.include_router(b2b_api.b2b_router)
+app.include_router(distrogrid_api.router)
+app.include_router(distrogrid_api.public_api)
 
 # CORS
 app.add_middleware(
@@ -74397,7 +74525,7 @@ async def startup():
         await restore_manual_override_queue_releases_to_export_queue()
         await seed_admin()
         await seed_help_articles()
-        await b2b_api.startup_b2b()
+        await distrogrid_api.startup()
         if CHROMAPRINT_ENABLE_AUTO_RECONCILIATION and (_catalog_reconciliation_task is None or _catalog_reconciliation_task.done()):
             _catalog_reconciliation_task = asyncio.create_task(_catalog_reconciliation_loop())
         elif not CHROMAPRINT_ENABLE_AUTO_RECONCILIATION:
@@ -74477,5 +74605,4 @@ async def shutdown():
             pass
     _release_date_risk_email_task = None
     release_background_worker_lock()
-    await b2b_api.shutdown_b2b()
     client.close()

@@ -89,6 +89,7 @@ const LabelBrandingFeature = lazy(() => import("./pages/features/LabelBrandingFe
 const BulkUploadFeature = lazy(() => import("./pages/features/BulkUploadFeature"));
 const SupportStatusFeature = lazy(() => import("./pages/features/SupportStatusFeature"));
 const B2BApp = lazy(() => import("./b2b/App"));
+const DistroGridApp = lazy(() => import("./distrogrid/DistroGridApp"));
 const SafeBasePanel = lazy(() => import("./alarm/SafeBasePanel"));
 
 // Onboarding
@@ -159,6 +160,7 @@ const AdminStaff = lazy(() => import("./pages/admin/Staff"));
 const RocketChatStaff = lazy(() => import("./pages/admin/RocketChatStaff"));
 const AdminSiteStaff = lazy(() => import("./pages/admin/SiteStaff"));
 const AdminAccountManagers = lazy(() => import("./pages/admin/AccountManagers"));
+const AdminDistroGrid = lazy(() => import("./pages/admin/DistroGrid"));
 const AdminUsers = lazy(() => import("./pages/admin/Users"));
 const AdminLyrics = lazy(() => import("./pages/admin/Lyrics"));
 const AdminCareers = lazy(() => import("./pages/admin/Careers"));
@@ -517,9 +519,53 @@ function CoreApp() {
   const isB2BHost =
     typeof window !== 'undefined' &&
     window.location.hostname.toLowerCase().startsWith('b2b.');
+  const isDistroGridHost =
+    typeof window !== 'undefined' &&
+    window.location.hostname.toLowerCase().startsWith('distrogrid.');
+  const distroGridLookupHost = getCurrentHostname();
+  const shouldCheckDistroGridTenant = !isDistroGridHost && shouldLookupWhiteLabelPortalByHost(distroGridLookupHost);
+  const [distroGridTenantPortal, setDistroGridTenantPortal] = useState(null);
+  const [distroGridTenantCheckLoading, setDistroGridTenantCheckLoading] = useState(shouldCheckDistroGridTenant);
+  const distroGridPathMatch = typeof window !== 'undefined'
+    ? window.location.pathname.match(/^\/distrogrid\/([a-z0-9]+(?:-[a-z0-9]+)*)(?=\/|$)/i)
+      || (isDistroGridHost ? window.location.pathname.match(/^\/(?!pricing(?:\/|$)|developers(?:\/|$)|apply(?:\/|$)|signin(?:\/|$)|signup(?:\/|$)|login(?:\/|$)|admin(?:\/|$)|workspace(?:\/|$)|api(?:\/|$)|demo(?:\/|$)|preview(?:\/|$))([a-z0-9]+(?:-[a-z0-9]+)*)(?=\/|$)/i) : null)
+    : null;
+  const distroGridPathSlug = distroGridPathMatch?.[1]?.toLowerCase() || '';
+  const [distroGridPathPortal, setDistroGridPathPortal] = useState(null);
+  const [distroGridPathLoading, setDistroGridPathLoading] = useState(Boolean(distroGridPathSlug));
   const isAlarmPath =
     typeof window !== 'undefined' &&
     (window.location.pathname === '/alarm' || window.location.pathname.startsWith('/alarm/'));
+
+  useEffect(() => {
+    if (!shouldCheckDistroGridTenant || !distroGridLookupHost) {
+      setDistroGridTenantPortal(null);
+      setDistroGridTenantCheckLoading(false);
+      return undefined;
+    }
+    let active = true;
+    setDistroGridTenantCheckLoading(true);
+    publicAPI.getDistroGridPortalByHost(distroGridLookupHost)
+      .then(({ data }) => { if (active) setDistroGridTenantPortal(data || null); })
+      .catch(() => { if (active) setDistroGridTenantPortal(null); })
+      .finally(() => { if (active) setDistroGridTenantCheckLoading(false); });
+    return () => { active = false; };
+  }, [distroGridLookupHost, shouldCheckDistroGridTenant]);
+
+  useEffect(() => {
+    if (!distroGridPathSlug) {
+      setDistroGridPathPortal(null);
+      setDistroGridPathLoading(false);
+      return undefined;
+    }
+    let active = true;
+    setDistroGridPathLoading(true);
+    publicAPI.getDistroGridPortalBySlug(distroGridPathSlug)
+      .then(({ data }) => { if (active) setDistroGridPathPortal(data || null); })
+      .catch(() => { if (active) setDistroGridPathPortal(null); })
+      .finally(() => { if (active) setDistroGridPathLoading(false); });
+    return () => { active = false; };
+  }, [distroGridPathSlug]);
 
   useEffect(() => {
     let active = true;
@@ -589,16 +635,35 @@ function CoreApp() {
     return <Maintenance message={maintenanceState.message} />;
   }
 
-  if (isB2BHost) {
+  if (distroGridTenantCheckLoading) {
+    return <RouteLoadingFallback />;
+  }
+
+  if (distroGridPathSlug) {
+    if (distroGridPathLoading) return <RouteLoadingFallback />;
+    if (!distroGridPathPortal) return <div className="min-h-screen bg-white flex items-center justify-center p-6 text-center"><div><h1 className="text-2xl font-semibold text-slate-900">Portal not found</h1><p className="mt-2 text-slate-500">Check the portal URL or contact The Record Base.</p></div></div>;
+    const portalBasePath = window.location.pathname.toLowerCase().startsWith(`/distrogrid/${distroGridPathSlug}`) ? `/distrogrid/${distroGridPathSlug}` : `/${distroGridPathSlug}`;
+    return <AppErrorBoundary><BrowserRouter basename={portalBasePath}><Suspense fallback={<RouteLoadingFallback />}><DistroGridApp initialPortalContext={distroGridPathPortal} portalSlug={distroGridPathSlug} /></Suspense></BrowserRouter></AppErrorBoundary>;
+  }
+
+  if (isDistroGridHost || distroGridTenantPortal) {
     return (
       <AppErrorBoundary>
         <BrowserRouter>
           <Suspense fallback={<RouteLoadingFallback />}>
-            <B2BApp />
+            <DistroGridApp initialPortalContext={distroGridTenantPortal} />
           </Suspense>
         </BrowserRouter>
       </AppErrorBoundary>
     );
+  }
+
+  if (isB2BHost) {
+    if (typeof window !== 'undefined' && !['localhost', '127.0.0.1'].includes(window.location.hostname)) {
+      window.location.replace(`https://distrogrid.therecordbase.com${window.location.pathname}${window.location.search}`);
+      return <RouteLoadingFallback />;
+    }
+    return <AppErrorBoundary><BrowserRouter><Suspense fallback={<RouteLoadingFallback />}><B2BApp /></Suspense></BrowserRouter></AppErrorBoundary>;
   }
 
   if (isAlarmPath) {
@@ -1117,6 +1182,7 @@ function CoreApp() {
               <AdminCareers />
             </AdminRoute>
           } />
+          <Route path="/admin/distrogrid" element={<AdminRoute requiredRoles={adminPanelRoles.distroGrid}><AdminDistroGrid /></AdminRoute>} />
           <Route path="/admin/users" element={
             <AdminRoute requiredRoles={adminPanelRoles.users}>
               <AdminUsers />
