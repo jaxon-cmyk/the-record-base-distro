@@ -484,6 +484,11 @@ class PayoutRequest(BaseModel):
     amount_cents: int = Field(ge=1, le=100_000_000)
 
 
+class ExistingTrbCatalogTransferRequest(BaseModel):
+    confirmation: Literal["IMPORT"]
+    release_ids: list[str] = Field(min_length=1, max_length=100)
+
+
 class ReleaseCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     primary_artists: list[str] = Field(min_length=1)
@@ -1302,8 +1307,83 @@ async def create_canonical_release(tenant_id: str, actor_id: str, payload: Relea
 async def tenant_releases(limit: int = Query(50, ge=1, le=100), after: Optional[str] = None, user=Depends(current_user)):
     require_tenant_permission(user, "releases:view")
     owner_user_id = user["id"] if user.get("role") in ARTIST_ROLES else None
-    rows = await list_tenant_releases(user["tenant_id"], limit=limit, after=after, owner_user_id=owner_user_id, queue_only=not owner_user_id)
+    # Artists stay restricted to their own releases. Tenant staff can browse the
+    # complete tenant catalog; the release-queue UI filters submitted records.
+    rows = await list_tenant_releases(user["tenant_id"], limit=limit, after=after, owner_user_id=owner_user_id, queue_only=False)
     return {"data": rows, "next_cursor": rows[-1]["id"] if len(rows) == limit else None}
+
+
+def existing_trb_catalog_query(source_user: dict) -> dict:
+    """Limit catalog linking to releases owned by the authenticated email match."""
+    source_id = source_user.get("_id")
+    candidates = [value for value in (source_id, str(source_id or "").strip()) if value not in (None, "")]
+    return {"status": {"$ne": "deleted"}, "$or": [{"user_id": value} for value in candidates]}
+
+
+async def existing_trb_catalog_for_portal_user(user: dict) -> tuple[Optional[dict], list[dict]]:
+    email = str(user.get("email") or "").strip().lower()
+    if not email:
+        return None, []
+    source_user = await db.users.find_one({"email": email})
+    if not source_user:
+        return None, []
+    releases = await db.releases.find(
+        existing_trb_catalog_query(source_user),
+        {"_id": 0, "id": 1, "title": 1, "primary_artists": 1, "release_date": 1, "status": 1, "upc": 1, "distrogrid_tenant_id": 1},
+    ).sort("created_at", -1).limit(1000).to_list(1000)
+    return source_user, releases
+
+
+@router.get("/catalog-transfer/preview")
+async def preview_existing_trb_catalog(user=Depends(current_user)):
+    require_role(user, ARTIST_ROLES, "Only an artist can link their existing TRB catalog")
+    require_tenant_permission(user, "releases:create")
+    source_user, releases = await existing_trb_catalog_for_portal_user(user)
+    eligible = [release for release in releases if not release.get("distrogrid_tenant_id") or release.get("distrogrid_tenant_id") == user["tenant_id"]]
+    return {
+        "matched_account": bool(source_user),
+        "available_count": len(eligible),
+        "already_linked_count": sum(1 for release in eligible if release.get("distrogrid_tenant_id") == user["tenant_id"]),
+        "unavailable_count": len(releases) - len(eligible),
+        "releases": [{key: value for key, value in release.items() if key != "distrogrid_tenant_id"} for release in eligible[:100]],
+    }
+
+
+@router.post("/catalog-transfer/import")
+async def import_existing_trb_catalog(payload: ExistingTrbCatalogTransferRequest, request: Request, user=Depends(current_user)):
+    """Link selected, user-owned canonical records to this portal without copying them."""
+    require_role(user, ARTIST_ROLES, "Only an artist can link their existing TRB catalog")
+    require_tenant_permission(user, "releases:create")
+    source_user, releases = await existing_trb_catalog_for_portal_user(user)
+    if not source_user:
+        raise HTTPException(404, "No existing TRB account was found for this portal email")
+    requested = {value.strip() for value in payload.release_ids if value and value.strip()}
+    eligible = {release.get("id"): release for release in releases if release.get("id") and not release.get("distrogrid_tenant_id")}
+    selected = [eligible[release_id] for release_id in requested if release_id in eligible]
+    if not selected:
+        raise HTTPException(409, "Choose one or more releases that are available to link")
+    if len(selected) != len(requested):
+        raise HTTPException(409, "One or more selected releases are already linked to another portal")
+    timestamp = now_iso()
+    for release in selected:
+        result = await db.releases.update_one(
+            {"id": release["id"], "$or": [{"distrogrid_tenant_id": {"$exists": False}}, {"distrogrid_tenant_id": None}]},
+            {"$set": {
+                "distrogrid_tenant_id": user["tenant_id"],
+                "distrogrid_submitter_id": user["id"],
+                "distrogrid_label_status": "migrated",
+                "distrogrid_migration": {"source": "existing_trb_account", "imported_by": user["id"], "imported_at": timestamp},
+                "updated_at": timestamp,
+            }},
+        )
+        if not result.matched_count:
+            raise HTTPException(409, "A selected release changed while this import was being prepared. Refresh and try again.")
+    await audit(
+        action="catalog.existing_trb_linked",
+        actor=user["id"], tenant_id=user["tenant_id"], target=str(source_user.get("_id") or ""),
+        after={"linked_releases": len(selected)}, request_id=request.headers.get("x-request-id"),
+    )
+    return {"linked_releases": len(selected), "message": "Selected TRB releases are now linked to this portal."}
 
 
 @router.post("/releases", status_code=201)
@@ -1336,8 +1416,6 @@ def release_assets_complete(release: dict) -> bool:
 async def get_release(release_id: str, user=Depends(current_user)):
     require_tenant_permission(user, "releases:view")
     release = await scoped_release(release_id, user["tenant_id"], user)
-    if user.get("role") not in ARTIST_ROLES and release.get("distrogrid_label_status") != "submitted":
-        raise HTTPException(404, "Release is not awaiting label review")
     return release_projection(release)
 
 

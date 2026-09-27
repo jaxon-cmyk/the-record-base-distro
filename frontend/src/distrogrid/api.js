@@ -14,6 +14,8 @@ export const login = (payload) => distroGridApi.post('/auth/login', payload);
 export const logout = () => distroGridApi.post('/auth/logout');
 export const getMe = () => distroGridApi.get('/me');
 export const getReleases = () => distroGridApi.get('/releases');
+export const previewExistingTrbCatalog = () => distroGridApi.get('/catalog-transfer/preview');
+export const importExistingTrbCatalog = (payload) => distroGridApi.post('/catalog-transfer/import', payload);
 export const createRelease = (payload) => distroGridApi.post('/releases', payload);
 export const updateRelease = (id, payload) => distroGridApi.patch(`/releases/${id}`, payload);
 export const submitRelease = (id) => distroGridApi.post(`/releases/${id}/submit-to-label`);
