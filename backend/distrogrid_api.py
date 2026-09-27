@@ -7,11 +7,13 @@ The module deliberately stores DistroGrid ownership on the canonical TRB
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Awaitable, Callable, Literal, Optional
 
 import bcrypt
@@ -73,6 +75,8 @@ ARTIST_WRITE_ROLES = ARTIST_ROLES | {"owner", "admin", "staff"}
 RELEASE_WRITE_ROLES = ARTIST_ROLES
 MATERIAL_FIELDS = {"title", "primary_artists", "label_name", "release_date", "tracks", "territories", "selected_delivery_stores", "copyright"}
 LOCKED_RELEASE_STATES = {"approved", "delivering", "delivered", "live", "submitted_to_provider", "rejected"}
+DOMAIN_CNAME_TARGET = os.getenv("DISTROGRID_DOMAIN_CNAME_TARGET", "wl.therecordbase.com").strip().lower().rstrip(".")
+DOMAIN_QUEUE_DIR = Path(os.getenv("DISTROGRID_DOMAIN_QUEUE_DIR", "/var/lib/therecordbase/distrogrid-domain-queue"))
 
 
 def configure(mongo_db, *, moderation_runner=None, admin_resolver=None, asset_uploader=None, email_sender=None) -> None:
@@ -111,6 +115,46 @@ def tenant_has_hostname(tenant: dict, hostname: str) -> bool:
         host == normalize_hostname(entry.get("hostname")) and entry.get("status") == "verified"
         for entry in (tenant.get("domains") or []) if isinstance(entry, dict)
     )
+
+
+def domain_connection_instructions(hostname: str) -> dict:
+    """Return the exact, registrar-neutral DNS directions for a portal hostname."""
+    host = normalize_hostname(hostname)
+    return {
+        "hostname": host,
+        "record_type": "CNAME",
+        # DNS hosts are shown in full so labels such as
+        # ``artists.portal.example.com`` cannot be shortened incorrectly.
+        "record_name": host,
+        "record_value": DOMAIN_CNAME_TARGET,
+        "record_target": DOMAIN_CNAME_TARGET,
+        "requirements": [
+            "Create this record at the DNS provider for your domain.",
+            "Use a subdomain such as portal.yourlabel.com; apex domains are not supported by this CNAME workflow.",
+            "If your provider supports proxying, set this record to DNS-only while DistroGrid verifies it and issues HTTPS.",
+        ],
+        "automation": "DistroGrid checks DNS automatically, then creates and renews a Let's Encrypt TLS certificate after the CNAME resolves.",
+    }
+
+
+def enqueue_domain_provisioning(tenant_id: str, hostname: str) -> None:
+    """Atomically hand an allowlisted tenant hostname to the root-only provisioner."""
+    host = normalize_hostname(hostname)
+    if not tenant_id or not host:
+        raise ValueError("Tenant and hostname are required for domain provisioning")
+    DOMAIN_QUEUE_DIR.mkdir(parents=True, exist_ok=True)
+    request_id = hashlib.sha256(f"{tenant_id}:{host}".encode()).hexdigest()[:32]
+    destination = DOMAIN_QUEUE_DIR / f"{request_id}.json"
+    temporary = DOMAIN_QUEUE_DIR / f".{request_id}.{secrets.token_hex(8)}.tmp"
+    temporary.write_text(json.dumps({
+        "version": 1,
+        "request_id": request_id,
+        "tenant_id": tenant_id,
+        "hostname": host,
+        "cname_target": DOMAIN_CNAME_TARGET,
+        "requested_at": now_iso(),
+    }, separators=(",", ":")), encoding="utf-8")
+    os.replace(temporary, destination)
 
 
 def json_safe(document: Optional[dict]) -> Optional[dict]:
@@ -302,6 +346,15 @@ class PortalSlugUpdate(BaseModel):
 
 class PortalDomainRequest(BaseModel):
     hostname: str = Field(min_length=4, max_length=255)
+
+
+class DomainProvisioningResult(BaseModel):
+    """Status posted by the local, root-owned domain provisioner only."""
+
+    hostname: str = Field(min_length=4, max_length=255)
+    state: Literal["dns_pending", "provisioning", "active", "error"]
+    detail: Optional[str] = Field(default=None, max_length=1000)
+    certificate_expires_at: Optional[str] = Field(default=None, max_length=80)
 
 
 class TenantMemberCreate(BaseModel):
@@ -589,10 +642,113 @@ async def request_portal_domain(payload: PortalDomainRequest, request: Request, 
     if not tenant.get("portal_plan"):
         raise HTTPException(409, "A white-label portal plan is required to connect a custom domain")
     domains = [entry for entry in (tenant.get("domains") or []) if normalize_hostname(entry.get("hostname")) != host]
-    domains.append({"hostname": host, "status": "pending", "requested_by": user["id"], "updated_at": now_iso()})
+    instructions = domain_connection_instructions(host)
+    domains.append({
+        "hostname": host,
+        "status": "pending",
+        "dns_status": "pending",
+        "certificate_status": "waiting_for_dns",
+        "cname_target": DOMAIN_CNAME_TARGET,
+        "instructions": instructions,
+        "requested_by": user["id"],
+        "updated_at": now_iso(),
+    })
     await db.distrogrid_tenants.update_one({"id": tenant_id}, {"$set": {"domains": domains, "updated_at": now_iso()}})
-    await audit(action="tenant.domain.requested", actor=user["id"], tenant_id=tenant_id, target=host, after={"status": "pending"}, request_id=request.headers.get("x-request-id"))
-    return {"hostname": host, "status": "pending", "message": "Domain request sent to The Record Base for DNS verification."}
+    try:
+        enqueue_domain_provisioning(tenant_id, host)
+    except (OSError, ValueError) as exc:
+        for entry in domains:
+            if normalize_hostname(entry.get("hostname")) == host:
+                entry.update({"certificate_status": "error", "last_error": "Automatic domain setup is temporarily unavailable.", "updated_at": now_iso()})
+        await db.distrogrid_tenants.update_one({"id": tenant_id}, {"$set": {"domains": domains, "updated_at": now_iso()}})
+        await audit(action="tenant.domain.request_failed", actor=user["id"], tenant_id=tenant_id, target=host, after={"status": "error"}, reason=str(exc)[:300], request_id=request.headers.get("x-request-id"))
+        raise HTTPException(503, "Automatic domain setup is temporarily unavailable. Please try again shortly.")
+    await audit(action="tenant.domain.requested", actor=user["id"], tenant_id=tenant_id, target=host, after={"status": "pending", "cname_target": DOMAIN_CNAME_TARGET}, request_id=request.headers.get("x-request-id"))
+    return {
+        "hostname": host,
+        "status": "pending",
+        "instructions": instructions,
+        "message": "Add the CNAME record below. DistroGrid will verify DNS and issue HTTPS automatically.",
+    }
+
+
+@router.post("/tenant/portal-domain/check")
+async def check_portal_domain(payload: PortalDomainRequest, request: Request, user=Depends(require_tenant_roles("owner", "admin"))):
+    """Queue an immediate, safe recheck after the customer updates DNS."""
+    host = normalize_hostname(payload.hostname)
+    tenant_id = user["tenant_id"]
+    tenant = await db.distrogrid_tenants.find_one({"id": tenant_id})
+    if not tenant:
+        raise HTTPException(404, "DistroGrid tenant not found")
+    domains = list(tenant.get("domains") or [])
+    matching = next((entry for entry in domains if normalize_hostname(entry.get("hostname")) == host), None)
+    if not matching:
+        raise HTTPException(404, "Request this custom domain before checking it")
+    if matching.get("status") == "disabled":
+        raise HTTPException(409, "This custom domain has been disabled")
+    if matching.get("status") == "verified":
+        return {"hostname": host, "status": "verified", "message": "This custom domain is already secure and connected.", "instructions": matching.get("instructions") or domain_connection_instructions(host)}
+    try:
+        enqueue_domain_provisioning(tenant_id, host)
+    except (OSError, ValueError):
+        raise HTTPException(503, "Automatic domain setup is temporarily unavailable. Please try again shortly.")
+    matching.update({"dns_status": "checking", "certificate_status": "waiting_for_dns", "updated_at": now_iso()})
+    await db.distrogrid_tenants.update_one({"id": tenant_id}, {"$set": {"domains": domains, "updated_at": now_iso()}})
+    await audit(action="tenant.domain.check_requested", actor=user["id"], tenant_id=tenant_id, target=host, after={"status": "checking"}, request_id=request.headers.get("x-request-id"))
+    return {"hostname": host, "status": "checking", "message": "DNS verification has been queued. We will issue HTTPS as soon as the CNAME resolves.", "instructions": matching.get("instructions") or domain_connection_instructions(host)}
+
+
+@router.post("/internal/domains/{tenant_id}/provision-result")
+async def record_domain_provisioning_result(
+    tenant_id: str,
+    payload: DomainProvisioningResult,
+    request: Request,
+    x_distrogrid_domain_token: Optional[str] = Header(default=None),
+):
+    """Accept a result from the local domain worker, never from a tenant session."""
+    expected_token = os.getenv("DISTROGRID_DOMAIN_PROVISION_TOKEN", "")
+    if not expected_token:
+        raise HTTPException(503, "DistroGrid domain automation is not configured")
+    if not x_distrogrid_domain_token or not secrets.compare_digest(x_distrogrid_domain_token, expected_token):
+        raise HTTPException(403, "Invalid domain automation credential")
+    host = normalize_hostname(payload.hostname)
+    tenant = await db.distrogrid_tenants.find_one({"id": tenant_id})
+    if not tenant:
+        raise HTTPException(404, "DistroGrid tenant not found")
+    domains = list(tenant.get("domains") or [])
+    entry = next((item for item in domains if normalize_hostname(item.get("hostname")) == host), None)
+    if not entry:
+        raise HTTPException(404, "The requested hostname is not approved for this tenant")
+    if entry.get("status") == "disabled":
+        raise HTTPException(409, "The requested hostname has been disabled")
+
+    timestamp = now_iso()
+    detail = str(payload.detail or "").strip()[:1000] or None
+    entry.update({"last_checked_at": timestamp, "updated_at": timestamp, "cname_target": DOMAIN_CNAME_TARGET})
+    if payload.state == "active":
+        entry.update({
+            "status": "verified", "dns_status": "verified", "certificate_status": "active",
+            "verified_at": timestamp, "certificate_issued_at": timestamp, "last_error": None,
+        })
+        if payload.certificate_expires_at:
+            entry["certificate_expires_at"] = payload.certificate_expires_at
+    elif payload.state == "provisioning":
+        entry.update({"status": "pending", "dns_status": "verified", "certificate_status": "provisioning", "last_error": None})
+    elif payload.state == "dns_pending":
+        entry.update({"status": "pending", "dns_status": "pending", "certificate_status": "waiting_for_dns", "last_error": detail})
+    else:
+        entry.update({"status": "pending", "dns_status": "verified", "certificate_status": "retrying", "last_error": detail or "Certificate setup will be retried automatically."})
+
+    update: dict[str, Any] = {"domains": domains, "updated_at": timestamp}
+    if payload.state == "active":
+        update["primary_domain"] = host
+    await db.distrogrid_tenants.update_one({"id": tenant_id}, {"$set": update})
+    await audit(
+        action="tenant.domain.provisioning_result", actor="distrogrid-domain-automation", tenant_id=tenant_id,
+        target=host, after={"state": payload.state, "certificate_status": entry.get("certificate_status")},
+        reason=detail, request_id=request.headers.get("x-request-id"),
+    )
+    return {"hostname": host, "status": entry.get("status"), "state": payload.state, "certificate_status": entry.get("certificate_status")}
 
 
 @router.get("/tenant/members")
@@ -1376,13 +1532,28 @@ async def admin_set_tenant_domain(tenant_id: str, payload: TenantDomainUpdate, r
     if not tenant:
         raise HTTPException(404, "DistroGrid tenant not found")
     domains = [entry for entry in (tenant.get("domains") or []) if normalize_hostname(entry.get("hostname")) != host]
-    domains.append({"hostname": host, "status": payload.status, "updated_at": now_iso()})
+    instructions = domain_connection_instructions(host)
+    entry = {"hostname": host, "status": payload.status, "updated_at": now_iso()}
+    if payload.status == "pending":
+        entry.update({
+            "dns_status": "pending", "certificate_status": "waiting_for_dns",
+            "cname_target": DOMAIN_CNAME_TARGET, "instructions": instructions,
+        })
+    domains.append(entry)
     update = {"domains": domains, "updated_at": now_iso()}
     if payload.make_primary and payload.status == "verified":
         update["primary_domain"] = host
     await db.distrogrid_tenants.update_one({"id": tenant_id}, {"$set": update})
-    await audit(action="tenant.domain.updated", actor=str(admin.get("_id") or admin.get("id")), tenant_id=tenant_id, target=host, after={"status": payload.status, "primary": payload.make_primary})
-    return {"hostname": host, "status": payload.status, "primary": update.get("primary_domain") == host}
+    if payload.status == "pending":
+        try:
+            enqueue_domain_provisioning(tenant_id, host)
+        except (OSError, ValueError) as exc:
+            entry.update({"certificate_status": "error", "last_error": "Automatic domain setup is temporarily unavailable."})
+            await db.distrogrid_tenants.update_one({"id": tenant_id}, {"$set": {"domains": domains, "updated_at": now_iso()}})
+            await audit(action="tenant.domain.admin_request_failed", actor=str(admin.get("_id") or admin.get("id")), tenant_id=tenant_id, target=host, after={"status": "error"}, reason=str(exc)[:300])
+            raise HTTPException(503, "Automatic domain setup is temporarily unavailable. Please try again shortly.")
+    await audit(action="tenant.domain.updated", actor=str(admin.get("_id") or admin.get("id")), tenant_id=tenant_id, target=host, after={"status": payload.status, "primary": payload.make_primary, "cname_target": DOMAIN_CNAME_TARGET if payload.status == "pending" else None})
+    return {"hostname": host, "status": payload.status, "primary": update.get("primary_domain") == host, "instructions": instructions if payload.status == "pending" else None}
 
 
 @router.put("/admin/tenants/{tenant_id}/portal-slug")

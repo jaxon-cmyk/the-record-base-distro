@@ -31,6 +31,7 @@ export const acceptInvitation = (payload) => distroGridApi.post('/public/invitat
 export const updateBranding = (payload) => distroGridApi.patch('/tenant/branding', payload);
 export const updatePortalSlug = (portal_slug) => distroGridApi.patch('/tenant/portal-slug', { portal_slug });
 export const requestPortalDomain = (hostname) => distroGridApi.post('/tenant/portal-domain', { hostname });
+export const checkPortalDomain = (hostname) => distroGridApi.post('/tenant/portal-domain/check', { hostname });
 export const getTenantApiKeys = () => distroGridApi.get('/tenant/api-keys');
 export const createTenantApiKey = (payload) => distroGridApi.post('/tenant/api-keys', payload);
 export const revokeTenantApiKey = (id, payload) => distroGridApi.post(`/tenant/api-keys/${id}/revoke`, payload);

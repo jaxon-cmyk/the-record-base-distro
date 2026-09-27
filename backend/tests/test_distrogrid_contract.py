@@ -199,3 +199,29 @@ def test_tenant_portal_slug_routing_and_custom_domain_controls_are_wired():
     assert 'TRB-STYLE UPLOAD' not in portal
     assert 'Request custom domain' in portal
     assert 'Portal URL name' in admin and 'Set portal URL' in admin
+
+
+def test_custom_domains_have_automatic_dns_and_certificate_provisioning_contracts():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    portal = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "DistroGridApp.js").read_text(encoding="utf-8")
+    worker = (REPO_ROOT / "ops" / "deploy" / "provision-distrogrid-domains.py").read_text(encoding="utf-8")
+    provisioner = (REPO_ROOT / "ops" / "deploy" / "provision-white-label-domain.sh").read_text(encoding="utf-8")
+    service = (REPO_ROOT / "ops" / "systemd" / "therecordbase-distrogrid-domain-provision.service").read_text(encoding="utf-8")
+    timer = (REPO_ROOT / "ops" / "systemd" / "therecordbase-distrogrid-domain-provision.timer").read_text(encoding="utf-8")
+    assert 'DOMAIN_CNAME_TARGET' in source
+    assert 'domain_connection_instructions' in source
+    assert '@router.post("/tenant/portal-domain/check")' in source
+    assert '@router.post("/internal/domains/{tenant_id}/provision-result")' in source
+    assert 'secrets.compare_digest' in source
+    assert 'status": "verified"' in source
+    assert 'Connect a custom domain' in portal
+    assert 'Check connection now' in portal
+    assert 'DNS-only' in portal
+    assert 'checkPortalDomain' in portal
+    assert 'No tenant input is ever interpolated into a shell command.' in worker
+    assert 'X-DistroGrid-Domain-Token' in worker
+    assert '[PROVISIONER, hostname, TARGET]' in worker
+    assert '--non-interactive --agree-tos --keep-until-expiring' in provisioner
+    assert 'temporary HTTP-only vhost before ACME runs' in provisioner
+    assert 'User=root' in service
+    assert 'OnUnitActiveSec=10min' in timer
