@@ -1984,6 +1984,13 @@ async def admin_system_health(request: Request):
 async def startup() -> None:
     if db is None:
         return
+    legacy_artist_permissions = ["artists:manage", "releases:create", "releases:view"]
+    current_artist_permissions = sorted(ROLE_PERMISSIONS["artist"])
+    for role in ("artist", "label_client"):
+        await db.distrogrid_users.update_many(
+            {"role": role, "permissions": legacy_artist_permissions},
+            {"$set": {"permissions": current_artist_permissions, "updated_at": now_iso()}},
+        )
     await db.distrogrid_users.create_index("email", unique=True)
     await db.distrogrid_tenants.create_index("portal_slug", unique=True, partialFilterExpression={"portal_slug": {"$type": "string"}})
     legacy_portals = await db.distrogrid_tenants.find({"portal_plan": {"$ne": None}, "$or": [{"portal_slug": None}, {"portal_slug": {"$exists": False}}]}).to_list(5000)
