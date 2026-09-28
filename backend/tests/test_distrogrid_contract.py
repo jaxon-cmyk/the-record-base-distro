@@ -31,12 +31,12 @@ def test_each_account_plan_exposes_specific_feature_entitlements():
     assert "label_review" in constants["PORTAL_PLANS"]["starter"]["features"]
     assert "artist_self_service" in constants["PORTAL_PLANS"]["pro"]["features"]
     assert "api_keys" not in constants["PORTAL_PLANS"]["scale"]["features"]
-    assert "bulk_metadata" not in constants["PORTAL_PLANS"]["pro"]["features"]
-    assert "sso_scim" not in constants["PORTAL_PLANS"]["enterprise"]["features"]
+    assert "bulk_metadata" in constants["PORTAL_PLANS"]["pro"]["features"]
+    assert "sso_scim" in constants["PORTAL_PLANS"]["enterprise"]["features"]
     assert "release_api" in constants["API_PLANS"]["launch"]["features"]
     assert "signed_webhooks" in constants["API_PLANS"]["growth"]["features"]
-    assert "batch_operations" not in constants["API_PLANS"]["growth"]["features"]
-    assert "ddex_ingestion" not in constants["API_PLANS"]["enterprise"]["features"]
+    assert "batch_operations" in constants["API_PLANS"]["growth"]["features"]
+    assert "ddex_ingestion" in constants["API_PLANS"]["enterprise"]["features"]
     assert constants["PORTAL_PLANS"]["starter"]["staff"] == 3
     assert constants["PORTAL_PLANS"]["pro"]["staff"] == 10
     assert constants["API_PLANS"]["scale"]["keys"] == 25
