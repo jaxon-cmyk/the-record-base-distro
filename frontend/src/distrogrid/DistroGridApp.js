@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
-  Activity, ArrowRight, BarChart3, Boxes, Check, CheckCircle2, ChevronRight,
+  Activity, ArrowRight, BarChart3, Boxes, Check, CheckCircle2, ChevronRight, Info,
   CircleAlert, Code2, FileAudio2, Globe2, Image, KeyRound, Layers3, LogOut, Menu,
   ArrowLeft, Circle, Disc3, FileText, ListChecks, Mail, Music2, PencilLine, Plus, RadioTower, Search, Settings2, ShieldCheck, Sparkles, UserPlus, Users2, WalletCards, X,
 } from 'lucide-react';
