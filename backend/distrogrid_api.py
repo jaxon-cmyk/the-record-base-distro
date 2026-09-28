@@ -500,9 +500,12 @@ class ExistingTrbCatalogTransferRequest(BaseModel):
 
 
 class ReleaseCreate(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
-    primary_artists: list[str] = Field(min_length=1)
-    label_name: str = Field(min_length=1, max_length=160)
+    # A portal draft is intentionally allowed to begin empty. The complete
+    # delivery requirements are enforced by submit_to_label after the artist
+    # has worked through the upload workspace.
+    title: str = Field(default="", max_length=200)
+    primary_artists: list[str] = Field(default_factory=list)
+    label_name: str = Field(default="", max_length=160)
     release_date: Optional[str] = None
     tracks: list[dict[str, Any]] = Field(default_factory=list)
     territories: list[str] = Field(default_factory=lambda: ["worldwide"])
@@ -1504,6 +1507,44 @@ def release_assets_complete(release: dict) -> bool:
     )
 
 
+def release_is_ready_for_label_review(release: dict) -> Optional[str]:
+    """Return the first submission requirement missing from a portal draft."""
+    metadata = release.get("metadata") if isinstance(release.get("metadata"), dict) else {}
+    if not str(release.get("title") or "").strip():
+        return "Release title is required"
+    if not [artist for artist in (release.get("primary_artists") or []) if str(artist).strip()]:
+        return "Choose a primary artist before submitting"
+    if not str(release.get("label_name") or "").strip():
+        return "Label name is required"
+    if not release.get("release_date"):
+        return "Release date is required"
+    if not metadata.get("genre"):
+        return "Choose a primary genre before submitting"
+    if not metadata.get("license_type"):
+        return "Choose a licensing type before submitting"
+    if not (release.get("territories") or []):
+        return "Choose at least one territory before submitting"
+    tracks = release.get("tracks") or []
+    if not tracks:
+        return "Add at least one track before submitting"
+    for position, track in enumerate(tracks, start=1):
+        if not isinstance(track, dict) or not str(track.get("title") or "").strip():
+            return f"Track {position} needs a title"
+        writers = track.get("writers") or []
+        if not any(
+            isinstance(writer, dict)
+            and str(writer.get("name") or "").strip()
+            and {str(role) for role in (writer.get("roles") or [])}.intersection({"Composer", "Lyricist"})
+            for writer in writers
+        ):
+            return f"Track {position} needs a writer with Composer or Lyricist selected"
+    if not release_assets_complete(release):
+        return "Artwork and audio for every track are required"
+    if not metadata.get("rights_certified"):
+        return "Confirm the rights declaration before submitting"
+    return None
+
+
 @router.get("/releases/{release_id}")
 async def get_release(release_id: str, user=Depends(current_user)):
     require_tenant_permission(user, "releases:view")
@@ -1576,12 +1617,9 @@ async def submit_to_label(release_id: str, user=Depends(current_user)):
     release = await scoped_release(release_id, user["tenant_id"], user)
     if release.get("distrogrid_label_status") == "rejected":
         raise HTTPException(409, "This release was rejected and cannot be resubmitted")
-    if not release.get("title") or not release.get("primary_artists") or not release.get("tracks"):
-        raise HTTPException(422, "Title, primary artist, and at least one track are required")
-    if not release_assets_complete(release):
-        raise HTTPException(422, "Artwork and audio for every track are required")
-    if not (release.get("metadata") or {}).get("rights_certified"):
-        raise HTTPException(422, "Confirm the rights declaration before submitting")
+    validation_error = release_is_ready_for_label_review(release)
+    if validation_error:
+        raise HTTPException(422, validation_error)
     timestamp = now_iso()
     await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": user["tenant_id"]}, {"$set": {"distrogrid_label_status": "submitted", "status": "label_review", "updated_at": timestamp}})
     await audit(action="release.submitted_to_label", actor=user["id"], tenant_id=user["tenant_id"], target=release_id)
