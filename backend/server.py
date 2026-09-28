@@ -19825,6 +19825,7 @@ async def send_notification_email(
     to_email: str,
     subject: str,
     html: str,
+    text: Optional[str] = None,
     reply_to_email: Optional[str] = None,
     include_standard_footer: bool = True,
     from_email: Optional[str] = None,
@@ -19852,6 +19853,8 @@ async def send_notification_email(
             "subject": subject,
             "html": full_html,
         }
+        if text:
+            params["text"] = text
         if normalized_reply_to:
             params["reply_to"] = normalized_reply_to
         if headers:
@@ -19885,7 +19888,7 @@ async def send_notification_email(
         for header_name, header_value in (headers or {}).items():
             if "\r" not in str(header_name) + str(header_value) and "\n" not in str(header_name) + str(header_value):
                 message[str(header_name)] = str(header_value)
-        message.set_content("HTML email available in supported clients.")
+        message.set_content(text or "HTML email available in supported clients.")
         message.add_alternative(full_html, subtype="html")
 
         def _send_smtp():
@@ -19913,6 +19916,8 @@ async def send_notification_email(
             "subject": subject,
             "html": full_html
         }
+        if text:
+            params["text"] = text
         if normalized_reply_to:
             params["reply_to"] = normalized_reply_to
         if headers:

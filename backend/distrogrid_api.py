@@ -142,6 +142,19 @@ def tenant_has_hostname(tenant: dict, hostname: str) -> bool:
     )
 
 
+def tenant_portal_base_url(tenant: dict) -> str:
+    """Return the public base URL for a tenant without exposing platform chrome."""
+    primary_domain = normalize_hostname(tenant.get("primary_domain"))
+    if primary_domain and tenant_has_hostname(tenant, primary_domain):
+        return f"https://{primary_domain}"
+    slug = normalize_portal_slug(tenant.get("portal_slug"))
+    return f"https://distrogrid.therecordbase.com/{slug}" if slug else "https://distrogrid.therecordbase.com"
+
+
+def tenant_portal_url(tenant: dict, path: str) -> str:
+    return f"{tenant_portal_base_url(tenant).rstrip('/')}/{path.lstrip('/')}"
+
+
 def domain_connection_instructions(hostname: str) -> dict:
     """Return the exact, registrar-neutral DNS directions for a portal hostname."""
     host = normalize_hostname(hostname)
@@ -1010,13 +1023,24 @@ async def enforce_artist_capacity(tenant_id: str) -> None:
         raise HTTPException(409, "Active artist capacity reached for this portal plan")
 
 
-async def send_tenant_transactional_email(tenant: dict, *, to_email: str, subject: str, html: str, event_key: str) -> bool:
+def tenant_transactional_email_ready(tenant: dict) -> bool:
+    identity = tenant.get("email_identity") or {}
+    verification = identity.get("verification") or {}
+    return bool(
+        identity.get("api_key_ciphertext")
+        and identity.get("from_email")
+        and verification.get("status") == "verified"
+        and verification.get("sending_enabled")
+    )
+
+
+async def send_tenant_transactional_email(tenant: dict, *, to_email: str, subject: str, html: str, text: str, event_key: str) -> bool:
     """Use a tenant's verified Resend identity when configured.
 
     The invitation still exists if delivery fails, so the label can safely
     copy the one-time link without an unsafe retry creating a second account.
     """
-    if not _email_sender:
+    if not _email_sender or not tenant_transactional_email_ready(tenant):
         return False
     identity = tenant.get("email_identity") or {}
     ciphertext = identity.get("api_key_ciphertext")
@@ -1026,6 +1050,7 @@ async def send_tenant_transactional_email(tenant: dict, *, to_email: str, subjec
             to_email,
             subject,
             html,
+            text=text,
             reply_to_email=identity.get("reply_to_email"),
             from_email=identity.get("from_email"),
             resend_api_key=api_key,
@@ -1035,6 +1060,61 @@ async def send_tenant_transactional_email(tenant: dict, *, to_email: str, subjec
         return bool(result)
     except Exception:
         return False
+
+
+def portal_transactional_email_html(tenant: dict, *, subject: str, paragraphs: list[str], action_label: str, action_url: str) -> str:
+    """Render an accessible, tenant-branded lifecycle email with a safe link."""
+    branding = tenant.get("branding") or {}
+    brand = str(branding.get("brand_name") or tenant.get("company_name") or "Your label")
+    support_email = str(branding.get("support_email") or "").strip()
+    content = "".join(f'<p style="margin:0 0 16px">{escape(paragraph)}</p>' for paragraph in paragraphs if paragraph)
+    support_line = f" Questions? Reply to this email or contact {support_email}." if support_email else " Questions? Reply to this email."
+    return (
+        "<!doctype html><html lang=\"en\" dir=\"ltr\"><head>"
+        f"<title>{escape(subject)}</title></head><body style=\"margin:0;background:#f5f7fb;color:#1e2430;font-family:Arial,sans-serif\">"
+        "<div lang=\"en\" dir=\"ltr\" style=\"max-width:620px;margin:24px auto;padding:32px;background:#fff;border:1px solid #e5e7eb;border-radius:16px\">"
+        f"<p style=\"margin:0 0 20px;font-size:14px;font-weight:700;letter-spacing:.08em;color:#5546d8\">{escape(brand)}</p>"
+        f"<h1 style=\"margin:0 0 20px;font-size:28px;line-height:1.25;color:#1e2430\">{escape(subject)}</h1>"
+        f"<div style=\"font-size:16px;line-height:1.6;color:#344054\">{content}</div>"
+        f"<p style=\"margin:24px 0\"><a href=\"{escape(action_url, quote=True)}\" style=\"display:inline-block;border-radius:10px;background:#5546d8;color:#ffffff;padding:13px 20px;font-size:16px;font-weight:700;text-decoration:none\">{escape(action_label)}</a></p>"
+        f"<p style=\"margin:0;color:#667085;font-size:14px;line-height:1.6\">{escape(support_line)}</p>"
+        "<p style=\"margin:28px 0 0;padding-top:18px;border-top:1px solid #eaecf0;color:#667085;font-size:12px\">This is an operational message from your distribution portal.</p>"
+        "</div></body></html>"
+    )
+
+
+async def notify_release_lifecycle(tenant_id: str, release_id: str, event: str, event_at: str, *, reason: Optional[str] = None) -> None:
+    """Notify only the users scoped to a release event; delivery never changes its state."""
+    tenant = await db.distrogrid_tenants.find_one({"id": tenant_id}) or {}
+    release = await db.releases.find_one({"id": release_id, "distrogrid_tenant_id": tenant_id})
+    if not tenant or not release:
+        return
+    title = str(release.get("title") or "your release")
+    brand = str((tenant.get("branding") or {}).get("brand_name") or tenant.get("company_name") or "your label")
+    recipients: list[tuple[dict, str, list[str], str, str]] = []
+    if event == "submitted":
+        reviewers = await db.distrogrid_users.find({"tenant_id": tenant_id, "status": "active", "$or": [{"permissions": "releases:approve"}, {"role": {"$in": ["owner", "admin", "staff", "reviewer"]}}]}, {"password_hash": 0}).to_list(1000)
+        recipients.extend((member, f"{title} is ready for review", [f"{title} was submitted and is ready for your label review.", "Review the release in your portal to approve it, request changes, or reject it."], "Review release", tenant_portal_url(tenant, f"/admin/workspace/releases/{release_id}")) for member in reviewers)
+        submitter = await db.distrogrid_users.find_one({"id": release.get("distrogrid_submitter_id"), "tenant_id": tenant_id, "status": "active"}, {"password_hash": 0})
+        if submitter:
+            recipients.append((submitter, f"{title} was submitted to {brand}", [f"Your release {title} was submitted to {brand} for review.", "We’ll email you again when your label makes a decision."], "View your release", tenant_portal_url(tenant, f"/workspace/releases/{release_id}")))
+    else:
+        submitter = await db.distrogrid_users.find_one({"id": release.get("distrogrid_submitter_id"), "tenant_id": tenant_id, "status": "active"}, {"password_hash": 0})
+        if not submitter:
+            return
+        if event == "approved":
+            subject, paragraphs = f"{title} was approved", [f"{brand} approved your release {title} for quality review.", "We’ll keep you updated as it moves through the next steps."]
+        elif event == "changes_requested":
+            subject, paragraphs = f"Changes requested for {title}", [f"{brand} requested changes to your release {title}.", f"Reason: {reason.strip()}" if reason and reason.strip() else "Open your release to review the requested changes."]
+        else:
+            subject, paragraphs = f"{title} was not approved", [f"{brand} did not approve your release {title}.", f"Reason: {reason.strip()}" if reason and reason.strip() else "Contact your label if you have questions."]
+        recipients.append((submitter, subject, paragraphs, "View your release", tenant_portal_url(tenant, f"/workspace/releases/{release_id}")))
+    for recipient, subject, paragraphs, action_label, action_url in recipients:
+        recipient_email = str(recipient.get("email") or "").strip().lower()
+        if not recipient_email:
+            continue
+        delivered = await send_tenant_transactional_email(tenant, to_email=recipient_email, subject=subject, html=portal_transactional_email_html(tenant, subject=subject, paragraphs=paragraphs, action_label=action_label, action_url=action_url), text="\n\n".join([subject, *paragraphs, f"{action_label}: {action_url}"]), event_key=f"distrogrid-release-{release_id}-{event}-{event_at}-{recipient['id']}")
+        await audit(action="release.lifecycle_email.sent" if delivered else "release.lifecycle_email.not_sent", actor="distrogrid-email", tenant_id=tenant_id, target=release_id, after={"event": event, "recipient_user_id": recipient["id"], "recipient_email": recipient_email, "sender_ready": tenant_transactional_email_ready(tenant)})
 
 
 def portal_operational_email_html(tenant: dict, *, subject: str, body: str) -> str:
@@ -1103,6 +1183,7 @@ async def send_tenant_portal_email(payload: TenantPortalEmailSend, request: Requ
         to_email=log["recipient_email"],
         subject=subject,
         html=portal_operational_email_html(tenant, subject=subject, body=body),
+        text=f"{subject}\n\n{body}",
         event_key=f"distrogrid-portal-email-{email_id}",
     )
     status = "sent" if delivered else "failed"
@@ -1200,14 +1281,14 @@ async def create_tenant_invitation(payload: TenantInvitationCreate, request: Req
     await db.distrogrid_invitations.insert_one(invitation)
     await audit(action="tenant.invitation.created", actor=user["id"], tenant_id=user["tenant_id"], target=invitation["id"], after={"email": email, "role": payload.role}, request_id=request.headers.get("x-request-id"))
     tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]}) or {}
-    slug = normalize_portal_slug(tenant.get("portal_slug"))
-    invite_url = f"https://distrogrid.therecordbase.com/{slug}/signup?invite={raw_token}" if slug else f"https://distrogrid.therecordbase.com/signup?invite={raw_token}"
+    invite_url = tenant_portal_url(tenant, f"/signup?invite={raw_token}")
     brand = (tenant.get("branding") or {}).get("brand_name") or tenant.get("company_name") or "your label"
     delivered = await send_tenant_transactional_email(
         tenant,
         to_email=email,
         subject=f"You're invited to {brand}",
-        html=f"<h2>You’re invited to {brand}</h2><p>Create your portal account to access your releases, requests, and statements.</p><p><a href=\"{invite_url}\">Create your account</a></p><p>This invitation expires in seven days.</p>",
+        html=portal_transactional_email_html(tenant, subject=f"You're invited to {brand}", paragraphs=["Create your portal account to access your releases, requests, and statements.", "This invitation expires in seven days."], action_label="Create your account", action_url=invite_url),
+        text=f"You're invited to {brand}\n\nCreate your portal account to access your releases, requests, and statements.\n\nCreate your account: {invite_url}\n\nThis invitation expires in seven days.",
         event_key=f"distrogrid-invitation-{invitation['id']}",
     )
     await db.distrogrid_invitations.update_one({"id": invitation["id"]}, {"$set": {"email_sent_at": now_iso() if delivered else None, "email_delivery_failed": not delivered}})
@@ -1611,7 +1692,7 @@ async def upload_release_track_audio(release_id: str, track_number: int, request
 
 
 @router.post("/releases/{release_id}/submit-to-label")
-async def submit_to_label(release_id: str, user=Depends(current_user)):
+async def submit_to_label(release_id: str, background_tasks: BackgroundTasks, user=Depends(current_user)):
     require_role(user, RELEASE_WRITE_ROLES, "Release submission permission required")
     require_tenant_permission(user, "releases:create")
     release = await scoped_release(release_id, user["tenant_id"], user)
@@ -1623,7 +1704,8 @@ async def submit_to_label(release_id: str, user=Depends(current_user)):
     timestamp = now_iso()
     await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": user["tenant_id"]}, {"$set": {"distrogrid_label_status": "submitted", "status": "label_review", "updated_at": timestamp}})
     await audit(action="release.submitted_to_label", actor=user["id"], tenant_id=user["tenant_id"], target=release_id)
-    return {"status": "label_review", "submitted_at": timestamp}
+    background_tasks.add_task(notify_release_lifecycle, user["tenant_id"], release_id, "submitted", timestamp)
+    return {"status": "label_review", "submitted_at": timestamp, "notification": "queued"}
 
 
 @router.put("/releases/{release_id}/content-id")
@@ -1709,6 +1791,8 @@ async def label_decision(release_id: str, payload: DecisionRequest, background_t
         }
     await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": user["tenant_id"]}, {"$set": update, "$push": {"distrogrid_label_decisions": {"decision": payload.decision, "reason": payload.reason, "actor": user["id"], "at": timestamp}}})
     await audit(action=f"release.label_{payload.decision}", actor=user["id"], tenant_id=user["tenant_id"], target=release_id, reason=payload.reason)
+    lifecycle_event = "changes_requested" if payload.decision == "request_changes" else payload.decision
+    background_tasks.add_task(notify_release_lifecycle, user["tenant_id"], release_id, lifecycle_event, timestamp, reason=payload.reason)
     # Portal approvals deliberately enter the same pending staff queue as a
     # first-party TRB submission.  Do not advance them through the automatic
     # runner here: staff must have a chance to inspect the complete canonical

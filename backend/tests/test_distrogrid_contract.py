@@ -168,6 +168,23 @@ def test_portal_operational_email_is_verified_scoped_and_audited():
     assert 'marketing broadcast tool' in portal
 
 
+def test_tenant_lifecycle_email_uses_portal_links_and_never_changes_release_state():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    portal = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "DistroGridApp.js").read_text(encoding="utf-8")
+    server = (REPO_ROOT / "backend" / "server.py").read_text(encoding="utf-8")
+    assert 'def tenant_portal_base_url(tenant: dict)' in source
+    assert 'def tenant_portal_url(tenant: dict, path: str)' in source
+    assert 'def tenant_transactional_email_ready(tenant: dict)' in source
+    assert 'verification.get("status") == "verified"' in source
+    assert 'async def notify_release_lifecycle(' in source
+    assert 'background_tasks.add_task(notify_release_lifecycle' in source
+    assert 'tenant_portal_url(tenant, f"/admin/workspace/releases/{release_id}")' in source
+    assert 'tenant_portal_url(tenant, f"/workspace/releases/{release_id}")' in source
+    assert 'data.invite_url||\'\'' in portal
+    assert 'Invitation email sent from your verified portal sender.' in portal
+    assert 'text: Optional[str] = None' in server
+
+
 def test_artist_home_hides_tenant_operations_and_prioritizes_release_upload():
     ui = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "DistroGridApp.js").read_text(encoding="utf-8")
     assert "const artistAccount=isArtistAccount(session.user);" in ui
