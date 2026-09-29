@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import * as dg from './api';
 import { defaultReleaseTimezone, deliveryStoreGroups, uploadWorkspaceSections } from '../lib/uploadWorkspaceContract';
+import { useDocumentMeta } from '../components/useDocumentMeta';
 import './distrogrid.css';
 import './tenant-auth.css';
 
@@ -67,6 +68,60 @@ const canCreateRelease = user => isArtistAccount(user) && tenantCan(user,'releas
 
 const PortalBrandContext = createContext(null);
 const usePortalBrand = () => useContext(PortalBrandContext);
+
+const DISTROGRID_PUBLIC_ORIGIN = 'https://distrogrid.therecordbase.com';
+const DISTROGRID_PUBLIC_PAGES = {
+  '/': {
+    title: 'DistroGrid | White-Label Music Distribution Infrastructure',
+    description: 'Launch a branded music distribution portal or build on a tenant-isolated music distribution API. DistroGrid powers catalog, quality review, delivery, royalties, and artist access.',
+  },
+  '/pricing': {
+    title: 'DistroGrid Pricing | White-Label Music Distribution & API Plans',
+    description: 'Compare DistroGrid white-label music distribution portal and API plans for labels, distributors, and music technology companies.',
+  },
+  '/developers': {
+    title: 'DistroGrid Developer API | Music Distribution API for Platforms',
+    description: 'Use the DistroGrid music distribution API to create releases, retrieve catalog and delivery data, read royalty statements, and receive signed webhooks.',
+  },
+};
+
+function DistroGridDocumentMeta({ portal }) {
+  const location = useLocation();
+  const pathname = location.pathname || '/';
+  const publicPage = !portal ? DISTROGRID_PUBLIC_PAGES[pathname] : null;
+  const brandName = portal?.branding?.brand_name || portal?.company_name || 'DistroGrid';
+  const canonicalUrl = publicPage
+    ? `${DISTROGRID_PUBLIC_ORIGIN}${pathname === '/' ? '/' : pathname}`
+    : `${window.location.origin}${pathname}`;
+  const structuredData = publicPage ? [
+    {
+      '@context': 'https://schema.org',
+      '@type': 'Organization',
+      name: 'DistroGrid',
+      url: DISTROGRID_PUBLIC_ORIGIN,
+      parentOrganization: { '@type': 'Organization', name: 'The Record Base', url: 'https://therecordbase.com' },
+    },
+    {
+      '@context': 'https://schema.org',
+      '@type': 'SoftwareApplication',
+      name: 'DistroGrid',
+      applicationCategory: 'BusinessApplication',
+      operatingSystem: 'Web',
+      url: `${DISTROGRID_PUBLIC_ORIGIN}${pathname === '/' ? '/' : pathname}`,
+      description: publicPage.description,
+      provider: { '@type': 'Organization', name: 'The Record Base', url: 'https://therecordbase.com' },
+    },
+  ] : null;
+  useDocumentMeta({
+    title: publicPage?.title || `${brandName} — Secure artist and staff portal`,
+    description: publicPage?.description || `Secure artist and staff access for ${brandName}.`,
+    noindex: !publicPage,
+    canonicalUrl,
+    image: 'https://therecordbase.com/og-image.png',
+    structuredData,
+  });
+  return null;
+}
 
 function Brand({ compact = false }) {
   const portal = usePortalBrand();
@@ -545,7 +600,7 @@ export default function DistroGridApp({ initialPortalContext = null, portalSlug 
   },[portalContext]);
   if(portalLoading) return <div className="dg-loading"><div/></div>;
   const tenantPortal = Boolean(portalContext);
-  return <PortalBrandContext.Provider value={portalContext}><Routes>
+  return <PortalBrandContext.Provider value={portalContext}><DistroGridDocumentMeta portal={portalContext}/><Routes>
     <Route path="/" element={tenantPortal?<Navigate to="/login" replace/>:<Landing/>}/>
     <Route path="/pricing" element={tenantPortal?<Navigate to="/signin" replace/>:<Pricing/>}/>
     <Route path="/developers" element={tenantPortal?<Navigate to="/signin" replace/>:<Developers/>}/>

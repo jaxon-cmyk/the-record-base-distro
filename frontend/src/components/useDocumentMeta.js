@@ -48,6 +48,7 @@ export function useDocumentMeta({
   description,
   noindex = false,
   canonicalPath,
+  canonicalUrl,
   image,
   ogType = 'website',
   structuredData,
@@ -84,7 +85,7 @@ export function useDocumentMeta({
     const resolvedTitle = title || previousTitle || SEO_SITE_NAME;
     const resolvedDescription = description || '';
     const resolvedPath = canonicalPath ?? `${window.location.pathname || '/'}${window.location.search || ''}`;
-    const resolvedCanonicalUrl = buildSeoUrl(resolvedPath);
+    const resolvedCanonicalUrl = canonicalUrl || buildSeoUrl(resolvedPath);
     const resolvedImage = image || getDefaultSeoImage();
 
     document.title = resolvedTitle;
@@ -131,5 +132,5 @@ export function useDocumentMeta({
         current.replaceWith(prior);
       });
     };
-  }, [title, description, noindex, canonicalPath, image, ogType, serializedStructuredData]);
+  }, [title, description, noindex, canonicalPath, canonicalUrl, image, ogType, serializedStructuredData]);
 }

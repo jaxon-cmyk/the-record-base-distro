@@ -6302,6 +6302,34 @@ def build_sitemap_url_entry(path: str, *, lastmod: Optional[str] = None, changef
     }
 
 
+DISTROGRID_PUBLIC_HOSTNAME = "distrogrid.therecordbase.com"
+DISTROGRID_PUBLIC_URL = f"https://{DISTROGRID_PUBLIC_HOSTNAME}"
+TRB_RESERVED_SUBDOMAINS = {
+    "www", "admin", "support", "status", "store", "music", "api", "cdn", "wl", "distrogrid",
+}
+
+
+def is_distrogrid_public_hostname(hostname: str) -> bool:
+    return hostname == DISTROGRID_PUBLIC_HOSTNAME
+
+
+def is_distrogrid_tenant_hostname(hostname: str) -> bool:
+    """Tenant sign-in and workspaces are private and must never be indexed."""
+    if not hostname or is_distrogrid_public_hostname(hostname):
+        return False
+    if hostname.endswith(".therecordbase.com"):
+        return hostname.split(".", 1)[0] not in TRB_RESERVED_SUBDOMAINS
+    return is_potential_white_label_signup_host(hostname)
+
+
+def build_distrogrid_sitemap_entries() -> list[dict]:
+    return [
+        {"loc": f"{DISTROGRID_PUBLIC_URL}/", "changefreq": "weekly", "priority": "1.0"},
+        {"loc": f"{DISTROGRID_PUBLIC_URL}/pricing", "changefreq": "weekly", "priority": "0.9"},
+        {"loc": f"{DISTROGRID_PUBLIC_URL}/developers", "changefreq": "weekly", "priority": "0.9"},
+    ]
+
+
 def render_sitemap_xml(entries: list[dict]) -> str:
     lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
     for entry in entries:
@@ -33482,7 +33510,24 @@ async def serve_public_upload(category: str, filename: str):
 
 
 @app.get("/robots.txt", include_in_schema=False)
-async def robots_txt():
+async def robots_txt(request: Request):
+    hostname = get_request_hostname(request)
+    if is_distrogrid_public_hostname(hostname):
+        return Response(content="\n".join([
+            "User-agent: *",
+            "Allow: /",
+            "Disallow: /login",
+            "Disallow: /signin",
+            "Disallow: /signup",
+            "Disallow: /forgot-password",
+            "Disallow: /admin",
+            "Disallow: /workspace",
+            "Disallow: /demo",
+            f"Sitemap: {DISTROGRID_PUBLIC_URL}/sitemap.xml",
+            "",
+        ]), media_type="text/plain; charset=utf-8")
+    if is_distrogrid_tenant_hostname(hostname):
+        return Response(content="User-agent: *\nDisallow: /\n", media_type="text/plain; charset=utf-8")
     content = "\n".join([
         "User-agent: *",
         "Allow: /",
@@ -33535,8 +33580,14 @@ async def robots_txt():
 
 
 @app.get("/sitemap.xml", include_in_schema=False)
-async def sitemap_xml():
-    entries = await build_public_sitemap_entries()
+async def sitemap_xml(request: Request):
+    hostname = get_request_hostname(request)
+    if is_distrogrid_public_hostname(hostname):
+        entries = build_distrogrid_sitemap_entries()
+    elif is_distrogrid_tenant_hostname(hostname):
+        entries = []
+    else:
+        entries = await build_public_sitemap_entries()
     return Response(content=render_sitemap_xml(entries), media_type="application/xml; charset=utf-8")
 
 

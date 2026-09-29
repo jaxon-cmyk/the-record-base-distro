@@ -306,6 +306,23 @@ def test_managed_therecordbase_portals_load_the_white_label_frontend():
     assert 'isPortalSubdomain(host) || isManagedDistroGridPortalSubdomain(host)' in host_routing
 
 
+def test_distrogrid_has_a_separate_public_search_identity_and_private_portals_are_noindex():
+    server = (REPO_ROOT / "backend" / "server.py").read_text(encoding="utf-8")
+    portal = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "DistroGridApp.js").read_text(encoding="utf-8")
+    document_meta = (REPO_ROOT / "frontend" / "src" / "components" / "useDocumentMeta.js").read_text(encoding="utf-8")
+    assert 'DISTROGRID_PUBLIC_HOSTNAME = "distrogrid.therecordbase.com"' in server
+    assert 'def build_distrogrid_sitemap_entries()' in server
+    assert 'def is_distrogrid_tenant_hostname(hostname: str)' in server
+    assert 'Sitemap: {DISTROGRID_PUBLIC_URL}/sitemap.xml' in server
+    assert 'entries = build_distrogrid_sitemap_entries()' in server
+    assert 'DistroGridDocumentMeta' in portal
+    assert 'DistroGrid | White-Label Music Distribution Infrastructure' in portal
+    assert 'DistroGrid Developer API | Music Distribution API for Platforms' in portal
+    assert 'noindex: !publicPage' in portal
+    assert "'@type': 'SoftwareApplication'" in portal
+    assert 'canonicalUrl' in document_meta
+
+
 def test_branding_logo_is_a_validated_tenant_upload_not_an_external_link():
     source = SOURCE_PATH.read_text(encoding="utf-8")
     server = (REPO_ROOT / "backend" / "server.py").read_text(encoding="utf-8")
