@@ -105,6 +105,16 @@ def test_release_upload_requires_trb_style_primary_assets_before_submission():
     assert 'Confirm the rights declaration before submitting' in source
 
 
+def test_incomplete_drafts_can_be_saved_repeatedly_before_submission_validation():
+    """Saving a draft must not require the fields enforced only on submit."""
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    assert 'title: Optional[str] = Field(default=None, max_length=200)' in source
+    assert 'label_name: Optional[str] = Field(default=None, max_length=160)' in source
+    assert 'title: Optional[str] = Field(default=None, min_length=1, max_length=200)' not in source
+    assert 'label_name: Optional[str] = Field(default=None, min_length=1, max_length=160)' not in source
+    assert 'validation_error = release_is_ready_for_label_review(release)' in source
+
+
 def test_role_mutations_and_admin_control_center_are_server_enforced():
     source = SOURCE_PATH.read_text(encoding="utf-8")
     assert 'ARTIST_WRITE_ROLES = ARTIST_ROLES | {"owner", "admin", "staff"}' in source

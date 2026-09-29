@@ -528,9 +528,12 @@ class ReleaseCreate(BaseModel):
 
 
 class ReleaseUpdate(BaseModel):
-    title: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    # Drafts may remain incomplete until submit_to_label applies the full
+    # store-facing validation.  Keep this aligned with ReleaseCreate so an
+    # artist can save an empty or partially completed draft more than once.
+    title: Optional[str] = Field(default=None, max_length=200)
     primary_artists: Optional[list[str]] = None
-    label_name: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    label_name: Optional[str] = Field(default=None, max_length=160)
     release_date: Optional[str] = None
     tracks: Optional[list[dict[str, Any]]] = None
     territories: Optional[list[str]] = None
