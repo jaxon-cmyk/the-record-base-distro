@@ -321,6 +321,9 @@ def test_distrogrid_has_a_separate_public_search_identity_and_private_portals_ar
     assert 'noindex: !publicPage' in portal
     assert "'@type': 'SoftwareApplication'" in portal
     assert 'canonicalUrl' in document_meta
+    nginx_template = (REPO_ROOT / "ops" / "nginx" / "white-label-portal.example.conf").read_text(encoding="utf-8")
+    assert 'location = /robots.txt' in nginx_template
+    assert 'Disallow: /' in nginx_template
 
 
 def test_branding_logo_is_a_validated_tenant_upload_not_an_external_link():
