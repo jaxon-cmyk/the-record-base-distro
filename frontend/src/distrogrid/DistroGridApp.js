@@ -587,7 +587,9 @@ export default function DistroGridApp({ initialPortalContext = null, portalSlug 
   },[initialPortalContext,portalLoading]);
   useEffect(()=>{
     const branding = portalContext?.branding || {};
-    document.title = portalContext ? `${branding.brand_name || portalContext.company_name} — Artist distribution portal` : 'DistroGrid — Music distribution infrastructure';
+    // Public route titles are owned by DistroGridDocumentMeta. Tenant portals
+    // retain their branded title while remaining noindex.
+    if (portalContext) document.title = `${branding.brand_name || portalContext.company_name} — Artist distribution portal`;
     const root = document.documentElement;
     if (branding.primary_color) root.style.setProperty('--dg-violet', branding.primary_color);
     if (branding.accent_color) root.style.setProperty('--dg-mint', branding.accent_color);
