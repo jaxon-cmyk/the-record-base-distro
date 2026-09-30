@@ -595,10 +595,21 @@ export default function DistroGridApp({ initialPortalContext = null, portalSlug 
     if (branding.accent_color) root.style.setProperty('--dg-mint', branding.accent_color);
     const font = {Geist:'Geist',Inter:'Inter',System:'system-ui'}[branding.typography] || 'Geist';
     root.style.setProperty('--dg-font-family', font);
-    const icon=document.querySelector('link[data-distrogrid-favicon]')||document.head.appendChild(Object.assign(document.createElement('link'),{rel:'icon','data-distrogrid-favicon':'true'}));
+    // Replace the document's primary icon rather than appending a competing
+    // rel=icon element. Chrome otherwise keeps its cached default icon on
+    // some branded hostnames. A brand logo is a useful fallback until the
+    // label uploads a dedicated square favicon.
+    const icon=document.querySelector('link[rel="icon"]')||document.head.appendChild(Object.assign(document.createElement('link'),{rel:'icon'}));
     const originalIcon=icon.getAttribute('href');
-    if(branding.favicon_url)icon.setAttribute('href',branding.favicon_url);
-    return()=>{root.style.removeProperty('--dg-violet');root.style.removeProperty('--dg-mint');root.style.removeProperty('--dg-font-family');if(originalIcon)icon.setAttribute('href',originalIcon);else icon.remove()};
+    const originalType=icon.getAttribute('type');
+    const portalIcon=branding.favicon_url||branding.logo_url;
+    const portalIconType=/\.svg(?:$|\?)/i.test(portalIcon||'')?'image/svg+xml':/\.webp(?:$|\?)/i.test(portalIcon||'')?'image/webp':/\.jpe?g(?:$|\?)/i.test(portalIcon||'')?'image/jpeg':'image/png';
+    icon.setAttribute('data-distrogrid-favicon','true');
+    if(portalIcon){
+      icon.setAttribute('href',portalIcon);
+      icon.setAttribute('type',portalIconType);
+    }
+    return()=>{root.style.removeProperty('--dg-violet');root.style.removeProperty('--dg-mint');root.style.removeProperty('--dg-font-family');icon.removeAttribute('data-distrogrid-favicon');if(originalIcon)icon.setAttribute('href',originalIcon);else icon.removeAttribute('href');if(originalType)icon.setAttribute('type',originalType);else icon.removeAttribute('type')};
   },[portalContext]);
   if(portalLoading) return <div className="dg-loading"><div/></div>;
   const tenantPortal = Boolean(portalContext);

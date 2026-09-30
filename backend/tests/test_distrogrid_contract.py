@@ -282,6 +282,13 @@ def test_tenant_portal_slug_routing_and_custom_domain_controls_are_wired():
     assert 'Portal URL name' in admin and 'Set portal URL' in admin
 
 
+def test_branded_portal_uses_the_uploaded_favicon_or_logo_as_a_tab_icon():
+    portal = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "DistroGridApp.js").read_text(encoding="utf-8")
+    assert "document.querySelector('link[rel=\"icon\"]')" in portal
+    assert "const portalIcon=branding.favicon_url||branding.logo_url;" in portal
+    assert "data-distrogrid-favicon" in portal
+
+
 def test_custom_domains_have_automatic_dns_and_certificate_provisioning_contracts():
     source = SOURCE_PATH.read_text(encoding="utf-8")
     portal = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "DistroGridApp.js").read_text(encoding="utf-8")
