@@ -161,6 +161,23 @@ def test_tenant_staff_can_browse_the_catalog_but_only_approve_the_submission_que
     assert "decide('reject')" in ui
 
 
+def test_label_approval_requires_trb_staff_queue_review_before_delivery():
+    """A tenant approval must become the normal TRB queue item, never an export."""
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    server = (REPO_ROOT / "backend" / "server.py").read_text(encoding="utf-8")
+    portal = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "DistroGridApp.js").read_text(encoding="utf-8")
+
+    assert '"status": "pending", "moderation_status": "PENDING"' in source
+    assert '"distrogrid_quality_queue_at": timestamp' in source
+    assert "Do not advance them through the automatic" in source
+    assert 'query = {"status": "pending"}' in server
+    assert "Automatic approval is intentionally disabled" in server
+    assert '"status": "approved"' in server
+    assert '"status": {"$in": ["approved", "dummy_store_accepted"]}' in server
+    assert "The Record Base staff review queue" in portal
+    assert "standard delivery" in portal
+
+
 def test_portal_operational_email_is_verified_scoped_and_audited():
     source = SOURCE_PATH.read_text(encoding="utf-8")
     portal = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "DistroGridApp.js").read_text(encoding="utf-8")
