@@ -41,6 +41,7 @@ import { SOCIAL_PRODUCT_NAME } from './SocialBrand';
 
 const adminNavItems = [
   { path: '/admin/boardroom', label: 'Overview', roles: adminPanelRoles.boardroom, icon: Building2, group: 'Overview' },
+  { path: '/admin/ffm', label: 'TRB Links', roles: adminPanelRoles.presaves, icon: CalendarDays, group: 'Overview' },
   { path: '/admin/presaves', label: 'Presaves', roles: adminPanelRoles.presaves, icon: CalendarDays, group: 'Overview' },
   { path: '/admin/needs-attention', label: 'Needs Attention', roles: adminPanelRoles.needsAttention, icon: AlertTriangle, group: 'Overview' },
   { path: '/admin/queue', label: 'Queue', roles: adminPanelRoles.queue, group: 'Operations' },
@@ -82,6 +83,7 @@ const adminNavItems = [
   { path: '/admin/receiving', label: 'Receiving', roles: adminPanelRoles.mailbox, icon: Mail, group: 'People' },
   { path: '/admin/receiving/settings', label: 'Mailbox Settings', roles: adminPanelRoles.mailboxAdmin, icon: Mail, group: 'People' },
   { path: '/admin/users', label: 'Users', roles: adminPanelRoles.users, group: 'People' },
+  { path: '/admin/moderation', label: 'Moderation', roles: adminPanelRoles.users, icon: Shield, group: 'Security' },
   { path: '/admin/compliance', label: 'Compliance', roles: adminPanelRoles.compliance, icon: Shield, group: 'Security' },
   { path: '/admin/content-id', label: 'Content ID Apps', roles: adminPanelRoles.contentId, icon: Video, group: 'Security' },
   { path: '/admin/acrcloud-scanner', label: 'ACRCloud Scanner', roles: adminPanelRoles.acrCloud, icon: Search, group: 'Security' },
@@ -487,6 +489,7 @@ export function Layout({ children }) {
       ...(hasChatAccess(user) ? [{ path: ROCKETCHAT_STAFF_URL, label: 'Chat', icon: MessageSquare, externalUrl: ROCKETCHAT_STAFF_URL }] : []),
       { path: '/artist-profile', label: 'Artist Profile', icon: BadgeCheck },
       { path: '/bio-links', label: 'Bio Links', icon: Link2 },
+      { path: '/pre-saves', label: 'Pre-save campaigns', icon: Link2 },
       { path: '/fans', label: 'Fans', icon: Radio },
       { path: '/awards', label: 'Awards', icon: Award },
       { path: '/team', label: 'Team', icon: Users, requiresLabel: true },

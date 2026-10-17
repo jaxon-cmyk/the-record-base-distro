@@ -114,6 +114,11 @@ export default function Dashboard() {
   const supportDisplayUrl = hasPrioritySupport ? 'chat.therecordbase.com' : 'therecordbasesupport Slack invite';
   const hasW9 = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING')).toUpperCase() === 'VERIFIED';
   const effectivePlan = getEffectivePlan(user);
+  const cancellationScheduled = Boolean(user?.subscription_cancel_at_period_end && user?.subscription_status === 'canceling' && hasPaidSubscription(user));
+  const cancellationDate = user?.subscription_current_period_end || user?.subscription_expires_at;
+  const cancellationDateLabel = cancellationDate && !Number.isNaN(new Date(cancellationDate).getTime())
+    ? new Date(cancellationDate).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })
+    : 'the end of your current billing period';
   const isFreeArtistPlan = effectivePlan === 'artist' && !hasPaidSubscription(user);
   const streamActivityData = Array.isArray(stats?.stream_activity_data) ? stats.stream_activity_data : [];
   const estimatedUsagePayment = Number(stats?.estimated_payment || 0);
@@ -406,6 +411,16 @@ export default function Dashboard() {
         </div>
 
         <ManualReviewNotice user={user} className="mb-8" />
+
+        {cancellationScheduled && (
+          <section className="mb-8 rounded-xl border border-amber-400/30 bg-amber-500/10 p-5" aria-label="Subscription cancellation date">
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-200">Cancellation scheduled</p>
+            <p className="mt-2 text-sm text-amber-50">
+              Your {formatPlanName(effectivePlan)} plan and its perks remain active until {cancellationDateLabel}. It will not renew after that date.
+            </p>
+            <Link to="/billing" className="mt-3 inline-block text-sm font-semibold text-amber-200 underline underline-offset-4">View billing details</Link>
+          </section>
+        )}
 
         {(stats?.open_cases || []).length > 0 && (
           <motion.section

@@ -1,0 +1,1494 @@
+--- a/backend/server.py
++++ b/backend/server.py
+@@ -36489,6 +36489,14 @@
+     cancel_path = "/videos" if distribution_mode == "video" else "/music"
+     cancel_url = f"{origin_url}{cancel_path}"
+ 
++    if getattr(request.state, "distrogrid_uploader", False):
++        portal_prefix = ""
++        parsed_origin = urlparse(origin_url)
++        if parsed_origin.hostname == "distrogrid.therecordbase.com":
++            tenant = await db.distrogrid_tenants.find_one({"id": release["distrogrid_tenant_id"]})
++            portal_prefix = f"/{tenant['portal_slug']}" if tenant and tenant.get("portal_slug") else ""
++        success_url = f"{origin_url}{portal_prefix}/workspace/releases/{release_id}?payment=returned"
++        cancel_url = f"{origin_url}{portal_prefix}/workspace/releases/{release_id}"
+     selected_addons = []
+     line_items = []
+     if priority_release_selected:
+@@ -39933,11 +39941,12 @@
+     lock_id: str,
+     *,
+     now: Optional[datetime] = None,
++    require_distrogrid_editable: bool = False,
+ ) -> dict:
+     """Require ownership of a file lock and prove no export claimed after it went stale."""
+     now = now or datetime.now(timezone.utc)
+     export_stale_before = (now - timedelta(seconds=TOOLOST_EXPORT_LOCK_STALE_SECONDS)).isoformat()
+-    return {"$and": [
++    clauses = [
+         {"id": release_id},
+         {"toolost_source_mutation_lock_id": lock_id},
+         {"$or": [
+@@ -39952,7 +39961,10 @@
+             {"toolost_production_export_lock_id": ""},
+             {"toolost_production_export_locked_at": {"$lt": export_stale_before}},
+         ]},
+-    ]}
++    ]
++    if require_distrogrid_editable:
++        clauses.append({"status": "draft", "distrogrid_label_status": {"$in": ["draft", "changes_requested"]}, "delivery_status": {"$in": [None, "not_submitted"]}})
++    return {"$and": clauses}
+ 
+ 
+ def toolost_safe_release_mutation_matched(result: Any) -> bool:
+@@ -50827,7 +50839,7 @@
+         uploaded_at = datetime.now(timezone.utc).isoformat()
+         api_upload_key = getattr(getattr(request, "state", None), "developer_api_key", None)
+         update_result = await db.releases.update_one(
+-            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
++            toolost_owned_source_mutation_query(release_id, mutation_lock_id, require_distrogrid_editable=getattr(request.state, "distrogrid_uploader", False)),
+             {"$set": {
+                 "artwork_path": stored_path,
+                 "artwork_original_filename": file.filename,
+@@ -50957,7 +50969,7 @@
+             "qc_details": qc_result,
+         }
+         update_result = await db.releases.update_one(
+-            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
++            toolost_owned_source_mutation_query(release_id, mutation_lock_id, require_distrogrid_editable=getattr(request.state, "distrogrid_uploader", False)),
+             {"$set": {
+                 asset_key: asset_doc,
+                 "apple_motion_artwork_status": "ready" if other_asset_ready else "partial",
+@@ -51157,7 +51169,7 @@
+         uploaded_at = datetime.now(timezone.utc).isoformat()
+ 
+         update_result = await db.releases.update_one(
+-            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
++            toolost_owned_source_mutation_query(release_id, mutation_lock_id, require_distrogrid_editable=getattr(request.state, "distrogrid_uploader", False)),
+             {"$set": {
+                 "agreement_document_path": stored_path,
+                 "agreement_document_original_filename": file.filename,
+@@ -51276,7 +51288,7 @@
+         stored_path = str(path)
+         attachment_url = build_release_submission_attachment_url(release_id)
+         update_result = await db.releases.update_one(
+-            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
++            toolost_owned_source_mutation_query(release_id, mutation_lock_id, require_distrogrid_editable=getattr(request.state, "distrogrid_uploader", False)),
+             {"$set": {
+                 "submission_attachment_path": stored_path,
+                 "submission_attachment_url": attachment_url,
+@@ -51328,7 +51340,7 @@
+         updated_at = datetime.now(timezone.utc).isoformat()
+         review_fields = build_release_asset_mutation_review_fields(release, updated_at)
+         update_result = await db.releases.update_one(
+-            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
++            toolost_owned_source_mutation_query(release_id, mutation_lock_id, require_distrogrid_editable=getattr(request.state, "distrogrid_uploader", False)),
+             {"$set": {
+                 "submission_attachment_path": None,
+                 "submission_attachment_url": None,
+@@ -51470,10 +51482,10 @@
+             track_update_fields["audio_path"] = stored_path
+         moderation_status = "PENDING" if release.get("owner_approval_required") else "PROCESSING"
+         update_result = await db.releases.update_one(
+-            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
++            toolost_owned_source_mutation_query(release_id, mutation_lock_id, require_distrogrid_editable=getattr(request.state, "distrogrid_uploader", False)),
+             {"$set": {
+                 **track_update_fields,
+-                "moderation_status": moderation_status,
++                "moderation_status": "NOT_STARTED" if release.get("distrogrid_tenant_id") else moderation_status,
+                 "moderation_reason": None,
+                 "moderation_checked_at": None,
+                 "moderation_details": None,
+@@ -51487,7 +51499,7 @@
+         for candidate in get_track_audio_file_candidates(release_id, track_number):
+             if candidate != path:
+                 remove_file_if_exists(candidate)
+-        if not release.get("owner_approval_required"):
++        if not release.get("owner_approval_required") and not release.get("distrogrid_tenant_id"):
+             await queue_single_admin_release_rescan(
+                 release_id,
+                 requested_by=str(user.get("_id") or user.get("id") or "upload"),
+@@ -51499,7 +51511,7 @@
+             track_number,
+             user_id=str(user.get("_id") or user.get("id") or ""),
+         )
+-        if not release.get("owner_approval_required"):
++        if not release.get("owner_approval_required") and not release.get("distrogrid_tenant_id"):
+             background_tasks.add_task(
+                 process_track_audio_task,
+                 task_id,
+@@ -51619,7 +51631,7 @@
+         track_index = track_number - 1
+ 
+         update_result = await db.releases.update_one(
+-            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
++            toolost_owned_source_mutation_query(release_id, mutation_lock_id, require_distrogrid_editable=getattr(request.state, "distrogrid_uploader", False)),
+             {"$set": {
+                 f"tracks.{track_index}.atmos_audio_path": stored_path,
+                 f"tracks.{track_index}.atmos_audio_url": build_track_atmos_url(release_id, track_number),
+@@ -51812,7 +51824,7 @@
+             set_fields[f"tracks.{track_index}.apple_digital_master_email"] = validated_metadata_email
+         set_fields.update(review_fields)
+         update_result = await db.releases.update_one(
+-            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
++            toolost_owned_source_mutation_query(release_id, mutation_lock_id, require_distrogrid_editable=getattr(request.state, "distrogrid_uploader", False)),
+             {"$set": set_fields},
+         )
+         if not toolost_safe_release_mutation_matched(update_result):
+@@ -51875,7 +51887,7 @@
+             set_fields[f'tracks.{track_index}.{config["enabled_field"]}'] = False
+         set_fields.update(review_fields)
+         update_result = await db.releases.update_one(
+-            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
++            toolost_owned_source_mutation_query(release_id, mutation_lock_id, require_distrogrid_editable=getattr(request.state, "distrogrid_uploader", False)),
+             {"$set": set_fields},
+         )
+         ensure_toolost_safe_release_mutation(update_result)
+@@ -75060,101 +75072,146 @@
+     return AESGCM(get_distrogrid_email_credential_key()).decrypt(nonce, ciphertext, b"distrogrid-email-identity").decode("utf-8")
+ 
+ 
+-async def store_distrogrid_release_asset(
+-    asset_type: str,
+-    release: dict,
+-    user: dict,
+-    *,
+-    file: UploadFile,
+-    track_number: Optional[int] = None,
+-) -> dict:
+-    """Store tenant-scoped DistroGrid assets with canonical upload validation."""
+-    release_id = str(release.get("id") or "")
+-    if not release_id or release.get("distrogrid_tenant_id") != user.get("tenant_id"):
+-        raise HTTPException(status_code=404, detail="Release not found")
+-    upload_id = uuid.uuid4().hex
+-    uploaded_at = datetime.now(timezone.utc).isoformat()
+-    if asset_type == "artwork":
+-        extension = validate_upload_file(
+-            file,
+-            allowed_extensions={"jpg", "jpeg", "png", "webp"},
+-            max_bytes=15 * 1024 * 1024,
+-            label="Artwork",
+-        )
+-        content = await file.read()
+-        if len(content) > 15 * 1024 * 1024:
+-            raise HTTPException(status_code=400, detail="Artwork exceeds the 15MB upload limit")
+-        validate_upload_content_signature(content[:512], extension, label="Artwork")
+-        path = ARTWORK_UPLOAD_DIR / f"{release_id}_artwork.dg-{upload_id}.{extension}"
+-        path.write_bytes(content)
+-        result = await db.releases.update_one(
+-            {"id": release_id, "distrogrid_tenant_id": user["tenant_id"], "status": "draft",
+-             "distrogrid_label_status": {"$in": ["draft", "changes_requested"]},
+-             "delivery_status": {"$in": [None, "not_submitted"]}},
+-            {"$set": {
+-                "artwork_path": str(path), "artwork_original_filename": file.filename,
+-                "artwork_size_bytes": len(content), "artwork_uploaded_at": uploaded_at,
+-                "distrogrid_last_editor": user["id"], "updated_at": uploaded_at,
+-            }},
+-        )
+-        if not result.matched_count:
+-            remove_file_if_exists(path)
+-            raise HTTPException(status_code=409, detail="Release changed while artwork was uploading")
+-        for candidate in get_artwork_file_candidates(release_id):
+-            if candidate != path:
+-                remove_file_if_exists(candidate)
+-        return {"message": "Artwork uploaded", "url": build_public_upload_url(str(path)), "filename": file.filename, "size_bytes": len(content)}
+-
+-    if asset_type != "audio" or not track_number:
+-        raise HTTPException(status_code=400, detail="Unsupported DistroGrid asset type")
+-    tracks = release.get("tracks") or []
+-    if track_number < 1 or track_number > len(tracks):
+-        raise HTTPException(status_code=404, detail="Track not found")
+-    extension = validate_upload_file(
+-        file,
+-        allowed_extensions={"wav", "mp3", "flac", "m4a"},
+-        max_bytes=AUDIO_UPLOAD_MAX_BYTES,
+-        label="Audio file",
+-    )
+-    base_path = get_track_audio_file_path(release_id, track_number, extension)
+-    path = base_path.with_name(f"{base_path.stem}.dg-{upload_id}{base_path.suffix}")
+-    temp_path = path.with_name(f"{path.name}.part")
++def normalize_distrogrid_uploader_release(release: dict) -> dict:
++    """Use the same model, artist normalization, codes and track metadata as TRB."""
++    metadata = release.get("metadata") or {}
++    safe_metadata = {key: value for key, value in metadata.items() if key in distrogrid_api.TRB_METADATA_FIELDS}
++    artists = safe_metadata.get("primary_artists_full") or release.get("primary_artists_full") or release.get("primary_artists") or []
++    profiles = [normalize_artist_profile_links(artist) if isinstance(artist, dict) else {"name": str(artist), "isNewArtist": False} for artist in artists]
++    tracks = []
++    for index, track in enumerate(release.get("tracks") or []):
++        entry = dict(track)
++        if not entry.get("credits") and entry.get("writers"):
++            entry["credits"] = [{"name": writer.get("name"), "role": role} for writer in entry["writers"] if isinstance(writer, dict) for role in (writer.get("roles") or [])]
++        tracks.append(entry)
++    data = ReleaseCreate.model_validate({**safe_metadata, "title": release.get("title") or "", "genre": safe_metadata.get("genre") or "", "language": safe_metadata.get("language") or "English", "release_date": release.get("release_date") or "", "primary_artists": profiles, "tracks": tracks, "save_as_draft": True})
++    safe_metadata["upc"] = validate_upc_input(data.upc) or None
++    safe_metadata["original_upc"] = validate_upc_input(data.original_upc, field_name="Original UPC") or None
++    safe_metadata["release_timezone"] = normalize_release_timezone(data.release_timezone)
++    safe_metadata["primary_artists_full"] = profiles
++    safe_metadata["license_type"] = normalize_release_license_type(data.license_type) or "Copyright"
++    safe_metadata["release_format"] = normalize_release_format_label(data.release_format) or "Single"
++    safe_metadata["additional_delivery_services"], safe_metadata["additional_delivery_rights_confirmations"] = normalize_additional_delivery_services(data.additional_delivery_services, data.additional_delivery_rights_confirmations, require_confirmations=False)
++    if tracks and all(str(track.get("title") or "").strip() for track in tracks):
++        normalized = normalize_release_tracks(data, genre=data.genre, language=data.language, primary_artists=profiles)
++        tracks = distrogrid_api.trusted_tracks(normalized, tracks)
++    return {"title": normalize_tier_title(data.title), "tracks": tracks, "metadata": {**metadata, **safe_metadata}}
++
++
++def validate_distrogrid_uploader_submission(release: dict) -> None:
++    """Apply TRB's submission requirements without bypassing tenant/staff review."""
++    validate_upc_input(release.get("upc"))
++    normalize_release_timezone(release.get("release_timezone"))
++    normalize_additional_delivery_services(release.get("additional_delivery_services") or [], release.get("additional_delivery_rights_confirmations") or {}, require_confirmations=True)
++    if release.get("is_transfer") and not all(release.get(field) for field in ("original_release_date", "original_upc")):
++        raise HTTPException(422, "Original release date and UPC are required for transfers")
++    if release.get("is_cover_song") and cover_song_license_requires_payment(release):
++        raise HTTPException(402, COVER_SONG_LICENSE_PAYMENT_REQUIRED_MESSAGE)
++    for index, track in enumerate(release.get("tracks") or []):
++        if track.get("dolby_atmos_enabled") and (not track.get("atmos_source_certified") or not track.get("atmos_sync_confirmed") or not track.get("atmos_audio_path") or track.get("atmos_qc_status") != "passed"):
++            raise HTTPException(422, f"Track {index + 1} needs an uploaded Dolby Atmos master with source, sync and QC confirmation")
++    if release.get("apple_motion_artwork_enabled"):
++        for aspect, spec in APPLE_MOTION_ARTWORK_SPECS.items():
++            asset = (release.get("apple_motion_artwork") or {}).get(aspect) or {}
++            if not asset.get("path") or asset.get("qc_status") != "passed":
++                raise HTTPException(422, f'{spec["label"]} Apple Motion Artwork must be uploaded and pass QC')
++
++
++def distrogrid_trb_actor(release: dict, user: dict) -> dict:
++    # The DistroGrid router has already checked tenant, environment, artist
++    # ownership and permissions. The internal adapter grants no staff role.
++    return {"_id": str(release.get("user_id") or release.get("distrogrid_submitter_id") or user["id"]),
++            "name": user.get("name") or release.get("contact_name") or "Portal user", "email": user.get("email") or release.get("user_email") or "",
++            "role": "uploader", "plan": "label", "has_paid_subscription": True,
++            "label_name": release.get("label_name"), "apple_motion_artwork_enabled": bool(user.get("apple_motion_artwork_enabled"))}
++
++
++async def distrogrid_uploader_support(operation: str, request: Request, user: dict, **kwargs):
++    release = kwargs.get("release") or {}
++    if release and release.get("distrogrid_tenant_id") != user.get("tenant_id"):
++        raise HTTPException(404, "Release not found")
++    previous_user = getattr(request.state, "current_user", None)
++    request.state.current_user = distrogrid_trb_actor(release, user)
++    request.state.distrogrid_uploader = True
+     try:
+-        bytes_written = await stream_upload_file_to_path(
+-            file,
+-            temp_path,
+-            max_bytes=AUDIO_UPLOAD_MAX_BYTES,
+-            chunk_size=UPLOAD_STREAM_CHUNK_SIZE_BYTES,
+-            size_error_detail="Audio file exceeds the 1GB upload limit",
+-            extension=extension,
+-            label="Audio file",
+-        )
+-        os.replace(temp_path, path)
+-    except Exception:
+-        remove_file_if_exists(temp_path)
+-        raise
+-    track_index = track_number - 1
+-    result = await db.releases.update_one(
+-        {"id": release_id, "distrogrid_tenant_id": user["tenant_id"], "status": "draft",
+-         "distrogrid_label_status": {"$in": ["draft", "changes_requested"]},
+-         "delivery_status": {"$in": [None, "not_submitted"]}},
+-        {"$set": {
+-            f"tracks.{track_index}.audio_path": str(path),
+-            f"tracks.{track_index}.audio_url": build_track_audio_url(release_id, track_number),
+-            f"tracks.{track_index}.audio_uploaded": True,
+-            f"tracks.{track_index}.audio_original_filename": file.filename,
+-            f"tracks.{track_index}.audio_size_bytes": bytes_written,
+-            f"tracks.{track_index}.audio_uploaded_at": uploaded_at,
+-            "distrogrid_last_editor": user["id"], "updated_at": uploaded_at,
+-        }},
+-    )
+-    if not result.matched_count:
+-        remove_file_if_exists(path)
+-        raise HTTPException(status_code=409, detail="Release changed while audio was uploading")
+-    for candidate in get_track_audio_file_candidates(release_id, track_number):
+-        if candidate != path:
+-            remove_file_if_exists(candidate)
+-    return {"message": "Track audio uploaded", "url": build_track_audio_url(release_id, track_number), "filename": file.filename, "size_bytes": bytes_written}
++        if operation == "delivery-stores":
++            return await get_delivery_store_catalog(request)
++        if operation == "spotify-search":
++            return await spotify_get_transfer_catalog(kwargs["kind"], kwargs["q"], None)
++        if operation == "addons-checkout":
++            body = await request.json()
++            if body.get("release_id") != release.get("id"):
++                raise HTTPException(422, "Release ID does not match the checkout route")
++            return await create_release_addons_checkout(request)
++        release_id = release["id"]
++        kind = kwargs["kind"]
++        track_number = kwargs.get("track_number") or 0
++        if kind in {"audio", "atmos", "instrumental-alternate", "apple-digital-master"} and (track_number < 1 or track_number > len(release.get("tracks") or [])):
++            raise HTTPException(404, "Track not found")
++        if operation in {"asset", "delete"} and not distrogrid_api.release_is_editable(release):
++            raise HTTPException(409, "Assets are locked after submission")
++        if operation == "asset":
++            file = kwargs["file"]
++            tasks = kwargs.get("background_tasks") or BackgroundTasks()
++            if kind == "artwork":
++                result = await upload_artwork(release_id, request, file)
++            elif kind == "audio":
++                result = await upload_track_audio(release_id, track_number, request, tasks, file)
++            elif kind == "atmos":
++                result = await upload_track_atmos_audio(release_id, track_number, request, file)
++            elif kind == "instrumental-alternate":
++                result = await upload_track_instrumental_alternate(release_id, track_number, request, file)
++            elif kind == "apple-digital-master":
++                result = await upload_track_apple_digital_master(release_id, track_number, request, file, kwargs.get("email"))
++            elif kind == "motion-artwork":
++                result = await upload_release_motion_artwork(release_id, kwargs["aspect"], request, file)
++            elif kind == "agreement-document":
++                result = await upload_release_agreement_document(release_id, request, tasks, file)
++            elif kind == "submission-attachment":
++                result = await upload_release_submission_attachment(release_id, request, file)
++            else:
++                raise HTTPException(422, "Unsupported asset type")
++            if kind == "audio":
++                # Scans start in TRB's staff queue after label approval, exactly
++                # as for first-party releases requiring owner approval.
++                await update_audio_processing_task(result["task_id"], "success")
++                result.update({"status": "success", "scan_status": "pending_label_approval"})
++            result["url"] = f"/api/distrogrid/releases/{release_id}/" + (f"tracks/{track_number}/{kind}" if track_number else kind)
++            return result
++        if operation == "delete":
++            if kind == "instrumental-alternate":
++                return await delete_track_instrumental_alternate(release_id, track_number, request)
++            if kind == "apple-digital-master":
++                return await delete_track_apple_digital_master(release_id, track_number, request)
++            if kind == "submission-attachment":
++                return await delete_release_submission_attachment(release_id, request)
++            raise HTTPException(422, "Asset cannot be deleted here")
++        if operation == "download":
++            if kind == "artwork":
++                path = Path(release.get("artwork_path") or "")
++                if not path.is_file():
++                    raise HTTPException(404, "Artwork not found")
++                return FileResponse(path, media_type=media_type_for_upload_path(path), filename=release.get("artwork_original_filename") or path.name, headers={"X-Content-Type-Options": "nosniff"})
++            handlers = {"audio": download_track_audio, "atmos": download_track_atmos_audio, "instrumental-alternate": download_track_instrumental_alternate, "apple-digital-master": download_track_apple_digital_master}
++            if kind in handlers:
++                return await handlers[kind](release_id, track_number, request)
++            if kind == "motion-artwork":
++                return await download_release_motion_artwork(release_id, kwargs["aspect"], request)
++            if kind == "agreement-document":
++                return await download_release_agreement_document(release_id, request)
++            if kind == "submission-attachment":
++                return await download_release_submission_attachment(release_id, request)
++        raise HTTPException(422, "Unsupported uploader operation")
++    finally:
++        request.state.current_user = previous_user
++        request.state.distrogrid_uploader = False
++
++
++async def store_distrogrid_release_asset(asset_type: str, release: dict, user: dict, *, file: UploadFile, track_number: Optional[int] = None) -> dict:
++    """Delegate primary assets to the exact first-party TRB upload handlers."""
++    request = Request({"type": "http", "method": "POST", "path": "/api/distrogrid/internal-upload", "headers": [], "query_string": b""})
++    return await distrogrid_uploader_support("asset", request, user, release=release, kind=asset_type, file=file, track_number=track_number)
++
+ 
+ 
+ distrogrid_api.configure(
+@@ -75167,6 +75224,9 @@
+     email_sender=send_notification_email,
+     credential_encryptor=encrypt_distrogrid_email_credential,
+     credential_decryptor=decrypt_distrogrid_email_credential,
++    uploader_support=distrogrid_uploader_support,
++    release_normalizer=normalize_distrogrid_uploader_release,
++    submission_validator=validate_distrogrid_uploader_submission,
+ )
+ 
+ # Include routers. DistroGrid owns the replacement tenant platform.
+@@ -75309,13 +75369,6 @@
+         except Exception:
+             logger.exception("Scheduled system status monitoring failed")
+         try:
+-            await distrogrid_api.scan_webhook_events()
+-            await distrogrid_api.process_webhook_outbox()
+-        except asyncio.CancelledError:
+-            raise
+-        except Exception:
+-            logger.exception("Scheduled DistroGrid webhook processing failed")
+-        try:
+             await asyncio.wait_for(_status_monitor_stop.wait(), timeout=STATUS_MONITOR_INTERVAL_SECONDS)
+         except asyncio.TimeoutError:
+             continue
+@@ -75330,6 +75383,13 @@
+             raise
+         except Exception:
+             logger.exception("Scheduled delivery webhook processing failed")
++        try:
++            await distrogrid_api.scan_webhook_events()
++            await distrogrid_api.process_webhook_outbox()
++        except asyncio.CancelledError:
++            raise
++        except Exception:
++            logger.exception("Scheduled DistroGrid webhook processing failed")
+         try:
+             await asyncio.wait_for(_developer_webhook_stop.wait(), timeout=30)
+         except asyncio.TimeoutError:
+--- a/backend/distrogrid_api.py
++++ b/backend/distrogrid_api.py
+@@ -28,8 +28,8 @@
+ import jwt
+ import requests
+ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+-from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Query, Request, Response, UploadFile
+-from pydantic import BaseModel, EmailStr, Field
++from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Query, Request, Response, UploadFile, Form
++from pydantic import BaseModel, EmailStr, Field, ValidationError, model_validator
+ from pymongo import ReturnDocument
+ from pymongo.errors import DuplicateKeyError
+ 
+@@ -43,6 +43,9 @@
+ _moderation_runner: Optional[Callable[[str], Awaitable[None]]] = None
+ _admin_resolver: Optional[Callable[[Request, str], Awaitable[dict]]] = None
+ _asset_uploader: Optional[Callable[..., Awaitable[dict]]] = None
++_uploader_support = None
++_release_normalizer = None
++_submission_validator = None
+ _branding_logo_uploader: Optional[Callable[..., Awaitable[dict]]] = None
+ _branding_favicon_uploader: Optional[Callable[..., Awaitable[dict]]] = None
+ _email_sender: Optional[Callable[..., Awaitable[Optional[dict]]]] = None
+@@ -69,7 +72,7 @@
+ 
+ API_SCOPES = {
+     "releases:read", "releases:write", "assets:write", "submissions:write",
+-    "delivery:read", "royalties:read", "webhooks:manage",
++    "delivery:read", "royalties:read", "analytics:read", "webhooks:manage",
+ }
+ TENANT_PERMISSIONS = {
+     "releases:view", "releases:create", "releases:approve", "artists:manage",
+@@ -91,7 +94,42 @@
+ RELEASE_WRITE_ROLES = ARTIST_ROLES
+ MATERIAL_FIELDS = {"title", "primary_artists", "label_name", "release_date", "tracks", "territories", "selected_delivery_stores", "copyright"}
+ LOCKED_RELEASE_STATES = {"approved", "delivering", "delivered", "live", "submitted_to_provider", "rejected"}
+-TRACK_ASSET_FIELDS = {"audio_path", "audio_url", "audio_uploaded", "audio_original_filename", "audio_size_bytes", "audio_uploaded_at"}
++TRACK_ASSET_FIELDS = {
++    "audio_path", "audio_url", "audio_uploaded", "audio_original_filename", "audio_size_bytes", "audio_uploaded_at",
++    "atmos_audio_path", "atmos_audio_url", "atmos_audio_uploaded", "atmos_original_filename", "atmos_size_bytes", "atmos_uploaded_at", "atmos_qc_status", "atmos_qc_details",
++    "instrumental_alternate_path", "instrumental_alternate_url", "instrumental_alternate_uploaded", "instrumental_alternate_original_filename", "instrumental_alternate_size_bytes", "instrumental_alternate_uploaded_at",
++    "apple_digital_master_path", "apple_digital_master_url", "apple_digital_master_uploaded", "apple_digital_master_original_filename", "apple_digital_master_size_bytes", "apple_digital_master_uploaded_at",
++}
++# Only these artist-supplied fields may be mirrored out of metadata. Payment,
++# approval, environment and asset fields can only be changed by their handlers.
++TRB_METADATA_FIELDS = {
++    "genre", "secondary_genre", "language", "release_format", "release_version", "release_time", "release_timezone", "preorder_date",
++    "license_type", "license_info", "is_instrumental", "is_transfer", "original_release_date", "original_upc", "original_isrc", "upc", "isrc",
++    "p_line", "c_line", "collaborator_splits", "credits", "songwriter_names", "producers", "rights_certified", "is_new_artist",
++    "spotify_uri", "apple_uri", "explicit", "is_explicit", "is_cover_song", "cover_song_license_requested", "priority_release_requested",
++    "ai_usage", "ai_tools", "ai_plans", "ai_generated_vocals", "ai_generated_instrumental", "ai_track_count",
++    "apple_motion_artwork_enabled", "delivery_store_mode", "additional_delivery_services", "additional_delivery_rights_confirmations",
++    "submitter_review_notes", "internal_notes", "upload_mode", "assigned_artist_key", "assigned_artist_name", "primary_artists_full",
++}
++
++def accept_trb_uploader_payload(value):
++    if not isinstance(value, dict):
++        return value
++    value = dict(value)
++    metadata = dict(value.get("metadata") or {})
++    for field in TRB_METADATA_FIELDS:
++        if field in value:
++            metadata[field] = value[field]
++    artists = value.get("primary_artists")
++    if artists is not None:
++        metadata["primary_artists_full"] = [dict(artist) if isinstance(artist, dict) else {"name": str(artist)} for artist in artists]
++        value["primary_artists"] = [str(artist.get("name") or "") if isinstance(artist, dict) else str(artist) for artist in artists]
++    if isinstance(value.get("territories"), str):
++        value["territories"] = [part.strip() for part in value["territories"].split(",") if part.strip()]
++    if "sublabel_name" in value and value.get("sublabel_name"):
++        value["label_name"] = value["sublabel_name"]
++    value["metadata"] = metadata
++    return value
+ 
+ 
+ def release_is_editable(release: dict) -> bool:
+@@ -108,8 +146,13 @@
+         if not isinstance(track, dict):
+             raise HTTPException(422, f"Track {index + 1} must be an object")
+         entry = {key: value for key, value in track.items() if key not in TRACK_ASSET_FIELDS}
+-        if index < len(prior) and isinstance(prior[index], dict):
+-            entry.update({key: prior[index][key] for key in TRACK_ASSET_FIELDS if key in prior[index]})
++        stored = next((item for item in prior if isinstance(item, dict) and track.get("id") and item.get("id") == track["id"]), None)
++        if stored is None and not track.get("id") and index < len(prior) and isinstance(prior[index], dict):
++            stored = prior[index]
++        if stored:
++            entry.update({key: stored[key] for key in TRACK_ASSET_FIELDS if key in stored})
++        entry["id"] = str(entry.get("id") or uuid.uuid4())
++        entry["track_number"] = index + 1
+         cleaned.append(entry)
+     return cleaned
+ DOMAIN_CNAME_TARGET = os.getenv("DISTROGRID_DOMAIN_CNAME_TARGET", "wl.therecordbase.com").strip().lower().rstrip(".")
+@@ -117,9 +160,13 @@
+ MANAGED_PORTAL_DOMAIN_SUFFIX = ".therecordbase.com"
+ 
+ 
+-def configure(mongo_db, *, moderation_runner=None, admin_resolver=None, asset_uploader=None, branding_logo_uploader=None, branding_favicon_uploader=None, email_sender=None, credential_encryptor=None, credential_decryptor=None) -> None:
++def configure(mongo_db, *, moderation_runner=None, admin_resolver=None, asset_uploader=None, branding_logo_uploader=None, branding_favicon_uploader=None, email_sender=None, credential_encryptor=None, credential_decryptor=None, uploader_support=None, release_normalizer=None, submission_validator=None) -> None:
++    global _uploader_support, _release_normalizer, _submission_validator
+     global db, _moderation_runner, _admin_resolver, _asset_uploader, _branding_logo_uploader, _branding_favicon_uploader, _email_sender, _credential_encryptor, _credential_decryptor
+     db = mongo_db
++    _uploader_support = uploader_support
++    _release_normalizer = release_normalizer
++    _submission_validator = submission_validator
+     _moderation_runner = moderation_runner
+     _admin_resolver = admin_resolver
+     _asset_uploader = asset_uploader
+@@ -556,11 +603,16 @@
+ 
+ 
+ class ReleaseCreate(BaseModel):
++    @model_validator(mode="before")
++    @classmethod
++    def trb_payload(cls, value):
++        return accept_trb_uploader_payload(value)
++
+     # A portal draft is intentionally allowed to begin empty. The complete
+     # delivery requirements are enforced by submit_to_label after the artist
+     # has worked through the upload workspace.
+     title: str = Field(default="", max_length=200)
+-    primary_artists: list[str] = Field(default_factory=list)
++    primary_artists: list[str | dict[str, Any]] = Field(default_factory=list)
+     label_name: str = Field(default="", max_length=160)
+     release_date: Optional[str] = None
+     tracks: list[dict[str, Any]] = Field(default_factory=list)
+@@ -571,11 +623,16 @@
+ 
+ 
+ class ReleaseUpdate(BaseModel):
++    @model_validator(mode="before")
++    @classmethod
++    def trb_payload(cls, value):
++        return accept_trb_uploader_payload(value)
++
+     # Drafts may remain incomplete until submit_to_label applies the full
+     # store-facing validation.  Keep this aligned with ReleaseCreate so an
+     # artist can save an empty or partially completed draft more than once.
+     title: Optional[str] = Field(default=None, max_length=200)
+-    primary_artists: Optional[list[str]] = None
++    primary_artists: Optional[list[str | dict[str, Any]]] = None
+     label_name: Optional[str] = Field(default=None, max_length=160)
+     release_date: Optional[str] = None
+     tracks: Optional[list[dict[str, Any]]] = None
+@@ -1515,17 +1572,18 @@
+         territory_text = str(territories or "Worldwide").strip() or "Worldwide"
+     primary_artists = [str(value).strip() for value in (release.get("primary_artists") or []) if str(value).strip()]
+     return {
++        **{field: metadata[field] for field in TRB_METADATA_FIELDS if field in metadata},
+         "distribution_mode": "music",
+         "genre": metadata.get("genre") or release.get("genre") or None,
+         "language": metadata.get("language") or release.get("language") or "English",
+         "release_format": metadata.get("release_format") or release.get("release_format") or "Single",
+-        "release_version": metadata.get("version") or release.get("release_version") or None,
++        "release_version": metadata.get("release_version") or metadata.get("version") or release.get("release_version") or None,
+         "license_type": metadata.get("license_type") or release.get("license_type") or "Copyright",
+-        "upc": metadata.get("upc") or release.get("upc") or None,
++        "upc": metadata.get("upc") if "upc" in metadata else release.get("upc"),
+         "territories_display": territory_text,
+         "rights_certified": bool(metadata.get("rights_certified")),
+         "rights_certified_at": release.get("rights_certified_at") or (now_iso() if metadata.get("rights_certified") else None),
+-        "primary_artists_full": [{"name": name, "isNewArtist": False} for name in primary_artists],
++        "primary_artists_full": metadata.get("primary_artists_full") or release.get("primary_artists_full") or [{"name": name, "isNewArtist": False} for name in primary_artists],
+         "artist_name": primary_artists[0] if primary_artists else None,
+         "contact_name": (actor or {}).get("name") or release.get("contact_name"),
+         "user_email": (actor or {}).get("email") or release.get("user_email"),
+@@ -1548,19 +1606,36 @@
+     return [release_projection(row) for row in rows]
+ 
+ 
+-async def create_canonical_release(tenant_id: str, actor_id: str, payload: ReleaseCreate, environment: str = "live") -> dict:
++def normalize_uploader_release(release: dict) -> dict:
++    try:
++        return _release_normalizer(release) if _release_normalizer else {}
++    except ValidationError as exc:
++        raise HTTPException(422, json.loads(exc.json(include_url=False))) from exc
++
++
++async def create_canonical_release(tenant_id: str, actor_id: str, payload: ReleaseCreate, environment: str = "live", *, release_id: Optional[str] = None, api_fingerprint: Optional[str] = None) -> dict:
+     timestamp = now_iso()
+     actor = await db.distrogrid_users.find_one({"id": actor_id})
++    if not actor:
++        key = await db.distrogrid_api_keys.find_one({"id": actor_id, "tenant_id": tenant_id})
++        if key:
++            actor = await db.distrogrid_users.find_one({"id": key.get("created_by"), "tenant_id": tenant_id})
+     payload_data = payload.model_dump()
+     payload_data["tracks"] = trusted_tracks(payload_data["tracks"])
++    if not payload_data.get("label_name"):
++        tenant = await db.distrogrid_tenants.find_one({"id": tenant_id})
++        payload_data["label_name"] = ((tenant or {}).get("branding") or {}).get("brand_name") or (tenant or {}).get("company_name") or ""
++    if _release_normalizer:
++        payload_data.update(normalize_uploader_release(payload_data))
+     release = {
+-        "id": str(uuid.uuid4()), **payload_data,
++        "id": release_id or str(uuid.uuid4()), "_id": release_id or str(uuid.uuid4()), **payload_data,
+         **distrogrid_canonical_fields(payload_data, actor=actor),
+-        "status": "draft", "moderation_status": "NOT_STARTED",
++        "user_id": actor_id, "status": "draft", "moderation_status": "NOT_STARTED",
+         "distrogrid_tenant_id": tenant_id, "distrogrid_environment": environment,
++        "toolost_sandbox_test": environment == "test", "sandbox_test_release": environment == "test",
+         "distrogrid_label_status": "draft", "distrogrid_submitter_id": actor_id,
+         "distrogrid_last_editor": actor_id, "created_at": timestamp, "updated_at": timestamp,
+-        "metadata_history": [], "delivery_status": "not_submitted",
++        "metadata_history": [], "delivery_status": "not_submitted", "distrogrid_api_fingerprint": api_fingerprint,
+     }
+     await db.releases.insert_one(release)
+     await audit(action="release.created", actor=actor_id, tenant_id=tenant_id, target=release["id"], after={"title": release["title"]})
+@@ -1707,7 +1782,7 @@
+     for position, track in enumerate(tracks, start=1):
+         if not isinstance(track, dict) or not str(track.get("title") or "").strip():
+             return f"Track {position} needs a title"
+-        writers = track.get("writers") or []
++        writers = track.get("writers") or [{"name": credit.get("name"), "roles": [credit.get("role")]} for credit in (track.get("credits") or []) if isinstance(credit, dict)]
+         if not any(
+             isinstance(writer, dict)
+             and str(writer.get("name") or "").strip()
+@@ -1745,17 +1820,21 @@
+         await audit(action="release.revision.requested", actor=user["id"], tenant_id=user["tenant_id"], target=release_id, after=changes, reason=payload.reason, request_id=request.headers.get("x-request-id"))
+         return {"revision": json_safe(revision), "release": release_projection(release)}
+     before = {key: release.get(key) for key in changes}
++    if "metadata" in changes:
++        changes["metadata"] = {**(release.get("metadata") or {}), **changes["metadata"]}
+     merged_release = {**release, **changes}
++    if _release_normalizer:
++        changes.update(normalize_uploader_release(merged_release))
+     update: dict[str, Any] = {
+         **changes,
+-        **distrogrid_canonical_fields(merged_release, actor=user),
++        **distrogrid_canonical_fields({**merged_release, **changes}, actor=user),
+         "updated_at": now_iso(), "distrogrid_last_editor": user["id"],
+     }
+     if MATERIAL_FIELDS.intersection(changes) and release.get("distrogrid_label_status") in {"submitted", "approved", "changes_requested"}:
+         update.update({"distrogrid_label_status": "draft", "status": "draft", "moderation_status": "NOT_STARTED", "edit_pending_review": True})
+     result = await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": user["tenant_id"],
+                                            "status": "draft", "distrogrid_label_status": release["distrogrid_label_status"],
+-                                           "delivery_status": {"$in": [None, "not_submitted"]}},
++                                           "delivery_status": {"$in": [None, "not_submitted"]}, "toolost_source_mutation_lock_id": {"$in": [None, ""]}},
+                                           {"$set": update, "$push": {"metadata_history": {"actor": user["id"], "changes": list(changes), "at": update["updated_at"]}}})
+     if not result.matched_count:
+         raise HTTPException(409, "Release changed during the update")
+@@ -1794,6 +1873,83 @@
+     return result
+ 
+ 
++async def uploader_support(operation: str, request: Request, user: dict, **kwargs):
++    if not _uploader_support:
++        raise HTTPException(503, "TRB uploader support is not configured")
++    return await _uploader_support(operation, request, user, **kwargs)
++
++
++@router.get("/uploader/delivery-stores")
++async def uploader_delivery_stores(request: Request, user=Depends(current_user)):
++    return await uploader_support("delivery-stores", request, user)
++
++
++@router.get("/uploader/spotify-search")
++async def uploader_spotify_search(request: Request, kind: Literal["artists", "albums"] = "artists", q: str = Query(min_length=2, max_length=200), user=Depends(current_user)):
++    return await uploader_support("spotify-search", request, user, kind=kind, q=q)
++
++
++@router.get("/uploader/track-status/{task_id}")
++async def uploader_track_status(task_id: str, request: Request, user=Depends(current_user)):
++    task = await db.track_processing_tasks.find_one({"task_id": task_id})
++    if not task:
++        raise HTTPException(404, "Track processing task not found")
++    await scoped_release(task["release_id"], user["tenant_id"], user)
++    return json_safe({key: task.get(key) for key in ("task_id", "release_id", "track_number", "status", "error", "updated_at")})
++
++
++def register_shared_asset_routes(path: str, kind: str, *, delete=False, download=True):
++    async def portal_upload(release_id: str, request: Request, background_tasks: BackgroundTasks, file: UploadFile = File(...), track_number: int = 0, aspect: str = "", email: Optional[str] = Form(None), user=Depends(current_user)):
++        require_tenant_permission(user, "releases:create")
++        release = await scoped_release(release_id, user["tenant_id"], user)
++        if not release_is_editable(release):
++            raise HTTPException(409, "Assets can only be changed on an editable draft")
++        return await uploader_support("asset", request, user, release=release, kind=kind, file=file, track_number=track_number, aspect=aspect, email=email, background_tasks=background_tasks)
++    async def api_upload(release_id: str, request: Request, background_tasks: BackgroundTasks, file: UploadFile = File(...), track_number: int = 0, aspect: str = "", email: Optional[str] = Form(None), principal=Depends(require_scope("assets:write"))):
++        release = await scoped_api_release(release_id, principal)
++        if not release_is_editable(release):
++            raise HTTPException(409, "Assets can only be changed on an editable draft")
++        user = {"id": principal["key"]["id"], "tenant_id": principal["tenant"]["id"]}
++        return await uploader_support("asset", request, user, release=release, kind=kind, file=file, track_number=track_number, aspect=aspect, email=email, background_tasks=background_tasks)
++    async def portal_read(release_id: str, request: Request, track_number: int = 0, aspect: str = "", user=Depends(current_user)):
++        require_tenant_permission(user, "releases:view")
++        release = await scoped_release(release_id, user["tenant_id"], user)
++        return await uploader_support("download", request, user, release=release, kind=kind, track_number=track_number, aspect=aspect)
++    async def api_read(release_id: str, request: Request, track_number: int = 0, aspect: str = "", principal=Depends(require_scope("releases:read"))):
++        release = await scoped_api_release(release_id, principal)
++        user = {"id": principal["key"]["id"], "tenant_id": principal["tenant"]["id"]}
++        return await uploader_support("download", request, user, release=release, kind=kind, track_number=track_number, aspect=aspect)
++    async def portal_delete(release_id: str, request: Request, track_number: int = 0, user=Depends(current_user)):
++        require_tenant_permission(user, "releases:create")
++        release = await scoped_release(release_id, user["tenant_id"], user)
++        if not release_is_editable(release):
++            raise HTTPException(409, "Assets can only be changed on an editable draft")
++        return await uploader_support("delete", request, user, release=release, kind=kind, track_number=track_number)
++    async def api_delete(release_id: str, request: Request, track_number: int = 0, principal=Depends(require_scope("assets:write"))):
++        release = await scoped_api_release(release_id, principal)
++        if not release_is_editable(release):
++            raise HTTPException(409, "Assets can only be changed on an editable draft")
++        return await uploader_support("delete", request, {"id": principal["key"]["id"], "tenant_id": principal["tenant"]["id"]}, release=release, kind=kind, track_number=track_number)
++    if kind not in {"artwork", "audio"}:
++        router.add_api_route(path, portal_upload, methods=["POST"], name=f"portal_upload_{kind}")
++        public_api.add_api_route(path, api_upload, methods=["POST"], name=f"api_upload_{kind}")
++    if download:
++        router.add_api_route(path, portal_read, methods=["GET"], name=f"portal_read_{kind}")
++        public_api.add_api_route(path, api_read, methods=["GET"], name=f"api_read_{kind}")
++    if delete:
++        router.add_api_route(path, portal_delete, methods=["DELETE"], name=f"portal_delete_{kind}")
++        public_api.add_api_route(path, api_delete, methods=["DELETE"], name=f"api_delete_{kind}")
++
++
++@router.post("/releases/{release_id}/addons-checkout")
++async def uploader_addons_checkout(release_id: str, request: Request, user=Depends(current_user)):
++    require_tenant_permission(user, "releases:create")
++    release = await scoped_release(release_id, user["tenant_id"], user)
++    if release.get("distrogrid_environment") != "live" or release.get("distrogrid_label_status") not in {"draft", "changes_requested", "submitted"}:
++        raise HTTPException(409, "Add-ons are only available for live draft or label-review releases")
++    return await uploader_support("addons-checkout", request, user, release=release)
++
++
+ @router.post("/releases/{release_id}/submit-to-label")
+ async def submit_to_label(release_id: str, background_tasks: BackgroundTasks, user=Depends(current_user)):
+     require_role(user, RELEASE_WRITE_ROLES, "Release submission permission required")
+@@ -1806,15 +1962,17 @@
+     validation_error = release_is_ready_for_label_review(release)
+     if validation_error:
+         raise HTTPException(422, validation_error)
++    if _submission_validator:
++        _submission_validator(release)
+     timestamp = now_iso()
+     result = await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": user["tenant_id"],
+-                                           "status": "draft", "distrogrid_label_status": release["distrogrid_label_status"]},
++                                           "status": "draft", "distrogrid_label_status": release["distrogrid_label_status"], "toolost_source_mutation_lock_id": {"$in": [None, ""]}},
+                                           {"$set": {"distrogrid_label_status": "submitted", "status": "label_review", "updated_at": timestamp}})
+     if not result.matched_count:
+         raise HTTPException(409, "Release changed before submission")
+     await audit(action="release.submitted_to_label", actor=user["id"], tenant_id=user["tenant_id"], target=release_id)
+     background_tasks.add_task(notify_release_lifecycle, user["tenant_id"], release_id, "submitted", timestamp)
+-    return {"status": "label_review", "submitted_at": timestamp, "notification": "queued"}
++    return {"status": "label_review", "submitted_at": timestamp, "notification": "queued", "message": "Release submitted to your label for approval."}
+ 
+ 
+ @router.put("/releases/{release_id}/content-id")
+@@ -1933,6 +2091,8 @@
+     elif payload.decision == "reject":
+         update = {"distrogrid_label_status": "rejected", "status": "rejected", "distrogrid_label_reason": payload.reason, "distrogrid_label_rejected_at": timestamp, "distrogrid_label_rejected_by": user["id"], "updated_at": timestamp}
+     else:
++        if _submission_validator:
++            _submission_validator(release)
+         update = {
+             **distrogrid_canonical_fields(release),
+             "distrogrid_label_status": "approved", "distrogrid_label_approved_at": timestamp,
+@@ -2029,19 +2189,18 @@
+         raise HTTPException(403, "Live API access is not active")
+     plan = API_PLANS[tenant["api_plan"]]
+     month = datetime.now(timezone.utc).strftime("%Y-%m")
+-    await db.distrogrid_api_usage.update_one(
+-        {"tenant_id": tenant["id"], "month": month}, {"$inc": {"requests": 1}, "$setOnInsert": {"created_at": now_iso()}}, upsert=True,
++    usage = await db.distrogrid_api_usage.find_one_and_update(
++        {"tenant_id": tenant["id"], "month": month}, {"$inc": {"requests": 1}, "$setOnInsert": {"tenant_id": tenant["id"], "month": month, "created_at": now_iso()}},
++        upsert=True, return_document=ReturnDocument.AFTER,
+     )
+-    usage = await db.distrogrid_api_usage.find_one({"tenant_id": tenant["id"], "month": month}, {"requests": 1})
+     used = int((usage or {}).get("requests", 1))
+     limit = plan.get("requests")
+     minute = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M")
+-    await db.distrogrid_api_rate_windows.update_one(
++    rate_window = await db.distrogrid_api_rate_windows.find_one_and_update(
+         {"key_id": key["id"], "minute": minute},
+-        {"$inc": {"requests": 1}, "$setOnInsert": {"expires_at": datetime.now(timezone.utc) + timedelta(minutes=2)}},
+-        upsert=True,
++        {"$inc": {"requests": 1}, "$setOnInsert": {"key_id": key["id"], "minute": minute, "expires_at": datetime.now(timezone.utc) + timedelta(minutes=2)}},
++        upsert=True, return_document=ReturnDocument.AFTER,
+     )
+-    rate_window = await db.distrogrid_api_rate_windows.find_one({"key_id": key["id"], "minute": minute}, {"requests": 1})
+     rpm = plan.get("rpm")
+     response.headers["X-Request-Id"] = request.headers.get("x-request-id") or str(uuid.uuid4())
+     response.headers["X-RateLimit-Limit"] = str(rpm or "custom")
+@@ -2078,16 +2237,54 @@
+     return {"data": rows, "next_cursor": rows[-1]["id"] if len(rows) == limit else None}
+ 
+ 
++async def claim_operation_lock(lock_id: str) -> str:
++    token = secrets.token_hex(16)
++    try:
++        lock = await db.distrogrid_operation_locks.find_one_and_update(
++            {"_id": lock_id, "$or": [{"expires_at": {"$lte": now_iso()}}, {"token": {"$exists": False}}]},
++            {"$set": {"token": token, "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()}},
++            upsert=True, return_document=ReturnDocument.AFTER,
++        )
++    except DuplicateKeyError:
++        raise HTTPException(409, "An operation is already processing; retry with the same Idempotency-Key", headers={"Retry-After": "2"})
++    if not lock or lock.get("token") != token:
++        raise HTTPException(409, "An operation is already processing", headers={"Retry-After": "2"})
++    return token
++
++
++async def release_operation_lock(lock_id: str, token: str) -> None:
++    await db.distrogrid_operation_locks.delete_one({"_id": lock_id, "token": token})
++
++
+ @public_api.post("/releases", status_code=201)
+ async def api_create_release(payload: ReleaseCreate, request: Request, principal=Depends(require_scope("releases:write")), idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key")):
++    lock_id = f"api:{principal['tenant']['id']}:{principal['environment']}"
++    token = await claim_operation_lock(lock_id)
++    try:
++        return await _api_create_release(payload, request, principal, idempotency_key)
++    finally:
++        await release_operation_lock(lock_id, token)
++
++
++async def _api_create_release(payload, request, principal, idempotency_key):
+     if not idempotency_key:
+         raise HTTPException(400, "Idempotency-Key is required")
+     tenant_id = principal["tenant"]["id"]
++    fingerprint = hashlib.sha256(json.dumps(payload.model_dump(), sort_keys=True, default=str).encode()).hexdigest()
+     existing = await db.distrogrid_idempotency.find_one({"tenant_id": tenant_id, "key": idempotency_key, "operation": f"{principal['environment']}:release.create"})
+     if existing:
++        if existing.get("fingerprint") and existing["fingerprint"] != fingerprint:
++            raise HTTPException(409, "Idempotency-Key was already used for a different payload")
+         return existing["response"]
+-    result = await create_canonical_release(tenant_id, principal["key"]["id"], payload, principal["environment"])
+-    await db.distrogrid_idempotency.insert_one({"tenant_id": tenant_id, "key": idempotency_key, "operation": f"{principal['environment']}:release.create", "response": result, "created_at": now_iso()})
++    stable_id = str(uuid.uuid5(uuid.NAMESPACE_URL, json.dumps(["distrogrid", tenant_id, principal["environment"], "release.create", idempotency_key])))
++    recovered = await db.releases.find_one({"id": stable_id, "distrogrid_tenant_id": tenant_id, "distrogrid_environment": principal["environment"]})
++    if recovered:
++        if recovered.get("distrogrid_api_fingerprint") != fingerprint:
++            raise HTTPException(409, "Idempotency-Key was already used for a different payload")
++        result = release_projection(recovered)
++    else:
++        result = await create_canonical_release(tenant_id, principal["key"]["id"], payload, principal["environment"], release_id=stable_id, api_fingerprint=fingerprint)
++    await db.distrogrid_idempotency.insert_one({"tenant_id": tenant_id, "key": idempotency_key, "operation": f"{principal['environment']}:release.create", "fingerprint": fingerprint, "response": result, "created_at": now_iso()})
+     return result
+ 
+ 
+@@ -2107,12 +2304,16 @@
+         return release_projection(release)
+     if "tracks" in changes:
+         changes["tracks"] = trusted_tracks(changes["tracks"], release.get("tracks"))
++    if "metadata" in changes:
++        changes["metadata"] = {**(release.get("metadata") or {}), **changes["metadata"]}
++    if _release_normalizer:
++        changes.update(normalize_uploader_release({**release, **changes}))
+     actor = {"id": principal["key"]["id"], "tenant_id": principal["tenant"]["id"]}
+     updated_at = now_iso()
+     update = {**changes, **distrogrid_canonical_fields({**release, **changes}, actor=actor),
+               "distrogrid_last_editor": actor["id"], "updated_at": updated_at}
+     result = await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": actor["tenant_id"],
+-                                           "distrogrid_environment": principal["environment"], "status": "draft"},
++                                           "distrogrid_environment": principal["environment"], "status": "draft", "toolost_source_mutation_lock_id": {"$in": [None, ""]}},
+                                           {"$set": update, "$push": {"metadata_history": {"actor": actor["id"], "changes": list(changes), "at": updated_at}}})
+     if not result.matched_count:
+         raise HTTPException(409, "Release changed during the update")
+@@ -2221,6 +2422,15 @@
+     principal=Depends(require_scope("submissions:write")),
+     idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+ ):
++    lock_id = f"api:{principal['tenant']['id']}:{principal['environment']}"
++    token = await claim_operation_lock(lock_id)
++    try:
++        return await _api_submit_release(release_id, background_tasks, principal, idempotency_key)
++    finally:
++        await release_operation_lock(lock_id, token)
++
++
++async def _api_submit_release(release_id, background_tasks, principal, idempotency_key):
+     if not idempotency_key:
+         raise HTTPException(400, "Idempotency-Key is required")
+     tenant_id = principal["tenant"]["id"]
+@@ -2230,12 +2440,11 @@
+     release = await scoped_api_release(release_id, principal)
+     if release.get("status") != "draft":
+         raise HTTPException(409, "Only draft releases can be submitted")
+-    if not release.get("title") or not release.get("primary_artists") or not release.get("tracks"):
+-        raise HTTPException(422, "Release metadata is incomplete")
+-    if not release_assets_complete(release):
+-        raise HTTPException(422, "Artwork and audio for every track are required")
+-    if not (release.get("metadata") or {}).get("rights_certified"):
+-        raise HTTPException(422, "Confirm the rights declaration before submitting")
++    validation_error = release_is_ready_for_label_review(release)
++    if validation_error:
++        raise HTTPException(422, validation_error)
++    if _submission_validator:
++        _submission_validator(release)
+     is_test = principal["environment"] == "test"
+     year = datetime.now(timezone.utc).strftime("%Y")
+     plan = API_PLANS.get(principal["tenant"].get("api_plan") or "launch", API_PLANS["launch"])
+@@ -2244,7 +2453,6 @@
+         current = await db.distrogrid_submission_usage.find_one(usage_key, {"submissions": 1})
+         if plan.get("submissions") and int((current or {}).get("submissions", 0)) >= plan["submissions"]:
+             raise HTTPException(429, "Annual release submission allowance reached")
+-        await db.distrogrid_submission_usage.update_one(usage_key, {"$inc": {"submissions": 1}}, upsert=True)
+     timestamp = now_iso()
+     update = {
+         "distrogrid_label_status": "approved", "distrogrid_label_approved_by": principal["key"]["id"],
+@@ -2252,10 +2460,12 @@
+         "moderation_status": "PENDING", "updated_at": timestamp,
+     }
+     updated = await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": tenant_id,
+-                                            "distrogrid_environment": principal["environment"], "status": "draft"},
++                                            "distrogrid_environment": principal["environment"], "status": "draft", "toolost_source_mutation_lock_id": {"$in": [None, ""]}},
+                                            {"$set": update})
+     if not updated.matched_count:
+         raise HTTPException(409, "Release changed before submission")
++    if not is_test:
++        await db.distrogrid_submission_usage.update_one(usage_key, {"$inc": {"submissions": 1}}, upsert=True)
+     result = {"id": release_id, "status": update["status"], "moderation_status": "PENDING", "environment": principal["environment"]}
+     await db.distrogrid_idempotency.insert_one({"tenant_id": tenant_id, "key": idempotency_key, "operation": f"{principal['environment']}:release.submit:{release_id}", "response": result, "created_at": timestamp})
+     await audit(action="release.api_submitted", actor=principal["key"]["id"], tenant_id=tenant_id, target=release_id)
+@@ -2268,17 +2478,41 @@
+ @public_api.get("/delivery/{release_id}")
+ async def api_delivery_status(release_id: str, principal=Depends(require_scope("delivery:read"))):
+     release = await scoped_api_release(release_id, principal)
+-    return {
+-        "release_id": release_id, "status": release.get("delivery_status") or "not_submitted",
+-        "stores": release.get("store_delivery_statuses") or {}, "rejection_reason": release.get("delivery_rejection_reason"),
+-        "retry_state": release.get("delivery_retry_state"), "next_action": release.get("delivery_next_action"),
+-    }
++    return {**delivery_snapshot(release), "rejection_reason": release.get("delivery_rejection_reason"),
++            "retry_state": release.get("delivery_retry_state"), "next_action": release.get("delivery_next_action")}
++
+ 
+ 
+ @public_api.get("/statements")
+ async def api_statements(limit: int = Query(50, ge=1, le=100), principal=Depends(require_scope("royalties:read"))):
+-    rows = await db.distrogrid_statements.find({"tenant_id": principal["tenant"]["id"]}).sort("period", -1).limit(limit).to_list(limit)
++    rows = await db.distrogrid_statements.find({"tenant_id": principal["tenant"]["id"], "$or": [{"environment": "live"}, {"environment": {"$exists": False}}]} if principal["environment"] == "live" else {"tenant_id": principal["tenant"]["id"], "environment": "test"}).sort("period", -1).limit(limit).to_list(limit)
+     return {"data": [json_safe(row) for row in rows]}
++
++
++@public_api.get("/analytics/streams")
++async def api_stream_analytics(principal=Depends(require_scope("analytics:read"))):
++    rows = await db.releases.find({"distrogrid_tenant_id": principal["tenant"]["id"], "distrogrid_environment": principal["environment"]}, {"streams": 1, "revenue": 1}).to_list(None)
++    return {"total_streams": sum(int(float(row.get("streams") or 0)) for row in rows), "total_revenue": round(sum(float(row.get("revenue") or 0) for row in rows), 2), "reporting": "Updated when usage reports are imported; delivery does not imply analytics are available."}
++
++
++@public_api.get("/bank/summary")
++async def api_bank_summary(principal=Depends(require_scope("royalties:read"))):
++    query = {"tenant_id": principal["tenant"]["id"], "environment": "test"} if principal["environment"] == "test" else {"tenant_id": principal["tenant"]["id"], "$or": [{"environment": "live"}, {"environment": {"$exists": False}}]}
++    entries = await db.distrogrid_royalty_ledger.find(query).to_list(None)
++    result = _bank_summary(entries)
++    if principal["environment"] == "live":
++        requests = await db.distrogrid_payout_requests.find({"tenant_id": principal["tenant"]["id"], "status": {"$nin": ["rejected", "cancelled", "failed"]}}).to_list(None)
++        result["reserved_cents"] = sum(max(0, int(row.get("amount_cents") or 0)) for row in requests)
++        result["available_cents"] = max(0, result["available_cents"] - result["reserved_cents"])
++    return result
++
++
++@public_api.get("/reference")
++async def api_reference():
++    return {"base_url": "https://distrogrid.therecordbase.com/api/v1", "openapi": "/api/v1/openapi.json",
++            "scopes": sorted(API_SCOPES), "metadata_fields": sorted(TRB_METADATA_FIELDS),
++            "existing_codes": {"upc": "release.upc: digits only, 8/12/13/14 characters", "isrc": "tracks[].isrc"},
++            "webhooks": {"events": ["release.moderation.completed", "delivery.status.changed"], "signature": "X-DistroGrid-Signature: sha256=HMAC_SHA256(secret, timestamp + '.' + raw_body)", "timestamp_header": "X-DistroGrid-Timestamp", "event_id_header": "X-DistroGrid-Event-Id", "maximum_attempts": 10, "retry_delays_seconds": [60, 120, 240, 480, 960, 1920, 3600, 3600, 3600], "test": "POST /webhooks/{id}/test", "deliveries": "GET /webhooks/{id}/deliveries", "retry": "POST /webhooks/{id}/deliveries/{event_id}/retry"}}
+ 
+ 
+ def validate_webhook_url(value: str) -> str:
+@@ -2386,6 +2620,120 @@
+     return await disable_webhook(principal["tenant"]["id"], webhook_id, principal["key"]["id"])
+ 
+ 
++class WebhookTestRequest(BaseModel):
++    event: Literal["release.moderation.completed", "delivery.status.changed"] = "delivery.status.changed"
++    release_id: Optional[str] = None
++
++
++async def webhook_for_principal(webhook_id: str, tenant_id: str, environment: Optional[str] = None) -> dict:
++    query = {"id": webhook_id, "tenant_id": tenant_id, "status": "active"}
++    if environment:
++        query["environment"] = environment
++    hook = await db.distrogrid_webhooks.find_one(query)
++    if not hook:
++        raise HTTPException(404, "Active webhook not found in this environment")
++    return hook
++
++
++async def queue_webhook_test(hook: dict, payload: WebhookTestRequest, actor: str):
++    if payload.event not in (hook.get("events") or []):
++        raise HTTPException(422, "The endpoint is not subscribed to that event")
++    release = None
++    if payload.release_id:
++        release = await db.releases.find_one({"id": payload.release_id, "distrogrid_tenant_id": hook["tenant_id"], "distrogrid_environment": hook["environment"]})
++        if not release:
++            raise HTTPException(404, "Release not found in this environment")
++    data = webhook_event_snapshot(payload.event, release) if release else None
++    if data is None:
++        data = {"release_id": payload.release_id or "example_release", "status": "CLEARED" if payload.event == "release.moderation.completed" else "submitted", "release_status": "pending", "export_status": "submitted", "upc": None, "tracks": [{"track_number": 1, "isrc": None}], "stores": {}, "dsp_links": {}}
++    event_id = str(uuid.uuid4())
++    event = {"id": event_id, "type": payload.event, "created_at": now_iso(), "environment": hook["environment"], "test": True, "data": data}
++    await db.distrogrid_webhook_outbox.insert_one({"_id": event_id, "id": event_id, "tenant_id": hook["tenant_id"], "webhook_id": hook["id"], "event": event, "attempts": 0, "next_attempt_at": now_iso(), "status": "pending"})
++    await audit(action="webhook.test_queued", actor=actor, tenant_id=hook["tenant_id"], target=event_id)
++    return {"event_id": event_id, "status": "pending", "event": event}
++
++
++async def webhook_deliveries(hook: dict, limit: int) -> dict:
++    rows = await db.distrogrid_webhook_outbox.find({"tenant_id": hook["tenant_id"], "webhook_id": hook["id"]}).sort("event.created_at", -1).limit(limit).to_list(limit)
++    return {"data": [json_safe(row) for row in rows]}
++
++
++async def retry_webhook_delivery(hook: dict, event_id: str, actor: str):
++    result = await db.distrogrid_webhook_outbox.update_one(
++        {"id": event_id, "tenant_id": hook["tenant_id"], "webhook_id": hook["id"], "status": "failed"},
++        {"$set": {"status": "pending", "attempts": 0, "next_attempt_at": now_iso(), "retried_by": actor, "retried_at": now_iso()}},
++    )
++    if not result.matched_count:
++        raise HTTPException(409, "Only a failed event from this endpoint can be retried")
++    await audit(action="webhook.delivery_retried", actor=actor, tenant_id=hook["tenant_id"], target=event_id)
++    return {"event_id": event_id, "status": "pending"}
++
++
++@router.post("/tenant/webhooks/{webhook_id}/test", status_code=202)
++async def tenant_test_webhook(webhook_id: str, payload: WebhookTestRequest, user=Depends(current_user)):
++    require_tenant_permission(user, "api:manage")
++    hook = await webhook_for_principal(webhook_id, user["tenant_id"])
++    return await queue_webhook_test(hook, payload, user["id"])
++
++
++@router.get("/tenant/webhooks/{webhook_id}/deliveries")
++async def tenant_webhook_deliveries(webhook_id: str, limit: int = Query(50, ge=1, le=100), user=Depends(current_user)):
++    require_tenant_permission(user, "api:manage")
++    return await webhook_deliveries(await webhook_for_principal(webhook_id, user["tenant_id"]), limit)
++
++
++@router.post("/tenant/webhooks/{webhook_id}/deliveries/{event_id}/retry", status_code=202)
++async def tenant_retry_webhook(webhook_id: str, event_id: str, user=Depends(current_user)):
++    require_tenant_permission(user, "api:manage")
++    hook = await webhook_for_principal(webhook_id, user["tenant_id"])
++    return await retry_webhook_delivery(hook, event_id, user["id"])
++
++
++@public_api.post("/webhooks/{webhook_id}/test", status_code=202)
++async def api_test_webhook(webhook_id: str, payload: WebhookTestRequest, principal=Depends(require_scope("webhooks:manage"))):
++    hook = await webhook_for_principal(webhook_id, principal["tenant"]["id"], principal["environment"])
++    return await queue_webhook_test(hook, payload, principal["key"]["id"])
++
++
++@public_api.get("/webhooks/{webhook_id}/deliveries")
++async def api_webhook_deliveries(webhook_id: str, limit: int = Query(50, ge=1, le=100), principal=Depends(require_scope("webhooks:manage"))):
++    hook = await webhook_for_principal(webhook_id, principal["tenant"]["id"], principal["environment"])
++    return await webhook_deliveries(hook, limit)
++
++
++@public_api.post("/webhooks/{webhook_id}/deliveries/{event_id}/retry", status_code=202)
++async def api_retry_webhook(webhook_id: str, event_id: str, principal=Depends(require_scope("webhooks:manage"))):
++    hook = await webhook_for_principal(webhook_id, principal["tenant"]["id"], principal["environment"])
++    return await retry_webhook_delivery(hook, event_id, principal["key"]["id"])
++
++
++@public_api.get("/openapi.json")
++async def developer_openapi(request: Request):
++    from fastapi.openapi.utils import get_openapi
++    schema = get_openapi(title="DistroGrid API", version="1.0.0", routes=public_api.routes)
++    schema["paths"] = {path.replace("/api/distrogrid/v1", "/api/v1", 1): definition for path, definition in schema["paths"].items()}
++    schema["servers"] = [{"url": "https://distrogrid.therecordbase.com"}]
++    schema.setdefault("components", {}).setdefault("securitySchemes", {})["DistroGridKey"] = {"type": "http", "scheme": "bearer", "description": "dg_test_* or dg_live_* API key"}
++    for definition in schema["paths"].values():
++        for operation in definition.values():
++            if isinstance(operation, dict):
++                operation["security"] = [{"DistroGridKey": []}]
++    return schema
++
++
++def delivery_snapshot(release: dict) -> dict:
++    candidates = [release.get("delivery_status"), release.get("automated_delivery_status"), release.get("toolost_production_export_status")]
++    status = next((str(value) for value in candidates if value and value != "not_submitted"), "not_submitted")
++    if release.get("status") in {"distributed", "live"}:
++        status = "live"
++    elif release.get("status") in {"delivered", "delivering"}:
++        status = release["status"]
++    return {"release_id": release["id"], "status": status, "release_status": release.get("status"),
++            "export_status": release.get("toolost_production_export_status") or "",
++            "stores": release.get("store_delivery_statuses") or release.get("delivery_stores") or {},
++            "upc": release.get("upc"), "tracks": [{"track_number": index + 1, "isrc": track.get("isrc")} for index, track in enumerate(release.get("tracks") or []) if isinstance(track, dict)],
++            "dsp_links": release.get("dsp_links") or release.get("store_links") or {}}
++
+ def webhook_event_snapshot(event_type: str, release: dict) -> Optional[dict]:
+     if event_type == "release.moderation.completed":
+         status = str(release.get("moderation_status") or "").upper()
+@@ -2394,11 +2742,8 @@
+         return {"release_id": release["id"], "status": status,
+                 "reason": release.get("moderation_reason"), "release_status": release.get("status")}
+     if event_type == "delivery.status.changed":
+-        delivery_status = release.get("delivery_status") or release.get("automated_delivery_status") or release.get("toolost_production_export_status")
+-        if not delivery_status or delivery_status == "not_submitted":
+-            return None
+-        return {"release_id": release["id"], "status": delivery_status,
+-                "stores": release.get("store_delivery_statuses") or {}, "release_status": release.get("status")}
++        snapshot = delivery_snapshot(release)
++        return snapshot if snapshot["status"] != "not_submitted" else None
+     return None
+ 
+ 
+@@ -2406,6 +2751,9 @@
+     """Queue changed states after endpoint creation; never send sandbox events to live hooks."""
+     hooks = await db.distrogrid_webhooks.find({"status": "active", "secret_encrypted": {"$exists": True}}).to_list(1000)
+     for hook in hooks:
++        tenant = await db.distrogrid_tenants.find_one({"id": hook["tenant_id"], "status": {"$in": ["active", "sandbox"]}})
++        if not tenant or (hook["environment"] == "live" and tenant.get("status") != "active"):
++            continue
+         releases = db.releases.find({"distrogrid_tenant_id": hook["tenant_id"],
+                                      "distrogrid_environment": hook["environment"],
+                                      "updated_at": {"$gt": hook["created_at"]}})
+@@ -2442,6 +2790,9 @@
+         {"status": "pending", "next_attempt_at": {"$lte": now_iso()}}
+     ).sort("next_attempt_at", 1).to_list(30)
+     for item in due:
++        tenant = await db.distrogrid_tenants.find_one({"id": item["tenant_id"], "status": {"$in": ["active", "sandbox"]}})
++        if not tenant or (item.get("event", {}).get("environment") == "live" and tenant.get("status") != "active"):
++            continue
+         claimed = await db.distrogrid_webhook_outbox.find_one_and_update(
+             {"_id": item["_id"], "status": "pending"},
+             {"$set": {"status": "processing", "processing_at": now_iso()}}, return_document=ReturnDocument.AFTER)
+@@ -2465,7 +2816,7 @@
+             if not 200 <= response.status_code < 300:
+                 raise ValueError(f"HTTP {response.status_code}")
+             delivered_at = now_iso()
+-            await db.distrogrid_webhook_outbox.update_one({"_id": item["_id"]}, {"$set": {"status": "delivered", "delivered_at": delivered_at}})
++            await db.distrogrid_webhook_outbox.update_one({"_id": item["_id"]}, {"$set": {"status": "delivered", "delivered_at": delivered_at, "attempts": int(item.get("attempts") or 0) + 1}})
+             await db.distrogrid_webhooks.update_one({"id": hook["id"]}, {"$set": {"last_delivery_at": delivered_at, "failure_count": 0}})
+         except Exception as exc:
+             attempts = int(item.get("attempts") or 0) + 1
+@@ -2860,6 +3211,7 @@
+ async def startup() -> None:
+     if db is None:
+         return
++    await db.releases.update_many({"distrogrid_environment": "test"}, {"$set": {"toolost_sandbox_test": True, "sandbox_test_release": True}})
+     legacy_artist_permissions = ["artists:manage", "releases:create", "releases:view"]
+     current_artist_permissions = sorted(ROLE_PERMISSIONS["artist"])
+     for role in ("artist", "label_client"):
+@@ -2878,6 +3230,8 @@
+             suffix = str(tenant.get("id") or uuid.uuid4()).replace("-", "")[:6]
+             slug = f"{base_slug[:41]}-{suffix}"
+         await db.distrogrid_tenants.update_one({"id": tenant["id"]}, {"$set": {"portal_slug": slug, "updated_at": now_iso()}})
++    await db.distrogrid_api_usage.create_index([("tenant_id", 1), ("month", 1)], unique=True)
++    await db.distrogrid_api_rate_windows.create_index([("key_id", 1), ("minute", 1)], unique=True)
+     await db.distrogrid_api_keys.create_index("key_hash", unique=True)
+     await db.distrogrid_webhooks.update_many({"status": "active", "secret_encrypted": {"$exists": False}}, {"$set": {"status": "needs_rotation", "updated_at": now_iso()}})
+     await db.distrogrid_webhooks.create_index([("tenant_id", 1), ("status", 1)])
+@@ -2888,3 +3242,13 @@
+     await db.distrogrid_invitations.create_index("token_hash", unique=True)
+     await db.distrogrid_api_rate_windows.create_index("expires_at", expireAfterSeconds=0)
+     await db.releases.create_index([("distrogrid_tenant_id", 1), ("id", 1)])
++
++
++register_shared_asset_routes("/releases/{release_id}/artwork", "artwork")
++register_shared_asset_routes("/releases/{release_id}/tracks/{track_number}/audio", "audio")
++register_shared_asset_routes("/releases/{release_id}/tracks/{track_number}/atmos", "atmos")
++register_shared_asset_routes("/releases/{release_id}/tracks/{track_number}/instrumental-alternate", "instrumental-alternate", delete=True)
++register_shared_asset_routes("/releases/{release_id}/tracks/{track_number}/apple-digital-master", "apple-digital-master", delete=True)
++register_shared_asset_routes("/releases/{release_id}/motion-artwork/{aspect}", "motion-artwork")
++register_shared_asset_routes("/releases/{release_id}/agreement-document", "agreement-document")
++register_shared_asset_routes("/releases/{release_id}/submission-attachment", "submission-attachment", delete=True)
+--- a/frontend/src/contexts/AuthContext.js
++++ b/frontend/src/contexts/AuthContext.js
+@@ -280,8 +280,8 @@
+   );
+ }
+ 
+-export function useAuth() {
+-  const context = useContext(AuthContext);
++export function useAuth(fallback = null) {
++  const context = useContext(AuthContext) || fallback;
+   if (!context) {
+     throw new Error('useAuth must be used within AuthProvider');
+   }
+--- a/frontend/src/pages/Upload.js
++++ b/frontend/src/pages/Upload.js
+@@ -32,7 +32,7 @@
+   AlertTriangle, BookOpen, Circle, Disc3, ListChecks
+ } from 'lucide-react';
+ import { motion } from 'framer-motion';
+-import { adminAPI, cmgAPI, paymentsAPI, releasesAPI } from '../lib/api';
++import { adminAPI, cmgAPI, paymentsAPI as trbPaymentsAPI, releasesAPI as trbReleasesAPI } from '../lib/api';
+ import { useAuth } from '../contexts/AuthContext';
+ import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, hasBulkUploadAccess, hasVideoDistributionAccess, getEntitlementPlan, getPlanComplianceRules, formatPlanName } from '../lib/entitlements';
+ import { format } from 'date-fns';
+@@ -989,14 +989,18 @@
+   };
+ };
+ 
+-export default function Upload({ enterpriseMode = false, cmgMode = false }) {
+-  const { user, refreshUser } = useAuth();
+-  const navigate = useNavigate();
++export default function Upload({ enterpriseMode = false, cmgMode = false, runtime = null }) {
++  const trbAuth = useAuth(runtime?.auth);
++  const { user, refreshUser } = runtime?.auth || trbAuth;
++  const releasesAPI = runtime?.releasesAPI || trbReleasesAPI;
++  const paymentsAPI = runtime?.paymentsAPI || trbPaymentsAPI;
++  const routeNavigate = useNavigate();
++  const navigate = (to, options) => routeNavigate(runtime?.mapPath ? runtime.mapPath(to) : to, options);
+   const location = useLocation();
+   const [searchParams, setSearchParams] = useSearchParams();
+   const refreshedEntitlementsRef = useRef(false);
+-  const editingReleaseId = searchParams.get('releaseId');
+-  const adminEditMode = searchParams.get('adminEdit') === '1';
++  const editingReleaseId = runtime?.releaseId || searchParams.get('releaseId');
++  const adminEditMode = !runtime && searchParams.get('adminEdit') === '1';
+   const adminReturnTo = searchParams.get('returnTo') || '/admin/releases';
+   const isEditMode = Boolean(editingReleaseId);
+   const [currentStep, setCurrentStep] = useState(1);
+@@ -1015,7 +1019,7 @@
+   const manualReviewLocked = !adminEditMode && isManualReviewActive(user);
+   const canAccessVideoDistribution = hasVideoDistributionAccess(user);
+   const isEnterprisePortal = !cmgMode && enterpriseMode;
+-  const Shell = cmgMode ? CMGUploadShell : isEnterprisePortal ? EnterpriseShell : Layout;
++  const Shell = runtime?.Shell || (cmgMode ? CMGUploadShell : isEnterprisePortal ? EnterpriseShell : Layout);
+   const selectedMode = (
+     canAccessVideoDistribution && searchParams.get('mode') === 'video'
+     || (isEditMode && (existingRelease?.distribution_mode || '').toLowerCase() === 'video')
+@@ -1182,7 +1186,7 @@
+   const hasLimitedDeliveryPlan = entitlementPlan === 'artist';
+   const planRules = getPlanComplianceRules(user);
+   const canCustomizePlines = planRules.customPlines;
+-  const lockedImprintName = planRules.imprintName || 'The Record Base';
++  const lockedImprintName = runtime?.brandName || planRules.imprintName || 'The Record Base';
+   const complianceStatus = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING') || 'PENDING').toUpperCase();
+   const selectedCMGLabel = cmgLabels.find((label) => label.id === cmgLabelId) || null;
+   const activeBrandName = cmgMode
+@@ -1280,7 +1284,7 @@
+   const videoUploadUnlocked = canAccessVideoDistribution && videoDistributionPaid && vevoChannelReady;
+   const priorityReleaseActive = (existingRelease?.admin_priority || '').trim().toLowerCase() === 'urgent'
+     || (existingRelease?.priority_release_payment_status || '').trim().toLowerCase() === 'paid';
+-  const asapReleaseIncluded = ASAP_RELEASE_INCLUDED_PLANS.has(entitlementPlan);
++  const asapReleaseIncluded = runtime?.asapReleaseIncluded ?? ASAP_RELEASE_INCLUDED_PLANS.has(entitlementPlan);
+   const asapRelease24HourApproval = ASAP_RELEASE_24_HOUR_PLANS.has(entitlementPlan);
+   const asapReleasePlanLabel = formatPlanName(entitlementPlan || user?.plan || 'artist');
+   const priorityReleaseSelected = priorityReleaseActive || priorityReleaseRequested;
+@@ -8000,7 +8004,7 @@
+               <div className="flex items-start gap-3">
+                 <Checkbox checked disabled className="mt-1 opacity-100" />
+                 <p className="text-sm text-gray-200">
+-                  You agree to the <Link to="/terms" target="_blank" rel="noreferrer" className="text-[#66a8ff] hover:text-white underline underline-offset-4">Distribution Terms</Link>.
++                  You agree to the <Link to={runtime?.termsPath || '/terms'} target="_blank" rel="noreferrer" className="text-[#66a8ff] hover:text-white underline underline-offset-4">Distribution Terms</Link>.
+                 </p>
+               </div>
+               {!isVideoDistribution && (
+--- a/frontend/src/distrogrid/DistroGridApp.js
++++ b/frontend/src/distrogrid/DistroGridApp.js
+@@ -6,6 +6,8 @@
+   Music2, PencilLine, Plus, RadioTower, Search, Settings2, ShieldCheck, Sparkles, UserPlus, Users2, X,
+ } from 'lucide-react';
+ import * as dg from './api';
++import Upload from '../pages/Upload';
++import { trbUploaderAPI, trbUploaderPaymentsAPI } from './trbUploader';
+ import './distrogrid.css';
+ import './tenant-auth.css';
+ 
+@@ -283,6 +285,7 @@
+   const [secret, setSecret] = useState('');
+   const [webhookSecret, setWebhookSecret] = useState('');
+   const [message, setMessage] = useState('');
++  const [deliveryView, setDeliveryView] = useState(null);
+   const load = async () => {
+     const me = await dg.getMe();
+     setSession(me.data);
+@@ -323,6 +326,18 @@
+     try { await dg.disableTenantWebhook(webhook.id); setMessage('Webhook disabled.'); await load(); }
+     catch (err) { setMessage(err.response?.data?.detail || 'Could not disable webhook.'); }
+   };
++  const testWebhook = async webhook => {
++    try { const {data}=await dg.testTenantWebhook(webhook.id,webhook.events[0]); setMessage(`Test event ${data.event_id} queued. Check delivery history for the result.`); }
++    catch(err){setMessage(err.response?.data?.detail||'Could not queue a test event.');}
++  };
++  const viewDeliveries = async webhook => {
++    try { const {data}=await dg.getWebhookDeliveries(webhook.id); setDeliveryView({webhook,events:data.data||[]}); }
++    catch(err){setMessage(err.response?.data?.detail||'Could not load delivery history.');}
++  };
++  const retryDelivery = async event => {
++    try { await dg.retryWebhookDelivery(deliveryView.webhook.id,event.id); await viewDeliveries(deliveryView.webhook);setMessage('Retry queued. The original event ID is preserved.'); }
++    catch(err){setMessage(err.response?.data?.detail||'Could not retry this event.');}
++  };
+   if (!session) return <div className="dg-loading"><div/></div>;
+   if (!tenantCan(session.user,'api:manage')) return <Navigate to={basePath} replace/>;
+   if (!session.entitlements?.api_plan) return <WorkspaceShell {...session} basePath={basePath} active="api" onLogout={()=>dg.logout().then(()=>nav('/'))}><DemoHeader eyebrow="DEVELOPER ACCESS" title="API access is a separate plan" description="Add a DistroGrid API subscription to this tenant to issue scoped test and live keys."/><section className="dg-panel dg-demo-brand"><p>Portal access does not include API usage. Your tenant and artists can continue using the white-label portal while API access is reviewed and activated separately.</p><Link className="dg-button" to="/pricing">Compare API plans <ArrowRight/></Link></section></WorkspaceShell>;
+@@ -330,11 +345,13 @@
+     <DemoHeader eyebrow="DEVELOPER ACCESS" title="API & webhooks" description="Create test and live credentials. Live submissions enter quality checks and remain in Staff Queue for approval."/>
+     {message&&<div className="dg-notice" role="status">{message}</div>}
+     <div className="dg-demo-two dg-live-settings">
+-      <section className="dg-panel dg-demo-brand"><h2>Create API key</h2><form onSubmit={create} className="dg-stack-form"><label>Key name<input required value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></label><label>Environment<select value={form.environment} onChange={e=>setForm({...form,environment:e.target.value})}><option value="test">Test — sandbox validation</option><option value="live">Live — production submissions</option></select></label><div><b className="dg-field-title">API scopes</b><div className="dg-permission-grid">{['releases:read','releases:write','assets:write','submissions:write','delivery:read','royalties:read','webhooks:manage'].map(scope=><label key={scope}><input type="checkbox" checked={form.scopes.includes(scope)} onChange={e=>setForm({...form,scopes:e.target.checked?[...form.scopes,scope]:form.scopes.filter(item=>item!==scope)})}/><span><b>{scope}</b></span></label>)}</div></div><button className="dg-button"><KeyRound/>Create key</button>{secret&&<label>One-time API key<textarea readOnly rows="3" value={secret} onFocus={e=>e.target.select()}/></label>}</form></section>
++      <section className="dg-panel dg-demo-brand"><h2>Create API key</h2><form onSubmit={create} className="dg-stack-form"><label>Key name<input required value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></label><label>Environment<select value={form.environment} onChange={e=>setForm({...form,environment:e.target.value})}><option value="test">Test — sandbox validation</option><option value="live">Live — production submissions</option></select></label><div><b className="dg-field-title">API scopes</b><div className="dg-permission-grid">{['releases:read','releases:write','assets:write','submissions:write','delivery:read','royalties:read','analytics:read','webhooks:manage'].map(scope=><label key={scope}><input type="checkbox" checked={form.scopes.includes(scope)} onChange={e=>setForm({...form,scopes:e.target.checked?[...form.scopes,scope]:form.scopes.filter(item=>item!==scope)})}/><span><b>{scope}</b></span></label>)}</div></div><button className="dg-button"><KeyRound/>Create key</button>{secret&&<label>One-time API key<textarea readOnly rows="3" value={secret} onFocus={e=>e.target.select()}/></label>}</form></section>
+       <section className="dg-panel"><header><div><h2>Credentials</h2><p>{keys.filter(key=>key.status==='active').length} active keys</p></div></header><div className="dg-settings-list dg-manage-list">{keys.map(key=><div key={key.id} className={key.status!=='active'?'is-inactive':''}><span><KeyRound/></span><div><b>{key.name}</b><small>{key.prefix}… · {key.environment} · {(key.scopes||[]).length} scopes</small></div><em>{key.status}</em>{key.status==='active'&&<button onClick={()=>revoke(key)}>Revoke</button>}</div>)}{!keys.length&&<div className="dg-empty"><KeyRound/><b>No API keys yet</b><p>Create a test key to begin integration.</p></div>}</div></section>
+       <section className="dg-panel dg-demo-brand"><h2>Create webhook</h2><p>Receive HMAC-SHA256 signed moderation and delivery status events. Test and live endpoints are separate.</p><form onSubmit={createWebhook} className="dg-stack-form"><label>Endpoint name<input required value={webhookForm.name} onChange={e=>setWebhookForm({...webhookForm,name:e.target.value})}/></label><label>HTTPS endpoint<input required type="url" placeholder="https://example.com/webhooks/distrogrid" value={webhookForm.url} onChange={e=>setWebhookForm({...webhookForm,url:e.target.value})}/></label><label>Environment<select value={webhookForm.environment} onChange={e=>setWebhookForm({...webhookForm,environment:e.target.value})}><option value="test">Test</option><option value="live">Live</option></select></label><div><b className="dg-field-title">Events</b><div className="dg-permission-grid">{['release.moderation.completed','delivery.status.changed'].map(event=><label key={event}><input type="checkbox" checked={webhookForm.events.includes(event)} onChange={e=>setWebhookForm({...webhookForm,events:e.target.checked?[...webhookForm.events,event]:webhookForm.events.filter(item=>item!==event)})}/><span><b>{event}</b></span></label>)}</div></div><button className="dg-button" disabled={!webhookForm.events.length}>Create webhook</button>{webhookSecret&&<label>One-time signing secret<textarea readOnly rows="3" value={webhookSecret} onFocus={e=>e.target.select()}/></label>}</form><small>Verify X-DistroGrid-Signature as HMAC-SHA256 of X-DistroGrid-Timestamp, a period, and the raw request body. Reject stale timestamps.</small></section>
+-      <section className="dg-panel"><header><div><h2>Webhook endpoints</h2><p>{webhooks.filter(webhook=>webhook.status==='active').length} active endpoints</p></div></header><div className="dg-settings-list dg-manage-list">{webhooks.map(webhook=><div key={webhook.id} className={webhook.status!=='active'?'is-inactive':''}><span><RadioTower/></span><div><b>{webhook.name}</b><small>{webhook.environment || 'legacy'} · {webhook.url} · {(webhook.events||[]).join(', ')}</small><small>{webhook.status==='needs_rotation'?'Recreate this endpoint to generate a usable signing secret.':`Last delivered: ${webhook.last_delivery_at || 'Never'} · Failures: ${webhook.failure_count || 0}`}</small></div><em>{webhook.status}</em>{webhook.status==='active'&&<button onClick={()=>disableWebhook(webhook)}>Disable</button>}</div>)}{!webhooks.length&&<div className="dg-empty"><RadioTower/><b>No webhooks yet</b><p>Create a test endpoint to receive sandbox events.</p></div>}</div></section>
++      <section className="dg-panel"><header><div><h2>Webhook endpoints</h2><p>{webhooks.filter(webhook=>webhook.status==='active').length} active endpoints</p></div></header><div className="dg-settings-list dg-manage-list">{webhooks.map(webhook=><div key={webhook.id} className={webhook.status!=='active'?'is-inactive':''}><span><RadioTower/></span><div><b>{webhook.name}</b><small>{webhook.environment || 'legacy'} · {webhook.url} · {(webhook.events||[]).join(', ')}</small><small>{webhook.status==='needs_rotation'?'Recreate this endpoint to generate a usable signing secret.':`Last delivered: ${webhook.last_delivery_at || 'Never'} · Failures: ${webhook.failure_count || 0}`}</small></div><em>{webhook.status}</em>{webhook.status==='active'&&<div className="dg-row-actions"><button onClick={()=>testWebhook(webhook)}>Send test</button><button onClick={()=>viewDeliveries(webhook)}>Deliveries</button><button onClick={()=>disableWebhook(webhook)}>Disable</button></div>}</div>)}{!webhooks.length&&<div className="dg-empty"><RadioTower/><b>No webhooks yet</b><p>Create a test endpoint to receive sandbox events.</p></div>}</div></section>
+     </div>
++    {deliveryView&&<section className="dg-panel dg-webhook-deliveries"><header><div><h2>Deliveries: {deliveryView.webhook.name}</h2><p>Ten attempts maximum. Failed events can be retried with their original ID.</p></div><button onClick={()=>viewDeliveries(deliveryView.webhook)}>Refresh</button><button onClick={()=>setDeliveryView(null)}>Close</button></header><div className="dg-settings-list">{deliveryView.events.map(event=><div key={event.id}><div><b>{event.event?.type}{event.event?.test?' · Test':''}</b><small>{event.id}</small><small>{event.last_error||event.delivered_at||event.next_attempt_at}</small></div><em>{event.status} · {event.attempts||0} failed attempts</em>{event.status==='failed'&&<button onClick={()=>retryDelivery(event)}>Retry</button>}</div>)}{!deliveryView.events.length&&<p>No events yet. Send a test to check this endpoint.</p>}</div></section>}
++    <p><a href="https://distrogrid.therecordbase.com/api/v1/openapi.json" target="_blank" rel="noreferrer">API schema</a> · <a href="https://distrogrid.therecordbase.com/api/v1/reference" target="_blank" rel="noreferrer">Scopes, fields and webhook contract</a></p>
+   </WorkspaceShell>;
+ }
+ 
+@@ -424,37 +441,53 @@
+ }
+ 
+ function ReleaseEditor() {
+-  const writersForTrack=track=>{if((track.writers||[]).length)return track.writers;const byName=new Map();for(const credit of (track.credits||[])){if(!['Composer','Lyricist'].includes(credit.role)||!credit.name?.trim())continue;const name=credit.name.trim();byName.set(name,{name,roles:[...new Set([...(byName.get(name)?.roles||[]),credit.role])]})}for(const name of (track.songwriter_names||[])){if(name?.trim()&&!byName.has(name.trim()))byName.set(name.trim(),{name:name.trim(),roles:['Composer']})}return [...byName.values()]};
+-
+-  const {id}=useParams(); const nav=useNavigate(); const location=useLocation(); const basePath=location.pathname.startsWith('/admin/workspace')?'/admin/workspace':'/workspace';
+-  const blank={title:'',primary_artists:[''],label_name:'',release_date:'',tracks:[{title:'',track_number:1}],territories:['worldwide'],selected_delivery_stores:[],metadata:{release_format:'Single',genre:'',language:'English',license_type:'Original',upc:'',collaborator_email:'',collaborator_share:'',rights_certified:false}};
+-  const [session,setSession]=useState(); const [artists,setArtists]=useState([]); const [form,setForm]=useState(blank); const [step,setStep]=useState(1); const [message,setMessage]=useState(''); const [saving,setSaving]=useState(false); const [artwork,setArtwork]=useState(); const [audio,setAudio]=useState({}); const [progress,setProgress]=useState({});
+-  useEffect(()=>{dg.getMe().then(async me=>{setSession(me.data);if(isArtistAccount(me.data.user)){const list=await dg.getArtists();setArtists((list.data.data||[]).filter(artist=>artist.status!=='inactive'));if(id==='new')return;}else if(id==='new'){nav(`${basePath}/releases`,{replace:true});return;}if(id&&id!=='new')await dg.distroGridApi.get(`/releases/${id}`).then(r=>setForm({...blank,...r.data,tracks:(r.data.tracks||[]).map(track=>({...track,writers:writersForTrack(track)})),metadata:{...blank.metadata,...(r.data.metadata||{})}}));}).catch(()=>{if(id&&id!=='new')nav(`${basePath}/releases`,{replace:true});else nav('/signin')})},[id,nav,basePath]);
+-  const updateMeta=(key,value)=>setForm(current=>({...current,metadata:{...(current.metadata||{}),[key]:value}}));
+-  const updateTrack=(index,changes)=>setForm(current=>({...current,tracks:(current.tracks||[]).map((track,position)=>position===index?{...track,...changes}:track)}));
+-  const addWriter=index=>setForm(current=>({...current,tracks:(current.tracks||[]).map((track,position)=>position===index?{...track,writers:[...(track.writers||[]),{name:'',roles:[]}]}:track)}));
+-  const updateWriter=(trackIndex,writerIndex,changes)=>setForm(current=>({...current,tracks:(current.tracks||[]).map((track,position)=>position===trackIndex?{...track,writers:(track.writers||[]).map((writer,index)=>index===writerIndex?{...writer,...changes}:writer)}:track)}));
+-  const removeWriter=(trackIndex,writerIndex)=>setForm(current=>({...current,tracks:(current.tracks||[]).map((track,position)=>position===trackIndex?{...track,writers:(track.writers||[]).filter((_,index)=>index!==writerIndex)}:track)}));
+-  const trackWriterError=()=>{for(const [index,track] of (form.tracks||[]).entries()){const writers=writersForTrack(track);if(!writers.some(writer=>writer.name?.trim()&&(writer.roles||[]).some(role=>['Composer','Lyricist'].includes(role))))return `Track ${index+1} needs a writer with Composer or Lyricist selected`;if(writers.some(writer=>(writer.name?.trim()||(writer.roles||[]).length)&&(!writer.name?.trim()||writer.name.trim().length>120||!(writer.roles||[]).some(role=>['Composer','Lyricist'].includes(role)))))return `Check the legal name and role for every writer on track ${index+1}.`;}return ''};
+-
+-  const handleAssetDrop=useCallback(files=>{const dropped=Array.from(files||[]);if(!dropped.length)return;const image=dropped.find(file=>file.type.startsWith('image/')||/\.(jpe?g|png|webp)$/i.test(file.name));if(image)setArtwork(image);const audioFiles=dropped.filter(file=>file!==image&&(file.type.startsWith('audio/')||/\.(wav|mp3|flac|m4a|aac|aiff?)$/i.test(file.name)));if(!audioFiles.length){setMessage(image?'Artwork added.':'Drop an image or audio file to attach it.');return}const nextTracks=[...(form.tracks||[])];const occupied=new Set();const additions={};audioFiles.forEach(file=>{const base=file.name.replace(/\.[^.]+$/,'').replace(/^\d+[\s._-]*/, '').trim();const normalized=base.toLowerCase();let index=nextTracks.findIndex((track,trackIndex)=>!occupied.has(trackIndex)&&track.title?.trim()&&normalized.includes(track.title.trim().toLowerCase()));if(index<0&&audioFiles.length===1&&nextTracks.length===1&&!occupied.has(0))index=0;if(index<0)index=nextTracks.findIndex((track,trackIndex)=>!occupied.has(trackIndex)&&!track.audio_path&&!track.audio_url&&!audio[trackIndex]);if(index<0){index=nextTracks.length;nextTracks.push({title:base,track_number:index+1})}else if(!nextTracks[index].title?.trim()){nextTracks[index]={...nextTracks[index],title:base}}occupied.add(index);additions[index]=file});setAudio(current=>({...current,...additions}));setForm(current=>({...current,tracks:nextTracks}));setMessage(`${image?'Artwork and ':''}${audioFiles.length} audio file${audioFiles.length===1?'':'s'} added. Check track titles and order before continuing.`)},[form.tracks,audio]);
+-  useEffect(()=>{const hasFiles=event=>Array.from(event.dataTransfer?.types||[]).includes('Files');const enter=event=>{if(!hasFiles(event))return;event.preventDefault();document.body.classList.add('dg-file-dragging')};const over=event=>{if(hasFiles(event))event.preventDefault()};const leave=event=>{if(event.relatedTarget)return;document.body.classList.remove('dg-file-dragging')};const drop=event=>{if(!event.dataTransfer?.files?.length)return;event.preventDefault();document.body.classList.remove('dg-file-dragging');handleAssetDrop(event.dataTransfer.files)};document.addEventListener('dragenter',enter);document.addEventListener('dragover',over);document.addEventListener('dragleave',leave);document.addEventListener('drop',drop);return()=>{document.removeEventListener('dragenter',enter);document.removeEventListener('dragover',over);document.removeEventListener('dragleave',leave);document.removeEventListener('drop',drop);document.body.classList.remove('dg-file-dragging')}},[handleAssetDrop]);
+-  const validate=(target=step)=>{if(target===1&&(!form.title.trim()||!form.release_date||!form.metadata?.genre))return 'Title, genre, and release date are required.';if(target===2&&!form.primary_artists?.[0]?.trim())return 'Choose a primary artist.';if(target===3&&!form.metadata?.license_type)return 'Choose a licensing type.';if(target===5&&!(form.tracks||[]).every(track=>track.title?.trim()))return 'Every track needs a title.';if(target===5)return trackWriterError();return ''};
+-  const canonicalTracks=()=> (form.tracks||[]).map((track,index)=>{const writers=writersForTrack(track).filter(writer=>writer.name?.trim()&&(writer.roles||[]).length).map(writer=>({name:writer.name.trim(),roles:writer.roles}));const writerCredits=writers.flatMap(writer=>writer.roles.map(role=>({name:writer.name,role})));const otherCredits=(track.credits||[]).filter(credit=>!['Composer','Lyricist'].includes(credit.role));return {...track,track_number:index+1,writers,credits:[...writerCredits,...otherCredits],songwriter_names:writers.filter(writer=>writer.roles.includes('Composer')).map(writer=>writer.name)};});
+-  const save=async({quiet=false}={})=>{const error=validate(Math.min(step,3));if(error){setMessage(error);throw new Error(error)}setSaving(true);try{const response=id&&id!=='new'?await dg.updateRelease(id,{...form,tracks:canonicalTracks()}):await dg.createRelease({...form,tracks:canonicalTracks()});const releaseId=response.data.release?.id||response.data.id||id;if(!quiet)setMessage('Draft saved to the your release catalog.');if(id==='new')nav(`${basePath}/releases/${releaseId}`,{replace:true});return releaseId}catch(e){setMessage(e.response?.data?.detail||e.message||'Could not save release');throw e}finally{setSaving(false)}};
+-  const next=async()=>{const error=validate(step);if(error){setMessage(error);return}if(step===1&&id==='new'){try{await save({quiet:true})}catch{return}}setMessage('');setStep(current=>Math.min(6,current+1))};
+-  const submit=async()=>{setMessage('');for(const target of [1,2,3,5]){const error=validate(target);if(error){setStep(target);setMessage(error);return}}if(!form.metadata?.rights_certified){setMessage('Confirm the rights declaration before submitting.');return}try{const releaseId=await save({quiet:true});if(artwork){setProgress(p=>({...p,artwork:'Uploading artwork…'}));await dg.uploadArtwork(releaseId,artwork,e=>setProgress(p=>({...p,artwork:`Artwork ${Math.round((e.loaded/(e.total||e.loaded))*100)}%`})))}for(const [index,file] of Object.entries(audio)){setProgress(p=>({...p,[index]:`Track ${Number(index)+1} uploading…`}));await dg.uploadTrackAudio(releaseId,Number(index)+1,file,e=>setProgress(p=>({...p,[index]:`Track ${Number(index)+1} ${Math.round((e.loaded/(e.total||e.loaded))*100)}%`})))}await dg.submitRelease(releaseId);setMessage('Release submitted to your label review queue.');setForm(current=>({...current,distrogrid_label_status:'submitted',status:'label_review'}))}catch(e){setMessage(e.response?.data?.detail||'Could not submit this release.')}};
+-  const decide=async decision=>{const reason=window.prompt(decision==='approve'?'Optional approval note':decision==='reject'?'Reason for rejecting this release':'Tell the artist what must change')||'';if(decision!=='approve'&&!reason.trim())return;try{await dg.decideRelease(id,{decision,reason});setMessage(decision==='approve'?'Release approved and sent to quality review.':decision==='reject'?'Release rejected. The decision and reason were recorded.':'Changes requested. The release is editable again.');if(decision==='approve'||decision==='reject')nav(`${basePath}/releases`,{replace:true})}catch(e){setMessage(e.response?.data?.detail||'Could not record this label decision.')}};
+-  if(!session)return <div className="dg-loading"><div/></div>;
+-  if(basePath.startsWith('/admin')&&isArtistAccount(session.user))return <Navigate to={id&&id!=='new'?`/workspace/releases/${id}`:'/workspace/releases/new'} replace/>;
+-  const steps=[['Metadata','Basic release info'],['Artists','Artist identity'],['Codes','Licensing and territories'],['Splits','Collaborator shares'],['Tracks','Artwork and audio'],['Review','Rights and submission']];
+-  const meta=form.metadata||{};
+-  const artistAccount=isArtistAccount(session.user);
+-  const canApprove=tenantCan(session.user,'releases:approve')&&form.distrogrid_label_status==='submitted';
+-  if(!artistAccount&&!canApprove)return <WorkspaceShell {...session} basePath={basePath} active="releases" onLogout={()=>dg.logout().then(()=>nav('/'))}><DemoHeader eyebrow="RELEASE QUEUE" title="No review access" description="Portal staff can review only releases currently waiting for a label decision."/><Link className="dg-button" to={`${basePath}/releases`}>Return to release queue <ArrowRight/></Link></WorkspaceShell>;
+-  if(canApprove)return <WorkspaceShell {...session} basePath={basePath} active="releases" onLogout={()=>dg.logout().then(()=>nav('/'))}><DemoHeader eyebrow="LABEL REVIEW" title={form.title||'Release review'} description="Review the submitted metadata and primary assets before sending this release to quality review."/><div className="dg-review-grid dg-review-summary">{[['Primary artist',(form.primary_artists||[]).join(', ')||'Missing'],['Label',form.label_name||'Missing'],['Release date',form.release_date||'Missing'],['Tracks',String((form.tracks||[]).length)],['Rights',meta.rights_certified?'Certified':'Missing'],['Quality status',form.moderation_status||'Not started']].map(([label,value])=><div key={label}><small>{label}</small><b>{value}</b></div>)}</div><section className="dg-panel dg-label-track-review"><h2>Track review</h2><p>Check the songwriter credits, identifiers, and primary assets before approving.</p><div className="dg-review-grid">{(form.tracks||[]).map((track,index)=><div key={index}><small>TRACK {index+1}</small><b>{track.title||'Untitled track'}</b><p>Writers: {(track.writers||[]).map(writer=>`${writer.name} (${(writer.roles||[]).join(', ')})`).join('; ')||'Missing'}</p><p>ISRC: {track.isrc||'Assign on delivery'} · Audio: {track.audio_path||track.audio_url?'Uploaded':'Missing'}</p></div>)}</div><p>Artwork: {form.artwork_path?'Uploaded':'Missing'} · Rights: {meta.rights_certified?'Certified':'Missing'}</p></section>{message&&<div className="dg-notice">{message}</div>}<section className="dg-panel dg-review-decision"><ShieldCheck/><div><h2>Label decision</h2><p>Approve to start quality review, request changes to return it to the artist, or permanently reject it with a reason.</p></div><button className="dg-secondary" onClick={()=>decide('request_changes')}>Request changes</button><button className="dg-secondary" onClick={()=>decide('reject')}>Reject release</button><button className="dg-button" onClick={()=>decide('approve')}>Approve release</button></section></WorkspaceShell>;
+-  return <WorkspaceShell {...session} basePath={basePath} active="releases" onLogout={()=>dg.logout().then(()=>nav('/'))}><div className="dg-editor-head"><button onClick={()=>nav(`${basePath}/releases`)}><X/></button><div><small>RELEASE WORKSPACE</small><h1>{form.title||'Untitled release'}</h1><p>Metadata → artists → codes → splits → assets → review</p></div><div><span className="dg-pill">{form.distrogrid_label_status||'draft'}</span><button className="dg-secondary" disabled={saving} onClick={()=>save()}>{saving?'Saving…':'Save draft'}</button></div></div><div className="dg-upload-steps">{steps.map(([name,detail],index)=><button key={name} className={step===index+1?'active':step>index+1?'done':''} onClick={()=>setStep(index+1)}><span>{step>index+1?<Check/>:index+1}</span><b>{name}<small>{detail}</small></b></button>)}</div>{message&&<div className="dg-notice">{message}</div>}<div className="dg-upload-body"><section className="dg-panel dg-upload-stage">{step===1&&<><h2>Release metadata</h2><p>Use the same store-facing information you would enter in The Record Base.</p><div className="dg-form-grid"><label>Release title<input value={form.title||''} onChange={e=>setForm({...form,title:e.target.value})}/></label><label>Release format<select value={meta.release_format||'Single'} onChange={e=>updateMeta('release_format',e.target.value)}><option>Single</option><option>EP</option><option>Album</option></select></label><label>Genre<input value={meta.genre||''} onChange={e=>updateMeta('genre',e.target.value)}/></label><label>Language<input value={meta.language||'English'} onChange={e=>updateMeta('language',e.target.value)}/></label><label>Label name<input value={form.label_name||''} onChange={e=>setForm({...form,label_name:e.target.value})}/></label><label>Release date<input type="date" value={form.release_date||''} onChange={e=>setForm({...form,release_date:e.target.value})}/></label></div></>}{step===2&&<><h2>Primary artist</h2><p>Select an artist identity owned by your account. Add new identities from Artists first.</p>{artists.length?<div className="dg-form-grid"><label>Primary artist<select value={form.primary_artists?.[0]||''} onChange={e=>setForm({...form,primary_artists:[e.target.value]})}><option value="">Choose an artist</option>{artists.map(artist=><option key={artist.id} value={artist.name}>{artist.name}</option>)}</select></label><label>Store mapping<input readOnly value={artists.find(a=>a.name===form.primary_artists?.[0])?.spotify_uri||artists.find(a=>a.name===form.primary_artists?.[0])?.apple_artist_id||'New artist — mapping reviewed by label'}/></label></div>:<div className="dg-empty"><Users2/><b>Add an artist before continuing</b><p>Your own artist identities remain scoped to your account.</p><Link className="dg-button" to={`${basePath}/artists`}>Add your artist</Link></div>}</>}{step===3&&<><h2>Codes, licensing, and territories</h2><p>Preserve existing identifiers for transfers; leave UPC blank for a new release.</p><div className="dg-form-grid"><label>Licensing type<select value={meta.license_type||'Original'} onChange={e=>updateMeta('license_type',e.target.value)}><option>Original</option><option>Cover</option><option>Public domain</option><option>Licensed content</option></select></label><label>UPC / EAN <small>Optional for new releases</small><input value={meta.upc||''} onChange={e=>updateMeta('upc',e.target.value)}/></label><label>Territories<input value={(form.territories||[]).join(', ')} onChange={e=>setForm({...form,territories:e.target.value.split(',').map(v=>v.trim()).filter(Boolean)})}/></label><label>Delivery stores<input placeholder="All eligible stores" value={(form.selected_delivery_stores||[]).join(', ')} onChange={e=>setForm({...form,selected_delivery_stores:e.target.value.split(',').map(v=>v.trim()).filter(Boolean)})}/></label></div></>}{step===4&&<><h2>Collaborator splits</h2><p>Optional revenue shares are reviewed before statements are generated.</p><div className="dg-form-grid"><label>Collaborator email<input type="email" value={meta.collaborator_email||''} onChange={e=>updateMeta('collaborator_email',e.target.value)}/></label><label>Share percentage<input type="number" min="0" max="100" value={meta.collaborator_share||''} onChange={e=>updateMeta('collaborator_share',e.target.value)}/></label></div><div className="dg-callout"><ShieldCheck/><span><b>royalty controls remain authoritative.</b><small>Tenant subscription revenue never enters the royalty ledger.</small></span></div></>}{step===5&&<><h2>Artwork and tracks</h2><p>Use the same songwriter roles as TRB. Every track needs a legal writer name with Composer or Lyricist selected.</p><div className="dg-upload-drop-hint"><FileAudio2/>Drop artwork and audio files here, or use the file pickers below.</div><div className="dg-asset-drop"><Image/><span><b>{artwork?.name||form.artwork_original_filename||'Choose release artwork'}</b><small>{progress.artwork||'Square 3000 × 3000 artwork is recommended.'}</small></span><input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>setArtwork(e.target.files?.[0])}/></div>{(form.tracks||[]).map((track,index)=><div className="dg-track-card" key={index}><div className="dg-track-upload"><span>{index+1}</span><input aria-label={`Track ${index+1} title`} placeholder="Track title" value={track.title||''} onChange={e=>updateTrack(index,{title:e.target.value,track_number:index+1})}/><label><Music2/>{audio[index]?.name||track.audio_original_filename||'Choose audio'}<input type="file" accept=".wav,.mp3,.flac,.m4a,audio/*" onChange={e=>setAudio({...audio,[index]:e.target.files?.[0]})}/></label><small>{progress[index]||''}</small></div><div className="dg-track-fields"><label>ISRC <small>Optional for a new recording</small><input value={track.isrc||''} onChange={e=>updateTrack(index,{isrc:e.target.value})}/></label><label>Version <small>Optional</small><input value={track.version||''} onChange={e=>updateTrack(index,{version:e.target.value})}/></label><label>Explicit content<select value={track.is_explicit?'yes':'no'} onChange={e=>updateTrack(index,{is_explicit:e.target.value==='yes'})}><option value="no">No</option><option value="yes">Yes</option></select></label><label>Instrumental<select value={track.is_instrumental?'yes':'no'} onChange={e=>updateTrack(index,{is_instrumental:e.target.value==='yes',lyrics:e.target.value==='yes'?'':track.lyrics})}><option value="no">No</option><option value="yes">Yes</option></select></label><label>Clean version<select value={track.clean_version?'yes':'no'} onChange={e=>updateTrack(index,{clean_version:e.target.value==='yes'})}><option value="no">No</option><option value="yes">Yes</option></select></label><label>Language<input value={track.language||meta.language||''} onChange={e=>updateTrack(index,{language:e.target.value})}/></label></div>{!track.is_instrumental&&<label className="dg-track-lyrics">Lyrics <small>Optional, but provide them when available</small><textarea rows="4" value={track.lyrics||''} onChange={e=>updateTrack(index,{lyrics:e.target.value})}/></label>}<div className="dg-track-writers"><h3>Writers</h3><p>Enter each writer's legal name, then choose Composer and/or Lyricist.</p>{(track.writers||[]).map((writer,writerIndex)=><div className="dg-writer-row" key={writerIndex}><input aria-label={`Track ${index+1} writer ${writerIndex+1} legal name`} placeholder="Writer legal name" maxLength="120" value={writer.name||''} onChange={e=>updateWriter(index,writerIndex,{name:e.target.value})}/><label><input type="checkbox" checked={(writer.roles||[]).includes('Composer')} onChange={e=>updateWriter(index,writerIndex,{roles:e.target.checked?[...new Set([...(writer.roles||[]),'Composer'])]:(writer.roles||[]).filter(role=>role!=='Composer')})}/> Composer</label><label><input type="checkbox" checked={(writer.roles||[]).includes('Lyricist')} onChange={e=>updateWriter(index,writerIndex,{roles:e.target.checked?[...new Set([...(writer.roles||[]),'Lyricist'])]:(writer.roles||[]).filter(role=>role!=='Lyricist')})}/> Lyricist</label><button type="button" aria-label={`Remove writer ${writerIndex+1} from track ${index+1}`} onClick={()=>removeWriter(index,writerIndex)}><X size={15}/></button></div>)}<button type="button" className="dg-secondary" onClick={()=>addWriter(index)}><Plus/> Add writer</button></div></div>)}<button type="button" className="dg-secondary" onClick={()=>setForm(current=>({...current,tracks:[...(current.tracks||[]),{title:'',track_number:(current.tracks||[]).length+1,writers:[]}]}))}><Plus/>Add track</button></>}
+-{step===6&&<><h2>Review and submit</h2><p>Your label reviews the release before quality review begins.</p><div className="dg-review-grid">{[['Release',form.title||'Missing'],['Primary artist',form.primary_artists?.[0]||'Missing'],['Format',meta.release_format],['Release date',form.release_date||'Missing'],['Artwork',artwork?.name||form.artwork_original_filename||'Required'],['Tracks',`${form.tracks?.length||0} track${form.tracks?.length===1?'':'s'}`]].map(([label,value])=><div key={label}><small>{label}</small><b>{value}</b></div>)}</div><label className="dg-rights-check"><input type="checkbox" checked={Boolean(meta.rights_certified)} onChange={e=>updateMeta('rights_certified',e.target.checked)}/><span><b>I control the rights needed to distribute this release.</b><small>I confirm the metadata, artwork, audio, licensing, and collaborator information are accurate.</small></span></label><div className="dg-callout"><RadioTower/><span><b>Next: label review</b><small>After tenant approval, quality review and delivery preflight run automatically where clean.</small></span></div></>}</section><aside className="dg-panel dg-validation"><h2>Release checklist</h2><div><CheckCircle2/><span><b>Tenant isolated</b><small>This draft is visible only to you and your label.</small></span></div><div className={form.title&&form.release_date?'':'pending'}><PencilLine/><span><b>Metadata</b><small>Title and schedule are complete.</small></span></div><div className={form.primary_artists?.[0]?'':'pending'}><Users2/><span><b>Artist identity</b><small>Owned by this portal account.</small></span></div><div className={(artwork||form.artwork_path)&&(form.tracks||[]).every((t,i)=>audio[i]||t.audio_path||t.audio_url)?'':'pending'}><FileAudio2/><span><b>Primary assets</b><small>Artwork and audio for every track.</small></span></div></aside></div><div className="dg-upload-actions"><button className="dg-secondary" disabled={step===1} onClick={()=>setStep(current=>Math.max(1,current-1))}>Back</button>{step<6?<button className="dg-button" onClick={next}>Save and continue <ArrowRight/></button>:<button className="dg-button" disabled={saving} onClick={submit}>Submit to label <ArrowRight/></button>}</div></WorkspaceShell>;
++  const {id}=useParams(); const nav=useNavigate(); const location=useLocation();
++  const basePath=location.pathname.startsWith('/admin/workspace')?'/admin/workspace':'/workspace';
++  const [session,setSession]=useState(); const [release,setRelease]=useState(); const [error,setError]=useState('');
++  const load=useCallback(async()=>{
++    const me=await dg.getMe(); setSession(me.data);
++    if(id!=='new') { const response=await dg.distroGridApi.get(`/releases/${id}`); setRelease(response.data); }
++  },[id]);
++  useEffect(()=>{load().catch(err=>setError(err.response?.data?.detail||'Could not load this release.'))},[load]);
++  const decide=async decision=>{
++    const reason=window.prompt(decision==='approve'?'Optional approval note':'Explain your decision to the artist');
++    if(reason===null||(decision!=='approve'&&!reason.trim()))return;
++    try { await dg.decideRelease(id,{decision,reason}); nav(`${basePath}/releases`); }
++    catch(err){setError(err.response?.data?.detail||'Could not save the decision.');}
++  };
++  if(error&&!session)return <div className="dg-notice" role="alert">{error}</div>;
++  if(!session||(id!=='new'&&!release))return <div className="dg-loading"><div/></div>;
++  const artist=isArtistAccount(session.user);
++  if(id==='new'&&!canCreateRelease(session.user))return <Navigate to={`${basePath}/releases`} replace/>;
++  if(artist&&(id==='new'||(release.status==='draft'&&['draft','changes_requested'].includes(release.distrogrid_label_status)))) {
++    return <SharedReleaseUpload key={id} session={session} releaseId={id==='new'?null:id} basePath={basePath} refreshSession={load}/>;
++  }
++  const canApprove=tenantCan(session.user,'releases:approve')&&release.distrogrid_label_status==='submitted';
++  return <WorkspaceShell {...session} basePath={basePath} active="releases" onLogout={()=>dg.logout().then(()=>nav('/login'))}>
++    <DemoHeader eyebrow="RELEASE DETAILS" title={release.title||'Untitled release'} description={`Label: ${release.distrogrid_label_status} · Review: ${release.moderation_status||'Not started'} · Delivery: ${release.delivery_status||'Not submitted'}`}/>
++    {error&&<div className="dg-notice" role="alert">{error}</div>}
++    <section className="dg-panel dg-label-track-review"><h2>Release metadata and assets</h2>
++      <div className="dg-review-grid">{[['Primary artists',(release.primary_artists||[]).join(', ')],['Label',release.label_name],['Release date',release.release_date],['Genre',release.genre],['Language',release.language],['UPC',release.upc||'Assigned on delivery'],['Rights',release.rights_certified?'Certified':'Missing']].map(([label,value])=><div key={label}><small>{label}</small><b>{value||'Missing'}</b></div>)}</div>
++      {release.artwork_path&&<img alt={`Artwork for ${release.title}`} src={`${dg.distroGridApi.defaults.baseURL}/releases/${id}/artwork`} style={{width:200,marginTop:24}}/>}
++      {(release.tracks||[]).map((track,index)=><div key={track.id||index} className="dg-review-grid"><div><small>TRACK {index+1}</small><b>{track.title}</b><p>ISRC: {track.isrc||'Assigned on delivery'}</p><p>{(track.credits||[]).map(credit=>`${credit.name} (${credit.role})`).join('; ')}</p>{track.audio_path&&<audio controls preload="none" src={`${dg.distroGridApi.defaults.baseURL}/releases/${id}/tracks/${index+1}/audio`}/>}</div></div>)}
++      {release.distrogrid_label_reason&&<p>Label feedback: {release.distrogrid_label_reason}</p>}
++    </section>
++    {canApprove&&<section className="dg-panel dg-review-decision"><ShieldCheck/><div><h2>Label decision</h2><p>Approve for TRB quality review or send feedback to the artist.</p></div><button className="dg-secondary" onClick={()=>decide('request_changes')}>Request changes</button><button className="dg-secondary" onClick={()=>decide('reject')}>Reject release</button><button className="dg-button" onClick={()=>decide('approve')}>Approve release</button></section>}
++    <Link className="dg-secondary" to={`${basePath}/releases`}>Return to releases</Link>
++  </WorkspaceShell>;
++}
++
++function SharedReleaseUpload({session,releaseId,basePath,refreshSession}) {
++  const nav=useNavigate();
++  const brand=session.tenant.branding?.brand_name||session.tenant.company_name;
++  const Shell=useCallback(({children})=><WorkspaceShell {...session} basePath={basePath} active="releases" onLogout={()=>dg.logout().then(()=>nav('/login'))}><div className="dg-trb-uploader">{children}</div></WorkspaceShell>,[session,basePath,nav]);
++  const runtime=useMemo(()=>({
++    auth:{user:{...session.user,role:'uploader',plan:'label',has_paid_subscription:true,label_name:brand,apple_motion_artwork_enabled:!!session.user.apple_motion_artwork_enabled,bulk_upload_enabled:false},refreshUser:refreshSession},
++    releaseId,Shell,brandName:brand,releasesAPI:trbUploaderAPI,paymentsAPI:trbUploaderPaymentsAPI,
++    mapPath:path=>['/music','/overview'].includes(path)?`${basePath}/releases`:path,
++    termsPath:'https://therecordbase.com/terms',asapReleaseIncluded:false,
++  }),[session,releaseId,Shell,brand,refreshSession,basePath]);
++  return <Upload runtime={runtime}/>;
+ }
+ 
+ function WorkspaceGate({children,staff=false}) {
+--- a/frontend/src/distrogrid/api.js
++++ b/frontend/src/distrogrid/api.js
+@@ -2,7 +2,7 @@
+ import { getBackendBaseUrl } from '../lib/backendUrl';
+ 
+ export const distroGridApi = axios.create({
+-  baseURL: `${getBackendBaseUrl()}/api/distrogrid`,
++  baseURL: `${typeof window === 'undefined' ? getBackendBaseUrl() : window.location.origin}/api/distrogrid`,
+   withCredentials: true,
+   headers: { 'Content-Type': 'application/json' },
+ });
+@@ -52,3 +52,7 @@
+   const data = new FormData(); data.append('file', file);
+   return distroGridApi.post(`/releases/${id}/tracks/${trackNumber}/audio`, data, { headers: { 'Content-Type': 'multipart/form-data' }, onUploadProgress });
+ };
++
++export const testTenantWebhook = (id, event) => distroGridApi.post(`/tenant/webhooks/${id}/test`, { event });
++export const getWebhookDeliveries = id => distroGridApi.get(`/tenant/webhooks/${id}/deliveries`);
++export const retryWebhookDelivery = (id, event) => distroGridApi.post(`/tenant/webhooks/${id}/deliveries/${event}/retry`);
+--- a/frontend/src/distrogrid/distrogrid.css
++++ b/frontend/src/distrogrid/distrogrid.css
+@@ -460,3 +460,7 @@
+ .dg-label-track-review>p{color:#6f7580;font-size:11px}
+ .dg-label-track-review .dg-review-grid{margin:14px 0}
+ .dg-label-track-review .dg-review-grid p{margin:6px 0 0;color:#6f7580;font-size:10px}
++
++/* The portal shell supplies branding; the uploader renders TRB's real UI. */
++.dg-trb-uploader { background: #080a0f; color: white; min-height: calc(100vh - 48px); border-radius: 16px; color-scheme: dark; }
++.dg-trb-uploader .font-unbounded { font-family: Unbounded, sans-serif; }
+--- /dev/null
++++ b/frontend/src/distrogrid/trbUploader.js
+@@ -0,0 +1,62 @@
++import { distroGridApi } from './api';
++
++// Transport only: metadata, steps, validation, file selection and submit UI live
++// in TRB's Upload component. Never fall back to account-level TRB credentials.
++const upload = (path, file, onProgress, extra = {}) => {
++  const form = new FormData();
++  form.append('file', file);
++  Object.entries(extra).forEach(([key, value]) => { if (value) form.append(key, value); });
++  return distroGridApi.post(path, form, {
++    headers: { 'Content-Type': 'multipart/form-data' },
++    onUploadProgress: event => onProgress?.(event.total ? Math.round(event.loaded * 100 / event.total) : 0),
++  });
++};
++
++export function asTrbRelease(release) {
++  const metadata = release.metadata || {};
++  return {
++    ...metadata, ...release,
++    tracks: (release.tracks || []).map((track, index) => ({...track,
++      audio_url: track.audio_path ? `${distroGridApi.defaults.baseURL}/releases/${release.id}/tracks/${index + 1}/audio` : null,
++    })),
++    territories: Array.isArray(release.territories) ? release.territories.join(', ') : release.territories,
++    primary_artists_full: release.primary_artists_full || metadata.primary_artists_full ||
++      (release.primary_artists || []).map(name => ({ name, isNewArtist: false })),
++    release_version: release.release_version || metadata.release_version || metadata.version,
++  };
++}
++
++export const trbUploaderAPI = {
++  getDeliveryStores: () => distroGridApi.get('/uploader/delivery-stores'),
++  getArtistLibrary: async () => {
++    const response = await distroGridApi.get('/artists');
++    return { ...response, data: (response.data.data || []).filter(artist => artist.status !== 'inactive').map(artist => ({
++      ...artist, key: artist.id, types: ['saved'], spotifyUri: artist.spotify_uri || '',
++      appleId: artist.apple_artist_id || '', isNewArtist: !artist.spotify_uri && !artist.apple_artist_id,
++    })) };
++  },
++  getOne: async id => { const response = await distroGridApi.get(`/releases/${id}`); return { ...response, data: asTrbRelease(response.data) }; },
++  create: payload => distroGridApi.post('/releases', payload),
++  update: (id, payload) => distroGridApi.patch(`/releases/${id}`, payload),
++  submit: id => distroGridApi.post(`/releases/${id}/submit-to-label`),
++  searchSpotifyTransferCatalog: params => distroGridApi.get('/uploader/spotify-search', { params }),
++  getTrackStatus: id => distroGridApi.get(`/uploader/track-status/${id}`),
++  uploadArtwork: (id, file, progress) => upload(`/releases/${id}/artwork`, file, progress),
++  uploadTrackAudio: (id, track, file, progress) => upload(`/releases/${id}/tracks/${track}/audio`, file, progress),
++  uploadMotionArtwork: (id, aspect, file, progress) => upload(`/releases/${id}/motion-artwork/${aspect}`, file, progress),
++  uploadTrackAtmos: (id, track, file, progress) => upload(`/releases/${id}/tracks/${track}/atmos`, file, progress),
++  uploadTrackInstrumentalAlternate: (id, track, file, progress) => upload(`/releases/${id}/tracks/${track}/instrumental-alternate`, file, progress),
++  deleteTrackInstrumentalAlternate: (id, track) => distroGridApi.delete(`/releases/${id}/tracks/${track}/instrumental-alternate`),
++  uploadTrackAppleDigitalMaster: (id, track, file, email, progress) => upload(`/releases/${id}/tracks/${track}/apple-digital-master`, file, progress, { email }),
++  deleteTrackAppleDigitalMaster: (id, track) => distroGridApi.delete(`/releases/${id}/tracks/${track}/apple-digital-master`),
++  uploadAgreementDocument: (id, file, progress) => upload(`/releases/${id}/agreement-document`, file, progress),
++  uploadSubmissionAttachment: (id, file, progress) => upload(`/releases/${id}/submission-attachment`, file, progress),
++  deleteSubmissionAttachment: id => distroGridApi.delete(`/releases/${id}/submission-attachment`),
++};
++
++export const trbUploaderPaymentsAPI = {
++  createReleaseAddonsCheckout: (origin, id, options) => distroGridApi.post(`/releases/${id}/addons-checkout`, {
++    origin_url: origin, release_id: id, priority_release: options?.priority_release,
++    cover_song_license: options?.cover_song_license,
++  }),
++};

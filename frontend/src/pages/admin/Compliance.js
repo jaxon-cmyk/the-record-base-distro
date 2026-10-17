@@ -236,6 +236,7 @@ export default function AdminCompliance() {
                             <span className={`px-2.5 py-1 rounded-full border ${statusBadge(item.compliance_status)}`}>
                               {(item.compliance_status || 'PENDING').toUpperCase()}
                             </span>
+                            <span className="text-gray-300">{(item.compliance_form_type || 'Form type not recorded').toUpperCase()}</span>
                             <span className="text-gray-500">{item.compliance_uploaded_at ? `Uploaded ${formatDate(item.compliance_uploaded_at)}` : 'No upload timestamp'}</span>
                           </div>
                         </div>
@@ -248,7 +249,7 @@ export default function AdminCompliance() {
                 </div>
               )}
             </div>
-            <SideNote title="Owner-Only Documents" text="W-9 files are verified here, but the actual document can only be opened from the Owner Area." />
+            <SideNote title="Owner-Only Documents" text="Tax forms are verified here, but the actual document can only be opened from the Owner Area." />
           </div>
         )}
 

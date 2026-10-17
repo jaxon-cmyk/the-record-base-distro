@@ -32,7 +32,7 @@ import {
   AlertTriangle, BookOpen, Circle, Disc3, ListChecks
 } from 'lucide-react';
 import { motion } from 'framer-motion';
-import { adminAPI, cmgAPI, paymentsAPI, releasesAPI } from '../lib/api';
+import { adminAPI, cmgAPI, paymentsAPI as trbPaymentsAPI, releasesAPI as trbReleasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, hasBulkUploadAccess, hasVideoDistributionAccess, getEntitlementPlan, getPlanComplianceRules, formatPlanName } from '../lib/entitlements';
 import { format } from 'date-fns';
@@ -989,14 +989,18 @@ const buildReadinessScore = ({
   };
 };
 
-export default function Upload({ enterpriseMode = false, cmgMode = false }) {
-  const { user, refreshUser } = useAuth();
-  const navigate = useNavigate();
+export default function Upload({ enterpriseMode = false, cmgMode = false, runtime = null }) {
+  const trbAuth = useAuth(runtime?.auth);
+  const { user, refreshUser } = runtime?.auth || trbAuth;
+  const releasesAPI = runtime?.releasesAPI || trbReleasesAPI;
+  const paymentsAPI = runtime?.paymentsAPI || trbPaymentsAPI;
+  const routeNavigate = useNavigate();
+  const navigate = (to, options) => routeNavigate(runtime?.mapPath ? runtime.mapPath(to) : to, options);
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const refreshedEntitlementsRef = useRef(false);
-  const editingReleaseId = searchParams.get('releaseId');
-  const adminEditMode = searchParams.get('adminEdit') === '1';
+  const editingReleaseId = runtime?.releaseId || searchParams.get('releaseId');
+  const adminEditMode = !runtime && searchParams.get('adminEdit') === '1';
   const adminReturnTo = searchParams.get('returnTo') || '/admin/releases';
   const isEditMode = Boolean(editingReleaseId);
   const [currentStep, setCurrentStep] = useState(1);
@@ -1015,7 +1019,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const manualReviewLocked = !adminEditMode && isManualReviewActive(user);
   const canAccessVideoDistribution = hasVideoDistributionAccess(user);
   const isEnterprisePortal = !cmgMode && enterpriseMode;
-  const Shell = cmgMode ? CMGUploadShell : isEnterprisePortal ? EnterpriseShell : Layout;
+  const Shell = runtime?.Shell || (cmgMode ? CMGUploadShell : isEnterprisePortal ? EnterpriseShell : Layout);
   const selectedMode = (
     canAccessVideoDistribution && searchParams.get('mode') === 'video'
     || (isEditMode && (existingRelease?.distribution_mode || '').toLowerCase() === 'video')
@@ -1182,7 +1186,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const hasLimitedDeliveryPlan = entitlementPlan === 'artist';
   const planRules = getPlanComplianceRules(user);
   const canCustomizePlines = planRules.customPlines;
-  const lockedImprintName = planRules.imprintName || 'The Record Base';
+  const lockedImprintName = runtime?.brandName || planRules.imprintName || 'The Record Base';
   const complianceStatus = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING') || 'PENDING').toUpperCase();
   const selectedCMGLabel = cmgLabels.find((label) => label.id === cmgLabelId) || null;
   const activeBrandName = cmgMode
@@ -1280,7 +1284,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const videoUploadUnlocked = canAccessVideoDistribution && videoDistributionPaid && vevoChannelReady;
   const priorityReleaseActive = (existingRelease?.admin_priority || '').trim().toLowerCase() === 'urgent'
     || (existingRelease?.priority_release_payment_status || '').trim().toLowerCase() === 'paid';
-  const asapReleaseIncluded = ASAP_RELEASE_INCLUDED_PLANS.has(entitlementPlan);
+  const asapReleaseIncluded = runtime?.asapReleaseIncluded ?? ASAP_RELEASE_INCLUDED_PLANS.has(entitlementPlan);
   const asapRelease24HourApproval = ASAP_RELEASE_24_HOUR_PLANS.has(entitlementPlan);
   const asapReleasePlanLabel = formatPlanName(entitlementPlan || user?.plan || 'artist');
   const priorityReleaseSelected = priorityReleaseActive || priorityReleaseRequested;
@@ -7137,7 +7141,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   </p>
                 </div>
                 <p className="text-xs text-amber-300 max-w-xs text-right">
-                  Artificially inflated streams (bots) will result in immediate forfeiture of all royalties and a $100 per-track takedown fee per Section 5 of the Master Agreement.
+                  Confirmed artificial-streaming activity may result in a $50 takedown fee. Repeated or ongoing activity may be investigated; royalties and accounts are not automatically frozen.
                 </p>
               </div>
               <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -8000,7 +8004,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               <div className="flex items-start gap-3">
                 <Checkbox checked disabled className="mt-1 opacity-100" />
                 <p className="text-sm text-gray-200">
-                  You agree to the <Link to="/terms" target="_blank" rel="noreferrer" className="text-[#66a8ff] hover:text-white underline underline-offset-4">Distribution Terms</Link>.
+                  You agree to the <Link to={runtime?.termsPath || '/terms'} target="_blank" rel="noreferrer" className="text-[#66a8ff] hover:text-white underline underline-offset-4">Distribution Terms</Link>.
                 </p>
               </div>
               {!isVideoDistribution && (

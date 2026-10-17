@@ -3,7 +3,7 @@ import { getBackendBaseUrl } from './backendUrl';
 
 const backendBaseUrl = getBackendBaseUrl();
 const API_URL = `${backendBaseUrl}/api`;
-const CURRENT_AGREEMENT_VERSION = 8;
+const CURRENT_AGREEMENT_VERSION = 11;
 
 export const api = axios.create({
   baseURL: API_URL,
@@ -42,6 +42,7 @@ const AGREEMENT_ALLOWLIST = [
   '/public/cmg',
   '/public/ourdesigns',
   '/public/legal-pages',
+  '/public/current-agreement',
   '/public/artist-awards',
   '/social/report-reasons',
   '/social/dmca-notices',
@@ -209,7 +210,7 @@ export const authAPI = {
 };
 
 export const userAPI = {
-  acceptAgreement: () => api.post('/user/accept-agreement'),
+  acceptAgreement: (agreement) => api.post('/user/accept-agreement', { agreement_version: agreement.terms_key, agreement_sha256: agreement.sha256 }),
   getAccountStanding: () => api.get('/account/standing'),
   createRightsAppeal: (data) => api.post('/account/rights-appeals', data),
 };
@@ -327,9 +328,10 @@ export const signupKycAPI = {
 };
 
 export const complianceAPI = {
-  upload: (file) => {
+  upload: (file, formType) => {
     const formData = new FormData();
     formData.append('file', file);
+    formData.append('form_type', formType);
     return api.post('/compliance/upload', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
@@ -358,6 +360,9 @@ export const apiPortalAPI = {
   getSummary: () => api.get('/api-portal/summary'),
   createKey: (data) => api.post('/developer/keys', data),
   revokeKey: (keyId, data = {}) => api.post(`/developer/keys/${keyId}/revoke`, data),
+  getDeliveryWebhooks: () => api.get('/developer/delivery-webhooks'),
+  createDeliveryWebhook: (data) => api.post('/developer/delivery-webhooks', data),
+  deleteDeliveryWebhook: (id) => api.delete(`/developer/delivery-webhooks/${id}`),
 };
 
 export const planInquiryAPI = {
@@ -370,6 +375,7 @@ export const trbMusicGroupAPI = {
 };
 
 export const publicAPI = {
+  getCurrentAgreement: () => api.get('/public/current-agreement'),
   submitTakedownRequest: (data) => api.post('/public/takedown-request', data),
   preSave: (releaseId, data) => api.post(`/public/releases/${releaseId}/pre-save`, data),
   startSpotifyPreSave: (releaseId, data) => api.post(`/public/releases/${releaseId}/spotify-pre-save`, data),
@@ -382,6 +388,8 @@ export const publicAPI = {
   getSiteStaff: () => api.get('/public/site-staff'),
   getLabelSite: (slug) => api.get(`/public/label-sites/${slug}`),
   getLabelSiteByHost: (hostname) => api.get(`/public/label-sites/by-host/${encodeURIComponent(hostname)}`),
+  getDistroGridPortalByHost: (hostname) => api.get(`/distrogrid/public/portal-context/${encodeURIComponent(hostname)}`),
+  getDistroGridPortalBySlug: (slug) => api.get(`/distrogrid/public/portal-context/by-slug/${encodeURIComponent(slug)}`),
   getCMGSite: () => api.get('/public/cmg'),
   getOurDesignsSite: () => api.get('/public/ourdesigns'),
   submitOurDesignsInquiry: (data) => api.post('/public/ourdesigns/inquiries', data),
@@ -770,6 +778,7 @@ export const teamAPI = {
 
 export const enterpriseArtistsAPI = {
   getAll: () => api.get('/enterprise/artists'),
+  getSlotUsage: () => api.get('/enterprise/artists/slots'),
   create: (data) => api.post('/enterprise/artists', data),
   update: (id, data) => api.patch(`/enterprise/artists/${id}`, data),
   delete: (id) => api.delete(`/enterprise/artists/${id}`),
@@ -996,6 +1005,7 @@ export const adminAPI = {
   grantDeveloperApiKey: (id, data) => api.post(`/admin/developer/applications/${id}/grant-key`, data),
   rejectDeveloperApplication: (id, data = {}) => api.post(`/admin/developer/applications/${id}/reject`, data),
   revokeDeveloperApiKey: (id, data = {}) => api.post(`/admin/developer/keys/${id}/revoke`, data),
+  updateDeveloperApiKeyPermissions: (id, data) => api.patch(`/admin/developer/keys/${id}/permissions`, data),
   getTickets: () => api.get('/admin/tickets'),
   getReceivingEmails: (params = {}) => api.get('/admin/receiving/emails', { params }),
   getReceivingEmail: (id) => api.get(`/admin/receiving/emails/${id}`),
@@ -1014,6 +1024,9 @@ export const adminAPI = {
   completeWithdrawal: (id) => api.post(`/admin/withdrawals/${id}/complete`),
   updateWithdrawalStatus: (id, data) => api.patch(`/admin/withdrawals/${id}/status`, data),
   adjustEarnings: (data) => api.post('/bank/adjustments', data),
+  resetArtistRoyalties: (data) => api.post('/admin/bank/reset-artist-royalties', data),
+  getResetAllArtistRoyaltiesPreview: () => api.get('/admin/bank/reset-all-preview'),
+  resetAllArtistRoyalties: (data) => api.post('/admin/bank/reset-all-artist-royalties', data),
   uploadBoardroomRoyaltyReport: (file) => {
     const formData = new FormData();
     formData.append('file', file);
@@ -1022,9 +1035,10 @@ export const adminAPI = {
     });
   },
   getBoardroomRoyaltyReportSample: () => api.get('/admin/boardroom/royalties/sample', { responseType: 'blob' }),
-  uploadRoyaltyReport: (file) => {
+  uploadRoyaltyReport: (file, artistMappings = {}) => {
     const formData = new FormData();
     formData.append('file', file);
+    formData.append('artist_mappings', JSON.stringify(artistMappings));
     return api.post('/admin/upload-report', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
@@ -1089,6 +1103,29 @@ export const adminAPI = {
   updateCareerApplication: (id, data) => api.patch(`/admin/careers/applications/${id}`, data),
   deleteCareerApplication: (id) => api.delete(`/admin/careers/applications/${id}`),
   bulkDeleteCareerApplications: (ids) => api.post('/admin/careers/applications/bulk-delete', { ids }),
+  getModeration: (params) => api.get('/admin/moderation', { params }),
+  moderateUser: (id, data) => api.post(`/admin/moderation/users/${id}`, data),
+  removeModerationIP: (data) => api.post('/admin/moderation/ip-bans/remove', data),
+  getDistroGridOverview: () => api.get('/distrogrid/admin/overview'),
+  getDistroGridApplications: (params) => api.get('/distrogrid/admin/applications', { params }),
+  decideDistroGridApplication: (id, data) => api.post(`/distrogrid/admin/applications/${id}/decision`, data),
+  getDistroGridTenants: () => api.get('/distrogrid/admin/tenants'),
+  createDistroGridTenant: (data) => api.post('/distrogrid/admin/tenants', data),
+  updateDistroGridTenantStatus: (tenantId, data) => api.patch(`/distrogrid/admin/tenants/${tenantId}/status`, data),
+  updateDistroGridTenantKyb: (tenantId, data) => api.patch(`/distrogrid/admin/tenants/${tenantId}/kyb`, data),
+  getDistroGridReleases: (params) => api.get('/distrogrid/admin/releases', { params }),
+  actionDistroGridRelease: (id, data) => api.post(`/distrogrid/admin/releases/${id}/action`, data),
+  getDistroGridApiCustomers: () => api.get('/distrogrid/admin/api-customers'),
+  createDistroGridApiKey: (tenantId, data) => api.post(`/distrogrid/admin/tenants/${tenantId}/keys`, data),
+  revokeDistroGridApiKey: (keyId, data) => api.post(`/distrogrid/admin/api-keys/${keyId}/revoke`, data),
+  setDistroGridTenantDomain: (tenantId, data) => api.put(`/distrogrid/admin/tenants/${tenantId}/domain`, data),
+  setDistroGridTenantPortalSlug: (tenantId, data) => api.put(`/distrogrid/admin/tenants/${tenantId}/portal-slug`, data),
+  getDistroGridPricing: () => api.get('/distrogrid/admin/pricing'),
+  getDistroGridDomains: () => api.get('/distrogrid/admin/domains'),
+  getDistroGridBilling: () => api.get('/distrogrid/admin/billing'),
+  getDistroGridRoyalties: () => api.get('/distrogrid/admin/royalties'),
+  getDistroGridAudit: (params) => api.get('/distrogrid/admin/audit', { params }),
+  getDistroGridSystemHealth: () => api.get('/distrogrid/admin/system-health'),
   getUsers: () => api.get('/admin/users'),
   getUserCases: (id) => api.get(`/admin/users/${id}/cases`),
   createUserCase: (id, data) => api.post(`/admin/users/${id}/cases`, data),
@@ -1185,6 +1222,7 @@ export const adminAPI = {
   updateRoadmapItem: (id, data) => api.patch(`/admin/roadmap/${id}`, data),
   deleteRoadmapItem: (id) => api.delete(`/admin/roadmap/${id}`),
   getLegalPages: () => api.get('/admin/legal-pages'),
+  getMasterAgreementV101Draft: () => api.get('/admin/legal-drafts/master-agreement-v10.1'),
   updateLegalPage: (slug, data) => api.patch(`/admin/legal-pages/${slug}`, data),
   getCompanyPolicyCategories: () => api.get('/admin/company-policies/categories'),
   getCompanyPolicies: () => api.get('/admin/company-policies'),

@@ -47,6 +47,7 @@ export function SiteFooter() {
             <p className="text-xs uppercase tracking-[0.24em] text-gray-500">Solutions</p>
             <div className="flex flex-col gap-2">
               <Link to="/product-suite" className="text-gray-400 transition-colors hover:text-white">Product Suite</Link>
+              <a href="https://distrogrid.therecordbase.com/" className="text-gray-400 transition-colors hover:text-white">DistroGrid White-Label</a>
               <Link to="/how-distribution-works" className="text-gray-400 transition-colors hover:text-white">How Distribution Works</Link>
               <Link to="/artists" className="text-gray-400 transition-colors hover:text-white">Artists</Link>
               <Link to="/labels" className="text-gray-400 transition-colors hover:text-white">Labels</Link>

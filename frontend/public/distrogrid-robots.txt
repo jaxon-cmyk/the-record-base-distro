@@ -1,0 +1,14 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /apply
+Disallow: /demo
+Disallow: /login
+Disallow: /signin
+Disallow: /signup
+Disallow: /admin
+Disallow: /workspace
+Disallow: /forgot-password
+Disallow: /reset-password
+
+Sitemap: https://distrogrid.therecordbase.com/sitemap.xml

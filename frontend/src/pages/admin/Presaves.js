@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Layout } from '../../components/Layout';
-import { adminAPI } from '../../lib/api';
+import { api, adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Textarea } from '../../components/ui/textarea';
@@ -80,6 +80,34 @@ export default function AdminPresaves() {
   const [bulkImportText, setBulkImportText] = useState('');
   const [bulkImporting, setBulkImporting] = useState(false);
   const [bulkImportResult, setBulkImportResult] = useState(null);
+  const [storeSync, setStoreSync] = useState(null);
+  const [queueingSync, setQueueingSync] = useState(false);
+  const syncingStores = ['preparing', 'queued', 'running'].includes(storeSync?.status);
+
+  const loadStoreSync = async () => {
+    const { data } = await api.get('/admin/presaves/store-sync');
+    setStoreSync(data);
+  };
+
+  const syncStores = async () => {
+    setQueueingSync(true);
+    try {
+      const { data } = await api.post('/admin/presaves/store-sync');
+      setStoreSync(data);
+      toast.success(data.total ? `Store sync queued for ${data.total} released campaigns that still need store links.` : 'No released campaigns need store sync. Upcoming releases wait until release day. Checks stop at four store links, or three after seven days.');
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Could not start store sync.');
+    } finally {
+      setQueueingSync(false);
+    }
+  };
+
+  useEffect(() => { loadStoreSync().catch(() => {}); }, []);
+  useEffect(() => {
+    if (!syncingStores) return;
+    const timer = setInterval(() => { loadStoreSync().catch(() => {}); }, 10000);
+    return () => clearInterval(timer);
+  }, [syncingStores]);
 
   const loadPresaves = async () => {
     setLoading(true);
@@ -256,10 +284,14 @@ export default function AdminPresaves() {
             <p className="text-sm uppercase tracking-[0.22em] text-[#66a8ff]">Admin</p>
             <h1 className="mt-2 font-unbounded text-3xl font-black text-white">Presaves</h1>
             <p className="mt-3 max-w-2xl text-sm leading-7 text-gray-400">
-              Paste external FFM/pre-save links for upcoming releases that do not have one yet.
+              Manage release links and sync store destinations for everyone’s published TRB pre-save campaigns.
             </p>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
+            <Button type="button" onClick={syncStores} disabled={queueingSync || syncingStores} className="bg-[#66a8ff] text-black hover:bg-[#8abbff]">
+              {queueingSync || syncingStores ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
+              {syncingStores ? 'Syncing stores…' : 'Sync stores'}
+            </Button>
             <Button
               type="button"
               onClick={loadPresaves}
@@ -272,6 +304,14 @@ export default function AdminPresaves() {
             </Button>
           </div>
         </div>
+
+        {storeSync && storeSync.status !== 'idle' && <div className="mb-6 rounded-xl border border-white/10 bg-white/5 p-4 text-sm text-gray-300" role="status" aria-live="polite">
+          {storeSync.status === 'completed' ? 'Store sync complete.' : storeSync.status === 'failed' ? 'Store sync could not finish. Try again.' : 'Syncing missing store destinations. Services fans are waiting for keep being checked.'}
+          {' '}{storeSync.processed} / {storeSync.total} checked.
+          {storeSync.failed > 0 && ` ${storeSync.failed} failed; select Sync stores to retry.`}
+          {storeSync.skipped > 0 && ` ${storeSync.skipped} skipped because their requested links are ready or no music identifier is available.`}
+          {syncingStores && <p className="mt-1 text-xs text-gray-400">You can leave this page. The sync continues in the background.</p>}
+        </div>}
 
         <div className="mb-6 grid gap-4 md:grid-cols-4">
           {[
@@ -382,7 +422,7 @@ export default function AdminPresaves() {
           <div className="rounded-2xl border border-white/10 bg-surface p-10 text-center">
             <Music2 className="mx-auto h-8 w-8 text-gray-500" />
             <p className="mt-4 font-unbounded text-xl text-white">No matching presaves</p>
-            <p className="mt-2 text-sm text-gray-400">Only upcoming releases missing a pasted pre-save link appear here.</p>
+            <p className="mt-2 text-sm text-gray-400">Automatic checks start on release day and stop at four store links, or at three once the release is more than seven days old. Completed campaigns are removed from this queue.</p>
           </div>
         ) : (
           <div className="space-y-4">

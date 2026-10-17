@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { AGREEMENT_TERMS_KEY, AGREEMENT_SHA256 } from '../lib/currentAgreement';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
@@ -188,7 +189,8 @@ export default function Signup() {
         dob,
         guardian_name: needsGuardian ? guardianName.trim() : null,
         guardian_agreement: needsGuardian ? guardianAgreement : false,
-        agreement_version: 'master_agreement_v8',
+        agreement_version: AGREEMENT_TERMS_KEY,
+        agreement_sha256: AGREEMENT_SHA256,
         signup_intent_source: isGiveawaySignup ? 'giveaway' : undefined,
         signup_intent_plan: isGiveawaySignup ? giveawayPlan : undefined,
         signup_intent_promo_code: isGiveawaySignup ? GIVEAWAY_CODE : undefined,

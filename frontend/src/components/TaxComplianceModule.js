@@ -3,12 +3,16 @@ import { Button } from './ui/button';
 
 const resources = [
   {
-    label: 'Download Form W-9 (US Residents)',
+    label: 'Download Form W-9 (US persons)',
     href: 'https://www.irs.gov/pub/irs-pdf/fw9.pdf',
   },
   {
-    label: 'Download Form W-8BEN (International)',
+    label: 'Download Form W-8BEN (foreign individuals)',
     href: 'https://www.irs.gov/pub/irs-pdf/fw8ben.pdf',
+  },
+  {
+    label: 'Download Form W-8BEN-E (foreign entities)',
+    href: 'https://www.irs.gov/pub/irs-pdf/fw8bene.pdf',
   },
 ];
 
@@ -25,7 +29,7 @@ export default function TaxComplianceModule() {
         </div>
       </div>
 
-      <div className="mt-5 grid gap-4 sm:grid-cols-2">
+      <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {resources.map((resource) => (
           <div key={resource.href} className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
             <div className="flex items-start gap-3">
@@ -51,7 +55,7 @@ export default function TaxComplianceModule() {
       </div>
 
       <p className="mt-4 text-sm leading-6 text-gray-300">
-        Not sure which to use? If you pay taxes in the USA, use W-9. If you live outside the USA, use W-8BEN.
+        Generally, US persons use W-9, foreign individuals use W-8BEN, and foreign entities use W-8BEN-E. Some entity types require a different W-8 form; check the IRS instructions or ask a tax adviser if unsure.
       </p>
     </div>
   );

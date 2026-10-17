@@ -52,6 +52,34 @@ export default function AdminDeveloper() {
   });
   const [newKey, setNewKey] = useState(null);
   const [issuedAppKey, setIssuedAppKey] = useState(null);
+  const [editingKeyId, setEditingKeyId] = useState(null);
+  const [editedScopes, setEditedScopes] = useState([]);
+  const [permissionsError, setPermissionsError] = useState('');
+  const [permissionsSaved, setPermissionsSaved] = useState('');
+
+  const editPermissions = (key) => {
+    setEditingKeyId(key.id);
+    setEditedScopes([...(key.scopes || [])]);
+    setPermissionsError('');
+    setPermissionsSaved('');
+  };
+
+  const savePermissions = async () => {
+    const keyId = editingKeyId;
+    setActionLoading(`permissions-${keyId}`);
+    setPermissionsError('');
+    try {
+      const { data } = await adminAPI.updateDeveloperApiKeyPermissions(keyId, { scopes: editedScopes });
+      setApiKeys((current) => current.map((key) => key.id === keyId ? data.api_key : key));
+      setEditingKeyId(null);
+      setPermissionsSaved(keyId);
+    } catch (err) {
+      const detail = err.response?.data?.detail;
+      setPermissionsError(typeof detail === 'string' ? detail : 'Unable to update permissions. Refresh and try again.');
+    } finally {
+      setActionLoading('');
+    }
+  };
 
   const loadData = async () => {
     setLoading(true);
@@ -214,7 +242,7 @@ export default function AdminDeveloper() {
               </div>
               <h1 className="font-unbounded text-3xl font-black text-white">Developer Access</h1>
               <p className="mt-3 max-w-3xl text-sm leading-7 text-gray-400">
-                Review API access requests, issue first-party app keys, and revoke external integrations.
+                Review API access requests, issue app keys, and manage permissions for any developer key.
               </p>
             </div>
             <Button onClick={loadData} variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
@@ -414,7 +442,7 @@ export default function AdminDeveloper() {
               <section className="rounded-3xl border border-white/10 bg-surface">
                 <div className="border-b border-white/10 p-6">
                   <h2 className="font-unbounded text-2xl text-white">API Keys</h2>
-                  <p className="mt-2 text-sm text-gray-400">Raw keys are only shown once when granted.</p>
+                  <p className="mt-2 text-sm text-gray-400">Edit permissions for any active key. Changes apply to subsequent API requests without replacing the key.</p>
                 </div>
                 <div className="divide-y divide-white/10">
                   {apiKeys.length === 0 ? (
@@ -437,16 +465,48 @@ export default function AdminDeveloper() {
                           <p className="mt-2 text-sm text-gray-400">{key.project_name || key.contact_email}{key.contact_email ? ` · ${key.contact_email}` : ''}</p>
                         </div>
                         {key.status === 'active' && (
-                          <Button onClick={() => revokeKey(key)} disabled={actionLoading === `revoke-${key.id}`} variant="outline" className="border-red-500/30 bg-red-500/10 text-red-100 hover:bg-red-500/20">
-                            Revoke
-                          </Button>
+                          <div className="flex shrink-0 flex-col gap-2">
+                            <Button onClick={() => editPermissions(key)} disabled={Boolean(actionLoading)} variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
+                              Edit permissions
+                            </Button>
+                            <Button onClick={() => revokeKey(key)} disabled={Boolean(actionLoading)} variant="outline" className="border-red-500/30 bg-red-500/10 text-red-100 hover:bg-red-500/20">
+                              Revoke
+                            </Button>
+                          </div>
                         )}
                       </div>
                       <div className="mt-4 flex flex-wrap gap-2">
+                        {!key.scopes?.length && <span className="text-sm text-amber-200">No permissions granted</span>}
                         {(key.scopes || []).map((scope) => (
                           <span key={scope} className="rounded-full border border-white/10 bg-black/20 px-3 py-1 font-mono text-xs text-gray-300">{scope}</span>
                         ))}
                       </div>
+                      {permissionsSaved === key.id && <p role="status" className="mt-4 text-sm text-emerald-200">Permissions saved.</p>}
+                      {editingKeyId === key.id && (
+                        <div className="mt-5 rounded-2xl border border-[#66a8ff]/30 bg-black/20 p-4">
+                          <fieldset disabled={Boolean(actionLoading)}>
+                            <legend className="font-semibold text-white">Permissions for {key.name}</legend>
+                            <p className="mt-2 text-sm text-gray-400">Select what this key can access. Clearing every permission blocks all scoped API operations. Account and plan restrictions still apply.</p>
+                            <div className="mt-4 grid gap-2 sm:grid-cols-2">
+                              {allowedScopes.map((scope) => (
+                                <label key={scope} className="flex items-center gap-3 rounded-xl border border-white/10 p-3 text-sm text-gray-300">
+                                  <input type="checkbox" checked={editedScopes.includes(scope)} onChange={() => setEditedScopes((current) => current.includes(scope) ? current.filter((value) => value !== scope) : [...current, scope])} className="h-4 w-4 accent-[#0070f3]" />
+                                  <span className="break-all font-mono text-xs">{scope}</span>
+                                </label>
+                              ))}
+                            </div>
+                            <Button type="button" variant="outline" onClick={() => setEditedScopes([])} className="mt-3 border-white/10 bg-white/5 text-white">Clear all</Button>
+                          </fieldset>
+                          {permissionsError && <p role="alert" className="mt-4 text-sm text-red-200">{permissionsError}</p>}
+                          <div className="mt-4 flex flex-wrap gap-3">
+                            <Button onClick={savePermissions} disabled={Boolean(actionLoading)} className="bg-[#0070f3] text-white hover:bg-[#0060d0]">
+                              {actionLoading === `permissions-${key.id}` && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                              Save permissions
+                            </Button>
+                            <Button variant="outline" onClick={() => setEditingKeyId(null)} disabled={Boolean(actionLoading)} className="border-white/10 bg-white/5 text-white">Cancel</Button>
+                          </div>
+                        </div>
+                      )}
                       <p className="mt-4 text-xs text-gray-500">Created {formatDate(key.created_at)} · Last used {formatDate(key.last_used_at)}</p>
                     </article>
                   ))}

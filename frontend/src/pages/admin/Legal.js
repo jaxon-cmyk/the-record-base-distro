@@ -54,6 +54,9 @@ export default function AdminLegal() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [agreementDraft, setAgreementDraft] = useState(null);
+  const [draftLoading, setDraftLoading] = useState(false);
+  const [draftError, setDraftError] = useState('');
 
   const loadPages = useCallback(async () => {
     try {
@@ -150,6 +153,19 @@ export default function AdminLegal() {
     }
   };
 
+  const loadAgreementDraft = async () => {
+    setDraftError('');
+    setDraftLoading(true);
+    try {
+      const { data } = await adminAPI.getMasterAgreementV101Draft();
+      setAgreementDraft(data);
+    } catch (err) {
+      setDraftError(err.response?.data?.detail || 'Unable to load the agreement draft.');
+    } finally {
+      setDraftLoading(false);
+    }
+  };
+
   const previewPath = buildPublicSiteUrl(pageMeta[selectedSlug]?.path || '/privacy');
 
   return (
@@ -178,6 +194,29 @@ export default function AdminLegal() {
             {error || success}
           </div>
         )}
+
+        <section className="mb-6 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-5">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h2 className="font-semibold text-white">Master Agreement 10.1 — internal draft</h2>
+              <p className="mt-2 text-sm leading-6 text-amber-100">
+                Read-only review copy. It is not published, effective, or available for customer acceptance.
+                Legal and operational review are required before a separate rollout.
+              </p>
+            </div>
+            <Button type="button" variant="outline" onClick={loadAgreementDraft} disabled={draftLoading} className="border-amber-500/30 text-white hover:bg-white/5">
+              {draftLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {agreementDraft ? 'Refresh draft' : 'View full draft'}
+            </Button>
+          </div>
+          {draftError && <p role="alert" className="mt-3 text-sm text-red-300">{draftError}</p>}
+          {agreementDraft && (
+            <div className="mt-4">
+              <p className="break-all text-xs text-gray-400">Draft content SHA-256: {agreementDraft.sha256}. This identifies this preview, not customer consent.</p>
+              <pre className="mt-3 max-h-[70vh] overflow-auto whitespace-pre-wrap break-words rounded-xl border border-white/10 bg-black/40 p-5 font-sans text-sm leading-7 text-gray-200">{agreementDraft.content_markdown}</pre>
+            </div>
+          )}
+        </section>
 
         <div className="grid gap-6 xl:grid-cols-[0.9fr_1.1fr]">
           <section className="rounded-3xl border border-white/10 bg-surface p-6">

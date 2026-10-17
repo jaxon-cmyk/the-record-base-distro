@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- TEST SAMPLE ONLY: metadata derived from user screenshots; no media assets. -->
+<NewReleaseMessage xmlns="http://ddex.net/xml/ern/43" MessageSchemaVersionId="ern/43" LanguageAndScriptCode="en">
+  <MessageHeader>
+    <MessageThreadId>TEST-TOOLOST3001057421</MessageThreadId>
+    <MessageId>TEST-WALK-WITH-HIM-20261007</MessageId>
+    <MessageCreatedDateTime>2026-10-07T20:12:00-06:00</MessageCreatedDateTime>
+    <MessageSender>
+      <PartyId>PA-DPIDA-2026041201-E</PartyId>
+      <PartyName>The Record Base</PartyName>
+    </MessageSender>
+    <MessageRecipient>
+      <PartyName>Internal Test Only</PartyName>
+    </MessageRecipient>
+  </MessageHeader>
+  <ResourceList>
+    <SoundRecording>
+      <ResourceReference>A1</ResourceReference>
+      <ISRC>QZTBB2600171</ISRC>
+      <ReferenceTitle><TitleText>Walk With Him</TitleText></ReferenceTitle>
+      <ParentalWarningType>NotExplicit</ParentalWarningType>
+      <DisplayArtist><PartyName>Jaxon West</PartyName><ArtistRole>MainArtist</ArtistRole></DisplayArtist>
+    </SoundRecording>
+  </ResourceList>
+  <ReleaseList>
+    <Release>
+      <ReleaseReference>R0</ReleaseReference>
+      <ICPN>825500617820</ICPN>
+      <ReferenceTitle><TitleText>Walk With Him</TitleText></ReferenceTitle>
+      <ReleaseType>Single</ReleaseType>
+      <OriginalReleaseDate>2026-04-10</OriginalReleaseDate>
+      <DisplayArtist><PartyName>Jaxon West</PartyName><ArtistRole>MainArtist</ArtistRole></DisplayArtist>
+      <LabelName>Holy House Records</LabelName>
+      <PLine>Holy House Records © 2026</PLine>
+      <CLine>Holy House Records © 2026</CLine>
+      <ResourceGroup>
+        <ResourceGroupContentItem><ReleaseResourceReference>A1</ReleaseResourceReference></ResourceGroupContentItem>
+      </ResourceGroup>
+    </Release>
+  </ReleaseList>
+</NewReleaseMessage>

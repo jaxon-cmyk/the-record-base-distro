@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- TEST SAMPLE ONLY: no audio or artwork assets; PT0S is a schema-test placeholder, not the track duration. -->
+<ern:NewReleaseMessage xmlns:ern="http://ddex.net/xml/ern/43" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://ddex.net/xml/ern/43 http://ddex.net/xml/ern/43/release-notification.xsd" AvsVersionId="3" LanguageAndScriptCode="en" ReleaseProfileVersionId="Audio">
+  <MessageHeader>
+    <MessageThreadId>TEST-TOOLOST3001057421</MessageThreadId>
+    <MessageId>TEST-WALK-WITH-HIM-20261007</MessageId>
+    <MessageSender><PartyId>PADPIDA2026041201E</PartyId><PartyName><FullName>The Record Base</FullName></PartyName></MessageSender>
+    <MessageRecipient><PartyId>PADPIDATESTONLY</PartyId><PartyName><FullName>Internal Test Only</FullName></PartyName></MessageRecipient>
+    <MessageCreatedDateTime>2026-10-07T20:12:00-06:00</MessageCreatedDateTime>
+    <MessageControlType>TestMessage</MessageControlType>
+  </MessageHeader>
+  <PartyList>
+    <Party><PartyReference>P1</PartyReference><PartyName><FullName>Jaxon West</FullName></PartyName></Party>
+    <Party><PartyReference>P2</PartyReference><PartyName><FullName>Holy House Records</FullName></PartyName></Party>
+  </PartyList>
+  <ResourceList>
+    <SoundRecording>
+      <ResourceReference>A1</ResourceReference>
+      <Type>MusicalWorkSoundRecording</Type>
+      <SoundRecordingEdition><ResourceId><ISRC>QZTBB2600171</ISRC></ResourceId></SoundRecordingEdition>
+      <DisplayTitleText IsDefault="true">Walk With Him</DisplayTitleText>
+      <DisplayTitle IsDefault="true"><TitleText>Walk With Him</TitleText></DisplayTitle>
+      <DisplayArtistName IsDefault="true">Jaxon West</DisplayArtistName>
+      <DisplayArtist SequenceNumber="1"><ArtistPartyReference>P1</ArtistPartyReference><DisplayArtistRole>MainArtist</DisplayArtistRole></DisplayArtist>
+      <Duration>PT0S</Duration>
+      <ParentalWarningType IsDefault="true">NotExplicit</ParentalWarningType>
+    </SoundRecording>
+  </ResourceList>
+  <ReleaseList>
+    <Release>
+      <ReleaseReference>R0</ReleaseReference>
+      <ReleaseType>Single</ReleaseType>
+      <ReleaseId><ICPN>825500617820</ICPN></ReleaseId>
+      <DisplayTitleText IsDefault="true">Walk With Him</DisplayTitleText>
+      <DisplayTitle IsDefault="true"><TitleText>Walk With Him</TitleText></DisplayTitle>
+      <DisplayArtistName IsDefault="true">Jaxon West</DisplayArtistName>
+      <DisplayArtist SequenceNumber="1"><ArtistPartyReference>P1</ArtistPartyReference><DisplayArtistRole>MainArtist</DisplayArtistRole></DisplayArtist>
+      <ReleaseLabelReference IsDefault="true">P2</ReleaseLabelReference>
+      <PLine IsDefault="true"><Year>2026</Year><PLineCompany>Holy House Records</PLineCompany><PLineText>Holy House Records © 2026</PLineText></PLine>
+      <CLine IsDefault="true"><Year>2026</Year><CLineCompany>Holy House Records</CLineCompany><CLineText>Holy House Records © 2026</CLineText></CLine>
+      <Genre IsDefault="true"><GenreText>Spiritual/Christian</GenreText></Genre>
+      <ReleaseDate IsDefault="true">2026-04-17</ReleaseDate>
+      <OriginalReleaseDate IsDefault="true">2026-04-10</OriginalReleaseDate>
+      <ParentalWarningType IsDefault="true">NotExplicit</ParentalWarningType>
+      <ResourceGroup><ResourceGroupContentItem><SequenceNumber>1</SequenceNumber><ReleaseResourceReference>A1</ReleaseResourceReference></ResourceGroupContentItem></ResourceGroup>
+    </Release>
+  </ReleaseList>
+</ern:NewReleaseMessage>

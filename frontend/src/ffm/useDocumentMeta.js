@@ -1,0 +1,4 @@
+import {useEffect} from 'react';
+export function useDocumentMeta({title,description,canonicalPath,image,noindex=false}) {
+ useEffect(()=>{document.title=title||'TRB Links — Your next play';const elements=[];const meta=(key,value,property=false)=>{if(!value)return;const el=document.createElement('meta');el.setAttribute(property?'property':'name',key);el.content=value;document.head.appendChild(el);elements.push(el);};meta('description',description);meta('robots',noindex?'noindex,nofollow':'index,follow');meta('og:title',title,true);meta('og:description',description,true);meta('og:image',image,true);if(canonicalPath){const el=document.createElement('link');el.rel='canonical';el.href='https://ffm.therecordbase.com'+canonicalPath;document.head.appendChild(el);elements.push(el);}return()=>elements.forEach(el=>el.remove());},[title,description,canonicalPath,image,noindex]);
+}

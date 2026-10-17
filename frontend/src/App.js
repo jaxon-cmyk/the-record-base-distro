@@ -33,7 +33,6 @@ const AccountBanStatus = lazy(() => import("./pages/AccountBanStatus"));
 const PaymentSuccess = lazy(() => import("./pages/PaymentSuccess"));
 const InvitePage = lazy(() => import("./pages/Invite"));
 const TakedownPage = lazy(() => import("./pages/Takedown"));
-const SmartLinkPage = lazy(() => import("./pages/SmartLink"));
 const PreSavePage = lazy(() => import("./pages/PreSave"));
 const PublicArtistProfilePage = lazy(() => import("./pages/PublicArtistProfile"));
 const PublicAlbumPage = lazy(() => import("./pages/PublicAlbumPage"));
@@ -89,6 +88,7 @@ const LabelBrandingFeature = lazy(() => import("./pages/features/LabelBrandingFe
 const BulkUploadFeature = lazy(() => import("./pages/features/BulkUploadFeature"));
 const SupportStatusFeature = lazy(() => import("./pages/features/SupportStatusFeature"));
 const B2BApp = lazy(() => import("./b2b/App"));
+const DistroGridApp = lazy(() => import("./distrogrid/DistroGridApp"));
 const SafeBasePanel = lazy(() => import("./alarm/SafeBasePanel"));
 
 // Onboarding
@@ -131,6 +131,7 @@ const EnterpriseAccessDenied = lazy(() => import("./pages/EnterpriseAccessDenied
 const LabelWebsite = lazy(() => import("./pages/LabelWebsite"));
 const ArtistWebsite = lazy(() => import("./pages/ArtistWebsite"));
 const BioLinks = lazy(() => import("./pages/BioLinks"));
+const PreSaveCampaigns = lazy(() => import("./pages/PreSaveCampaigns"));
 const PublicBioLink = lazy(() => import("./pages/PublicBioLink"));
 const ArtistSolutions = lazy(() => import("./pages/solutions/Artist"));
 const LabelSolutions = lazy(() => import("./pages/solutions/Label"));
@@ -159,6 +160,8 @@ const AdminStaff = lazy(() => import("./pages/admin/Staff"));
 const RocketChatStaff = lazy(() => import("./pages/admin/RocketChatStaff"));
 const AdminSiteStaff = lazy(() => import("./pages/admin/SiteStaff"));
 const AdminAccountManagers = lazy(() => import("./pages/admin/AccountManagers"));
+const AdminModeration = lazy(() => import("./pages/admin/Moderation"));
+const AdminDistroGrid = lazy(() => import("./pages/admin/DistroGrid"));
 const AdminUsers = lazy(() => import("./pages/admin/Users"));
 const AdminLyrics = lazy(() => import("./pages/admin/Lyrics"));
 const AdminCareers = lazy(() => import("./pages/admin/Careers"));
@@ -176,6 +179,7 @@ const AdminCompanyPolicies = lazy(() => import("./pages/admin/CompanyPolicies"))
 const AdminCompliance = lazy(() => import("./pages/admin/Compliance"));
 const AdminBoardroom = lazy(() => import("./pages/admin/Boardroom"));
 const AdminBoardroomDocuments = lazy(() => import("./pages/admin/BoardroomDocuments"));
+const AdminFFM = lazy(() => import("./pages/admin/FFM"));
 const AdminPresaves = lazy(() => import("./pages/admin/Presaves"));
 const AdminOwnerVault = lazy(() => import("./pages/admin/OwnerVault"));
 const AdminEnterpriseAccess = lazy(() => import("./pages/admin/EnterpriseAccess"));
@@ -199,6 +203,10 @@ const NOINDEX_EXACT_PATHS = new Set([
   '/change-password',
   '/account-ban-status',
   '/accountbanstatus',
+  '/catalog-migration',
+  '/mastering',
+  '/security',
+  '/privacy-center',
   '/accept-invite',
   '/dashboard',
   '/artist-profile',
@@ -229,6 +237,7 @@ const NOINDEX_EXACT_PATHS = new Set([
   '/alarm',
   '/ourdesignsadmin',
   '/dummy-store',
+  '/trb-music-group/dashboard',
 ]);
 
 const NOINDEX_PATH_PREFIXES = [
@@ -243,6 +252,7 @@ const NOINDEX_PATH_PREFIXES = [
   '/support/tickets/',
   '/verification/',
   '/music/',
+  '/catalog-migration/',
   '/alarm/',
   '/cmgadmin/',
 ];
@@ -517,9 +527,53 @@ function CoreApp() {
   const isB2BHost =
     typeof window !== 'undefined' &&
     window.location.hostname.toLowerCase().startsWith('b2b.');
+  const isDistroGridHost =
+    typeof window !== 'undefined' &&
+    window.location.hostname.toLowerCase().startsWith('distrogrid.');
+  const distroGridLookupHost = getCurrentHostname();
+  const shouldCheckDistroGridTenant = !isDistroGridHost && shouldLookupWhiteLabelPortalByHost(distroGridLookupHost);
+  const [distroGridTenantPortal, setDistroGridTenantPortal] = useState(null);
+  const [distroGridTenantCheckLoading, setDistroGridTenantCheckLoading] = useState(shouldCheckDistroGridTenant);
+  const distroGridPathMatch = typeof window !== 'undefined'
+    ? window.location.pathname.match(/^\/distrogrid\/([a-z0-9]+(?:-[a-z0-9]+)*)(?=\/|$)/i)
+      || (isDistroGridHost ? window.location.pathname.match(/^\/(?!pricing(?:\/|$)|developers(?:\/|$)|docs(?:\/|$)|forgot-password(?:\/|$)|reset-password(?:\/|$)|apply(?:\/|$)|signin(?:\/|$)|signup(?:\/|$)|login(?:\/|$)|admin(?:\/|$)|workspace(?:\/|$)|api(?:\/|$)|demo(?:\/|$)|preview(?:\/|$))([a-z0-9]+(?:-[a-z0-9]+)*)(?=\/|$)/i) : null)
+    : null;
+  const distroGridPathSlug = distroGridPathMatch?.[1]?.toLowerCase() || '';
+  const [distroGridPathPortal, setDistroGridPathPortal] = useState(null);
+  const [distroGridPathLoading, setDistroGridPathLoading] = useState(Boolean(distroGridPathSlug));
   const isAlarmPath =
     typeof window !== 'undefined' &&
     (window.location.pathname === '/alarm' || window.location.pathname.startsWith('/alarm/'));
+
+  useEffect(() => {
+    if (!shouldCheckDistroGridTenant || !distroGridLookupHost) {
+      setDistroGridTenantPortal(null);
+      setDistroGridTenantCheckLoading(false);
+      return undefined;
+    }
+    let active = true;
+    setDistroGridTenantCheckLoading(true);
+    publicAPI.getDistroGridPortalByHost(distroGridLookupHost)
+      .then(({ data }) => { if (active) setDistroGridTenantPortal(data || null); })
+      .catch(() => { if (active) setDistroGridTenantPortal(null); })
+      .finally(() => { if (active) setDistroGridTenantCheckLoading(false); });
+    return () => { active = false; };
+  }, [distroGridLookupHost, shouldCheckDistroGridTenant]);
+
+  useEffect(() => {
+    if (!distroGridPathSlug) {
+      setDistroGridPathPortal(null);
+      setDistroGridPathLoading(false);
+      return undefined;
+    }
+    let active = true;
+    setDistroGridPathLoading(true);
+    publicAPI.getDistroGridPortalBySlug(distroGridPathSlug)
+      .then(({ data }) => { if (active) setDistroGridPathPortal(data || null); })
+      .catch(() => { if (active) setDistroGridPathPortal(null); })
+      .finally(() => { if (active) setDistroGridPathLoading(false); });
+    return () => { active = false; };
+  }, [distroGridPathSlug]);
 
   useEffect(() => {
     let active = true;
@@ -589,16 +643,35 @@ function CoreApp() {
     return <Maintenance message={maintenanceState.message} />;
   }
 
-  if (isB2BHost) {
+  if (distroGridTenantCheckLoading) {
+    return <RouteLoadingFallback />;
+  }
+
+  if (distroGridPathSlug) {
+    if (distroGridPathLoading) return <RouteLoadingFallback />;
+    if (!distroGridPathPortal) return <div className="min-h-screen bg-white flex items-center justify-center p-6 text-center"><div><h1 className="text-2xl font-semibold text-slate-900">Portal not found</h1><p className="mt-2 text-slate-500">Check the portal URL or contact The Record Base.</p></div></div>;
+    const portalBasePath = window.location.pathname.toLowerCase().startsWith(`/distrogrid/${distroGridPathSlug}`) ? `/distrogrid/${distroGridPathSlug}` : `/${distroGridPathSlug}`;
+    return <AppErrorBoundary><BrowserRouter basename={portalBasePath}><Suspense fallback={<RouteLoadingFallback />}><DistroGridApp initialPortalContext={distroGridPathPortal} portalSlug={distroGridPathSlug} /></Suspense></BrowserRouter></AppErrorBoundary>;
+  }
+
+  if (isDistroGridHost || distroGridTenantPortal) {
     return (
       <AppErrorBoundary>
         <BrowserRouter>
           <Suspense fallback={<RouteLoadingFallback />}>
-            <B2BApp />
+            <DistroGridApp initialPortalContext={distroGridTenantPortal} />
           </Suspense>
         </BrowserRouter>
       </AppErrorBoundary>
     );
+  }
+
+  if (isB2BHost) {
+    if (typeof window !== 'undefined' && !['localhost', '127.0.0.1'].includes(window.location.hostname)) {
+      window.location.replace(`https://distrogrid.therecordbase.com${window.location.pathname}${window.location.search}`);
+      return <RouteLoadingFallback />;
+    }
+    return <AppErrorBoundary><BrowserRouter><Suspense fallback={<RouteLoadingFallback />}><B2BApp /></Suspense></BrowserRouter></AppErrorBoundary>;
   }
 
   if (isAlarmPath) {
@@ -718,7 +791,8 @@ function CoreApp() {
           <Route path="/community-guidelines" element={<CommunityGuidelines />} />
           <Route path="/verification-policy" element={<VerificationPolicy />} />
           <Route path="/sponsored-content-policy" element={<SponsoredContentPolicy />} />
-          <Route path="/s/:releaseId" element={<SmartLinkPage />} />
+          <Route path="/s/:releaseId" element={<PreSavePage />} />
+          <Route path="/pre-save/c/:campaignSlug" element={<PreSavePage />} />
           <Route path="/pre-save/:releaseId" element={<PreSavePage />} />
           <Route path="/@:slug" element={<PublicBioLink />} />
           <Route path="/social" element={<SocialAccessBoundary><SocialFeed /></SocialAccessBoundary>} />
@@ -907,6 +981,7 @@ function CoreApp() {
               <ArtistWebsite />
             </ProtectedRoute>
           } />
+          <Route path="/pre-saves" element={<ProtectedRoute><PreSaveCampaigns /></ProtectedRoute>} />
           <Route path="/bio-links" element={
             <ProtectedRoute>
               <BioLinks />
@@ -1117,6 +1192,8 @@ function CoreApp() {
               <AdminCareers />
             </AdminRoute>
           } />
+          <Route path="/admin/moderation" element={<AdminRoute requiredRoles={adminPanelRoles.users}><AdminModeration /></AdminRoute>} />
+          <Route path="/admin/distrogrid" element={<AdminRoute requiredRoles={adminPanelRoles.distroGrid}><AdminDistroGrid /></AdminRoute>} />
           <Route path="/admin/users" element={
             <AdminRoute requiredRoles={adminPanelRoles.users}>
               <AdminUsers />
@@ -1203,6 +1280,7 @@ function CoreApp() {
               <AdminBoardroomDocuments />
             </AdminRoute>
           } />
+          <Route path="/admin/ffm" element={<AdminRoute requiredRoles={adminPanelRoles.presaves}><AdminFFM /></AdminRoute>} />
           <Route path="/admin/presaves" element={
             <AdminRoute requiredRoles={adminPanelRoles.presaves}>
               <AdminPresaves />

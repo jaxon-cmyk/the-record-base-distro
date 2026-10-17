@@ -1,0 +1,272 @@
+--- backend/distrogrid_api.py
++++ backend/distrogrid_api.py
+@@ -91,6 +91,27 @@
+ RELEASE_WRITE_ROLES = ARTIST_ROLES
+ MATERIAL_FIELDS = {"title", "primary_artists", "label_name", "release_date", "tracks", "territories", "selected_delivery_stores", "copyright"}
+ LOCKED_RELEASE_STATES = {"approved", "delivering", "delivered", "live", "submitted_to_provider", "rejected"}
++TRACK_ASSET_FIELDS = {"audio_path", "audio_url", "audio_uploaded", "audio_original_filename", "audio_size_bytes", "audio_uploaded_at"}
++
++
++def release_is_editable(release: dict) -> bool:
++    return (release.get("status") == "draft"
++            and release.get("distrogrid_label_status") in {"draft", "changes_requested"}
++            and release.get("delivery_status") in {None, "not_submitted"})
++
++
++def trusted_tracks(tracks: list[dict], existing: Optional[list[dict]] = None) -> list[dict]:
++    """Only upload routes set audio asset fields; keep the stored values on metadata edits."""
++    prior = existing or []
++    cleaned = []
++    for index, track in enumerate(tracks):
++        if not isinstance(track, dict):
++            raise HTTPException(422, f"Track {index + 1} must be an object")
++        entry = {key: value for key, value in track.items() if key not in TRACK_ASSET_FIELDS}
++        if index < len(prior) and isinstance(prior[index], dict):
++            entry.update({key: prior[index][key] for key in TRACK_ASSET_FIELDS if key in prior[index]})
++        cleaned.append(entry)
++    return cleaned
+ DOMAIN_CNAME_TARGET = os.getenv("DISTROGRID_DOMAIN_CNAME_TARGET", "wl.therecordbase.com").strip().lower().rstrip(".")
+ DOMAIN_QUEUE_DIR = Path(os.getenv("DISTROGRID_DOMAIN_QUEUE_DIR", "/var/lib/therecordbase/distrogrid-domain-queue"))
+ MANAGED_PORTAL_DOMAIN_SUFFIX = ".therecordbase.com"
+@@ -1531,6 +1552,7 @@
+     timestamp = now_iso()
+     actor = await db.distrogrid_users.find_one({"id": actor_id})
+     payload_data = payload.model_dump()
++    payload_data["tracks"] = trusted_tracks(payload_data["tracks"])
+     release = {
+         "id": str(uuid.uuid4()), **payload_data,
+         **distrogrid_canonical_fields(payload_data, actor=actor),
+@@ -1658,7 +1680,7 @@
+     return bool(
+         release.get("artwork_path")
+         and tracks
+-        and all(isinstance(track, dict) and (track.get("audio_path") or track.get("audio_url")) for track in tracks)
++        and all(isinstance(track, dict) and track.get("audio_path") for track in tracks)
+     )
+ 
+ 
+@@ -1715,7 +1737,9 @@
+     changes = {key: value for key, value in payload.model_dump(exclude={"reason"}).items() if value is not None}
+     if not changes:
+         return release_projection(release)
+-    if release.get("status") in LOCKED_RELEASE_STATES or release.get("delivery_status") not in {None, "not_submitted"}:
++    if "tracks" in changes:
++        changes["tracks"] = trusted_tracks(changes["tracks"], release.get("tracks"))
++    if not release_is_editable(release):
+         revision = {"id": str(uuid.uuid4()), "release_id": release_id, "tenant_id": user["tenant_id"], "changes": changes, "reason": payload.reason, "status": "pending", "created_by": user["id"], "created_at": now_iso()}
+         await db.distrogrid_release_revisions.insert_one(revision)
+         await audit(action="release.revision.requested", actor=user["id"], tenant_id=user["tenant_id"], target=release_id, after=changes, reason=payload.reason, request_id=request.headers.get("x-request-id"))
+@@ -1729,7 +1753,12 @@
+     }
+     if MATERIAL_FIELDS.intersection(changes) and release.get("distrogrid_label_status") in {"submitted", "approved", "changes_requested"}:
+         update.update({"distrogrid_label_status": "draft", "status": "draft", "moderation_status": "NOT_STARTED", "edit_pending_review": True})
+-    await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": user["tenant_id"]}, {"$set": update, "$push": {"metadata_history": {"actor": user["id"], "changes": list(changes), "at": update["updated_at"]}}})
++    result = await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": user["tenant_id"],
++                                           "status": "draft", "distrogrid_label_status": release["distrogrid_label_status"],
++                                           "delivery_status": {"$in": [None, "not_submitted"]}},
++                                          {"$set": update, "$push": {"metadata_history": {"actor": user["id"], "changes": list(changes), "at": update["updated_at"]}}})
++    if not result.matched_count:
++        raise HTTPException(409, "Release changed during the update")
+     await audit(action="release.metadata.updated", actor=user["id"], tenant_id=user["tenant_id"], target=release_id, before=before, after=changes, request_id=request.headers.get("x-request-id"))
+     return release_projection({**release, **update})
+ 
+@@ -1739,8 +1768,8 @@
+     require_role(user, RELEASE_WRITE_ROLES, "Release editing permission required")
+     require_tenant_permission(user, "releases:create")
+     release = await scoped_release(release_id, user["tenant_id"], user)
+-    if release.get("status") in LOCKED_RELEASE_STATES:
+-        raise HTTPException(409, "Create a change request before replacing assets on this release")
++    if not release_is_editable(release):
++        raise HTTPException(409, "Assets can only be replaced while the release is an editable draft")
+     if not _asset_uploader:
+         raise HTTPException(503, "DistroGrid asset uploads are not configured")
+     result = await _asset_uploader("artwork", release, user, file=file)
+@@ -1753,8 +1782,8 @@
+     require_role(user, RELEASE_WRITE_ROLES, "Release editing permission required")
+     require_tenant_permission(user, "releases:create")
+     release = await scoped_release(release_id, user["tenant_id"], user)
+-    if release.get("status") in LOCKED_RELEASE_STATES:
+-        raise HTTPException(409, "Create a change request before replacing assets on this release")
++    if not release_is_editable(release):
++        raise HTTPException(409, "Assets can only be replaced while the release is an editable draft")
+     tracks = release.get("tracks") or []
+     if track_number < 1 or track_number > len(tracks):
+         raise HTTPException(404, "Track not found")
+@@ -1770,13 +1799,19 @@
+     require_role(user, RELEASE_WRITE_ROLES, "Release submission permission required")
+     require_tenant_permission(user, "releases:create")
+     release = await scoped_release(release_id, user["tenant_id"], user)
++    if not release_is_editable(release):
++        raise HTTPException(409, "Only an editable draft can be submitted to the label")
+     if release.get("distrogrid_label_status") == "rejected":
+         raise HTTPException(409, "This release was rejected and cannot be resubmitted")
+     validation_error = release_is_ready_for_label_review(release)
+     if validation_error:
+         raise HTTPException(422, validation_error)
+     timestamp = now_iso()
+-    await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": user["tenant_id"]}, {"$set": {"distrogrid_label_status": "submitted", "status": "label_review", "updated_at": timestamp}})
++    result = await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": user["tenant_id"],
++                                           "status": "draft", "distrogrid_label_status": release["distrogrid_label_status"]},
++                                          {"$set": {"distrogrid_label_status": "submitted", "status": "label_review", "updated_at": timestamp}})
++    if not result.matched_count:
++        raise HTTPException(409, "Release changed before submission")
+     await audit(action="release.submitted_to_label", actor=user["id"], tenant_id=user["tenant_id"], target=release_id)
+     background_tasks.add_task(notify_release_lifecycle, user["tenant_id"], release_id, "submitted", timestamp)
+     return {"status": "label_review", "submitted_at": timestamp, "notification": "queued"}
+@@ -1802,7 +1837,7 @@
+ 
+ 
+ async def _bank_entries_for_user(tenant_id: str, user_id: str) -> list[dict]:
+-    rows = await db.distrogrid_royalty_ledger.find({"tenant_id": tenant_id, "beneficiary_user_id": user_id}).sort("created_at", -1).limit(100).to_list(100)
++    rows = await db.distrogrid_royalty_ledger.find({"tenant_id": tenant_id, "beneficiary_user_id": user_id}).sort("created_at", -1).to_list(None)
+     return [json_safe(row) for row in rows]
+ 
+ 
+@@ -1811,36 +1846,77 @@
+     pending = sum(int(item.get("amount_cents") or 0) for item in entries if item.get("status") in {"pending", "processing"})
+     paid = sum(int(item.get("amount_cents") or 0) for item in entries if item.get("status") == "paid")
+     return {"currency": "usd", "available_cents": max(0, cleared), "pending_cents": max(0, pending), "paid_cents": max(0, paid), "entries": entries}
++
++
++async def reserved_payout_cents(tenant_id: str, user_id: str) -> int:
++    # Paid requests remain reserved until the underlying ledger is reconciled.
++    # This favors preventing a second payout over temporarily understating availability.
++    requests = await db.distrogrid_payout_requests.find({
++        "tenant_id": tenant_id, "beneficiary_user_id": user_id,
++        "status": {"$nin": ["rejected", "cancelled", "failed"]},
++    }, {"amount_cents": 1}).to_list(None)
++    return sum(max(0, int(item.get("amount_cents") or 0)) for item in requests)
++
++
++async def available_payout_cents(tenant_id: str, user_id: str) -> int:
++    summary = _bank_summary(await _bank_entries_for_user(tenant_id, user_id))
++    return max(0, summary["available_cents"] - await reserved_payout_cents(tenant_id, user_id))
+ 
+ 
+ @router.get("/bank/summary")
+ async def bank_summary(user=Depends(current_user)):
+     require_tenant_permission(user, "royalties:view")
+-    return _bank_summary(await _bank_entries_for_user(user["tenant_id"], user["id"]))
++    summary = _bank_summary(await _bank_entries_for_user(user["tenant_id"], user["id"]))
++    summary["reserved_cents"] = await reserved_payout_cents(user["tenant_id"], user["id"])
++    summary["available_cents"] = max(0, summary["available_cents"] - summary["reserved_cents"])
++    return summary
+ 
+ 
+ @router.get("/bank/owner-summary")
+ async def owner_bank_summary(user=Depends(require_tenant_roles("owner", "admin", "finance"))):
+     require_tenant_permission(user, "royalties:view")
+-    rows = await db.distrogrid_royalty_ledger.find({"tenant_id": user["tenant_id"]}).sort("created_at", -1).limit(1000).to_list(1000)
++    rows = await db.distrogrid_royalty_ledger.find({"tenant_id": user["tenant_id"]}).sort("created_at", -1).to_list(None)
+     grouped: dict[str, list[dict]] = {}
+     for row in rows:
+         grouped.setdefault(str(row.get("beneficiary_user_id") or "unknown"), []).append(json_safe(row))
+     members = {member["id"]: member for member in await db.distrogrid_users.find({"tenant_id": user["tenant_id"]}, {"password_hash": 0}).to_list(1000)}
+-    beneficiaries = [{"user_id": user_id, "name": (members.get(user_id) or {}).get("name", "Unknown user"), **_bank_summary(entries)} for user_id, entries in grouped.items()]
+-    return {"currency": "usd", "beneficiaries": beneficiaries, "totals": _bank_summary([json_safe(row) for row in rows])}
++    beneficiaries = []
++    for user_id, entries in grouped.items():
++        summary = _bank_summary(entries)
++        summary["reserved_cents"] = await reserved_payout_cents(user["tenant_id"], user_id)
++        summary["available_cents"] = max(0, summary["available_cents"] - summary["reserved_cents"])
++        beneficiaries.append({"user_id": user_id, "name": (members.get(user_id) or {}).get("name", "Unknown user"), **summary})
++    totals = _bank_summary([json_safe(row) for row in rows])
++    totals["reserved_cents"] = sum(item["reserved_cents"] for item in beneficiaries)
++    totals["available_cents"] = sum(item["available_cents"] for item in beneficiaries)
++    return {"currency": "usd", "beneficiaries": beneficiaries, "totals": totals}
+ 
+ 
+ @router.post("/bank/payout-requests", status_code=201)
+ async def create_bank_payout_request(payload: PayoutRequest, request: Request, user=Depends(current_user)):
+     require_tenant_permission(user, "royalties:view")
+-    summary = _bank_summary(await _bank_entries_for_user(user["tenant_id"], user["id"]))
+-    if payload.amount_cents > summary["available_cents"]:
+-        raise HTTPException(422, "Payout request exceeds cleared earnings")
+-    payout = {"id": str(uuid.uuid4()), "tenant_id": user["tenant_id"], "beneficiary_user_id": user["id"], "amount_cents": payload.amount_cents, "currency": "usd", "status": "requested", "created_at": now_iso()}
+-    await db.distrogrid_payout_requests.insert_one(payout)
+-    await audit(action="bank.payout_requested", actor=user["id"], tenant_id=user["tenant_id"], target=payout["id"], after={"amount_cents": payload.amount_cents}, request_id=request.headers.get("x-request-id"))
+-    return {"payout": json_safe(payout)}
++    lock_id = f"{user['tenant_id']}:{user['id']}"
++    lock_token = uuid.uuid4().hex
++    now = datetime.now(timezone.utc)
++    try:
++        claimed = await db.distrogrid_payout_locks.find_one_and_update(
++            {"_id": lock_id, "$or": [{"locked_until": {"$lt": now}}, {"lock_token": {"$exists": False}}]},
++            {"$set": {"lock_token": lock_token, "locked_until": now + timedelta(minutes=2)}},
++            upsert=True, return_document=ReturnDocument.AFTER,
++        )
++    except DuplicateKeyError as exc:
++        raise HTTPException(409, "Another payout request is being processed; retry shortly") from exc
++    if not claimed or claimed.get("lock_token") != lock_token:
++        raise HTTPException(409, "Another payout request is being processed; retry shortly")
++    try:
++        if payload.amount_cents > await available_payout_cents(user["tenant_id"], user["id"]):
++            raise HTTPException(422, "Payout request exceeds available cleared earnings")
++        payout = {"id": str(uuid.uuid4()), "tenant_id": user["tenant_id"], "beneficiary_user_id": user["id"], "amount_cents": payload.amount_cents, "currency": "usd", "status": "requested", "created_at": now_iso()}
++        await db.distrogrid_payout_requests.insert_one(payout)
++        await audit(action="bank.payout_requested", actor=user["id"], tenant_id=user["tenant_id"], target=payout["id"], after={"amount_cents": payload.amount_cents}, request_id=request.headers.get("x-request-id"))
++        return {"payout": json_safe(payout)}
++    finally:
++        await db.distrogrid_payout_locks.update_one({"_id": lock_id, "lock_token": lock_token}, {"$unset": {"lock_token": "", "locked_until": ""}})
+ 
+ 
+ @router.post("/releases/{release_id}/label-decision")
+@@ -1863,7 +1939,11 @@
+             "distrogrid_label_approved_by": user["id"], "distrogrid_quality_queue_at": timestamp,
+             "status": "pending", "moderation_status": "PENDING", "updated_at": timestamp,
+         }
+-    await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": user["tenant_id"]}, {"$set": update, "$push": {"distrogrid_label_decisions": {"decision": payload.decision, "reason": payload.reason, "actor": user["id"], "at": timestamp}}})
++    result = await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": user["tenant_id"],
++                                           "status": "label_review", "distrogrid_label_status": "submitted"},
++                                          {"$set": update, "$push": {"distrogrid_label_decisions": {"decision": payload.decision, "reason": payload.reason, "actor": user["id"], "at": timestamp}}})
++    if not result.matched_count:
++        raise HTTPException(409, "Release has already been reviewed")
+     await audit(action=f"release.label_{payload.decision}", actor=user["id"], tenant_id=user["tenant_id"], target=release_id, reason=payload.reason)
+     lifecycle_event = "changes_requested" if payload.decision == "request_changes" else payload.decision
+     background_tasks.add_task(notify_release_lifecycle, user["tenant_id"], release_id, lifecycle_event, timestamp, reason=payload.reason)
+@@ -2025,6 +2105,8 @@
+     changes = {key: value for key, value in payload.model_dump(exclude={"reason"}).items() if value is not None}
+     if not changes:
+         return release_projection(release)
++    if "tracks" in changes:
++        changes["tracks"] = trusted_tracks(changes["tracks"], release.get("tracks"))
+     actor = {"id": principal["key"]["id"], "tenant_id": principal["tenant"]["id"]}
+     updated_at = now_iso()
+     update = {**changes, **distrogrid_canonical_fields({**release, **changes}, actor=actor),
+@@ -2169,7 +2251,11 @@
+         "distrogrid_label_approved_at": timestamp, "status": "sandbox_validating" if is_test else "pending",
+         "moderation_status": "PENDING", "updated_at": timestamp,
+     }
+-    await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": tenant_id, "distrogrid_environment": principal["environment"]}, {"$set": update})
++    updated = await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": tenant_id,
++                                            "distrogrid_environment": principal["environment"], "status": "draft"},
++                                           {"$set": update})
++    if not updated.matched_count:
++        raise HTTPException(409, "Release changed before submission")
+     result = {"id": release_id, "status": update["status"], "moderation_status": "PENDING", "environment": principal["environment"]}
+     await db.distrogrid_idempotency.insert_one({"tenant_id": tenant_id, "key": idempotency_key, "operation": f"{principal['environment']}:release.submit:{release_id}", "response": result, "created_at": timestamp})
+     await audit(action="release.api_submitted", actor=principal["key"]["id"], tenant_id=tenant_id, target=release_id)
+--- backend/server.py
++++ backend/server.py
+@@ -75088,7 +75088,9 @@
+         path = ARTWORK_UPLOAD_DIR / f"{release_id}_artwork.dg-{upload_id}.{extension}"
+         path.write_bytes(content)
+         result = await db.releases.update_one(
+-            {"id": release_id, "distrogrid_tenant_id": user["tenant_id"]},
++            {"id": release_id, "distrogrid_tenant_id": user["tenant_id"], "status": "draft",
++             "distrogrid_label_status": {"$in": ["draft", "changes_requested"]},
++             "delivery_status": {"$in": [None, "not_submitted"]}},
+             {"$set": {
+                 "artwork_path": str(path), "artwork_original_filename": file.filename,
+                 "artwork_size_bytes": len(content), "artwork_uploaded_at": uploaded_at,
+@@ -75133,7 +75135,9 @@
+         raise
+     track_index = track_number - 1
+     result = await db.releases.update_one(
+-        {"id": release_id, "distrogrid_tenant_id": user["tenant_id"]},
++        {"id": release_id, "distrogrid_tenant_id": user["tenant_id"], "status": "draft",
++         "distrogrid_label_status": {"$in": ["draft", "changes_requested"]},
++         "delivery_status": {"$in": [None, "not_submitted"]}},
+         {"$set": {
+             f"tracks.{track_index}.audio_path": str(path),
+             f"tracks.{track_index}.audio_url": build_track_audio_url(release_id, track_number),

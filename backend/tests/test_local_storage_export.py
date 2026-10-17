@@ -1808,8 +1808,8 @@ def test_compliance_upload_encrypts_file_and_download_decrypts_it(monkeypatch, t
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("COMPLIANCE_FILE_ENCRYPTION_SECRET", "test-compliance-secret")
 
-    plaintext = b"%PDF-1.7\nThis is a test W-9 file."
-    upload = make_upload("w9.pdf", plaintext, "application/pdf")
+    plaintext = b"%PDF-1.7\nThis is a test W-8BEN-E file."
+    upload = make_upload("w8bene.pdf", plaintext, "application/pdf")
 
     class FakeUsersCollection:
         def __init__(self, doc):
@@ -1837,7 +1837,8 @@ def test_compliance_upload_encrypts_file_and_download_decrypts_it(monkeypatch, t
 
     monkeypatch.setattr(server, "get_current_user", fake_user)
 
-    upload_result = run(server.upload_compliance_document(make_request(), upload))
+    upload_result = run(server.upload_compliance_document(make_request(), upload, form_type="w8bene"))
+    assert upload_result["compliance_form_type"] == "w8bene"
 
     stored_path = Path(upload_result["file_path"])
     assert stored_path.suffix == ".enc"
@@ -1847,6 +1848,7 @@ def test_compliance_upload_encrypts_file_and_download_decrypts_it(monkeypatch, t
 
     encrypted_record = dict(fake_db.users.doc)
     assert encrypted_record["compliance_document_path"].endswith(".enc")
+    assert encrypted_record["compliance_form_type"] == "w8bene"
 
     owner_request = make_request()
     owner_request.cookies = {

@@ -189,6 +189,14 @@ export default function Tools() {
       lockLabel: manualReviewLocked ? 'Account under review' : '',
     },
     {
+      path: '/pre-saves',
+      label: 'Pre-save campaigns',
+      description: 'Build pre-save pages for TRB releases or music distributed elsewhere.',
+      icon: Link2,
+      locked: manualReviewLocked || !canAccessBioLinks,
+      lockLabel: manualReviewLocked ? 'Account under review' : 'Included with paid plans',
+    },
+    {
       path: '/bio-links',
       label: 'Bio Links',
       description: 'Build one artist link hub for releases, campaigns, and your audience.',

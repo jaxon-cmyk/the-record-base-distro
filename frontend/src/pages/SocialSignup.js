@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { AGREEMENT_TERMS_KEY, AGREEMENT_SHA256 } from '../lib/currentAgreement';
 import { Link, useNavigate } from 'react-router-dom';
 import { Check, Eye, EyeOff, LayoutDashboard, Loader2, ShieldCheck, UserPlus } from 'lucide-react';
 import { SocialBrandLockup } from '../components/SocialBrand';
@@ -56,7 +57,8 @@ export default function SocialSignup() {
         dob,
         guardian_name: needsGuardian ? guardianName.trim() : null,
         guardian_agreement: needsGuardian ? guardianAgreement : false,
-        agreement_version: 'master_agreement_v8',
+        agreement_version: AGREEMENT_TERMS_KEY,
+        agreement_sha256: AGREEMENT_SHA256,
         signup_intent_source: 'trb_today',
       });
       if (registeredUser?.signup_kyc_required) {

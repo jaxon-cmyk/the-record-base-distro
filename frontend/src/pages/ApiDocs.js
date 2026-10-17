@@ -13,7 +13,7 @@ const authFlow = [
     title: 'Developer API key',
     method: 'HEADER',
     path: 'Authorization: Bearer trb_test_...',
-    note: 'Use keys created from /developer for server-to-server integrations and the /v1 API.',
+    note: 'Test keys use isolated sandbox releases and assets. They cannot deliver to stores. Live keys use the production workflow.',
   },
   {
     title: 'User-session login',
@@ -38,6 +38,9 @@ const endpointGroups = [
       ['GET', '/developer/me', 'List your developer keys from the signed-in web account.'],
       ['POST', '/developer/keys', 'Create a test or live API key from the web session.'],
       ['POST', '/developer/keys/{key_id}/revoke', 'Delete one of your keys so it stops working.'],
+      ['GET', '/developer/delivery-webhooks', 'List endpoints using the signed-in account session, not a developer API key.'],
+      ['POST', '/developer/delivery-webhooks', 'The Label account owner registers a public HTTPS endpoint using the signed-in account session. Save the signing secret shown once. Live release changes emit delivery.status events; sandbox releases do not emit delivery webhooks.'],
+      ['DELETE', '/developer/delivery-webhooks/{webhook_id}', 'Disable an endpoint using the signed-in account session.'],
     ],
   },
   {
@@ -46,9 +49,9 @@ const endpointGroups = [
     endpoints: [
       ['GET', '/v1/releases', 'List releases in the key owner’s library.'],
       ['POST', '/v1/releases', 'Create a draft release in that library.'],
-      ['GET', '/v1/releases/{release_id}', 'Open one release scoped to the account.'],
+      ['GET', '/v1/releases/{release_id}', 'Poll one release for its current status while webhook delivery is pending or unavailable.'],
       ['PATCH', '/v1/releases/{release_id}', 'Update a draft or editable release.'],
-      ['POST', '/v1/releases/{release_id}/submit', 'Submit a complete release for TRB review.'],
+      ['POST', '/v1/releases/{release_id}/submit', 'Submit a live release for review if automatic submission is waiting for requirements, or record a sandbox-only test submission with a test key.'],
     ],
   },
   {
@@ -211,7 +214,7 @@ export default function ApiDocs() {
             <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Base URL</p>
             <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Connect to production.</h2>
             <p className="mt-4 text-sm leading-7 text-gray-400">
-              All routes below are relative to the production API base URL. Use developer API keys for /v1 routes, or mobile login tokens for /mobile routes.
+              All routes below use this API base URL. Developer keys authenticate /v1 routes; /developer routes require the signed-in account session. Test keys keep release metadata and assets in an isolated sandbox and cannot deliver to stores. The sandbox does not generate placeholder UPCs or ISRCs. Live keys use the production workflow. Label accounts receive 100,000 API requests per UTC calendar month across test and live keys; requests above the allowance return 429.
             </p>
           </div>
           <div className="space-y-4">
@@ -250,6 +253,7 @@ POST ${API_BASE_URL}/mobile/auth/login
   "password": "artist-password"
 }`}</CodeBlock>
           </div>
+          <p className="mt-5 text-sm leading-7 text-gray-400">Register delivery webhooks in the signed-in Developer Portal. A trb_test_ or trb_live_ key cannot authenticate /developer/delivery-webhooks.</p>
         </div>
       </section>
 
@@ -258,7 +262,7 @@ POST ${API_BASE_URL}/mobile/auth/login
           <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Upload quickstart</p>
           <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Upload songs to your own TRB library.</h2>
           <p className="mt-4 text-sm leading-7 text-gray-400">
-            These calls create a draft in the API key owner’s library, attach artwork and audio, then submit it for TRB review. Uploading does not bypass moderation, rights checks, or distribution approval.
+            These calls create a draft in the API key owner’s library and attach artwork and audio. Once the live draft has its required assets and passes submission validation, TRB submits it to Staff Queue automatically. The submit endpoint remains available if more details are added later. Staff must approve every release before distribution.
           </p>
         </div>
 
@@ -291,13 +295,29 @@ curl -X POST ${API_BASE_URL}/v1/releases/{release_id}/tracks/1/audio \\
           <CodeBlock>{`curl -X PATCH ${API_BASE_URL}/v1/releases/{release_id} \\
   -H "Authorization: Bearer trb_test_your_key" \\
   -H "Content-Type: application/json" \\
-  -d '{"label_name": "My Label", "copyright_year": 2026}'`}</CodeBlock>
+  -d '{"sublabel_name": "My Imprint", "c_line": "© 2026 My Label", "p_line": "℗ 2026 My Label"}'`}</CodeBlock>
+          <p className="text-sm text-gray-400">Test keys use the explicit sandbox submit call below. Live keys submit automatically once the draft passes validation; use this call only if the API reports it is still waiting for requirements.</p>
           <CodeBlock>{`curl -X POST ${API_BASE_URL}/v1/releases/{release_id}/submit \\
   -H "Authorization: Bearer trb_test_your_key"`}</CodeBlock>
         </div>
 
         <div className="mt-6 rounded-2xl border border-white/10 bg-surface p-5 text-sm leading-7 text-gray-300">
             Artwork accepts JPG, JPEG, PNG, or WebP up to 15MB. Audio accepts WAV, MP3, FLAC, or M4A up to 1GB per track.
+        </div>
+        <div className="mt-6 rounded-2xl border border-white/10 bg-surface p-5 text-sm leading-7 text-gray-300">
+          <h3 className="text-lg font-semibold text-white">Release payload contract</h3>
+          <p className="mt-3">POST requires <code>title</code>, <code>genre</code>, <code>language</code>, and <code>release_date</code> at the JSON schema level. Other metadata and uploaded assets are required before live submission. PATCH accepts draft changes and may trigger review for an already submitted release. When changing <code>tracks</code>, send the complete array; track numbers are assigned from its order.</p>
+          <p className="mt-3"><strong>Release fields:</strong> <code>title</code>, <code>genre</code>, <code>secondary_genre</code>, <code>language</code>, <code>release_date</code>, <code>release_time</code>, <code>release_timezone</code>, <code>release_format</code>, <code>release_version</code>, <code>license_type</code>, <code>license_info</code>, <code>territories</code>, <code>primary_artists</code>, <code>producers</code>, <code>credits</code>, <code>songwriter_names</code>, <code>tracks</code>, <code>sublabel_name</code>, <code>upc</code>, <code>isrc</code>, <code>is_transfer</code>, <code>original_release_date</code>, <code>original_upc</code>, <code>original_isrc</code>, <code>p_line</code>, <code>c_line</code>, <code>is_cover_song</code>, <code>cover_song_license_requested</code>, <code>rights_certified</code>, <code>explicit</code>, <code>is_explicit</code>, <code>is_instrumental</code>, <code>spotify_uri</code>, <code>apple_uri</code>, <code>collaborator_splits</code>, <code>social_media_sound_pack</code>, <code>social_media_sound_pack_rights_confirmed</code>, <code>apple_motion_artwork_enabled</code>, <code>delivery_store_mode</code>, <code>selected_delivery_stores</code>, <code>additional_delivery_services</code>, <code>additional_delivery_rights_confirmations</code>, <code>assigned_artist_key</code>, <code>assigned_artist_name</code>, <code>internal_notes</code>, <code>submitter_review_notes</code>, <code>vevo_channel_action</code>, <code>vevo_channel_reference</code>, <code>video_beta_acknowledged</code>, <code>marketing_settings</code>, <code>upload_mode</code>, and <code>save_as_draft</code>. POST additionally accepts <code>priority_release_requested</code>, <code>is_new_artist</code>, <code>instagram_handle</code>, <code>tiktok_handle</code>, <code>import_source</code>, and <code>vevo_channel_review_status</code>. PATCH additionally accepts <code>defer_review_submission</code>.</p>
+          <p className="mt-3"><strong>Track fields:</strong> <code>title</code>, <code>id</code>, <code>version</code>, <code>isrc</code>, <code>iswc</code>, <code>primary_artists</code>, <code>featured_artists</code>, <code>credits</code>, <code>songwriter_names</code>, <code>producers</code>, <code>remixers</code>, <code>genre</code>, <code>secondary_genre</code>, <code>language</code>, <code>explicit</code>, <code>is_instrumental</code>, <code>clean_version</code>, <code>lyrics</code>, and <code>tiktok_start_time</code>. Every track needs <code>title</code> and <code>primary_artists</code>. A credit uses <code>{'{"name":"Writer Name","role":"Composer"}'}</code>; use <code>Lyricist</code> or <code>Producer</code> for those roles. Put featured artists in each track’s <code>featured_artists</code> array. Per-track language uses <code>language</code>, and TikTok preview time uses <code>tiktok_start_time</code> in <code>MM:SS</code> format.</p>
+          <p className="mt-3"><strong>Existing codes:</strong> <code>upc</code> is release-level and <code>tracks[].isrc</code> is recording-level. Supply them in POST or draft PATCH. UPC must be 8, 12, 13, or 14 digits without separators; send it as a string to preserve leading zeroes. ISRC must use <code>CCXXXYYNNNNN</code> without separators. Transfers also require <code>original_release_date</code>, <code>original_upc</code>, and <code>original_isrc</code>.</p>
+          <p className="mt-3"><strong>Unsupported names:</strong> <code>label_name</code>, <code>copyright_year</code>, <code>copyright_c_holder</code>, <code>copyright_p_holder</code>, <code>copyright_p_year</code>, <code>contains_covers</code>, <code>is_compilation</code>, <code>preview_start_time</code>, <code>audio_language</code>, <code>presale_date</code>, <code>pre_order_date</code>, <code>subgenre</code>, <code>imprint_label_name</code>, <code>contributors</code>, and <code>preorder_date</code> for DSP delivery. Use <code>sublabel_name</code>, full <code>c_line</code>/<code>p_line</code>, <code>is_cover_song</code>, <code>release_format</code>, <code>tracks[].tiktok_start_time</code>, <code>tracks[].language</code>, <code>secondary_genre</code>, and <code>credits</code> where appropriate. Custom imprint and copyright lines depend on plan permissions.</p>
+          <p className="mt-3">Developer API writes return 422 for unsupported release or track field names, invalid UPC/ISRC/date/language values, and release-level guests or remixers. Put guests and remixers on their tracks. A pre-order date is not currently delivered by this API and is rejected. <code>generate_codes</code> and release-level AI summary fields are also rejected; AI disclosure belongs on each track. Sandbox submission checks rights, writer credits, transfer codes, artwork, and audio for every track. Live cover releases require the cover licensing checkout before review. Read the saved draft with GET before submitting.</p>
+          <details className="mt-4"><summary className="cursor-pointer font-semibold text-white">Transfer release POST and PATCH examples</summary>
+            <p className="mt-3">POST <code>/v1/releases</code> with an existing UPC and ISRC:</p>
+            <CodeBlock>{JSON.stringify({title:'River Lights',genre:'Afrobeats',secondary_genre:'Pop',language:'English',release_date:'2026-12-04',release_timezone:'Africa/Lagos',release_format:'Single',territories:['Worldwide'],primary_artists:[{name:'Example Artist',isNewArtist:false}],sublabel_name:'Example Imprint',is_transfer:true,original_release_date:'2024-06-14',original_upc:'012345678905',original_isrc:'NGABC2400001',upc:'012345678905',p_line:'℗ 2024 Example Rights Holder',c_line:'© 2024 Example Rights Holder',rights_certified:true,save_as_draft:true,tracks:[{title:'River Lights',isrc:'NGABC2400001',primary_artists:['Example Artist'],featured_artists:['Guest Artist'],language:'Yoruba',explicit:false,credits:[{name:'Example Composer',role:'Composer'},{name:'Example Lyricist',role:'Lyricist'},{name:'Example Producer',role:'Producer'}],tiktok_start_time:'00:30'}]},null,2)}</CodeBlock>
+            <p className="mt-3">PATCH <code>/v1/releases/{'{release_id}'}</code> while the release is a draft. Include the full track list whenever changing a track:</p>
+            <CodeBlock>{JSON.stringify({secondary_genre:'Pop',c_line:'© 2024 Example Rights Holder',p_line:'℗ 2024 Example Rights Holder',tracks:[{title:'River Lights',isrc:'NGABC2400001',primary_artists:['Example Artist'],featured_artists:['Guest Artist'],language:'Yoruba',credits:[{name:'Example Composer',role:'Composer'},{name:'Example Lyricist',role:'Lyricist'},{name:'Example Producer',role:'Producer'}]}]},null,2)}</CodeBlock>
+          </details>
         </div>
       </section>
 
@@ -337,6 +357,10 @@ curl -X POST ${API_BASE_URL}/v1/releases/{release_id}/tracks/1/audio \\
               </article>
             );
           })}
+        </div>
+        <div className="mt-6 rounded-2xl border border-white/10 bg-surface p-5 text-sm leading-7 text-gray-300">
+          <p>Delivery webhooks send the single event type <code>delivery.status</code> automatically for live release status changes. Verify <code>X-TRB-Signature</code> as sha256=HMAC-SHA256(signing secret, <code>X-TRB-Timestamp</code> + "." + raw JSON body). Respond with 2xx and deduplicate using <code>X-TRB-Event-Id</code>. Failed deliveries receive up to 10 attempts total, with exponential delays starting at approximately 60 seconds and capped at one hour. Delivery is asynchronous, so poll the release endpoint while waiting.</p>
+          <p className="mt-3">TRB performs release review and may run ACRCloud and SH Labs checks when configured. Neither provider integration nor a fingerprint result is required in your release payload. The 100,000 requests/month allowance does not specify a guaranteed per-minute upload, concurrency, or burst capacity; handle 429 responses with backoff.</p>
         </div>
       </section>
 

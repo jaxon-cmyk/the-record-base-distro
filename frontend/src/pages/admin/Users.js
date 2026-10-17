@@ -178,6 +178,7 @@ export default function AdminUsers() {
   const [aiMasteringEnabled, setAiMasteringEnabled] = useState(false);
   const [youtubeContentIdBlocked, setYoutubeContentIdBlocked] = useState(false);
   const [additionalDeliveryBlocked, setAdditionalDeliveryBlocked] = useState(false);
+  const [paypalPayoutEnabled, setPaypalPayoutEnabled] = useState(false);
   const [w9Verified, setW9Verified] = useState(false);
   const [partnerRecordLabelName, setPartnerRecordLabelName] = useState('');
   const [partnerArtistType, setPartnerArtistType] = useState('artist');
@@ -249,6 +250,7 @@ export default function AdminUsers() {
     setAiMasteringEnabled(!!user.ai_mastering_enabled);
     setYoutubeContentIdBlocked(!!user.youtube_content_id_blocked);
     setAdditionalDeliveryBlocked(!!user.additional_delivery_blocked);
+    setPaypalPayoutEnabled(!!user.paypal_payout_enabled);
     setW9Verified(!!user.w9_verified);
     setPartnerRecordLabelName(user.label_name || '');
     setPartnerArtistType(
@@ -279,6 +281,7 @@ export default function AdminUsers() {
         additional_delivery_blocked: additionalDeliveryBlocked,
         w9_verified: w9Verified,
         account_priority_level: accountPriorityLevel,
+        paypal_payout_enabled: paypalPayoutEnabled,
       };
       const originalDefaults = roleDefaults[editUser.role] || roleDefaults.artist;
       const originalPowerLevel = Number.isFinite(Number(editUser.power_level)) ? Number(editUser.power_level) : originalDefaults.power_level;
@@ -1003,6 +1006,11 @@ export default function AdminUsers() {
                   <p className="mt-1 text-xs text-gray-500">
                     {accountPriorityOptions.find((option) => option.value === accountPriorityLevel)?.description}
                   </p>
+                </div>
+
+                <div className="flex items-center justify-between rounded-lg border border-white/10 bg-surface-elevated p-4">
+                  <div><p className="text-sm font-medium text-white">PayPal payouts</p><p className="text-xs text-gray-400">Show PayPal only for this user's payout requests.</p></div>
+                  <Switch checked={paypalPayoutEnabled} onCheckedChange={setPaypalPayoutEnabled} />
                 </div>
 
                 {editPlan === 'partner' && (

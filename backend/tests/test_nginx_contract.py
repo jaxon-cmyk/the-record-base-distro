@@ -79,6 +79,7 @@ def test_crm_routes_are_canonical_host_only_and_deployment_checks_the_boundary()
         "portal.therecordbase.com",
         "support.therecordbase.com",
         "b2b.therecordbase.com",
+        "distrogrid.therecordbase.com",
         "store.therecordbase.com",
     ]:
         assert blocked_host in deploy_text
@@ -93,7 +94,7 @@ def test_deploy_installs_and_checks_every_managed_site_surface():
         "https://admin.therecordbase.com/login",
         "https://portal.therecordbase.com/login",
         "https://support.therecordbase.com/support",
-        "https://b2b.therecordbase.com/",
+        "https://distrogrid.therecordbase.com/",
         "https://store.therecordbase.com/stores",
         "https://wl.therecordbase.com/",
         "https://status.therecordbase.com/",
@@ -101,6 +102,14 @@ def test_deploy_installs_and_checks_every_managed_site_surface():
         assert expected_url in deploy_text
 
     assert "https://store.therecordbase.com/api/auth/me" in deploy_text
+
+
+def test_distrogrid_host_is_managed_and_api_v1_isolated_from_trb_api_portal():
+    config = NGINX_CONFIG.read_text(encoding="utf-8")
+
+    assert config.count("distrogrid.therecordbase.com") >= 4
+    assert "return 308 https://distrogrid.therecordbase.com$request_uri;" in config
+    assert "rewrite ^/api/v1/(.*)$ /api/distrogrid/v1/$1 break;" in config
 
 
 def test_deploy_keeps_trb_and_jaxon_west_creative_independent_from_crm_builds():

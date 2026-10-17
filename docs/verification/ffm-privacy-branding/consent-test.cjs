@@ -1,0 +1,12 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const src=fs.readFileSync('frontend/src/ffm/privacyConsent.js','utf8').replaceAll('export ','')+'\nthis.api={readPrivacy,savePrivacy,PRIVACY_KEY,PREFERENCE_LIFETIME};';
+const context={};vm.runInNewContext(src,context);const {readPrivacy,savePrivacy,PRIVACY_KEY,PREFERENCE_LIFETIME}=context.api;
+let stored=null;const storage={getItem:()=>stored,setItem:(_,value)=>stored=value};
+assert.equal(readPrivacy(storage,100).performance,false);
+savePrivacy(storage,true,100);assert.equal(readPrivacy(storage,101).performance,true);
+assert.equal(readPrivacy(storage,100+PREFERENCE_LIFETIME+1).performance,false);
+savePrivacy(storage,false,100);assert.equal(readPrivacy(storage,101).performance,false);
+stored='bad json';assert.equal(readPrivacy(storage).performance,false);
+stored=JSON.stringify({version:1,performance:'true',advertising:true,expires_at:999999});assert.equal(readPrivacy(storage,100).performance,false);assert.equal(readPrivacy(storage,100).advertising,false);
+const unavailable={getItem(){throw Error('blocked')},setItem(){throw Error('blocked')}};assert.equal(readPrivacy(unavailable).performance,false);assert.equal(savePrivacy(unavailable,true).performance,true);
+console.log('PASS: default deny, allow, withdrawal, expiry, corrupt/blocked storage and advertising disabled.');

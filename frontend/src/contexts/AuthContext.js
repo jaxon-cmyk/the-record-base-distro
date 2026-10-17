@@ -62,6 +62,11 @@ export function AuthProvider({ children }) {
   const cacheUser = useCallback((nextUser) => {
     if (!nextUser) return;
     localStorage.setItem(USER_CACHE_KEY, JSON.stringify(nextUser));
+    try {
+      window.sessionStorage.removeItem('account-ban-status');
+    } catch {
+      // Storage can be unavailable; successful authentication remains valid.
+    }
   }, []);
 
   const getCachedUser = useCallback(() => {
@@ -251,15 +256,32 @@ export function AuthProvider({ children }) {
     await checkAuth();
   }, [checkAuth]);
 
+  const recordAgreementAcceptance = useCallback((acceptedVersion) => {
+    const version = Number(acceptedVersion);
+    if (!Number.isInteger(version) || version <= 0) {
+      throw new Error('The agreement acceptance response did not include a valid version.');
+    }
+    const currentUser = user || readCachedUser();
+    if (!isAuthUserPayload(currentUser)) {
+      throw new Error('Your account session could not be confirmed. Please sign in again.');
+    }
+    const nextUser = {
+      ...currentUser,
+      agreement_version_accepted: Math.max(Number(currentUser.agreement_version_accepted) || 0, version),
+    };
+    localStorage.setItem(USER_CACHE_KEY, JSON.stringify(nextUser));
+    setUser(nextUser);
+  }, [user]);
+
   return (
-    <AuthContext.Provider value={{ user, loading, error, login, register, logout, changePassword, stopImpersonation, refreshUser }}>
+    <AuthContext.Provider value={{ user, loading, error, login, register, logout, changePassword, stopImpersonation, refreshUser, recordAgreementAcceptance }}>
       {children}
     </AuthContext.Provider>
   );
 }
 
-export function useAuth() {
-  const context = useContext(AuthContext);
+export function useAuth(fallback = null) {
+  const context = useContext(AuthContext) || fallback;
   if (!context) {
     throw new Error('useAuth must be used within AuthProvider');
   }

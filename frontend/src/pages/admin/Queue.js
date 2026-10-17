@@ -356,10 +356,8 @@ export default function AdminQueue({ sandboxMode = false }) {
     try {
       const { data } = await adminAPI.getQueue(queueType, { sandbox: sandboxMode });
       setReleases(data);
-
       // Start the reviewer-facing AI pre-review as soon as an item enters the
-      // queue. It summarizes evidence only; the deterministic moderation
-      // checks remain the gate for automatic approval.
+      // queue. It summarizes evidence for staff; it never approves a release.
       const summaryCandidates = (Array.isArray(data) ? data : [])
         .filter((release) => !isVideoQueue && !release.admin_ai_summary && !aiSummaryRequestedRef.current.has(release.id))
         .slice(0, 50);
@@ -1213,9 +1211,9 @@ export default function AdminQueue({ sandboxMode = false }) {
             <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-[0.2em] text-emerald-300">Automated music review</p>
-                <p className="mt-1 text-sm text-gray-300">Releases that pass every required check at 80% confidence or higher are approved automatically.</p>
+                <p className="mt-1 text-sm text-gray-300">Complete, validated live API uploads enter this queue automatically. Automated checks help reviewers, but staff must make the approval decision.</p>
               </div>
-              <span className="mt-2 w-fit rounded-full border border-white/10 bg-black/30 px-3 py-1 text-xs text-gray-300 sm:mt-0">Below 80% stays in this queue</span>
+              <span className="mt-2 w-fit rounded-full border border-white/10 bg-black/30 px-3 py-1 text-xs text-gray-300 sm:mt-0">Staff approval required</span>
             </div>
           </div>
         )}
