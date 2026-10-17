@@ -93,15 +93,18 @@ frontend/node_modules/.cache/default-development/9.pack
 frontend/node_modules/.cache/default-development/13.pack
 frontend/node_modules/.cache/default-development/14.pack_
 frontend/node_modules/.cache/default-development/8.pack
--e 
+
 # Environment files
 *.env
 *.env.*
 !.env.example
 !**/.env.example
--e 
-# Environment files
-*.env
-*.env.*
-!.env.example
-!**/.env.example
+
+# Local tooling caches and runtime output
+.pnpm-store/
+.pycache/
+system_health.log
+tmp/pdfs/*.png
+test_reports/iteration_*.json
+artifacts/
+*.mp4
