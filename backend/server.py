@@ -75119,9 +75119,9 @@ FREELANCE_INQUIRY_RECIPIENT_EMAIL = "jaxonswest@gmail.com"
 FREELANCE_INQUIRY_SENDER_EMAIL = (os.environ.get("JAXONWESTMUSIC_EMAIL_FROM") or "Jaxon West Music <hello@jaxonwestmusic.com>").strip()
 FREELANCE_INQUIRY_REPLY_TO_EMAIL = (os.environ.get("JAXONWESTMUSIC_REPLY_TO_EMAIL") or "jaxonswest@gmail.com").strip()
 FREELANCE_ADMIN_CREDENTIAL_KEY = "jaxonwestmusic_owner"
-# Owner-requested first-run credential. It is only used to create the MongoDB
+# First-run credential, read from the environment. It is only used to create the MongoDB
 # credential once, then the first successful login burns it and requires a new password.
-FREELANCE_ADMIN_ONE_TIME_PASSWORD = "jaxonwestmusic123"
+FREELANCE_ADMIN_BOOTSTRAP_PASSWORD_ENV = "JAXONWESTMUSIC_ADMIN_BOOTSTRAP_PASSWORD"
 FREELANCE_ADMIN_ACCESS_COOKIE = "jwm_admin_access"
 FREELANCE_ADMIN_SETUP_COOKIE = "jwm_admin_setup"
 FREELANCE_ADMIN_ACCESS_TTL_SECONDS = 60 * 60 * 8
@@ -75176,10 +75176,16 @@ async def _get_or_bootstrap_freelance_admin_credential() -> dict:
     credential = await db.freelance_admin_credentials.find_one({"key": FREELANCE_ADMIN_CREDENTIAL_KEY}, {"_id": 0})
     if credential:
         return credential
+    bootstrap_password = (os.environ.get(FREELANCE_ADMIN_BOOTSTRAP_PASSWORD_ENV) or "").strip()
+    if not bootstrap_password:
+        raise HTTPException(
+            status_code=503,
+            detail=f"JaxonWestMusic admin is not configured. Set {FREELANCE_ADMIN_BOOTSTRAP_PASSWORD_ENV}.",
+        )
     now = utc_now().isoformat()
     credential = {
         "key": FREELANCE_ADMIN_CREDENTIAL_KEY,
-        "password_hash": hash_password(FREELANCE_ADMIN_ONE_TIME_PASSWORD),
+        "password_hash": hash_password(bootstrap_password),
         "must_change_password": True,
         "created_at": now,
         "updated_at": now,

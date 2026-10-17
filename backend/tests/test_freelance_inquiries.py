@@ -77,7 +77,7 @@ def test_jaxon_west_music_temporary_password_is_burned_after_first_login(monkeyp
             return SimpleNamespace(deleted_count=0)
 
     request = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"))
-    payload = server.FreelanceAdminLoginRequest(password=server.FREELANCE_ADMIN_ONE_TIME_PASSWORD)
+    payload = server.FreelanceAdminLoginRequest(password="temporary-test-password")
     monkeypatch.setattr(server, "verify_password", lambda password, password_hash: True)
 
     monkeypatch.setattr(
@@ -472,3 +472,36 @@ def test_freelance_inquiry_rate_limit(monkeypatch):
 
     assert exc_info.value.status_code == 429
     assert collection.inserted == []
+
+
+class _FakeBootstrapCredentials:
+    def __init__(self):
+        self.stored = None
+
+    async def find_one(self, query, projection=None):
+        return self.stored
+
+    async def update_one(self, query, update, upsert=False):
+        self.stored = dict(update["$setOnInsert"])
+        return SimpleNamespace(modified_count=0, upserted_id="new")
+
+
+def test_jaxon_west_music_bootstrap_requires_env_password(monkeypatch):
+    credentials = _FakeBootstrapCredentials()
+    monkeypatch.setattr(server, "db", SimpleNamespace(freelance_admin_credentials=credentials))
+    monkeypatch.delenv(server.FREELANCE_ADMIN_BOOTSTRAP_PASSWORD_ENV, raising=False)
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(server._get_or_bootstrap_freelance_admin_credential())
+    assert exc_info.value.status_code == 503
+    assert credentials.stored is None
+
+
+def test_jaxon_west_music_bootstrap_hashes_env_password(monkeypatch):
+    credentials = _FakeBootstrapCredentials()
+    monkeypatch.setattr(server, "db", SimpleNamespace(freelance_admin_credentials=credentials))
+    monkeypatch.setenv(server.FREELANCE_ADMIN_BOOTSTRAP_PASSWORD_ENV, "bootstrap-test-password")
+
+    credential = asyncio.run(server._get_or_bootstrap_freelance_admin_credential())
+    assert credential["must_change_password"] is True
+    assert server.verify_password("bootstrap-test-password", credential["password_hash"])
