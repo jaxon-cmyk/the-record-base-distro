@@ -438,6 +438,7 @@ export default function AdminExport() {
   const [toolostStatus, setToolostStatus] = useState(null);
   const [toolostStatusError, setToolostStatusError] = useState('');
   const [toolostAuthLoading, setToolostAuthLoading] = useState(false);
+  const [toolostSecretFeedback, setToolostSecretFeedback] = useState(null);
   const [pendingCount, setPendingCount] = useState(null);
   const [selectedRelease, setSelectedRelease] = useState(null);
   const [formState, setFormState] = useState({});
@@ -949,6 +950,33 @@ export default function AdminExport() {
     }));
   };
 
+  const updateTooLostClientSecret = async (event) => {
+    event.preventDefault();
+    if (toolostAuthLoading) return;
+    const form = event.currentTarget;
+    const secret = new FormData(form).get('client_secret');
+    setToolostAuthLoading(true);
+    setToolostSecretFeedback(null);
+    try {
+      await adminAPI.updateTooLostClientSecret(secret);
+      form.reset();
+      setToolostStatus((status) => status && ({
+        ...status,
+        configured: true,
+        client_secret_configured: true,
+        needs_oauth: !status.connected,
+      }));
+      setToolostSecretFeedback({
+        saved: true,
+        message: 'Client secret saved. Connect or reconnect the Delivery API, then test the connection.',
+      });
+    } catch {
+      setToolostSecretFeedback({ saved: false, message: 'Could not save the client secret. Check your entry and try again.' });
+    } finally {
+      setToolostAuthLoading(false);
+    }
+  };
+
   const connectTooLost = async () => {
     if (toolostAuthLoading) return;
     setToolostAuthLoading(true);
@@ -1372,6 +1400,38 @@ export default function AdminExport() {
               )}
             </div>
           </div>
+          {toolostStatus?.can_update_client_secret && (
+            <form method="post" onSubmit={updateTooLostClientSecret} className="mt-4 border-t border-white/10 pt-4">
+              <label htmlFor="toolost-client-secret" className="block text-sm font-medium text-white">
+                Too Lost production client secret
+              </label>
+              <div className="mt-2 flex max-w-lg flex-col gap-2 sm:flex-row">
+                <Input
+                  id="toolost-client-secret"
+                  name="client_secret"
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder="Enter the new client secret"
+                  maxLength={4096}
+                  pattern="[!-~]+"
+                  required
+                  disabled={toolostAuthLoading || !toolostStatus.client_id_configured}
+                  className="min-w-0 border-white/15 bg-black/20 text-white"
+                />
+                <Button type="submit" disabled={toolostAuthLoading || !toolostStatus.client_id_configured} className="shrink-0">
+                  Save client secret
+                </Button>
+              </div>
+              {!toolostStatus.client_id_configured && (
+                <p className="mt-2 text-xs text-gray-400">Configure the production client ID before saving a client secret.</p>
+              )}
+              {toolostSecretFeedback && (
+                <p role={toolostSecretFeedback.saved ? 'status' : 'alert'} className={`mt-2 text-sm ${toolostSecretFeedback.saved ? 'text-green-300' : 'text-red-300'}`}>
+                  {toolostSecretFeedback.message}
+                </p>
+              )}
+            </form>
+          )}
           <div className="mt-4 grid gap-3 sm:grid-cols-3">
             <div className="rounded-lg border border-white/10 bg-black/10 p-3">
               <p className="text-xs text-gray-500">TRB safety usage</p>

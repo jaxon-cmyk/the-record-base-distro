@@ -987,6 +987,7 @@ export const adminAPI = {
   getTooLostSandboxExports: () => api.get('/admin/toolost/sandbox/exports'),
   exportTooLostSandboxRelease: (id) => api.post(`/admin/toolost/sandbox/releases/${id}/export`),
   getTooLostStatus: () => api.get('/admin/toolost/status'),
+  updateTooLostClientSecret: (clientSecret) => api.put('/admin/toolost/client-secret', { client_secret: clientSecret }),
   getTooLostAuthorizeUrl: () => api.get('/admin/toolost/authorize-url'),
   refreshTooLostToken: () => api.post('/admin/toolost/refresh'),
   testTooLostMe: () => api.post('/admin/toolost/test-me'),
