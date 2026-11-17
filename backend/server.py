@@ -2005,11 +2005,19 @@ def decrypt_toolost_payload(value: str) -> dict:
     return json.loads(plaintext.decode("utf-8"))
 
 
-async def save_toolost_token(token_doc: dict) -> None:
+def toolost_token_settings_key(client_id: Optional[str]) -> str:
+    if TOOLOST_ENVIRONMENT != "production" or client_id is None or client_id == TOOLOST_CLIENT_ID:
+        return TOOLOST_TOKEN_SETTINGS_KEY
+    client_digest = hashlib.sha256(client_id.encode("utf-8")).hexdigest()
+    return f"{TOOLOST_TOKEN_SETTINGS_KEY}_{client_digest}"
+
+
+async def save_toolost_token(token_doc: dict, *, client_id: str) -> None:
+    key = toolost_token_settings_key(client_id)
     await db.site_settings.update_one(
-        {"key": TOOLOST_TOKEN_SETTINGS_KEY},
+        {"key": key},
         {"$set": {
-            "key": TOOLOST_TOKEN_SETTINGS_KEY,
+            "key": key,
             "encrypted_value": encrypt_toolost_payload(token_doc),
             "metadata": {key: token_doc.get(key) for key in ("token_type", "scope", "expires_in", "expires_at", "updated_at")},
             "updated_at": datetime.now(timezone.utc).isoformat(),
@@ -2018,8 +2026,9 @@ async def save_toolost_token(token_doc: dict) -> None:
     )
 
 
-async def load_toolost_token(include_secret: bool = False) -> Optional[dict]:
-    record = await db.site_settings.find_one({"key": TOOLOST_TOKEN_SETTINGS_KEY}, {"_id": 0})
+async def load_toolost_token(include_secret: bool = False, *, client_id: Optional[str] = None) -> Optional[dict]:
+    key = toolost_token_settings_key(client_id)
+    record = await db.site_settings.find_one({"key": key}, {"_id": 0})
     if not record:
         return None
     try:
@@ -2034,25 +2043,27 @@ async def load_toolost_token(include_secret: bool = False) -> Optional[dict]:
     return {key: token_doc.get(key) for key in ("token_type", "scope", "expires_in", "expires_at", "updated_at")}
 
 
-async def load_toolost_client_secret() -> str:
+async def load_toolost_oauth_credentials() -> tuple[str, str]:
     if TOOLOST_ENVIRONMENT != "production":
-        return TOOLOST_CLIENT_SECRET
+        return TOOLOST_CLIENT_ID, TOOLOST_CLIENT_SECRET
     credential = await db.toolost_oauth_credentials.find_one(
         {"_id": "production"}, {"encrypted_value": 1},
     )
     if credential is None:
-        return TOOLOST_CLIENT_SECRET
+        return TOOLOST_CLIENT_ID, TOOLOST_CLIENT_SECRET
     try:
-        secret = decrypt_toolost_payload(credential.get("encrypted_value") or "").get("client_secret")
+        payload = decrypt_toolost_payload(credential.get("encrypted_value") or "")
+        client_id = payload.get("client_id", TOOLOST_CLIENT_ID)
+        secret = payload.get("client_secret")
     except (InvalidTag, ValueError, TypeError, AttributeError):
-        secret = None
-    if not isinstance(secret, str) or not secret:
-        raise HTTPException(status_code=503, detail="The saved Too Lost client secret could not be read")
-    return secret
+        raise HTTPException(status_code=503, detail="The saved Too Lost OAuth credentials could not be read") from None
+    if not isinstance(client_id, str) or not isinstance(secret, str) or not secret:
+        raise HTTPException(status_code=503, detail="The saved Too Lost OAuth credentials could not be read")
+    return client_id, secret
 
 
 def post_toolost_production_token_form(data: dict) -> dict:
-    if not TOOLOST_CLIENT_ID or not data.get("client_secret"):
+    if not data.get("client_id") or not data.get("client_secret"):
         raise HTTPException(status_code=400, detail=f"delivery API {TOOLOST_ENVIRONMENT} Client ID and Client Secret must be configured")
     try:
         response = requests.post(TOOLOST_TOKEN_URL, data=data, timeout=30, allow_redirects=False)
@@ -2068,8 +2079,9 @@ def post_toolost_production_token_form(data: dict) -> dict:
 
 
 async def create_toolost_authorization_url(user: dict) -> str:
-    if not TOOLOST_CLIENT_ID:
-        raise HTTPException(status_code=400, detail="TOOLOST_CLIENT_ID is not configured")
+    client_id, client_secret = await load_toolost_oauth_credentials()
+    if not client_id or not client_secret:
+        raise HTTPException(status_code=400, detail="Configure the Too Lost OAuth credentials before connecting")
     state = secrets.token_urlsafe(32)
     verifier, challenge = build_toolost_pkce_pair()
     state_now = datetime.now(timezone.utc)
@@ -2077,6 +2089,7 @@ async def create_toolost_authorization_url(user: dict) -> str:
         "_id": state,
         "state": state,
         "environment": TOOLOST_ENVIRONMENT,
+        "client_id": client_id,
         "code_verifier": verifier,
         "created_by": str(user.get("_id") or ""),
         "created_at": state_now,
@@ -2084,7 +2097,7 @@ async def create_toolost_authorization_url(user: dict) -> str:
     })
     query = {
         "response_type": "code",
-        "client_id": TOOLOST_CLIENT_ID,
+        "client_id": client_id,
         "redirect_uri": TOOLOST_REDIRECT_URI,
         "state": state,
         "code_challenge": challenge,
@@ -2114,43 +2127,51 @@ async def exchange_toolost_code(code: str, state: Optional[str]) -> dict:
             created_at_dt = None
         if not created_at_dt or created_at_dt < datetime.now(timezone.utc) - timedelta(minutes=10):
             raise HTTPException(status_code=400, detail="delivery API OAuth state expired")
+    client_id, client_secret = await load_toolost_oauth_credentials()
+    if state_record.get("client_id", TOOLOST_CLIENT_ID) != client_id:
+        raise HTTPException(status_code=400, detail="The Too Lost OAuth client ID changed. Start the connection again")
     data = {
         "grant_type": "authorization_code",
         "code": code,
         "redirect_uri": TOOLOST_REDIRECT_URI,
-        "client_id": TOOLOST_CLIENT_ID,
-        "client_secret": await load_toolost_client_secret(),
+        "client_id": client_id,
+        "client_secret": client_secret,
         "code_verifier": (state_record or {}).get("code_verifier"),
     }
     token_payload = await asyncio.to_thread(post_toolost_production_token_form, {key: value for key, value in data.items() if value})
     token_doc = normalize_toolost_token_payload(token_payload)
-    await save_toolost_token(token_doc)
+    await save_toolost_token(token_doc, client_id=client_id)
     await db.toolost_oauth_states.delete_one({"_id": state})
     await db.site_settings.delete_one({"key": TOOLOST_OAUTH_STATE_SETTINGS_KEY})
-    return await load_toolost_token(include_secret=False) or {}
+    return await load_toolost_token(client_id=client_id) or {}
 
 
-async def refresh_toolost_token(token_doc: Optional[dict] = None) -> dict:
-    token_doc = token_doc or await load_toolost_token(include_secret=True)
+async def refresh_toolost_token(
+    token_doc: Optional[dict] = None, *, credentials: Optional[tuple[str, str]] = None,
+) -> dict:
+    client_id, client_secret = credentials or await load_toolost_oauth_credentials()
+    token_doc = token_doc or await load_toolost_token(include_secret=True, client_id=client_id)
     if not token_doc or not token_doc.get("refresh_token"):
         raise HTTPException(status_code=400, detail=f"delivery API {TOOLOST_ENVIRONMENT} refresh token is not available")
     token_payload = await asyncio.to_thread(post_toolost_production_token_form, {
         "grant_type": "refresh_token",
         "refresh_token": token_doc["refresh_token"],
-        "client_id": TOOLOST_CLIENT_ID,
-        "client_secret": await load_toolost_client_secret(),
+        "client_id": client_id,
+        "client_secret": client_secret,
     })
     updated = normalize_toolost_token_payload(token_payload, existing=token_doc)
-    await save_toolost_token(updated)
+    await save_toolost_token(updated, client_id=client_id)
     return updated
 
 
 async def get_toolost_access_token() -> str:
-    token_doc = await load_toolost_token(include_secret=True)
+    credentials = await load_toolost_oauth_credentials()
+    client_id, client_secret = credentials
+    token_doc = await load_toolost_token(include_secret=True, client_id=client_id) if client_id and client_secret else None
     if not token_doc:
         raise HTTPException(status_code=400, detail=f"delivery API {TOOLOST_ENVIRONMENT} OAuth is not connected")
     if toolost_token_is_expiring(token_doc):
-        token_doc = await refresh_toolost_token(token_doc)
+        token_doc = await refresh_toolost_token(token_doc, credentials=credentials)
     return token_doc["access_token"]
 
 
@@ -39950,21 +39971,23 @@ async def export_admin_toolost_sandbox_release(release_id: str, request: Request
 async def get_admin_toolost_status(request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "export")
-    token_doc = await load_toolost_token(include_secret=False)
     try:
-        secret_configured = bool(await load_toolost_client_secret())
+        client_id, client_secret = await load_toolost_oauth_credentials()
     except HTTPException as error:
         if error.status_code != 503:
             raise
-        secret_configured = False
-    configured = bool(TOOLOST_CLIENT_ID and secret_configured)
+        client_id, client_secret = "", ""
+    configured = bool(client_id and client_secret)
+    token_doc = await load_toolost_token(client_id=client_id) if configured else None
+    can_update_credentials = TOOLOST_ENVIRONMENT == "production" and get_user_role_key(user) == "owner"
     return {
         "environment": TOOLOST_ENVIRONMENT,
         "is_sandbox": TOOLOST_ENVIRONMENT == "sandbox",
         "configured": configured,
-        "client_id_configured": bool(TOOLOST_CLIENT_ID),
-        "client_secret_configured": secret_configured,
-        "can_update_client_secret": TOOLOST_ENVIRONMENT == "production" and get_user_role_key(user) == "owner",
+        "client_id_configured": bool(client_id),
+        "client_secret_configured": bool(client_secret),
+        "can_update_client_secret": can_update_credentials,
+        "client_id": client_id if can_update_credentials else None,
         "connected": bool(token_doc),
         "needs_oauth": configured and not token_doc,
         "redirect_uri": TOOLOST_REDIRECT_URI,
@@ -39975,14 +39998,15 @@ async def get_admin_toolost_status(request: Request):
     }
 
 
-@api_router.put("/admin/toolost/client-secret")
-async def update_admin_toolost_client_secret(request: Request):
+@api_router.put("/admin/toolost/client-secret", include_in_schema=False)
+@api_router.put("/admin/toolost/oauth-credentials")
+async def update_admin_toolost_oauth_credentials(request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "export")
     if get_user_role_key(user) != "owner":
         raise HTTPException(status_code=403, detail="Owner access required")
-    if TOOLOST_ENVIRONMENT != "production" or not TOOLOST_CLIENT_ID:
-        raise HTTPException(status_code=409, detail="Configure the production Too Lost client ID first")
+    if TOOLOST_ENVIRONMENT != "production":
+        raise HTTPException(status_code=409, detail="These credentials are for the production Too Lost app")
     try:
         body = await request.json()
     except ValueError:
@@ -39990,16 +40014,22 @@ async def update_admin_toolost_client_secret(request: Request):
     secret = body.get("client_secret") if isinstance(body, dict) else None
     if not isinstance(secret, str) or not re.fullmatch(r"[\x21-\x7e]{1,4096}", secret):
         raise HTTPException(status_code=400, detail="Enter a single-line client secret without spaces")
+    if "client_id" in body:
+        client_id = body["client_id"]
+    else:
+        client_id, _ = await load_toolost_oauth_credentials()
+    if not isinstance(client_id, str) or not re.fullmatch(r"[\x21-\x7e]{1,512}", client_id):
+        raise HTTPException(status_code=400, detail="Enter a single-line OAuth client ID without spaces")
     await db.toolost_oauth_credentials.update_one(
         {"_id": "production"},
         {"$set": {
-            "encrypted_value": encrypt_toolost_payload({"client_secret": secret}),
+            "encrypted_value": encrypt_toolost_payload({"client_id": client_id, "client_secret": secret}),
             "updated_at": datetime.now(timezone.utc),
             "updated_by": str(user.get("_id") or ""),
         }},
         upsert=True,
     )
-    return {"message": "Too Lost client secret saved"}
+    return {"message": "Too Lost OAuth credentials saved", "client_id": client_id}
 
 
 @api_router.get("/admin/toolost/authorize-url")
@@ -40013,8 +40043,9 @@ async def get_admin_toolost_authorize_url(request: Request):
 async def refresh_admin_toolost(request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "export")
-    await refresh_toolost_token()
-    return {"message": f"delivery API {TOOLOST_ENVIRONMENT} token refreshed", "token": await load_toolost_token(include_secret=False)}
+    credentials = await load_toolost_oauth_credentials()
+    await refresh_toolost_token(credentials=credentials)
+    return {"message": f"delivery API {TOOLOST_ENVIRONMENT} token refreshed", "token": await load_toolost_token(client_id=credentials[0])}
 
 
 @api_router.post("/admin/toolost/test-me")

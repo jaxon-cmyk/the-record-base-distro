@@ -438,7 +438,7 @@ export default function AdminExport() {
   const [toolostStatus, setToolostStatus] = useState(null);
   const [toolostStatusError, setToolostStatusError] = useState('');
   const [toolostAuthLoading, setToolostAuthLoading] = useState(false);
-  const [toolostSecretFeedback, setToolostSecretFeedback] = useState(null);
+  const [toolostCredentialFeedback, setToolostCredentialFeedback] = useState(null);
   const [pendingCount, setPendingCount] = useState(null);
   const [selectedRelease, setSelectedRelease] = useState(null);
   const [formState, setFormState] = useState({});
@@ -950,28 +950,40 @@ export default function AdminExport() {
     }));
   };
 
-  const updateTooLostClientSecret = async (event) => {
+  const updateTooLostOAuthCredentials = async (event) => {
     event.preventDefault();
     if (toolostAuthLoading) return;
     const form = event.currentTarget;
-    const secret = new FormData(form).get('client_secret');
+    const credentials = new FormData(form);
     setToolostAuthLoading(true);
-    setToolostSecretFeedback(null);
+    setToolostCredentialFeedback(null);
     try {
-      await adminAPI.updateTooLostClientSecret(secret);
-      form.reset();
-      setToolostStatus((status) => status && ({
-        ...status,
-        configured: true,
-        client_secret_configured: true,
-        needs_oauth: !status.connected,
-      }));
-      setToolostSecretFeedback({
+      const { data } = await adminAPI.updateTooLostOAuthCredentials(
+        credentials.get('client_id').trim(),
+        credentials.get('client_secret'),
+      );
+      form.elements.client_secret.value = '';
+      setToolostStatus((status) => {
+        if (!status) return status;
+        const sameClient = status.client_id === data.client_id;
+        const connected = sameClient && status.connected;
+        return {
+          ...status,
+          client_id: data.client_id,
+          client_id_configured: true,
+          client_secret_configured: true,
+          configured: true,
+          connected,
+          needs_oauth: !connected,
+          token: sameClient ? status.token : null,
+        };
+      });
+      setToolostCredentialFeedback({
         saved: true,
-        message: 'Client secret saved. Connect or reconnect the Delivery API, then test the connection.',
+        message: 'OAuth credentials saved. Connect or reconnect the Delivery API, then test the connection.',
       });
     } catch {
-      setToolostSecretFeedback({ saved: false, message: 'Could not save the client secret. Check your entry and try again.' });
+      setToolostCredentialFeedback({ saved: false, message: 'Could not save the OAuth credentials. Check your entries and try again.' });
     } finally {
       setToolostAuthLoading(false);
     }
@@ -1401,33 +1413,48 @@ export default function AdminExport() {
             </div>
           </div>
           {toolostStatus?.can_update_client_secret && (
-            <form method="post" onSubmit={updateTooLostClientSecret} className="mt-4 border-t border-white/10 pt-4">
-              <label htmlFor="toolost-client-secret" className="block text-sm font-medium text-white">
-                Too Lost production client secret
-              </label>
-              <div className="mt-2 flex max-w-lg flex-col gap-2 sm:flex-row">
-                <Input
-                  id="toolost-client-secret"
-                  name="client_secret"
-                  type="password"
-                  autoComplete="new-password"
-                  placeholder="Enter the new client secret"
-                  maxLength={4096}
-                  pattern="[!-~]+"
-                  required
-                  disabled={toolostAuthLoading || !toolostStatus.client_id_configured}
-                  className="min-w-0 border-white/15 bg-black/20 text-white"
-                />
-                <Button type="submit" disabled={toolostAuthLoading || !toolostStatus.client_id_configured} className="shrink-0">
-                  Save client secret
-                </Button>
+            <form method="post" onSubmit={updateTooLostOAuthCredentials} className="mt-4 border-t border-white/10 pt-4">
+              <div className="grid max-w-3xl gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="toolost-client-id" className="block text-sm font-medium text-white">
+                    Too Lost OAuth client ID
+                  </label>
+                  <Input
+                    id="toolost-client-id"
+                    name="client_id"
+                    defaultValue={toolostStatus.client_id || ''}
+                    autoComplete="off"
+                    spellCheck={false}
+                    maxLength={512}
+                    required
+                    disabled={toolostAuthLoading}
+                    className="mt-2 border-white/15 bg-black/20 text-white"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="toolost-client-secret" className="block text-sm font-medium text-white">
+                    Too Lost production client secret
+                  </label>
+                  <Input
+                    id="toolost-client-secret"
+                    name="client_secret"
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder="Enter the client secret"
+                    maxLength={4096}
+                    pattern="[!-~]+"
+                    required
+                    disabled={toolostAuthLoading}
+                    className="mt-2 border-white/15 bg-black/20 text-white"
+                  />
+                </div>
               </div>
-              {!toolostStatus.client_id_configured && (
-                <p className="mt-2 text-xs text-gray-400">Configure the production client ID before saving a client secret.</p>
-              )}
-              {toolostSecretFeedback && (
-                <p role={toolostSecretFeedback.saved ? 'status' : 'alert'} className={`mt-2 text-sm ${toolostSecretFeedback.saved ? 'text-green-300' : 'text-red-300'}`}>
-                  {toolostSecretFeedback.message}
+              <Button type="submit" disabled={toolostAuthLoading} className="mt-3">
+                Save OAuth credentials
+              </Button>
+              {toolostCredentialFeedback && (
+                <p role={toolostCredentialFeedback.saved ? 'status' : 'alert'} className={`mt-2 text-sm ${toolostCredentialFeedback.saved ? 'text-green-300' : 'text-red-300'}`}>
+                  {toolostCredentialFeedback.message}
                 </p>
               )}
             </form>
