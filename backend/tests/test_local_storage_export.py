@@ -592,7 +592,7 @@ def test_toolost_test_export_returns_multitrack_csv_without_stamping(monkeypatch
     body = response.body.decode("utf-8")
     lines = body.strip().splitlines()
 
-    assert response.headers["Content-Disposition"] == "attachment; filename=toolost_test_export.csv"
+    assert response.headers["Content-Disposition"] == "attachment; filename=delivery_api_bulk_import.csv"
     assert lines[0].startswith("#metadata")
     assert any("total_releases,1" in line for line in lines)
     assert any("total_tracks,2" in line for line in lines)
@@ -747,6 +747,34 @@ def test_update_admin_release_codes_updates_release_and_tracks(monkeypatch):
     assert stored["isrc"] == "QZAAA1111111"
     assert stored["tracks"][0]["isrc"] == "QZAAA1111111"
     assert stored["tracks"][1]["isrc"] == "QZAAA1111112"
+
+
+def test_update_admin_release_codes_cannot_replace_live_release_codes(monkeypatch):
+    fake_db = FakeDB([
+        {
+            "id": "release-code-locked",
+            "title": "Code Locked",
+            "status": "distributed",
+            "upc": "111111111111",
+            "isrc": "QZAAA0000001",
+            "tracks": [{"track_number": 1, "title": "Song One", "isrc": "QZAAA0000001"}],
+        }
+    ])
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "log_activity_event", lambda *_args, **_kwargs: asyncio.sleep(0))
+
+    async def fake_user(_request):
+        return {"_id": "admin-1", "role": "owner", "plan": "enterprise", "has_paid_subscription": True}
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    payload = server.AdminReleaseCodesUpdateRequest(upc="123456789012")
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        run(server.update_admin_release_codes("release-code-locked", payload, make_request()))
+
+    assert exc_info.value.status_code == 409
+    assert fake_db.releases.docs["release-code-locked"]["upc"] == "111111111111"
 
 
 def test_upload_routes_replace_existing_files(monkeypatch, tmp_path):

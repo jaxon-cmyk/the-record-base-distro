@@ -94,7 +94,7 @@ def test_artist_submission_and_label_approval_move_forward_once(monkeypatch):
         release.update(update["$set"])
         return SimpleNamespace(matched_count=1)
 
-    monkeypatch.setattr(dg, "db", SimpleNamespace(releases=SimpleNamespace(find_one=find_one, update_one=update_one)))
+    monkeypatch.setattr(dg, "db", SimpleNamespace(releases=SimpleNamespace(find_one=find_one, update_one=update_one), distrogrid_tenants=SimpleNamespace(find_one=AsyncMock(return_value=None))))
     monkeypatch.setattr(dg, "audit", AsyncMock())
     monkeypatch.setattr(dg, "_release_normalizer", None)
     monkeypatch.setattr(dg, "_submission_validator", None)
@@ -107,3 +107,25 @@ def test_artist_submission_and_label_approval_move_forward_once(monkeypatch):
     with pytest.raises(dg.HTTPException) as error:
         run(dg.submit_to_label("release-1", dg.BackgroundTasks(), artist))
     assert error.value.status_code == 409
+
+
+def test_portal_release_limit_follows_plan_and_admin_override():
+    assert dg.portal_release_limit({"portal_plan": "starter"}) == 2_000
+    assert dg.portal_release_limit({"portal_plan": "scale"}) == 10_000
+    assert dg.portal_release_limit({"portal_plan": "enterprise"}) is None
+    assert dg.portal_release_limit({"portal_plan": "starter", "release_limit": 5}) == 5
+    assert dg.portal_release_limit({"api_plan": "launch"}) is None
+    assert dg.tenant_entitlements({"portal_plan": "starter", "release_limit": 5})["limits"]["portal_submissions_per_year"] == 5
+
+
+def test_admin_release_actions_wait_for_label_approval(monkeypatch):
+    release = {"id": "release-1", "distrogrid_tenant_id": "tenant-1", "status": "label_review", "distrogrid_label_status": "submitted"}
+    releases = SimpleNamespace(find_one=AsyncMock(return_value=release), update_one=AsyncMock())
+    monkeypatch.setattr(dg, "db", SimpleNamespace(releases=releases))
+    monkeypatch.setattr(dg, "require_admin", AsyncMock(return_value={"_id": "admin-1"}))
+    monkeypatch.setattr(dg, "audit", AsyncMock())
+    for action in ("rescan", "approve", "request_fixes"):
+        with pytest.raises(dg.HTTPException) as error:
+            run(dg.admin_release_action("release-1", dg.AdminReleaseAction(action=action, reason="staff check"), SimpleNamespace(headers={}), dg.BackgroundTasks()))
+        assert error.value.status_code == 409
+    releases.update_one.assert_not_awaited()

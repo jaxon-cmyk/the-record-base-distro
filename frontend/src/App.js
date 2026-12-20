@@ -130,6 +130,7 @@ const EnterpriseDashboard = lazy(() => import("./pages/EnterpriseDashboard"));
 const EnterpriseAccessDenied = lazy(() => import("./pages/EnterpriseAccessDenied"));
 const LabelWebsite = lazy(() => import("./pages/LabelWebsite"));
 const ArtistWebsite = lazy(() => import("./pages/ArtistWebsite"));
+const LinksConnect = lazy(() => import("./pages/LinksConnect"));
 const BioLinks = lazy(() => import("./pages/BioLinks"));
 const PreSaveCampaigns = lazy(() => import("./pages/PreSaveCampaigns"));
 const PublicBioLink = lazy(() => import("./pages/PublicBioLink"));
@@ -649,7 +650,7 @@ function CoreApp() {
 
   if (distroGridPathSlug) {
     if (distroGridPathLoading) return <RouteLoadingFallback />;
-    if (!distroGridPathPortal) return <div className="min-h-screen bg-white flex items-center justify-center p-6 text-center"><div><h1 className="text-2xl font-semibold text-slate-900">Portal not found</h1><p className="mt-2 text-slate-500">Check the portal URL or contact The Record Base.</p></div></div>;
+    if (!distroGridPathPortal) return <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center p-6 text-center text-white"><div className="max-w-sm"><p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#4d9bff]">DistroGrid</p><h1 className="mt-3 font-unbounded text-2xl font-bold">Portal not found</h1><p className="mt-3 text-sm leading-relaxed text-white/55">This portal address doesn’t exist or isn’t active yet. Check the link your label sent you.</p><a href="/" className="mt-6 inline-flex rounded-lg bg-[#0070f3] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#0062d6]">Go to DistroGrid</a></div></div>;
     const portalBasePath = window.location.pathname.toLowerCase().startsWith(`/distrogrid/${distroGridPathSlug}`) ? `/distrogrid/${distroGridPathSlug}` : `/${distroGridPathSlug}`;
     return <AppErrorBoundary><BrowserRouter basename={portalBasePath}><Suspense fallback={<RouteLoadingFallback />}><DistroGridApp initialPortalContext={distroGridPathPortal} portalSlug={distroGridPathSlug} /></Suspense></BrowserRouter></AppErrorBoundary>;
   }
@@ -982,6 +983,7 @@ function CoreApp() {
             </ProtectedRoute>
           } />
           <Route path="/pre-saves" element={<ProtectedRoute><PreSaveCampaigns /></ProtectedRoute>} />
+          <Route path="/links-connect" element={<ProtectedRoute><LinksConnect /></ProtectedRoute>} />
           <Route path="/bio-links" element={
             <ProtectedRoute>
               <BioLinks />

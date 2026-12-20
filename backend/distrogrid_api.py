@@ -19,19 +19,21 @@ import socket
 import time
 import uuid
 import asyncio
+from decimal import ROUND_HALF_UP, Decimal
 from html import escape
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Literal, Optional
+from typing import Annotated, Any, Awaitable, Callable, Literal, Optional
 from urllib.parse import urlparse
 
 import bcrypt
 import jwt
 import requests
+import stripe
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Query, Request, Response, UploadFile, Form
-from pydantic import BaseModel, EmailStr, Field, ValidationError, model_validator
+from pydantic import AfterValidator, BaseModel, EmailStr, Field, ValidationError, model_validator
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
@@ -59,10 +61,10 @@ REFRESH_COOKIE = "distrogrid_refresh_token"
 JWT_ALGORITHM = "HS256"
 
 PORTAL_PLANS = {'starter': {'name': 'Starter',
-             'monthly': 79,
-             'annual': 790,
+             'monthly': 100,
+             'annual': 1000,
              'artists': 50,
-             'submissions': 250,
+             'submissions': 2000,
              'staff': 3,
              'portals': 1,
              'features': ['branded_portal',
@@ -80,6 +82,7 @@ PORTAL_PLANS = {'starter': {'name': 'Starter',
                           'content_id'],
              'highlights': ['Branded portal, custom domain and SSL',
                             '50 artists and 3 staff seats',
+                            'Up to 2,000 releases a year',
                             'Artist signup and label approvals',
                             'Shared TRB release uploader',
                             'Delivery tracking and statements',
@@ -88,7 +91,7 @@ PORTAL_PLANS = {'starter': {'name': 'Starter',
          'monthly': 199,
          'annual': 1990,
          'artists': 250,
-         'submissions': 2000,
+         'submissions': 5000,
          'staff': 10,
          'portals': 1,
          'features': ['branded_portal',
@@ -110,6 +113,7 @@ PORTAL_PLANS = {'starter': {'name': 'Starter',
          'highlights': ['Everything in Starter',
                         'Catalog CSV exports',
                         'Link an existing TRB catalog',
+                        'Up to 5,000 releases a year',
                         '250 artists and 10 staff seats',
                         'Priority support']},
  'scale': {'name': 'Scale',
@@ -520,7 +524,7 @@ def tenant_entitlements(tenant: Optional[dict]) -> dict:
         "api_features": sorted(api.get("features") or []),
         "limits": {
             "artists": artist_limit,
-            "portal_submissions_per_year": portal.get("submissions"),
+            "portal_submissions_per_year": portal_release_limit(tenant) if portal_plan_key else None,
             "staff": portal.get("staff"),
             "portals": portal.get("portals"),
             "api_requests_per_month": api.get("requests"),
@@ -546,13 +550,17 @@ async def require_portal_feature(user: dict, feature: str) -> dict:
     return tenant
 
 
+def csv_safe_row(values: list[Any]) -> list[Any]:
+    """Prevent spreadsheet software from executing user-supplied formula cells."""
+    return ["'" + str(v) if isinstance(v, str) and v.lstrip().startswith(("=", "+", "-", "@", "\t", "\r", "\n")) else ("" if v is None else v) for v in values]
+
+
 def catalog_csv(rows: list[dict]) -> Response:
     output = io.StringIO(); writer = csv.writer(output)
     writer.writerow(["release_id", "title", "primary_artists", "upc", "release_date", "status", "delivery_status"])
     for row in rows:
         values = [row.get("id"), row.get("title"), "; ".join(row.get("primary_artists") or []), row.get("upc"), row.get("release_date"), row.get("status"), row.get("delivery_status")]
-        # Prevent spreadsheet software from executing artist-supplied formula cells.
-        writer.writerow(["'" + str(v) if str(v or "").lstrip().startswith(("=", "+", "-", "@", "\t", "\r", "\n")) else (v or "") for v in values])
+        writer.writerow(csv_safe_row(values))
     return Response(output.getvalue(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="distrogrid-catalog.csv"'})
 
 
@@ -603,7 +611,38 @@ async def current_user(request: Request) -> dict:
     tenant = await db.distrogrid_tenants.find_one({"id": user.get("tenant_id")})
     if not tenant or tenant.get("status") not in {"active", "sandbox"}:
         raise HTTPException(403, "DistroGrid tenant is not active")
+    if tenant_payment_required(tenant) and not payment_exempt_path(request.url.path):
+        raise HTTPException(402, "Payment is required to use this portal. Ask the account owner to complete billing.")
     return json_safe(user)
+
+
+PAID_SUBSCRIPTION_STATUSES = {"active", "trialing"}
+FAILED_PAYMENT_STATUSES = {"past_due", "unpaid", "incomplete"}
+
+
+def tenant_payment_required(tenant: Optional[dict]) -> Optional[str]:
+    """Why a self-serve tenant must pay before using the portal, or None.
+
+    Enterprise (custom-priced) plans and accounts TRB bills directly are never
+    blocked here. "first_payment" means no subscription yet; "payment_failed"
+    means Stripe could not collect and the card needs updating.
+    """
+    if not tenant or tenant.get("billing_exempt"):
+        return None
+    if all(plan_price_cents(product, tenant.get(f"{product}_plan"), "monthly") is None for product in ("portal", "api")):
+        return None
+    status = tenant.get("subscription_status")
+    if status in PAID_SUBSCRIPTION_STATUSES:
+        return None
+    if tenant.get("stripe_subscription_id") and status in FAILED_PAYMENT_STATUSES:
+        return "payment_failed"
+    return "first_payment"
+
+
+def payment_exempt_path(path: str) -> bool:
+    # Billing, session and sign-out stay available so an unpaid account can pay.
+    tail = path.split("/api/distrogrid", 1)[-1]
+    return tail in {"/me", "/auth/logout", "/tenant"} or tail.startswith("/tenant/billing")
 
 
 def require_tenant_roles(*roles: str):
@@ -654,6 +693,16 @@ async def audit(*, action: str, actor: str, tenant_id: Optional[str] = None, tar
     })
 
 
+def _password_fits_bcrypt(value: str) -> str:
+    # bcrypt only reads the first 72 bytes; reject longer passwords instead of silently ignoring the rest.
+    if len(value.encode("utf-8")) > 72:
+        raise ValueError("Password must be at most 72 UTF-8 bytes")
+    return value
+
+
+NewPassword = Annotated[str, Field(min_length=12, max_length=72), AfterValidator(_password_fits_bcrypt)]
+
+
 class ApplicationCreate(BaseModel):
     company_name: str = Field(min_length=2, max_length=160)
     contact_name: str = Field(min_length=2, max_length=120)
@@ -700,15 +749,15 @@ class TenantCreate(BaseModel):
     company_name: str = Field(min_length=2, max_length=160)
     owner_name: str = Field(min_length=2, max_length=120)
     owner_email: EmailStr
-    password: Optional[str] = Field(default=None, min_length=12, max_length=128)
+    password: Optional[NewPassword] = None
     onboarding_method: Literal["email", "manual"] = "email"
     portal_plan: Optional[str] = None
     api_plan: Optional[str] = None
     status: Literal["active"] = "active"
     brand_name: Optional[str] = Field(default=None, max_length=120)
     portal_slug: Optional[str] = Field(default=None, max_length=64)
-    primary_color: str = Field(default="#6D5DFB", pattern=r"^#[0-9A-Fa-f]{6}$")
-    accent_color: str = Field(default="#38E8C6", pattern=r"^#[0-9A-Fa-f]{6}$")
+    primary_color: str = Field(default="#0070F3", pattern=r"^#[0-9A-Fa-f]{6}$")
+    accent_color: str = Field(default="#10B981", pattern=r"^#[0-9A-Fa-f]{6}$")
     support_email: Optional[EmailStr] = None
     artist_signup_enabled: bool = True
     label_review_required: bool = True
@@ -741,7 +790,7 @@ class DomainProvisioningResult(BaseModel):
 class TenantMemberCreate(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     email: EmailStr
-    password: str = Field(min_length=12, max_length=128)
+    password: NewPassword
     role: Literal["admin", "staff", "reviewer", "finance", "support", "artist", "label_client"]
     permissions: Optional[list[str]] = None
 
@@ -761,7 +810,7 @@ class TenantMemberUpdate(BaseModel):
 
 class TenantInvitationAccept(BaseModel):
     token: str = Field(min_length=24, max_length=300)
-    password: str = Field(min_length=12, max_length=128)
+    password: NewPassword
 
 
 class PublicArtistSignup(BaseModel):
@@ -769,7 +818,7 @@ class PublicArtistSignup(BaseModel):
     hostname: Optional[str] = Field(default=None, max_length=255)
     name: str = Field(min_length=2, max_length=120)
     email: EmailStr
-    password: str = Field(min_length=12, max_length=128)
+    password: NewPassword
 
 
 class ArtistSignupSettings(BaseModel):
@@ -803,6 +852,7 @@ class AdminTenantCapacityUpdate(BaseModel):
     """A tenant-specific roster cap; null returns to its plan's default cap."""
 
     artist_limit: Optional[int] = Field(default=None, ge=0, le=1_000_000)
+    release_limit: Optional[int] = Field(default=None, ge=0, le=10_000_000)
     reason: str = Field(min_length=3, max_length=1000)
 
 
@@ -854,6 +904,13 @@ class ContentIdRequest(BaseModel):
 
 class PayoutRequest(BaseModel):
     amount_cents: int = Field(ge=1, le=100_000_000)
+    payout_method: Optional[str] = Field(default=None, max_length=200)
+
+
+class AdminPayoutDecision(BaseModel):
+    decision: Literal["paid", "rejected"]
+    reason: str = Field(min_length=3, max_length=1000)
+    reference: Optional[str] = Field(default=None, max_length=200)
 
 
 class ExistingTrbCatalogTransferRequest(BaseModel):
@@ -1128,10 +1185,15 @@ async def logout(response: Response):
 @router.get("/me")
 async def me(user=Depends(current_user)):
     tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]})
+    entitlements = tenant_entitlements(tenant)
+    entitlements["usage"] = {"portal_releases_this_year": await portal_releases_used(user["tenant_id"])}
     return {
         "user": {**user, "permissions": normalized_permissions(user.get("role"), user.get("permissions"))},
         "tenant": json_safe(tenant),
-        "entitlements": tenant_entitlements(tenant),
+        "entitlements": entitlements,
+        "payment_required": tenant_payment_required(tenant),
+        "billing_prices": plan_prices_view(tenant) if tenant else None,
+        "plan_options": portal_plan_options() if tenant and tenant.get("portal_plan") in SELF_SERVE_PORTAL_PLANS and not tenant.get("billing_exempt") else None,
     }
 
 
@@ -1508,6 +1570,63 @@ async def enforce_artist_capacity(tenant_id: str) -> None:
         raise HTTPException(409, "Active artist capacity reached for this portal plan")
 
 
+def portal_release_year() -> str:
+    return datetime.now(timezone.utc).strftime("%Y")
+
+
+def portal_release_limit(tenant: Optional[dict]) -> Optional[int]:
+    """Yearly releases a portal tenant may send to TRB; None means no cap."""
+    tenant = tenant or {}
+    if tenant.get("release_limit") is not None:
+        return int(tenant["release_limit"])
+    plan_key = tenant.get("portal_plan")
+    if not plan_key:
+        return None
+    return PORTAL_PLANS.get(plan_key, PORTAL_PLANS["starter"]).get("submissions")
+
+
+async def portal_releases_used(tenant_id: str, year: Optional[str] = None) -> int:
+    row = await db.distrogrid_portal_release_usage.find_one({"tenant_id": tenant_id, "year": year or portal_release_year()}, {"releases": 1})
+    return int((row or {}).get("releases") or 0)
+
+
+def portal_release_cap_message(limit: int) -> str:
+    return (f"Your portal plan includes {limit:,} releases a year and this year's allowance is used. "
+            "Upgrade your plan or contact The Record Base to raise the limit.")
+
+
+async def ensure_portal_release_available(tenant: dict) -> None:
+    """Fail early (without reserving) when the yearly allowance is already used."""
+    limit = portal_release_limit(tenant)
+    if limit is not None and await portal_releases_used(tenant["id"]) >= limit:
+        raise HTTPException(429, portal_release_cap_message(limit))
+
+
+async def reserve_portal_release(tenant: dict) -> Optional[dict]:
+    """Atomically count one release against the tenant's yearly allowance.
+
+    Returns the usage key so a failed approval can refund it.  The unique
+    (tenant_id, year) index keeps concurrent approvals from creating a second
+    counter, and the conditional increment keeps them from exceeding the cap.
+    """
+    key = {"tenant_id": tenant["id"], "year": portal_release_year()}
+    limit = portal_release_limit(tenant)
+    try:
+        await db.distrogrid_portal_release_usage.update_one(key, {"$setOnInsert": {"releases": 0, "created_at": now_iso()}}, upsert=True)
+    except DuplicateKeyError:
+        pass
+    condition = dict(key) if limit is None else {**key, "releases": {"$lt": limit}}
+    result = await db.distrogrid_portal_release_usage.update_one(condition, {"$inc": {"releases": 1}, "$set": {"updated_at": now_iso()}})
+    if not result.matched_count:
+        raise HTTPException(429, portal_release_cap_message(limit))
+    return key
+
+
+async def refund_portal_release(key: Optional[dict]) -> None:
+    if key:
+        await db.distrogrid_portal_release_usage.update_one({**key, "releases": {"$gt": 0}}, {"$inc": {"releases": -1}})
+
+
 def tenant_transactional_email_ready(tenant: dict) -> bool:
     identity = tenant.get("email_identity") or {}
     verification = identity.get("verification") or {}
@@ -1574,6 +1693,8 @@ async def notify_release_lifecycle(tenant_id: str, release_id: str, event: str, 
     release = await db.releases.find_one({"id": release_id, "distrogrid_tenant_id": tenant_id})
     if not tenant or not release:
         return
+    # Callers pass either the decision ("approve"/"reject") or the event name.
+    event = {"approve": "approved", "reject": "rejected", "request_changes": "changes_requested"}.get(event, event)
     title = str(release.get("title") or "your release")
     brand = str((tenant.get("branding") or {}).get("brand_name") or tenant.get("company_name") or "your label")
     recipients: list[tuple[dict, str, list[str], str, str]] = []
@@ -1970,8 +2091,9 @@ async def create_canonical_release(tenant_id: str, actor_id: str, payload: Relea
         payload_data["label_name"] = ((tenant or {}).get("branding") or {}).get("brand_name") or (tenant or {}).get("company_name") or ""
     if _release_normalizer:
         payload_data.update(normalize_uploader_release(payload_data))
+    release_id = release_id or str(uuid.uuid4())
     release = {
-        "id": release_id or str(uuid.uuid4()), "_id": release_id or str(uuid.uuid4()), **payload_data,
+        "id": release_id, "_id": release_id, **payload_data,
         **distrogrid_canonical_fields(payload_data, actor=actor),
         "user_id": actor_id, "status": "draft", "moderation_status": "NOT_STARTED",
         "distrogrid_tenant_id": tenant_id, "distrogrid_environment": environment,
@@ -2028,7 +2150,7 @@ async def preview_existing_trb_catalog(user=Depends(current_user)):
         "available_count": len(eligible),
         "already_linked_count": sum(1 for release in eligible if release.get("distrogrid_tenant_id") == user["tenant_id"]),
         "unavailable_count": len(releases) - len(eligible),
-        "releases": [{key: value for key, value in release.items() if key != "distrogrid_tenant_id"} for release in eligible[:100]],
+        "releases": [{**{key: value for key, value in release.items() if key != "distrogrid_tenant_id"}, "linked": release.get("distrogrid_tenant_id") == user["tenant_id"]} for release in eligible[:100]],
     }
 
 
@@ -2309,6 +2431,9 @@ async def submit_to_label(release_id: str, background_tasks: BackgroundTasks, us
         raise HTTPException(422, validation_error)
     if _submission_validator:
         _submission_validator(release)
+    tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]})
+    if tenant:
+        await ensure_portal_release_available(tenant)
     timestamp = now_iso()
     result = await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": user["tenant_id"],
                                            "status": "draft", "distrogrid_label_status": release["distrogrid_label_status"], "toolost_source_mutation_lock_id": {"$in": [None, ""]}},
@@ -2337,6 +2462,92 @@ async def request_release_content_id(release_id: str, payload: ContentIdRequest,
     await db.releases.update_one({"id": release_id, "distrogrid_tenant_id": user["tenant_id"]}, {"$set": {"distrogrid_content_id": content_id, "updated_at": now_iso()}})
     await audit(action="release.content_id.request_updated", actor=user["id"], tenant_id=user["tenant_id"], target=release_id, after={"status": status}, request_id=request.headers.get("x-request-id"))
     return {"content_id": content_id}
+
+
+# TRB keeps this share of royalties earned on DistroGrid releases; the rest is
+# credited to the artist who submitted the release.  Labels pay TRB through
+# their subscription, so this is the only royalty deduction.
+DISTROGRID_ROYALTY_FEE_PERCENT = Decimal("7.5")
+
+
+def _to_cents(amount: Any) -> int:
+    return int((Decimal(str(amount or 0)) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def split_royalty_cents(gross_cents: int) -> tuple[int, int]:
+    """Return (artist_net_cents, trb_fee_cents) for a gross royalty amount."""
+    fee = int((Decimal(gross_cents) * DISTROGRID_ROYALTY_FEE_PERCENT / 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    return gross_cents - fee, fee
+
+
+async def refresh_royalty_statement(tenant_id: str, period: str) -> None:
+    """Rebuild one tenant statement from its ledger so re-imports stay exact."""
+    rows = await db.distrogrid_royalty_ledger.find({"tenant_id": tenant_id, "period": period, "kind": "royalty"}).to_list(None)
+    totals = {
+        "gross_cents": sum(int(row.get("gross_cents") or 0) for row in rows),
+        "fee_cents": sum(int(row.get("fee_cents") or 0) for row in rows),
+        "net_cents": sum(int(row.get("amount_cents") or 0) for row in rows),
+        "streams": sum(int(row.get("stream_count") or 0) for row in rows),
+        "releases": len({row.get("release_id") for row in rows if row.get("release_id")}),
+        "artists": len({row.get("beneficiary_user_id") for row in rows if row.get("beneficiary_user_id")}),
+    }
+    await db.distrogrid_statements.update_one(
+        {"tenant_id": tenant_id, "period": period, "environment": "live"},
+        {"$set": {**totals, "status": "ready", "currency": "usd", "fee_percent": float(DISTROGRID_ROYALTY_FEE_PERCENT), "updated_at": now_iso()},
+         "$setOnInsert": {"id": str(uuid.uuid4()), "created_at": now_iso()}},
+        upsert=True,
+    )
+
+
+async def credit_release_royalty(release: dict, *, gross_amount: Any, period: str, source: str, import_key: Optional[str] = None,
+                                 stream_count: int = 0, platform: Optional[str] = None, isrc: Optional[str] = None,
+                                 upc: Optional[str] = None, description: Optional[str] = None) -> Optional[dict]:
+    """Credit a royalty on a DistroGrid release to the artist who submitted it.
+
+    Returns None for non-DistroGrid or test releases so TRB's own import keeps
+    handling them.  A stable ``import_key`` makes a re-uploaded report replace
+    its earlier credit instead of paying twice.
+    """
+    tenant_id = release.get("distrogrid_tenant_id")
+    if not tenant_id or release.get("distrogrid_environment") == "test":
+        return None
+    if not release.get("distrogrid_submitter_id"):
+        release = await db.releases.find_one({"id": release.get("id")}, {"_id": 0}) or release
+    beneficiary = release.get("distrogrid_submitter_id") or release.get("user_id")
+    gross_cents = _to_cents(gross_amount)
+    net_cents, fee_cents = split_royalty_cents(gross_cents)
+    period = str(period or "Royalty import").strip()[:80]
+    timestamp = now_iso()
+    row = {
+        "tenant_id": tenant_id, "beneficiary_user_id": beneficiary, "release_id": release.get("id"),
+        "release_title": release.get("title"), "period": period, "source": source, "platform": platform,
+        "isrc": isrc or None, "upc": upc or None, "stream_count": int(stream_count or 0), "kind": "royalty",
+        "gross_cents": gross_cents, "fee_cents": fee_cents, "amount_cents": net_cents,
+        "fee_percent": float(DISTROGRID_ROYALTY_FEE_PERCENT), "currency": "usd", "status": "cleared",
+        "environment": "live", "description": description, "updated_at": timestamp,
+    }
+    if import_key:
+        await db.distrogrid_royalty_ledger.update_one(
+            {"tenant_id": tenant_id, "import_key": import_key},
+            {"$set": row, "$setOnInsert": {"id": str(uuid.uuid4()), "created_at": timestamp}}, upsert=True,
+        )
+    else:
+        await db.distrogrid_royalty_ledger.insert_one({**row, "id": str(uuid.uuid4()), "import_key": None, "created_at": timestamp})
+    await refresh_royalty_statement(tenant_id, period)
+    return {"tenant_id": tenant_id, "beneficiary_user_id": beneficiary, "gross_cents": gross_cents, "fee_cents": fee_cents, "amount_cents": net_cents}
+
+
+def index_portal_catalog_by_upc(releases: list[dict], normalize_upc: Callable[[Any], str]) -> dict[str, list[dict]]:
+    """Live DistroGrid releases from an already-loaded list, keyed by normalized UPC."""
+    result: dict[str, list[dict]] = {}
+    for row in releases:
+        if not row.get("distrogrid_tenant_id") or row.get("distrogrid_environment") == "test":
+            continue
+        for raw in (row.get("upc"), row.get("toolost_provider_upc")):
+            key = normalize_upc(raw)
+            if key and row not in result.get(key, []):
+                result.setdefault(key, []).append(row)
+    return result
 
 
 async def _bank_entries_for_user(tenant_id: str, user_id: str) -> list[dict]:
@@ -2372,7 +2583,47 @@ async def bank_summary(user=Depends(current_user)):
     summary = _bank_summary(await _bank_entries_for_user(user["tenant_id"], user["id"]))
     summary["reserved_cents"] = await reserved_payout_cents(user["tenant_id"], user["id"])
     summary["available_cents"] = max(0, summary["available_cents"] - summary["reserved_cents"])
+    payouts = await db.distrogrid_payout_requests.find({"tenant_id": user["tenant_id"], "beneficiary_user_id": user["id"]}).sort("created_at", -1).to_list(50)
+    summary["payout_requests"] = [json_safe(row) for row in payouts]
+    summary["fee_percent"] = float(DISTROGRID_ROYALTY_FEE_PERCENT)
     return summary
+
+
+@router.get("/statements")
+async def tenant_statements(user=Depends(current_user)):
+    """Royalty statements: artists see their own lines, finance sees the label."""
+    require_tenant_permission(user, "royalties:view")
+    query: dict[str, Any] = {"tenant_id": user["tenant_id"], "kind": "royalty"}
+    if user.get("role") in ARTIST_ROLES:
+        query["beneficiary_user_id"] = user["id"]
+    rows = await db.distrogrid_royalty_ledger.find(query).sort("created_at", -1).to_list(5000)
+    periods: dict[str, dict] = {}
+    for row in rows:
+        bucket = periods.setdefault(row.get("period") or "Royalty import", {"period": row.get("period") or "Royalty import", "gross_cents": 0, "fee_cents": 0, "net_cents": 0, "streams": 0, "lines": []})
+        bucket["gross_cents"] += int(row.get("gross_cents") or 0)
+        bucket["fee_cents"] += int(row.get("fee_cents") or 0)
+        bucket["net_cents"] += int(row.get("amount_cents") or 0)
+        bucket["streams"] += int(row.get("stream_count") or 0)
+        if len(bucket["lines"]) < 500:
+            bucket["lines"].append({key: row.get(key) for key in ("release_id", "release_title", "platform", "isrc", "upc", "stream_count", "gross_cents", "fee_cents", "amount_cents", "beneficiary_user_id", "created_at")})
+    return {"fee_percent": float(DISTROGRID_ROYALTY_FEE_PERCENT), "currency": "usd", "data": list(periods.values())}
+
+
+@router.get("/statements/{period}.csv")
+async def tenant_statement_csv(period: str, user=Depends(current_user)):
+    require_tenant_permission(user, "royalties:view")
+    query: dict[str, Any] = {"tenant_id": user["tenant_id"], "kind": "royalty", "period": period}
+    if user.get("role") in ARTIST_ROLES:
+        query["beneficiary_user_id"] = user["id"]
+    rows = await db.distrogrid_royalty_ledger.find(query).sort("created_at", 1).to_list(None)
+    members = {member["id"]: member.get("name") for member in await db.distrogrid_users.find({"tenant_id": user["tenant_id"]}, {"id": 1, "name": 1}).to_list(5000)}
+    output = io.StringIO(); writer = csv.writer(output)
+    writer.writerow(["period", "artist", "release", "upc", "isrc", "platform", "streams", "gross_usd", "trb_fee_usd", "net_usd"])
+    for row in rows:
+        writer.writerow(csv_safe_row([row.get("period"), members.get(row.get("beneficiary_user_id"), ""), row.get("release_title") or "", row.get("upc") or "", row.get("isrc") or "", row.get("platform") or "",
+                         int(row.get("stream_count") or 0), f"{int(row.get('gross_cents') or 0)/100:.2f}", f"{int(row.get('fee_cents') or 0)/100:.2f}", f"{int(row.get('amount_cents') or 0)/100:.2f}"]))
+    safe = re.sub(r"[^A-Za-z0-9_-]+", "-", period).strip("-") or "statement"
+    return Response(output.getvalue(), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="statement-{safe}.csv"'})
 
 
 @router.get("/bank/owner-summary")
@@ -2414,7 +2665,7 @@ async def create_bank_payout_request(payload: PayoutRequest, request: Request, u
     try:
         if payload.amount_cents > await available_payout_cents(user["tenant_id"], user["id"]):
             raise HTTPException(422, "Payout request exceeds available cleared earnings")
-        payout = {"id": str(uuid.uuid4()), "tenant_id": user["tenant_id"], "beneficiary_user_id": user["id"], "amount_cents": payload.amount_cents, "currency": "usd", "status": "requested", "created_at": now_iso()}
+        payout = {"id": str(uuid.uuid4()), "tenant_id": user["tenant_id"], "beneficiary_user_id": user["id"], "beneficiary_name": user.get("name"), "beneficiary_email": user.get("email"), "amount_cents": payload.amount_cents, "payout_method": (payload.payout_method or "").strip() or None, "currency": "usd", "status": "requested", "created_at": now_iso()}
         await db.distrogrid_payout_requests.insert_one(payout)
         await audit(action="bank.payout_requested", actor=user["id"], tenant_id=user["tenant_id"], target=payout["id"], after={"amount_cents": payload.amount_cents}, request_id=request.headers.get("x-request-id"))
         return {"payout": json_safe(payout)}
@@ -2431,6 +2682,7 @@ async def label_decision(release_id: str, payload: DecisionRequest, background_t
     if release.get("distrogrid_label_status") != "submitted":
         raise HTTPException(409, "Release is not awaiting a label decision")
     timestamp = now_iso()
+    reservation = None
     if payload.decision == "request_changes":
         update = {"distrogrid_label_status": "changes_requested", "status": "draft", "distrogrid_label_reason": payload.reason, "updated_at": timestamp}
     elif payload.decision == "reject":
@@ -2438,6 +2690,10 @@ async def label_decision(release_id: str, payload: DecisionRequest, background_t
     else:
         if _submission_validator:
             _submission_validator(release)
+        if release.get("distrogrid_environment", "live") != "test":
+            tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]})
+            if tenant:
+                reservation = await reserve_portal_release(tenant)
         update = {
             **distrogrid_canonical_fields(release),
             "distrogrid_label_status": "approved", "distrogrid_label_approved_at": timestamp,
@@ -2448,10 +2704,13 @@ async def label_decision(release_id: str, payload: DecisionRequest, background_t
                                            "status": "label_review", "distrogrid_label_status": "submitted"},
                                           {"$set": update, "$push": {"distrogrid_label_decisions": {"decision": payload.decision, "reason": payload.reason, "actor": user["id"], "at": timestamp}}})
     if not result.matched_count:
+        await refund_portal_release(reservation)
         raise HTTPException(409, "Release has already been reviewed")
     await audit(action=f"release.label_{payload.decision}", actor=user["id"], tenant_id=user["tenant_id"], target=release_id, reason=payload.reason)
-    lifecycle_event = "changes_requested" if payload.decision == "request_changes" else payload.decision
+    lifecycle_event = {"approve": "approved", "reject": "rejected", "request_changes": "changes_requested"}[payload.decision]
     background_tasks.add_task(notify_release_lifecycle, user["tenant_id"], release_id, lifecycle_event, timestamp, reason=payload.reason)
+    if payload.decision == "approve":
+        background_tasks.add_task(ensure_release_presave, user["tenant_id"], release_id)
     # Portal approvals deliberately enter the same pending staff queue as a
     # first-party TRB submission.  Do not advance them through the automatic
     # runner here: staff must have a chance to inspect the complete canonical
@@ -2532,6 +2791,8 @@ async def api_principal(request: Request, response: Response, authorization: Opt
         raise HTTPException(403, "DistroGrid API access is not active")
     if key.get("environment") == "live" and tenant.get("status") != "active":
         raise HTTPException(403, "Live API access is not active")
+    if key.get("environment") == "live" and tenant_payment_required(tenant):
+        raise HTTPException(402, "Payment is required before live API requests. Complete billing in your portal; test keys keep working.")
     plan = API_PLANS[tenant["api_plan"]]
     month = datetime.now(timezone.utc).strftime("%Y-%m")
     usage = await db.distrogrid_api_usage.find_one_and_update(
@@ -2847,6 +3108,1110 @@ async def tenant_catalog_export(user=Depends(current_user)):
         query["distrogrid_submitter_id"] = user["id"]
     rows = await db.releases.find(query).sort("id", 1).to_list(None)
     return catalog_csv(rows)
+
+
+@router.get("/tenant/reporting")
+async def tenant_reporting(user=Depends(current_user)):
+    """Streams and store revenue per release, updated when TRB imports reports."""
+    require_tenant_permission(user, "releases:view")
+    query: dict[str, Any] = {"distrogrid_tenant_id": user["tenant_id"], "distrogrid_environment": {"$ne": "test"}}
+    if user.get("role") in ARTIST_ROLES:
+        query["distrogrid_submitter_id"] = user["id"]
+    rows = await db.releases.find(query, {"_id": 0, "id": 1, "title": 1, "primary_artists": 1, "upc": 1, "status": 1, "streams": 1, "revenue": 1, "release_date": 1}).to_list(5000)
+    data = sorted(({"release_id": row["id"], "title": row.get("title"), "primary_artists": row.get("primary_artists") or [], "upc": row.get("upc"),
+                    "status": row.get("status"), "release_date": row.get("release_date"), "streams": int(float(row.get("streams") or 0)),
+                    "revenue": round(float(row.get("revenue") or 0), 2)} for row in rows), key=lambda item: (-item["streams"], item["title"] or ""))
+    return {"total_streams": sum(item["streams"] for item in data), "total_revenue": round(sum(item["revenue"] for item in data), 2),
+            "data": data, "reporting": "Updated when TRB imports store reports; a live release may take a few weeks to report."}
+
+
+# ---------------------------------------------------------------------------
+# Streaming analytics: TRB uploads store trend reports in the DistroGrid admin
+# panel; rows are matched to portal releases and shown to the label and to the
+# artist who submitted each release.
+# ---------------------------------------------------------------------------
+ANALYTICS_MAX_BYTES = 40 * 1024 * 1024
+ANALYTICS_HEADERS = {
+    "date": ("date", "day", "reporting date", "report date", "sale date", "stream date", "activity date", "transaction date",
+             "period", "month", "reporting period", "sales month", "sales period", "statement period", "usage date"),
+    "platform": ("store", "platform", "dsp", "service", "retailer", "partner", "channel", "store name", "service name", "shop"),
+    "country": ("country", "territory", "country code", "region", "market", "country of sale", "sale country", "iso country"),
+    "streams": ("streams", "quantity", "units", "plays", "stream count", "streams count", "total streams", "count", "volume",
+                "qty", "number of streams", "stream quantity", "listens"),
+    "isrc": ("isrc", "track isrc", "isrc code"),
+    "upc": ("upc", "ean", "barcode", "product upc", "release upc", "upc/ean", "upc code", "album upc"),
+    "track": ("track", "track title", "song", "song title", "track name", "title", "asset title"),
+    "release": ("release", "release title", "album", "album title", "product", "product title", "release name"),
+}
+_MONTHS = {name: index for index, name in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
+
+
+def _header_key(value: str) -> str:
+    return re.sub(r"[^a-z0-9/]+", " ", str(value or "").strip().lower()).strip()
+
+
+def analytics_column_map(headers: list[str]) -> dict[str, str]:
+    """Map our field names to the report's column names (first alias that matches wins)."""
+    normalized = {_header_key(header): header for header in headers if header}
+    found: dict[str, str] = {}
+    for field, aliases in ANALYTICS_HEADERS.items():
+        for alias in aliases:
+            if alias in normalized and normalized[alias] not in found.values():
+                found[field] = normalized[alias]
+                break
+    return found
+
+
+def normalize_analytics_date(value: Any) -> Optional[str]:
+    """Return YYYY-MM-DD; monthly values (2026-10, Oct 2026, 10/2026) become the first of the month."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    text = text.split("T")[0].split(" ")[0] if re.match(r"^\d{4}-\d{2}-\d{2}[T ]", text) else text
+    for pattern in ("%Y-%m-%d", "%m/%d/%Y", "%d.%m.%Y", "%Y/%m/%d", "%Y%m%d", "%m/%d/%y"):
+        try:
+            return datetime.strptime(text, pattern).date().isoformat()
+        except ValueError:
+            pass
+    match = re.match(r"^(\d{4})[-/](\d{1,2})$", text) or re.match(r"^(\d{1,2})[-/](\d{4})$", text)
+    if match:
+        a, b = match.groups()
+        year, month = (int(a), int(b)) if len(a) == 4 else (int(b), int(a))
+        return f"{year:04d}-{month:02d}-01" if 1 <= month <= 12 else None
+    match = re.match(r"^([A-Za-z]{3})[A-Za-z]*[\s\-_,]+(\d{4})$", text)
+    if match and match.group(1).lower() in _MONTHS:
+        return f"{int(match.group(2)):04d}-{_MONTHS[match.group(1).lower()]:02d}-01"
+    return None
+
+
+def _analytics_int(value: Any) -> int:
+    text = re.sub(r"[^0-9.\-]", "", str(value or ""))
+    try:
+        return max(0, int(round(float(text)))) if text not in ("", "-", ".") else 0
+    except ValueError:
+        return 0
+
+
+def _analytics_code(value: Any) -> str:
+    return re.sub(r"[^A-Z0-9]", "", str(value or "").upper())
+
+
+def _analytics_upc(value: Any) -> str:
+    digits = re.sub(r"\D", "", str(value or ""))
+    return digits.lstrip("0") or ("0" if digits else "")
+
+
+PLATFORM_ALIASES = {
+    "spotify": "Spotify", "apple": "Apple Music", "itunes": "Apple Music", "amazon": "Amazon Music", "youtube": "YouTube",
+    "tiktok": "TikTok", "deezer": "Deezer", "tidal": "Tidal", "pandora": "Pandora", "soundcloud": "SoundCloud",
+    "facebook": "Meta", "instagram": "Meta", "meta": "Meta", "audiomack": "Audiomack", "napster": "Napster", "anghami": "Anghami",
+    "boomplay": "Boomplay", "shazam": "Shazam", "iheart": "iHeartRadio", "netease": "NetEase", "tencent": "Tencent", "jiosaavn": "JioSaavn",
+}
+
+
+def normalize_platform(value: Any) -> str:
+    text = str(value or "").strip()
+    lowered = text.lower()
+    for key, label in PLATFORM_ALIASES.items():
+        if key in lowered:
+            return label
+    return text[:60] or "Other"
+
+
+def normalize_country(value: Any) -> str:
+    text = str(value or "").strip()
+    return text.upper() if len(text) in (2, 3) else (text[:60] or "Unknown")
+
+
+def read_analytics_report(content: bytes) -> tuple[list[dict], dict[str, str]]:
+    """Parse a CSV/TSV/semicolon report; returns rows and the detected column map."""
+    text = content.decode("utf-8-sig", errors="replace")
+    sample = text[:20000]
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters=",\t;|")
+    except csv.Error:
+        dialect = csv.excel
+    reader = csv.DictReader(io.StringIO(text), dialect=dialect)
+    columns = analytics_column_map(reader.fieldnames or [])
+    missing = [field for field in ("streams",) if field not in columns]
+    if missing or not ({"isrc", "upc"} & set(columns)):
+        raise HTTPException(422, "The report needs a streams/quantity column and an ISRC or UPC column. "
+                                 f"Columns found: {', '.join((reader.fieldnames or [])[:20]) or 'none'}")
+    if "date" not in columns:
+        raise HTTPException(422, "The report needs a date or reporting-period column so trends can be charted.")
+    return list(reader), columns
+
+
+async def analytics_release_index(tenant_id: Optional[str] = None) -> tuple[dict[str, dict], dict[str, tuple[dict, dict]]]:
+    query: dict[str, Any] = {"distrogrid_tenant_id": {"$nin": [None, ""]}, "distrogrid_environment": {"$ne": "test"}}
+    if tenant_id:
+        query["distrogrid_tenant_id"] = tenant_id
+    releases = await db.releases.find(query, {"_id": 0, "id": 1, "title": 1, "upc": 1, "isrc": 1, "tracks": 1, "primary_artists": 1,
+                                              "distrogrid_tenant_id": 1, "distrogrid_submitter_id": 1}).to_list(20000)
+    by_upc: dict[str, dict] = {}
+    by_isrc: dict[str, tuple[dict, dict]] = {}
+    for release in releases:
+        upc = _analytics_upc(release.get("upc"))
+        if upc:
+            by_upc.setdefault(upc, release)
+        for track in release.get("tracks") or []:
+            if isinstance(track, dict) and _analytics_code(track.get("isrc")):
+                by_isrc.setdefault(_analytics_code(track.get("isrc")), (release, track))
+        if _analytics_code(release.get("isrc")):
+            by_isrc.setdefault(_analytics_code(release.get("isrc")), (release, {"title": release.get("title"), "isrc": release.get("isrc")}))
+    return by_upc, by_isrc
+
+
+def match_analytics_rows(rows: list[dict], columns: dict[str, str], by_upc: dict, by_isrc: dict) -> dict[str, Any]:
+    """Aggregate report rows per release/track/day/store/country; never writes."""
+    buckets: dict[str, dict] = {}
+    unmatched: dict[str, dict] = {}
+    rows_read = rows_matched = rows_skipped = 0
+    get = lambda row, field: row.get(columns[field]) if field in columns else None  # noqa: E731
+    for row in rows:
+        streams = _analytics_int(get(row, "streams"))
+        day = normalize_analytics_date(get(row, "date"))
+        rows_read += 1
+        if not day or streams <= 0:
+            rows_skipped += 1
+            continue
+        isrc = _analytics_code(get(row, "isrc"))
+        upc = _analytics_upc(get(row, "upc"))
+        release, track = None, None
+        if isrc and isrc in by_isrc:
+            release, track = by_isrc[isrc]
+        elif upc and upc in by_upc:
+            release = by_upc[upc]
+        if not release:
+            key = isrc or upc or "no identifier"
+            entry = unmatched.setdefault(key, {"identifier": key, "kind": "ISRC" if isrc else "UPC" if upc else "none",
+                                               "title": str(get(row, "track") or get(row, "release") or "")[:120], "streams": 0, "rows": 0})
+            entry["streams"] += streams; entry["rows"] += 1
+            continue
+        rows_matched += 1
+        platform = normalize_platform(get(row, "platform"))
+        country = normalize_country(get(row, "country"))
+        track_isrc = _analytics_code((track or {}).get("isrc")) if track else ""
+        key = hashlib.sha1("|".join((release["id"], track_isrc, day, platform.lower(), country)).encode()).hexdigest()
+        bucket = buckets.setdefault(key, {
+            "_id": key, "tenant_id": release["distrogrid_tenant_id"], "release_id": release["id"], "release_title": release.get("title"),
+            "submitter_id": release.get("distrogrid_submitter_id"), "isrc": track_isrc or None,
+            "track_title": (track or {}).get("title") or (track or {}).get("track_title") or None,
+            "date": day, "platform": platform, "country": country, "streams": 0,
+        })
+        bucket["streams"] += streams
+    return {"buckets": list(buckets.values()), "unmatched": sorted(unmatched.values(), key=lambda item: -item["streams"]),
+            "rows_read": rows_read, "rows_matched": rows_matched, "rows_skipped": rows_skipped}
+
+
+def analytics_import_summary(result: dict, tenant_names: dict[str, str]) -> dict:
+    tenants: dict[str, dict] = {}
+    for bucket in result["buckets"]:
+        entry = tenants.setdefault(bucket["tenant_id"], {"tenant_id": bucket["tenant_id"], "name": tenant_names.get(bucket["tenant_id"], "Unknown label"),
+                                                         "streams": 0, "releases": set(), "artists": set()})
+        entry["streams"] += bucket["streams"]; entry["releases"].add(bucket["release_id"])
+        if bucket.get("submitter_id"):
+            entry["artists"].add(bucket["submitter_id"])
+    dates = sorted({bucket["date"] for bucket in result["buckets"]})
+    return {
+        "rows_read": result["rows_read"], "rows_matched": result["rows_matched"], "rows_skipped": result["rows_skipped"],
+        "rows_unmatched": sum(item["rows"] for item in result["unmatched"]),
+        "streams_matched": sum(bucket["streams"] for bucket in result["buckets"]),
+        "streams_unmatched": sum(item["streams"] for item in result["unmatched"]),
+        "date_from": dates[0] if dates else None, "date_to": dates[-1] if dates else None,
+        "platforms": sorted({bucket["platform"] for bucket in result["buckets"]}),
+        "tenants": sorted(({**entry, "releases": len(entry["releases"]), "artists": len(entry["artists"])} for entry in tenants.values()), key=lambda item: -item["streams"]),
+        "unmatched_sample": result["unmatched"][:25],
+    }
+
+
+async def _write_analytics_buckets(buckets: list[dict], import_id: str, timestamp: str) -> None:
+    collection = db.distrogrid_analytics
+    operations = [(bucket["_id"], {k: v for k, v in bucket.items() if k != "_id"} | {"import_id": import_id, "updated_at": timestamp}) for bucket in buckets]
+    if hasattr(collection, "bulk_write"):
+        from pymongo import UpdateOne
+        for start in range(0, len(operations), 1000):
+            await collection.bulk_write([UpdateOne({"_id": key}, {"$set": doc}, upsert=True) for key, doc in operations[start:start + 1000]], ordered=False)
+        return
+    for key, doc in operations:
+        await collection.update_one({"_id": key}, {"$set": doc}, upsert=True)
+
+
+async def notify_analytics_update(import_id: str, summary: dict, recipients_by_tenant: dict[str, list[dict]]) -> None:
+    """Email label staff and each artist with new numbers; failures never undo the import."""
+    for tenant_entry in summary["tenants"]:
+        tenant = await db.distrogrid_tenants.find_one({"id": tenant_entry["tenant_id"]})
+        if not tenant:
+            continue
+        period = f"{summary['date_from']} to {summary['date_to']}" if summary.get("date_from") != summary.get("date_to") else summary.get("date_from")
+        for recipient in recipients_by_tenant.get(tenant["id"], []):
+            email = str(recipient.get("email") or "").strip().lower()
+            if not email:
+                continue
+            artist = recipient.get("role") in ARTIST_ROLES
+            streams = recipient.get("_streams", tenant_entry["streams"])
+            subject = "Your streaming numbers are updated" if artist else "New streaming analytics are in"
+            paragraphs = [f"New store data covering {period} was added to your portal: {streams:,} streams{' across your releases' if artist else ' across your catalog'}.",
+                          "Open Analytics to see trends by day, store, country and release."]
+            path = "/workspace/analytics" if artist else "/admin/workspace/analytics"
+            delivered = await send_tenant_transactional_email(
+                tenant, to_email=email, subject=subject,
+                html=portal_transactional_email_html(tenant, subject=subject, paragraphs=paragraphs, action_label="View analytics", action_url=tenant_portal_url(tenant, path)),
+                text="\n\n".join(paragraphs + [tenant_portal_url(tenant, path)]), event_key=f"analytics:{import_id}:{recipient['id']}",
+            )
+            await audit(action="analytics.email.sent" if delivered else "analytics.email.not_sent", actor="distrogrid-email", tenant_id=tenant["id"], target=import_id, after={"user_id": recipient["id"]})
+
+
+@router.post("/admin/analytics/import")
+async def admin_analytics_import(request: Request, background: BackgroundTasks, file: UploadFile = File(...), preview: bool = Form(True),
+                                 notify: bool = Form(True), source: str = Form("", max_length=120), tenant_id: str = Form("", max_length=100)):
+    """Preview (default) or import a streaming trend report for DistroGrid releases."""
+    admin = await require_admin(request, "distrogrid_royalties")
+    content = await file.read(ANALYTICS_MAX_BYTES + 1)
+    if len(content) > ANALYTICS_MAX_BYTES:
+        raise HTTPException(413, "Reports must be 40 MB or smaller; split larger exports by month.")
+    rows, columns = read_analytics_report(content)
+    by_upc, by_isrc = await analytics_release_index(tenant_id.strip() or None)
+    result = match_analytics_rows(rows, columns, by_upc, by_isrc)
+    tenant_ids = list({bucket["tenant_id"] for bucket in result["buckets"]})
+    names = {row["id"]: row.get("company_name") for row in await db.distrogrid_tenants.find({"id": {"$in": tenant_ids}}, {"id": 1, "company_name": 1}).to_list(len(tenant_ids) or 1)}
+    summary = analytics_import_summary(result, names)
+    summary["columns"] = columns
+    if preview:
+        return {"preview": True, **summary}
+    if not result["buckets"]:
+        raise HTTPException(422, "No rows matched a DistroGrid release, so nothing was imported.")
+    import_id = str(uuid.uuid4()); timestamp = now_iso(); actor = str(admin.get("_id") or admin.get("id"))
+    await _write_analytics_buckets(result["buckets"], import_id, timestamp)
+    record = {"id": import_id, "filename": (file.filename or "report.csv")[:200], "source": source.strip() or None, "created_at": timestamp,
+              "created_by": actor, "status": "imported", "notified": bool(notify), **{k: v for k, v in summary.items() if k not in ("unmatched_sample", "columns")},
+              "unmatched_sample": summary["unmatched_sample"][:10]}
+    await db.distrogrid_analytics_imports.insert_one(record)
+    # In-portal delivery: flag every affected label's staff and each artist with data so their portal shows "New".
+    streams_by_artist: dict[str, int] = {}
+    for bucket in result["buckets"]:
+        if bucket.get("submitter_id"):
+            streams_by_artist[bucket["submitter_id"]] = streams_by_artist.get(bucket["submitter_id"], 0) + bucket["streams"]
+    recipients: dict[str, list[dict]] = {}
+    for tid in tenant_ids:
+        await db.distrogrid_tenants.update_one({"id": tid}, {"$set": {"analytics_updated_at": timestamp}})
+        members = await db.distrogrid_users.find({"tenant_id": tid, "status": "active"}, {"password_hash": 0}).to_list(5000)
+        for member in members:
+            is_artist = member.get("role") in ARTIST_ROLES
+            if is_artist and member["id"] not in streams_by_artist:
+                continue
+            if not is_artist and "releases:view" not in normalized_permissions(member.get("role"), member.get("permissions")):
+                continue
+            await db.distrogrid_users.update_one({"id": member["id"]}, {"$set": {"analytics_updated_at": timestamp}})
+            if not is_artist and member.get("role") not in ("owner", "admin"):
+                continue  # email owners/admins and artists; other staff see the in-portal badge
+            recipients.setdefault(tid, []).append({**member, "_streams": streams_by_artist.get(member["id"])} if is_artist else member)
+    if notify:
+        background.add_task(notify_analytics_update, import_id, summary, recipients)
+    await audit(action="analytics.imported", actor=actor, target=import_id, after={"streams": summary["streams_matched"], "tenants": len(tenant_ids), "file": record["filename"]},
+                request_id=request.headers.get("x-request-id"))
+    return {"preview": False, "id": import_id, **summary}
+
+
+@router.get("/admin/analytics/imports")
+async def admin_analytics_imports(request: Request, limit: int = Query(50, ge=1, le=200)):
+    await require_admin(request, "distrogrid_royalties")
+    rows = await db.distrogrid_analytics_imports.find({}).sort("created_at", -1).limit(limit).to_list(limit)
+    return {"data": [json_safe(row) for row in rows]}
+
+
+@router.post("/admin/analytics/imports/{import_id}/undo")
+async def admin_analytics_undo(import_id: str, request: Request):
+    """Remove the rows this import wrote (rows later replaced by a newer import stay)."""
+    admin = await require_admin(request, "distrogrid_royalties")
+    record = await db.distrogrid_analytics_imports.find_one({"id": import_id})
+    if not record:
+        raise HTTPException(404, "Import not found")
+    if record.get("status") == "undone":
+        raise HTTPException(409, "This import was already undone")
+    result = await db.distrogrid_analytics.delete_many({"import_id": import_id})
+    await db.distrogrid_analytics_imports.update_one({"id": import_id}, {"$set": {"status": "undone", "undone_at": now_iso()}})
+    await audit(action="analytics.import_undone", actor=str(admin.get("_id") or admin.get("id")), target=import_id, after={"rows_removed": getattr(result, "deleted_count", None)},
+                request_id=request.headers.get("x-request-id"))
+    return {"id": import_id, "status": "undone", "rows_removed": getattr(result, "deleted_count", None)}
+
+
+def _analytics_window(days: int, end: Optional[str]) -> tuple[str, str, str, str]:
+    end_day = datetime.fromisoformat(end).date() if end else datetime.now(timezone.utc).date()
+    start_day = end_day - timedelta(days=days - 1)
+    prev_end = start_day - timedelta(days=1)
+    prev_start = prev_end - timedelta(days=days - 1)
+    return start_day.isoformat(), end_day.isoformat(), prev_start.isoformat(), prev_end.isoformat()
+
+
+async def build_analytics_view(query: dict, days: int, release_id: Optional[str] = None) -> dict:
+    """Totals, daily trend, store/country/release/track breakdowns and period-over-period change."""
+    if release_id:
+        query = {**query, "release_id": release_id}
+    latest = await db.distrogrid_analytics.find(query, {"date": 1}).sort("date", -1).limit(1).to_list(1)
+    if not latest:
+        return {"has_data": False, "days": days, "total_streams": 0, "previous_streams": 0, "change_percent": None, "series": [], "platforms": [],
+                "countries": [], "releases": [], "tracks": [], "date_from": None, "date_to": None, "latest_date": None}
+    # Anchor the window on the most recent reported day; store data always lags.
+    start, end, prev_start, prev_end = _analytics_window(days, latest[0]["date"])
+    rows = await db.distrogrid_analytics.find({**query, "date": {"$gte": prev_start, "$lte": end}}, {"_id": 0}).to_list(500000)
+    current = [row for row in rows if row["date"] >= start]
+    previous_total = sum(int(row.get("streams") or 0) for row in rows if row["date"] < start)
+    total = sum(int(row.get("streams") or 0) for row in current)
+
+    def group(field: str, label_fields: tuple[str, ...] = ()) -> list[dict]:
+        acc: dict[str, dict] = {}
+        for row in current:
+            key = row.get(field) or "Unknown"
+            entry = acc.setdefault(key, {"key": key, "streams": 0, **{name: row.get(name) for name in label_fields}})
+            entry["streams"] += int(row.get("streams") or 0)
+        return sorted(acc.values(), key=lambda item: -item["streams"])
+
+    by_day: dict[str, int] = {}
+    for row in current:
+        by_day[row["date"]] = by_day.get(row["date"], 0) + int(row.get("streams") or 0)
+    series = []
+    cursor = datetime.fromisoformat(start).date()
+    while cursor.isoformat() <= end:
+        series.append({"date": cursor.isoformat(), "streams": by_day.get(cursor.isoformat(), 0)}); cursor += timedelta(days=1)
+    tracks = [item for item in group("isrc", ("track_title", "release_title", "release_id")) if item["key"] != "Unknown"]
+    return {
+        "has_data": True, "days": days, "date_from": start, "date_to": end, "latest_date": latest[0]["date"],
+        "total_streams": total, "previous_streams": previous_total,
+        "change_percent": round((total - previous_total) / previous_total * 100, 1) if previous_total else None,
+        "series": series, "platforms": group("platform")[:20], "countries": group("country")[:50],
+        "releases": [{"release_id": item["key"], "title": item.get("release_title"), "streams": item["streams"]} for item in group("release_id", ("release_title",))][:50],
+        "tracks": [{"isrc": item["key"], "title": item.get("track_title"), "release_title": item.get("release_title"), "release_id": item.get("release_id"), "streams": item["streams"]} for item in tracks][:50],
+    }
+
+
+@router.get("/tenant/analytics")
+async def tenant_analytics(days: int = Query(28, ge=7, le=730), release_id: Optional[str] = Query(None, max_length=100), user=Depends(current_user)):
+    """Label staff see the whole catalog; artists see only releases they submitted."""
+    require_tenant_permission(user, "releases:view")
+    query: dict[str, Any] = {"tenant_id": user["tenant_id"]}
+    if user.get("role") in ARTIST_ROLES:
+        query["submitter_id"] = user["id"]
+    view = await build_analytics_view(query, days, release_id)
+    await db.distrogrid_users.update_one({"id": user["id"]}, {"$set": {"analytics_seen_at": now_iso()}})
+    return {**view, "scope": "artist" if user.get("role") in ARTIST_ROLES else "label",
+            "updated_at": user.get("analytics_updated_at"), "reporting": "Store data usually arrives 2–7 days after streams happen."}
+
+
+@router.get("/admin/analytics/overview")
+async def admin_analytics_overview(request: Request, days: int = Query(28, ge=7, le=730), tenant_id: Optional[str] = Query(None, max_length=100)):
+    await require_admin(request, "distrogrid_royalties")
+    view = await build_analytics_view({"tenant_id": tenant_id} if tenant_id else {}, days)
+    if view["has_data"]:
+        names = {row["id"]: row.get("company_name") for row in await db.distrogrid_tenants.find({}, {"id": 1, "company_name": 1}).to_list(5000)}
+        start, end = view["date_from"], view["date_to"]
+        by_tenant: dict[str, int] = {}
+        for row in await db.distrogrid_analytics.find({**({"tenant_id": tenant_id} if tenant_id else {}), "date": {"$gte": start, "$lte": end}}, {"tenant_id": 1, "streams": 1}).to_list(500000):
+            by_tenant[row["tenant_id"]] = by_tenant.get(row["tenant_id"], 0) + int(row.get("streams") or 0)
+        view["tenants"] = sorted(({"tenant_id": key, "name": names.get(key, "Unknown label"), "streams": value} for key, value in by_tenant.items()), key=lambda item: -item["streams"])
+    return view
+
+
+# ---------------------------------------------------------------------------
+# Bulk release upload: label staff create many releases from one spreadsheet,
+# attach artwork and audio by file name, then send them to TRB review.
+# ---------------------------------------------------------------------------
+BULK_MAX_ROWS = 5000
+BULK_MAX_RELEASES = 500
+BULK_COLUMNS: dict[str, tuple[str, ...]] = {
+    "release_key": ("release_key", "release_ref", "release_group", "release_code"),
+    "release_title": ("release_title", "album_title", "album", "release_name", "release"),
+    "release_artist": ("release_artist", "primary_artist", "primary_artists", "album_artist", "artist", "artists", "artist_name"),
+    "release_date": ("release_date", "street_date", "date"),
+    "genre": ("genre", "primary_genre"),
+    "secondary_genre": ("secondary_genre", "subgenre"),
+    "label_name": ("label_name", "label"),
+    "upc": ("upc", "ean", "barcode"),
+    "release_format": ("release_format", "release_type", "format", "type"),
+    "language": ("language", "lyrics_language"),
+    "p_line": ("p_line", "pline", "phonographic_copyright", "sound_recording_copyright"),
+    "c_line": ("c_line", "cline", "copyright", "composition_copyright"),
+    "artwork_file": ("artwork_file", "artwork", "cover_art", "cover_file", "cover", "artwork_filename"),
+    "artist_email": ("artist_email", "artist_account_email", "account_email", "email"),
+    "track_number": ("track_number", "track_no", "track", "track_num", "position"),
+    "track_title": ("track_title", "song_title", "track_name", "song"),
+    "featured_artists": ("featured_artists", "featuring", "feat", "featured_artist"),
+    "isrc": ("isrc", "track_isrc"),
+    "audio_file": ("audio_file", "audio_filename", "audio", "wav_file", "file_name", "filename", "file"),
+    "explicit": ("explicit", "is_explicit", "parental_advisory"),
+    "songwriters": ("songwriters", "songwriter", "writers", "writer"),
+    "composers": ("composers", "composer"),
+    "lyricists": ("lyricists", "lyricist"),
+    "producers": ("producers", "producer"),
+}
+BULK_TEMPLATE_HEADERS = [
+    "release_title", "release_artist", "release_date", "genre", "label_name", "upc", "release_format", "language",
+    "p_line", "c_line", "artwork_file", "artist_email", "track_number", "track_title", "featured_artists", "isrc",
+    "audio_file", "explicit", "songwriters", "composers", "lyricists", "producers",
+]
+BULK_TEMPLATE_ROWS = [
+    ["Horizon", "June Park", "2027-03-06", "Pop", "", "", "EP", "English", "2027 Northline Music", "2027 Northline Music",
+     "horizon-cover.jpg", "june@example.com", "1", "Horizon", "", "", "01-horizon.wav", "no", "June Park", "", "", "Leo Grant"],
+    ["Horizon", "June Park", "2027-03-06", "Pop", "", "", "EP", "English", "2027 Northline Music", "2027 Northline Music",
+     "horizon-cover.jpg", "june@example.com", "2", "Low Tide", "The Coastline", "", "02-low-tide.wav", "no", "June Park; Ava Ruiz", "", "", ""],
+]
+
+
+def _bulk_header(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", str(value or "").strip().lower()).strip("_")
+
+
+def bulk_column_map(fieldnames: list[str]) -> dict[str, str]:
+    normalized = {_bulk_header(name): name for name in fieldnames if name}
+    columns: dict[str, str] = {}
+    for field, aliases in BULK_COLUMNS.items():
+        for alias in aliases:
+            if alias in normalized and normalized[alias] not in columns.values():
+                columns[field] = normalized[alias]
+                break
+    return columns
+
+
+def _bulk_list(value: str) -> list[str]:
+    # Several names in one cell are separated by semicolons (or |).
+    return [part.strip() for part in re.split(r"[;|]", str(value or "")) if part.strip()]
+
+
+def _bulk_date(value: str) -> Optional[str]:
+    text = str(value or "").strip()
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%Y/%m/%d", "%d.%m.%Y"):
+        try:
+            return datetime.strptime(text, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    return None
+
+
+def _bulk_bool(value: str) -> bool:
+    return str(value or "").strip().lower() in {"yes", "y", "true", "1", "explicit", "x"}
+
+
+def _bulk_file_name(value: str) -> str:
+    # Only the file's own name is compared; folders in the sheet are ignored.
+    return re.split(r"[\\/]", str(value or "").strip())[-1]
+
+
+def read_bulk_sheet(content: bytes) -> tuple[list[dict], dict[str, str]]:
+    if not content:
+        raise HTTPException(422, "The spreadsheet is empty")
+    text = content.decode("utf-8-sig", errors="replace")
+    try:
+        dialect = csv.Sniffer().sniff(text[:20000], delimiters=",\t;")
+    except csv.Error:
+        dialect = csv.excel
+    reader = csv.DictReader(io.StringIO(text), dialect=dialect)
+    columns = bulk_column_map(reader.fieldnames or [])
+    missing = [label for field, label in (("release_title", "release_title"), ("release_artist", "release_artist"), ("track_title", "track_title")) if field not in columns]
+    if missing:
+        raise HTTPException(422, "The spreadsheet needs these columns: " + ", ".join(missing)
+                            + ". Download the template to see every column.")
+    rows = []
+    for index, row in enumerate(reader, start=2):
+        values = {field: str(row.get(source) or "").strip() for field, source in columns.items()}
+        if not any(values.values()):
+            continue
+        values["_line"] = index
+        rows.append(values)
+        if len(rows) > BULK_MAX_ROWS:
+            raise HTTPException(422, f"Upload at most {BULK_MAX_ROWS:,} tracks per spreadsheet")
+    if not rows:
+        raise HTTPException(422, "The spreadsheet has no track rows")
+    return rows, columns
+
+
+async def build_bulk_plan(tenant_id: str, content: bytes) -> dict:
+    rows, columns = read_bulk_sheet(content)
+    groups: dict[str, list[dict]] = {}
+    for row in rows:
+        key = row.get("release_key") or "|".join([row.get("release_title", "").lower(), row.get("release_artist", "").lower(), row.get("release_date", "")])
+        groups.setdefault(key, []).append(row)
+    if len(groups) > BULK_MAX_RELEASES:
+        raise HTTPException(422, f"Upload at most {BULK_MAX_RELEASES} releases per spreadsheet")
+    artist_users = await db.distrogrid_users.find({"tenant_id": tenant_id, "role": {"$in": list(ARTIST_ROLES)}, "status": "active"}).to_list(5000)
+    by_email = {str(user.get("email") or "").lower(): user for user in artist_users if user.get("email")}
+    existing_upcs = set()
+    sheet_upcs = [re.sub(r"\D", "", row.get("upc") or "") for row in rows if row.get("upc")]
+    if sheet_upcs:
+        for release in await db.releases.find({"distrogrid_tenant_id": tenant_id, "upc": {"$in": sheet_upcs}}, {"upc": 1}).to_list(5000):
+            existing_upcs.add(release.get("upc"))
+    upc_groups: dict[str, set[str]] = {}
+    for key, group in groups.items():
+        for row in group:
+            digits = re.sub(r"\D", "", row.get("upc") or "")
+            if digits:
+                upc_groups.setdefault(digits, set()).add(key)
+    releases = []
+    for key, group in groups.items():
+        first = group[0]
+        pick = lambda field: next((row.get(field) for row in group if row.get(field)), "")  # noqa: E731
+        errors: list[str] = []
+        warnings: list[str] = []
+        title = pick("release_title")
+        artists = _bulk_list(pick("release_artist"))
+        if not title:
+            errors.append("Release title is missing")
+        if not artists:
+            errors.append("Release artist is missing")
+        release_date = _bulk_date(pick("release_date"))
+        if not pick("release_date"):
+            errors.append("Release date is missing")
+        elif not release_date:
+            errors.append(f"Release date “{pick('release_date')}” isn’t a date (use YYYY-MM-DD)")
+        genre = pick("genre")
+        if not genre:
+            errors.append("Genre is missing")
+        upc = re.sub(r"\D", "", pick("upc"))
+        if pick("upc") and len(upc) not in (12, 13):
+            errors.append("UPC must be 12 or 13 digits")
+        elif upc and upc in existing_upcs:
+            errors.append(f"UPC {upc} is already in your catalog")
+        elif upc and len(upc_groups.get(upc, ())) > 1:
+            errors.append(f"UPC {upc} is used by more than one release in this spreadsheet")
+        artwork_file = _bulk_file_name(pick("artwork_file"))
+        if not artwork_file:
+            errors.append("Artwork file name is missing")
+        email = pick("artist_email").lower()
+        account = by_email.get(email) if email else None
+        if email and not account:
+            warnings.append(f"No artist account uses {email}; the release will stay in the label catalog")
+        def track_sort(row):
+            try:
+                return (0, int(re.sub(r"\D", "", row.get("track_number") or "") or 0), row["_line"])
+            except ValueError:
+                return (1, 0, row["_line"])
+        tracks = []
+        seen_audio: set[str] = set()
+        for position, row in enumerate(sorted(group, key=track_sort), start=1):
+            track_title = row.get("track_title")
+            audio_file = _bulk_file_name(row.get("audio_file"))
+            isrc = re.sub(r"[^A-Za-z0-9]", "", row.get("isrc") or "").upper()
+            songwriters = _bulk_list(row.get("songwriters"))
+            composers = _bulk_list(row.get("composers"))
+            lyricists = _bulk_list(row.get("lyricists"))
+            writers: dict[str, set[str]] = {}
+            for name in songwriters:
+                writers.setdefault(name, set()).update({"Composer", "Lyricist"})
+            for name in composers:
+                writers.setdefault(name, set()).add("Composer")
+            for name in lyricists:
+                writers.setdefault(name, set()).add("Lyricist")
+            label = f"Track {position}"
+            if not track_title:
+                errors.append(f"{label} (row {row['_line']}) has no title")
+            if not audio_file:
+                errors.append(f"{label} (row {row['_line']}) has no audio file name")
+            elif audio_file.lower() in seen_audio:
+                errors.append(f"{label} uses {audio_file} twice in this release")
+            seen_audio.add(audio_file.lower())
+            if isrc and not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}\d{7}", isrc):
+                errors.append(f"{label} ISRC {row.get('isrc')} isn’t valid")
+            if not writers:
+                errors.append(f"{label} needs a songwriter, composer or lyricist")
+            tracks.append({
+                "number": position, "title": track_title, "audio_file": audio_file, "isrc": isrc,
+                "explicit": _bulk_bool(row.get("explicit")), "featured_artists": _bulk_list(row.get("featured_artists")),
+                "writers": [{"name": name, "roles": sorted(roles)} for name, roles in writers.items()],
+                "producers": _bulk_list(row.get("producers")), "line": row["_line"],
+            })
+        releases.append({
+            "key": key, "title": title, "artists": artists, "release_date": release_date or pick("release_date"),
+            "genre": genre, "secondary_genre": pick("secondary_genre"), "label_name": pick("label_name"), "upc": upc,
+            "release_format": pick("release_format") or ("Single" if len(tracks) <= 3 else "Album"),
+            "language": pick("language") or "English", "p_line": pick("p_line"), "c_line": pick("c_line"),
+            "artwork_file": artwork_file, "artist_email": email,
+            "artist_account": {"id": account["id"], "name": account.get("name")} if account else None,
+            "tracks": tracks, "errors": errors, "warnings": warnings, "first_line": first["_line"],
+        })
+    releases.sort(key=lambda item: item["first_line"])
+    tenant = await db.distrogrid_tenants.find_one({"id": tenant_id}) or {}
+    limit = portal_release_limit(tenant)
+    used = await portal_releases_used(tenant_id)
+    ready = [release for release in releases if not release["errors"]]
+    return {
+        "releases": releases, "release_count": len(releases), "track_count": sum(len(release["tracks"]) for release in releases),
+        "ready_count": len(ready), "error_count": len(releases) - len(ready),
+        "columns": sorted(columns), "yearly_limit": limit, "yearly_used": used,
+        "yearly_remaining": None if limit is None else max(limit - used, 0),
+    }
+
+
+def require_label_staff(user: dict) -> None:
+    if user.get("role") in ARTIST_ROLES:
+        raise HTTPException(403, "Bulk upload is for label staff")
+    require_tenant_permission(user, "releases:approve")
+
+
+@router.get("/bulk-uploads/template.csv")
+async def bulk_upload_template(user=Depends(current_user)):
+    require_label_staff(user)
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(BULK_TEMPLATE_HEADERS)
+    writer.writerows(BULK_TEMPLATE_ROWS)
+    return Response(out.getvalue(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="distrogrid-bulk-upload-template.csv"'})
+
+
+@router.post("/bulk-uploads/preview")
+async def bulk_upload_preview(file: UploadFile = File(...), user=Depends(current_user)):
+    require_label_staff(user)
+    return await build_bulk_plan(user["tenant_id"], await file.read(5 * 1024 * 1024 + 1))
+
+
+async def _bulk_artist_profiles(tenant_id: str, names: list[str]) -> list[dict]:
+    profiles = []
+    for name in names:
+        saved = await db.distrogrid_artists.find_one({"tenant_id": tenant_id, "normalized_name": name.strip().lower()})
+        spotify, apple = (saved or {}).get("spotify_uri") or "", (saved or {}).get("apple_artist_id") or ""
+        profiles.append({"name": name, "spotifyUri": spotify, "appleId": apple, "isNewArtist": not (spotify or apple)})
+    return profiles
+
+
+@router.post("/bulk-uploads", status_code=201)
+async def bulk_upload_create(request: Request, file: UploadFile = File(...), rights_confirmed: bool = Form(False), user=Depends(current_user)):
+    require_label_staff(user)
+    if not rights_confirmed:
+        raise HTTPException(422, "Confirm that your label controls the rights to these recordings")
+    plan = await build_bulk_plan(user["tenant_id"], await file.read(5 * 1024 * 1024 + 1))
+    ready = [release for release in plan["releases"] if not release["errors"]]
+    if not ready:
+        raise HTTPException(422, "No release in this spreadsheet is ready. Fix the listed problems and upload it again.")
+    import_id = str(uuid.uuid4())
+    timestamp = now_iso()
+    created, failed = [], []
+    for item in ready:
+        owner_id = (item["artist_account"] or {}).get("id") or user["id"]
+        tracks = [{
+            "title": track["title"], "isrc": track["isrc"] or None, "explicit": track["explicit"],
+            "writers": track["writers"], "credits": [{"name": writer["name"], "role": role} for writer in track["writers"] for role in writer["roles"]],
+            "featured_artists": track["featured_artists"], "producers": track["producers"],
+        } for track in item["tracks"]]
+        payload = {
+            "title": item["title"], "primary_artists": await _bulk_artist_profiles(user["tenant_id"], item["artists"]),
+            "label_name": item["label_name"], "release_date": item["release_date"], "tracks": tracks,
+            "genre": item["genre"], "secondary_genre": item["secondary_genre"] or None, "language": item["language"],
+            "release_format": item["release_format"], "license_type": "Copyright", "rights_certified": True,
+            "upc": item["upc"] or None, "p_line": item["p_line"] or None, "c_line": item["c_line"] or None,
+            "explicit": any(track["explicit"] for track in item["tracks"]),
+        }
+        try:
+            release = await create_canonical_release(user["tenant_id"], owner_id, ReleaseCreate.model_validate(payload))
+        except HTTPException as exc:
+            failed.append({"title": item["title"], "error": exc.detail if isinstance(exc.detail, str) else "The release details were not accepted"})
+            continue
+        except ValidationError:
+            failed.append({"title": item["title"], "error": "The release details were not accepted"})
+            continue
+        files = {"artwork": item["artwork_file"], "tracks": [track["audio_file"] for track in item["tracks"]]}
+        await db.releases.update_one({"id": release["id"], "distrogrid_tenant_id": user["tenant_id"]}, {"$set": {
+            "distrogrid_bulk_import_id": import_id, "distrogrid_bulk_created_by": user["id"], "distrogrid_bulk_files": files,
+        }})
+        created.append({"release_id": release["id"], "title": item["title"], "artists": item["artists"], "artwork_file": item["artwork_file"],
+                        "tracks": [{"number": track["number"], "title": track["title"], "audio_file": track["audio_file"]} for track in item["tracks"]],
+                        "artist_account": item["artist_account"]})
+    record = {
+        "id": import_id, "_id": import_id, "tenant_id": user["tenant_id"], "created_by": user["id"], "created_by_name": user.get("name"),
+        "file_name": (file.filename or "bulk-upload.csv")[:200], "created_at": timestamp, "release_ids": [row["release_id"] for row in created],
+        "release_count": len(created), "track_count": sum(len(row["tracks"]) for row in created),
+        "skipped": plan["error_count"], "failed": failed,
+    }
+    await db.distrogrid_bulk_imports.insert_one(record)
+    await audit(action="release.bulk_upload.created", actor=user["id"], tenant_id=user["tenant_id"], target=import_id,
+                after={"releases": len(created), "skipped": plan["error_count"], "failed": len(failed)}, request_id=request.headers.get("x-request-id"))
+    return {"import_id": import_id, "created": created, "failed": failed, "skipped": plan["error_count"]}
+
+
+def bulk_release_status(release: dict) -> dict:
+    tracks = release.get("tracks") or []
+    files = release.get("distrogrid_bulk_files") or {}
+    missing = []
+    if not release.get("artwork_path"):
+        missing.append(files.get("artwork") or "artwork")
+    for index, track in enumerate(tracks):
+        if not (isinstance(track, dict) and track.get("audio_path")):
+            names = files.get("tracks") or []
+            missing.append(names[index] if index < len(names) else f"track {index + 1} audio")
+    label_status = release.get("distrogrid_label_status")
+    state = "sent" if label_status == "approved" else "ready" if not missing and release_is_editable(release) else "needs_files" if release_is_editable(release) else label_status or "draft"
+    return {
+        "release_id": release.get("id"), "title": release.get("title"), "artists": release.get("primary_artists") or [],
+        "release_date": release.get("release_date"), "state": state, "missing_files": missing,
+        "artwork_file": files.get("artwork"),
+        "tracks": [{"number": index + 1, "title": (track or {}).get("title"), "audio_file": (files.get("tracks") or [None] * len(tracks))[index] if index < len(files.get("tracks") or []) else None,
+                    "uploaded": bool((track or {}).get("audio_path"))} for index, track in enumerate(tracks)],
+        "artwork_uploaded": bool(release.get("artwork_path")), "status": release.get("status"),
+    }
+
+
+@router.get("/bulk-uploads")
+async def bulk_upload_history(user=Depends(current_user)):
+    require_label_staff(user)
+    imports = await db.distrogrid_bulk_imports.find({"tenant_id": user["tenant_id"]}, {"_id": 0}).sort("created_at", -1).limit(25).to_list(25)
+    for row in imports:
+        releases = await db.releases.find({"distrogrid_tenant_id": user["tenant_id"], "distrogrid_bulk_import_id": row["id"]}).to_list(BULK_MAX_RELEASES)
+        states = [bulk_release_status(release)["state"] for release in releases]
+        row["counts"] = {state: states.count(state) for state in set(states)}
+    return {"data": imports}
+
+
+@router.get("/bulk-uploads/{import_id}")
+async def bulk_upload_detail(import_id: str, user=Depends(current_user)):
+    require_label_staff(user)
+    record = await db.distrogrid_bulk_imports.find_one({"id": import_id, "tenant_id": user["tenant_id"]}, {"_id": 0})
+    if not record:
+        raise HTTPException(404, "Bulk upload not found")
+    releases = await db.releases.find({"distrogrid_tenant_id": user["tenant_id"], "distrogrid_bulk_import_id": import_id}).to_list(BULK_MAX_RELEASES)
+    order = {release_id: index for index, release_id in enumerate(record.get("release_ids") or [])}
+    releases.sort(key=lambda release: order.get(release.get("id"), 10**6))
+    return {**record, "releases": [bulk_release_status(release) for release in releases]}
+
+
+async def bulk_release_for_staff(release_id: str, user: dict) -> dict:
+    release = await db.releases.find_one({"id": release_id, "distrogrid_tenant_id": user["tenant_id"], "distrogrid_bulk_import_id": {"$exists": True}})
+    if not release:
+        raise HTTPException(404, "Release not found in a bulk upload")
+    if not release_is_editable(release):
+        raise HTTPException(409, "This release was already sent and its files can’t be replaced here")
+    if not _asset_uploader:
+        raise HTTPException(503, "DistroGrid asset uploads are not configured")
+    return release
+
+
+@router.post("/bulk-uploads/releases/{release_id}/artwork")
+async def bulk_upload_artwork(release_id: str, request: Request, file: UploadFile = File(...), user=Depends(current_user)):
+    require_label_staff(user)
+    release = await bulk_release_for_staff(release_id, user)
+    result = await _asset_uploader("artwork", release, user, file=file)
+    await audit(action="release.artwork.uploaded", actor=user["id"], tenant_id=user["tenant_id"], target=release_id, after={"filename": file.filename, "bulk": True}, request_id=request.headers.get("x-request-id"))
+    return result
+
+
+@router.post("/bulk-uploads/releases/{release_id}/tracks/{track_number}/audio")
+async def bulk_upload_audio(release_id: str, track_number: int, request: Request, file: UploadFile = File(...), user=Depends(current_user)):
+    require_label_staff(user)
+    release = await bulk_release_for_staff(release_id, user)
+    if track_number < 1 or track_number > len(release.get("tracks") or []):
+        raise HTTPException(404, "Track not found")
+    result = await _asset_uploader("audio", release, user, file=file, track_number=track_number)
+    await audit(action="release.audio.uploaded", actor=user["id"], tenant_id=user["tenant_id"], target=release_id, after={"track_number": track_number, "filename": file.filename, "bulk": True}, request_id=request.headers.get("x-request-id"))
+    return result
+
+
+class BulkSendRequest(BaseModel):
+    release_ids: list[str] = Field(min_length=1, max_length=BULK_MAX_RELEASES)
+
+
+@router.post("/bulk-uploads/send")
+async def bulk_upload_send(payload: BulkSendRequest, request: Request, background_tasks: BackgroundTasks, user=Depends(current_user)):
+    """The label uploaded these itself, so sending them is the label approval."""
+    require_label_staff(user)
+    tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]})
+    results = []
+    for release_id in dict.fromkeys(payload.release_ids):
+        release = await db.releases.find_one({"id": release_id, "distrogrid_tenant_id": user["tenant_id"], "distrogrid_bulk_import_id": {"$exists": True}})
+        if not release:
+            results.append({"release_id": release_id, "sent": False, "error": "Release not found in a bulk upload"})
+            continue
+        if not release_is_editable(release):
+            results.append({"release_id": release_id, "title": release.get("title"), "sent": False, "error": "Already sent"})
+            continue
+        problem = release_is_ready_for_label_review(release)
+        if problem:
+            results.append({"release_id": release_id, "title": release.get("title"), "sent": False, "error": problem})
+            continue
+        reservation = None
+        try:
+            if _submission_validator:
+                _submission_validator(release)
+            if tenant and release.get("distrogrid_environment", "live") != "test":
+                reservation = await reserve_portal_release(tenant)
+        except HTTPException as exc:
+            results.append({"release_id": release_id, "title": release.get("title"), "sent": False, "error": exc.detail if isinstance(exc.detail, str) else "Not accepted"})
+            if exc.status_code == 429:
+                break
+            continue
+        timestamp = now_iso()
+        update = {
+            **distrogrid_canonical_fields(release),
+            "distrogrid_label_status": "approved", "distrogrid_label_approved_at": timestamp,
+            "distrogrid_label_approved_by": user["id"], "distrogrid_quality_queue_at": timestamp,
+            "status": "pending", "moderation_status": "PENDING", "updated_at": timestamp,
+        }
+        result = await db.releases.update_one(
+            {"id": release_id, "distrogrid_tenant_id": user["tenant_id"], "status": "draft", "distrogrid_label_status": release.get("distrogrid_label_status")},
+            {"$set": update, "$push": {"distrogrid_label_decisions": {"decision": "approve", "reason": "Bulk upload sent by the label", "actor": user["id"], "at": timestamp}}},
+        )
+        if not result.matched_count:
+            await refund_portal_release(reservation)
+            results.append({"release_id": release_id, "title": release.get("title"), "sent": False, "error": "The release changed; refresh and try again"})
+            continue
+        await audit(action="release.label_approve", actor=user["id"], tenant_id=user["tenant_id"], target=release_id, reason="Bulk upload", request_id=request.headers.get("x-request-id"))
+        background_tasks.add_task(notify_release_lifecycle, user["tenant_id"], release_id, "approved", timestamp)
+        background_tasks.add_task(ensure_release_presave, user["tenant_id"], release_id)
+        results.append({"release_id": release_id, "title": release.get("title"), "sent": True})
+    return {"sent": sum(1 for row in results if row["sent"]), "results": results}
+
+
+# ---------------------------------------------------------------------------
+# Pre-save pages. Each approved release gets a branded page on the label's
+# portal. Fan sign-ups, Spotify library saves on release day, store-link
+# discovery and "out now" emails run through TRB's pre-save worker.
+# ---------------------------------------------------------------------------
+PRESAVE_LINK_PLATFORMS = ("spotify", "apple_music", "youtube_music", "amazon_music", "deezer", "tidal", "soundcloud")
+
+
+def _presave_module():
+    # server.py imports and configures the pre-save module at start-up, either as
+    # a package module or top-level, depending on how the app is launched.
+    import sys
+    for name in ("backend.presave_campaigns", "presave_campaigns"):
+        module = sys.modules.get(name)
+        if module is not None and getattr(module, "S", None) is not None:
+            return module
+    return None
+
+
+def presave_page_url(tenant: dict, slug: str) -> str:
+    return tenant_portal_url(tenant, f"p/{slug}")
+
+
+def _presave_artwork(release: dict) -> str:
+    module = _presave_module()
+    if module:
+        try:
+            return module.S.get_release_public_artwork_url(release) or ""
+        except Exception:
+            pass
+    return str(release.get("artwork_url") or "")
+
+
+async def _presave_slug(release: dict) -> str:
+    artist = (release.get("primary_artists") or ["release"])[0]
+    base = re.sub(r"[^a-z0-9]+", "-", f"{artist} {release.get('title') or ''}".lower()).strip("-")[:56] or "release"
+    for attempt in range(6):
+        slug = base if attempt == 0 else f"{base}-{secrets.token_hex(2)}"
+        if not await db.presave_campaigns.find_one({"slug": slug}, {"_id": 1}):
+            return slug
+    return f"{base}-{secrets.token_hex(4)}"
+
+
+async def ensure_release_presave(tenant_id: str, release_id: str) -> Optional[dict]:
+    """Create the release's pre-save page once; safe to call again."""
+    existing = await db.presave_campaigns.find_one({"release_id": release_id, "distrogrid_tenant_id": tenant_id})
+    if existing:
+        return existing
+    release = await db.releases.find_one({"id": release_id, "distrogrid_tenant_id": tenant_id})
+    tenant = await db.distrogrid_tenants.find_one({"id": tenant_id})
+    if not release or not tenant or release.get("distrogrid_environment") == "test":
+        return None
+    release_date = str(release.get("release_date") or "")[:10]
+    if not _bulk_date(release_date):
+        return None
+    tracks = [track for track in (release.get("tracks") or []) if isinstance(track, dict)]
+    branding = tenant.get("branding") or {}
+    timestamp = now_iso()
+    for _ in range(3):
+        slug = await _presave_slug(release)
+        campaign = {
+            "id": str(uuid.uuid4()), "slug": slug, "owner_key": f"distrogrid:{tenant_id}",
+            "owner_user_id": release.get("distrogrid_submitter_id"), "distrogrid_tenant_id": tenant_id,
+            "release_id": release_id, "title": str(release.get("title") or "").strip(),
+            "artist_name": ", ".join(str(name) for name in (release.get("primary_artists") or []) if str(name).strip()) or "Artist",
+            "release_date": release_date, "upc": re.sub(r"\D", "", str(release.get("upc") or "")),
+            "isrc": str((tracks[0] if len(tracks) == 1 else {}).get("isrc") or "").upper(),
+            "artwork_url": _presave_artwork(release), "description": "", "platform_links": {},
+            "active": True, "rights_confirmed": True, "public_page_url": presave_page_url(tenant, slug),
+            "brand_name": branding.get("brand_name") or tenant.get("company_name") or "",
+            "created_at": timestamp, "updated_at": timestamp,
+        }
+        try:
+            await db.presave_campaigns.insert_one(campaign)
+        except DuplicateKeyError:
+            continue
+        await db.releases.update_one({"id": release_id}, {"$set": {"pre_save_url": campaign["public_page_url"], "trb_presave_campaign_id": campaign["id"], "trb_presave_campaign_slug": slug}})
+        return campaign
+    return None
+
+
+async def presave_stats(campaign: dict) -> dict:
+    signups = db.presave_campaign_signups
+    return {
+        "fans": await signups.count_documents({"campaign_id": campaign["id"]}),
+        "spotify_connected": await signups.count_documents({"campaign_id": campaign["id"], "refresh_token_encrypted": {"$exists": True}}),
+        "spotify_saved": await signups.count_documents({"campaign_id": campaign["id"], "spotify_saved_at": {"$exists": True}}),
+    }
+
+
+async def presave_summary(campaign: dict, tenant: dict) -> dict:
+    today = datetime.now(timezone.utc).date().isoformat()
+    return {
+        "id": campaign["id"], "slug": campaign["slug"], "release_id": campaign.get("release_id"), "title": campaign.get("title"),
+        "artist_name": campaign.get("artist_name"), "release_date": campaign.get("release_date"), "artwork_url": campaign.get("artwork_url"),
+        "description": campaign.get("description") or "", "active": bool(campaign.get("active")),
+        "platform_links": campaign.get("platform_links") or {}, "url": presave_page_url(tenant, campaign["slug"]),
+        "phase": "out_now" if campaign.get("release_date", "") <= today else "pre_save",
+        **(await presave_stats(campaign)),
+    }
+
+
+@router.get("/tenant/presaves")
+async def tenant_presaves(user=Depends(current_user)):
+    require_tenant_permission(user, "releases:view")
+    tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]}) or {}
+    query: dict[str, Any] = {"distrogrid_tenant_id": user["tenant_id"]}
+    if user.get("role") in ARTIST_ROLES:
+        own = await db.releases.find({"distrogrid_tenant_id": user["tenant_id"], "distrogrid_submitter_id": user["id"]}, {"id": 1}).to_list(5000)
+        query["release_id"] = {"$in": [row["id"] for row in own]}
+    campaigns = await db.presave_campaigns.find(query, {"_id": 0}).sort("release_date", -1).to_list(500)
+    data = [await presave_summary(campaign, tenant) for campaign in campaigns]
+    linked = {row["release_id"] for row in data}
+    eligible_query: dict[str, Any] = {"distrogrid_tenant_id": user["tenant_id"], "distrogrid_environment": {"$ne": "test"},
+                                      "distrogrid_label_status": {"$in": ["approved", "migrated"]}}
+    if user.get("role") in ARTIST_ROLES:
+        eligible_query["distrogrid_submitter_id"] = user["id"]
+    eligible = [
+        {"release_id": release["id"], "title": release.get("title"), "artists": release.get("primary_artists") or [], "release_date": release.get("release_date")}
+        for release in await db.releases.find(eligible_query, {"id": 1, "title": 1, "primary_artists": 1, "release_date": 1}).to_list(2000)
+        if release.get("id") not in linked
+    ]
+    module = _presave_module()
+    spotify_ready = bool(module and module.S.spotify_is_configured() and module.distrogrid_spotify_enabled())
+    return {"data": data, "available_releases": eligible[:200], "spotify_ready": spotify_ready,
+            "totals": {key: sum(row[key] for row in data) for key in ("fans", "spotify_connected", "spotify_saved")}}
+
+
+class PresaveCreate(BaseModel):
+    release_id: str = Field(min_length=1, max_length=120)
+
+
+class PresaveUpdate(BaseModel):
+    description: Optional[str] = Field(default=None, max_length=600)
+    active: Optional[bool] = None
+    platform_links: Optional[dict[str, str]] = None
+
+
+@router.post("/tenant/presaves", status_code=201)
+async def create_tenant_presave(payload: PresaveCreate, user=Depends(current_user)):
+    require_tenant_permission(user, "releases:view")
+    query = {"id": payload.release_id, "distrogrid_tenant_id": user["tenant_id"]}
+    if user.get("role") in ARTIST_ROLES:
+        query["distrogrid_submitter_id"] = user["id"]
+    elif not has_tenant_permission(user, "releases:approve"):
+        raise HTTPException(403, "Release approval permission required")
+    release = await db.releases.find_one(query)
+    if not release:
+        raise HTTPException(404, "Release not found")
+    if release.get("distrogrid_label_status") not in {"approved", "migrated"}:
+        raise HTTPException(409, "A pre-save page is made once the label approves the release")
+    campaign = await ensure_release_presave(user["tenant_id"], payload.release_id)
+    if not campaign:
+        raise HTTPException(422, "Add a release date before creating a pre-save page")
+    tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]}) or {}
+    return await presave_summary(campaign, tenant)
+
+
+@router.patch("/tenant/presaves/{campaign_id}")
+async def update_tenant_presave(campaign_id: str, payload: PresaveUpdate, request: Request, user=Depends(current_user)):
+    require_label_staff(user)
+    campaign = await db.presave_campaigns.find_one({"id": campaign_id, "distrogrid_tenant_id": user["tenant_id"]})
+    if not campaign:
+        raise HTTPException(404, "Pre-save page not found")
+    changes: dict[str, Any] = {}
+    if payload.description is not None:
+        changes["description"] = payload.description.strip()
+    if payload.active is not None:
+        changes["active"] = payload.active
+    if payload.platform_links is not None:
+        module = _presave_module()
+        links = {key: value.strip() for key, value in payload.platform_links.items() if key in PRESAVE_LINK_PLATFORMS and value and value.strip()}
+        changes["platform_links"] = module.store_links(links) if module else links
+    if changes:
+        changes["updated_at"] = now_iso()
+        await db.presave_campaigns.update_one({"id": campaign_id}, {"$set": changes})
+        await audit(action="presave.updated", actor=user["id"], tenant_id=user["tenant_id"], target=campaign_id, after={key: value for key, value in changes.items() if key != "updated_at"}, request_id=request.headers.get("x-request-id"))
+    tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]}) or {}
+    return await presave_summary({**campaign, **changes}, tenant)
+
+
+@router.get("/tenant/presaves/{campaign_id}/fans.csv")
+async def tenant_presave_fans(campaign_id: str, user=Depends(current_user)):
+    require_label_staff(user)
+    campaign = await db.presave_campaigns.find_one({"id": campaign_id, "distrogrid_tenant_id": user["tenant_id"]})
+    if not campaign:
+        raise HTTPException(404, "Pre-save page not found")
+    rows = await db.presave_campaign_signups.find({"campaign_id": campaign_id}, {"_id": 0}).sort("created_at", 1).to_list(None)
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["email", "signed_up_at", "spotify_pre_save", "saved_on_spotify_at", "notify_on"])
+    for row in rows:
+        writer.writerow(csv_safe_row([row.get("email"), row.get("created_at"), "yes" if row.get("refresh_token_encrypted") else "no",
+                         row.get("spotify_saved_at") or "", ", ".join(row.get("notification_platforms") or [])]))
+    name = re.sub(r"[^a-z0-9-]+", "-", campaign.get("slug") or "fans")
+    return Response(out.getvalue(), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}-fans.csv"'})
+
+
+async def public_presave_campaign(slug: str) -> tuple[dict, dict]:
+    campaign = await db.presave_campaigns.find_one({"slug": slug.lower(), "active": True, "distrogrid_tenant_id": {"$exists": True}})
+    tenant = await db.distrogrid_tenants.find_one({"id": (campaign or {}).get("distrogrid_tenant_id")}) if campaign else None
+    if not campaign or not tenant or tenant.get("status") != "active":
+        raise HTTPException(404, "This page isn’t available")
+    return campaign, tenant
+
+
+class PresaveFanSignup(BaseModel):
+    email: EmailStr
+    platforms: list[str] = Field(default_factory=list, max_length=10)
+
+
+class PresaveSpotifyStart(BaseModel):
+    email: EmailStr
+    consent: bool = False
+
+
+@router.get("/public/presave/{slug}")
+async def public_presave(slug: str):
+    campaign, tenant = await public_presave_campaign(slug)
+    branding = tenant.get("branding") or {}
+    today = datetime.now(timezone.utc).date().isoformat()
+    upcoming = campaign.get("release_date", "") > today
+    module = _presave_module()
+    links = campaign.get("platform_links") or {}
+    return {
+        "slug": campaign["slug"], "title": campaign.get("title"), "artist_name": campaign.get("artist_name"),
+        "release_date": campaign.get("release_date"), "artwork_url": campaign.get("artwork_url"),
+        "description": campaign.get("description") or "", "platform_links": {key: links[key] for key in PRESAVE_LINK_PLATFORMS if links.get(key)},
+        "phase": "pre_save" if upcoming else "out_now",
+        "spotify_presave_available": bool(upcoming and module and module.S.spotify_is_configured() and not module.spotify_paused(campaign)),
+        "brand": {"name": branding.get("brand_name") or tenant.get("company_name"), "logo_url": branding.get("logo_url"),
+                  "primary_color": branding.get("primary_color"), "accent_color": branding.get("accent_color"),
+                  "support_email": branding.get("support_email")},
+        "url": presave_page_url(tenant, campaign["slug"]),
+    }
+
+
+@router.post("/public/presave/{slug}/signup")
+async def public_presave_signup(slug: str, payload: PresaveFanSignup):
+    campaign, _tenant = await public_presave_campaign(slug)
+    platforms = [platform for platform in dict.fromkeys(payload.platforms) if platform in PRESAVE_LINK_PLATFORMS]
+    email = str(payload.email).lower()
+    update: dict[str, Any] = {"$setOnInsert": {"id": str(uuid.uuid4()), "campaign_id": campaign["id"], "email": email, "created_at": now_iso(), "source": "distrogrid"}}
+    if platforms:
+        update["$set"] = {"notification_platforms": platforms}
+    await db.presave_campaign_signups.update_one({"campaign_id": campaign["id"], "email": email}, update, upsert=True)
+    return {"message": "You’re on the list. We’ll email you the moment it’s out."}
+
+
+@router.post("/public/presave/{slug}/spotify")
+async def public_presave_spotify(slug: str, payload: PresaveSpotifyStart):
+    campaign, _tenant = await public_presave_campaign(slug)
+    module = _presave_module()
+    if not module or module.spotify_paused(campaign):
+        raise HTTPException(503, "Spotify pre-save is temporarily unavailable")
+    return await module.campaign_spotify_start(campaign["slug"], module.SpotifyFanInput(email=payload.email, consent=payload.consent))
 
 
 @router.get("/tenant/activity")
@@ -3235,6 +4600,608 @@ async def process_webhook_outbox() -> None:
             await db.distrogrid_webhooks.update_one({"id": hook["id"]}, {"$inc": {"failure_count": 1}})
 
 
+# ---------------------------------------------------------------------------
+# Stripe subscription billing for DistroGrid labels.
+#
+# Prices are created in Stripe from PORTAL_PLANS / API_PLANS using stable
+# lookup keys, so changing a plan price in code moves the lookup key to a new
+# Stripe price on the next provision (existing subscribers keep their price
+# until an admin changes their plan).  Subscription state is written by the
+# signed webhook and refreshed on demand, so the admin panel never depends on a
+# single delivered event.
+# ---------------------------------------------------------------------------
+DISTROGRID_PUBLIC_ORIGIN = os.environ.get("DISTROGRID_PUBLIC_ORIGIN", "https://distrogrid.therecordbase.com").rstrip("/")
+STRIPE_WEBHOOK_EVENTS = [
+    "checkout.session.completed", "customer.subscription.created", "customer.subscription.updated",
+    "customer.subscription.deleted", "invoice.paid", "invoice.payment_failed",
+]
+LIVE_SUBSCRIPTION_STATUSES = {"active", "trialing", "past_due", "unpaid", "incomplete"}
+
+
+class BillingCheckoutRequest(BaseModel):
+    billing_cycle: Literal["monthly", "annual"] = "monthly"
+
+
+class AdminBillingPlanChange(BaseModel):
+    portal_plan: Optional[Literal["starter", "pro", "scale", "enterprise"]] = None
+    api_plan: Optional[Literal["launch", "growth", "scale", "enterprise"]] = None
+    billing_cycle: Literal["monthly", "annual"] = "monthly"
+    reason: str = Field(min_length=3, max_length=1000)
+
+
+class AdminBillingCancel(BaseModel):
+    at_period_end: bool = True
+    reason: str = Field(min_length=3, max_length=1000)
+
+
+class AdminBillingUpdate(BaseModel):
+    billing_email: Optional[EmailStr] = None
+    billing_exempt: Optional[bool] = None
+    reason: str = Field(min_length=3, max_length=1000)
+
+
+def _stripe_key() -> str:
+    key = stripe.api_key or os.environ.get("STRIPE_API_KEY") or ""
+    if key and not stripe.api_key:
+        stripe.api_key = key
+    return key
+
+
+def _stripe_mode() -> Optional[str]:
+    key = _stripe_key()
+    if not key:
+        return None
+    return "live" if "_live_" in key else "test"
+
+
+async def _stripe(call, **params):
+    if not _stripe_key():
+        raise HTTPException(503, "Stripe is not configured on the server. Set STRIPE_API_KEY.")
+    try:
+        return await asyncio.to_thread(call, **params)
+    except stripe.StripeError as exc:
+        message = getattr(exc, "user_message", None) or str(exc) or "Stripe rejected the request"
+        raise HTTPException(502, f"Stripe: {message}") from exc
+
+
+def plan_price_cents(product: str, plan_key: Optional[str], cycle: str) -> Optional[int]:
+    plans = PORTAL_PLANS if product == "portal" else API_PLANS
+    plan = plans.get(plan_key or "") or {}
+    amount = plan.get("annual" if cycle == "annual" else "monthly")
+    return None if amount is None else int(round(float(amount) * 100))
+
+
+def stripe_lookup_key(product: str, plan_key: str, cycle: str) -> str:
+    return f"distrogrid_{product}_{plan_key}_{cycle}"
+
+
+def monthly_value_cents(tenant: dict) -> int:
+    """Monthly recurring revenue for one tenant at list price."""
+    if tenant.get("billing_exempt") or tenant.get("subscription_status") not in {"active", "trialing", "past_due"}:
+        return 0
+    cycle = tenant.get("billing_cycle") or "monthly"
+    total = 0
+    for product, key in (("portal", tenant.get("portal_plan")), ("api", tenant.get("api_plan"))):
+        cents = plan_price_cents(product, key, cycle)
+        if cents:
+            total += cents if cycle == "monthly" else round(cents / 12)
+    return total
+
+
+async def _stripe_settings() -> dict:
+    return await db.distrogrid_settings.find_one({"_id": "stripe"}) or {}
+
+
+async def ensure_stripe_price(product: str, plan_key: str, cycle: str) -> str:
+    cents = plan_price_cents(product, plan_key, cycle)
+    if cents is None:
+        raise HTTPException(409, "Enterprise pricing is arranged directly with The Record Base")
+    key = stripe_lookup_key(product, plan_key, cycle)
+    found = await _stripe(stripe.Price.list, lookup_keys=[key], active=True, limit=1)
+    existing = (found.get("data") or [None])[0]
+    if existing and existing.get("unit_amount") == cents and existing.get("currency") == "usd":
+        return existing["id"]
+    plan = (PORTAL_PLANS if product == "portal" else API_PLANS)[plan_key]
+    product_slot = f"{product}_{plan_key}"
+    product_id = ((await _stripe_settings()).get("products") or {}).get(product_slot)
+    for attempt in range(2):
+        if not product_id:
+            created = await _stripe(stripe.Product.create, name=f"DistroGrid {plan['name']}{' portal' if product == 'portal' else ''}",
+                                    metadata={"distrogrid_product": product, "distrogrid_plan": plan_key})
+            product_id = created["id"]
+            await db.distrogrid_settings.update_one({"_id": "stripe"}, {"$set": {f"products.{product_slot}": product_id}}, upsert=True)
+        try:
+            price = await _stripe(stripe.Price.create, product=product_id, currency="usd", unit_amount=cents,
+                                  recurring={"interval": "year" if cycle == "annual" else "month"},
+                                  lookup_key=key, transfer_lookup_key=True,
+                                  metadata={"distrogrid_product": product, "distrogrid_plan": plan_key, "billing_cycle": cycle})
+            return price["id"]
+        except HTTPException:
+            if attempt:
+                raise
+            product_id = None  # The stored product was removed in Stripe; create a fresh one.
+    raise HTTPException(502, "Stripe price could not be created")
+
+
+async def ensure_stripe_customer(tenant: dict) -> str:
+    if tenant.get("stripe_customer_id"):
+        return tenant["stripe_customer_id"]
+    owner = await db.distrogrid_users.find_one({"tenant_id": tenant["id"], "role": "owner", "status": "active"}) or {}
+    email = tenant.get("billing_email") or owner.get("email")
+    customer = await _stripe(stripe.Customer.create, name=tenant.get("company_name"), email=email,
+                             metadata={"distrogrid_tenant_id": tenant["id"]})
+    await db.distrogrid_tenants.update_one({"id": tenant["id"]}, {"$set": {"stripe_customer_id": customer["id"], "billing_email": email, "updated_at": now_iso()}})
+    tenant["stripe_customer_id"] = customer["id"]
+    return customer["id"]
+
+
+async def subscription_line_items(tenant: dict, cycle: str) -> list[dict]:
+    items = []
+    for product, key in (("portal", tenant.get("portal_plan")), ("api", tenant.get("api_plan"))):
+        if key and plan_price_cents(product, key, cycle) is not None:
+            items.append({"price": await ensure_stripe_price(product, key, cycle), "quantity": 1})
+    if not items:
+        raise HTTPException(409, "This account has no self-serve plan to bill. Enterprise billing is arranged directly with The Record Base.")
+    return items
+
+
+def tenant_billing_url(tenant: dict) -> str:
+    domain = tenant.get("primary_domain")
+    verified = {item.get("hostname") for item in (tenant.get("domains") or []) if item.get("status") == "verified"}
+    if domain and domain in verified:
+        return f"https://{domain}/admin/workspace/billing"
+    if tenant.get("portal_slug"):
+        return f"{DISTROGRID_PUBLIC_ORIGIN}/{tenant['portal_slug']}/admin/workspace/billing"
+    return f"{DISTROGRID_PUBLIC_ORIGIN}/admin/workspace/billing"
+
+
+async def create_billing_checkout(tenant: dict, cycle: str) -> str:
+    if tenant.get("stripe_subscription_id") and tenant.get("subscription_status") in LIVE_SUBSCRIPTION_STATUSES:
+        raise HTTPException(409, "This account already has a subscription. Use Manage billing to change cards or invoices.")
+    customer = await ensure_stripe_customer(tenant)
+    items = await subscription_line_items(tenant, cycle)
+    base = tenant_billing_url(tenant)
+    metadata = {"distrogrid_tenant_id": tenant["id"], "billing_cycle": cycle}
+    session = await _stripe(stripe.checkout.Session.create, mode="subscription", customer=customer, line_items=items,
+                            success_url=f"{base}?billing=success", cancel_url=f"{base}?billing=cancelled",
+                            client_reference_id=tenant["id"], metadata=metadata, subscription_data={"metadata": metadata},
+                            allow_promotion_codes=True)
+    await db.distrogrid_tenants.update_one({"id": tenant["id"]}, {"$set": {"billing_cycle": cycle, "updated_at": now_iso()}})
+    return session["url"]
+
+
+def _iso_from_unix(value: Any) -> Optional[str]:
+    try:
+        return datetime.fromtimestamp(int(value), tz=timezone.utc).isoformat() if value else None
+    except (TypeError, ValueError):
+        return None
+
+
+async def sync_tenant_subscription(tenant: dict) -> dict:
+    subscription = None
+    if tenant.get("stripe_subscription_id"):
+        try:
+            subscription = await _stripe(stripe.Subscription.retrieve, id=tenant["stripe_subscription_id"])
+        except HTTPException:
+            subscription = None
+    if not subscription and tenant.get("stripe_customer_id"):
+        listing = await _stripe(stripe.Subscription.list, customer=tenant["stripe_customer_id"], status="all", limit=1)
+        subscription = (listing.get("data") or [None])[0]
+    update: dict[str, Any] = {"billing_synced_at": now_iso()}
+    if subscription:
+        items = ((subscription.get("items") or {}).get("data") or [{}])
+        first = items[0] or {}
+        interval = ((first.get("price") or {}).get("recurring") or {}).get("interval")
+        update.update({
+            "stripe_subscription_id": subscription["id"], "subscription_status": subscription.get("status"),
+            "cancel_at_period_end": bool(subscription.get("cancel_at_period_end")),
+            "current_period_end": _iso_from_unix(subscription.get("current_period_end") or first.get("current_period_end")),
+            "billing_cycle": "annual" if interval == "year" else "monthly" if interval == "month" else tenant.get("billing_cycle"),
+        })
+    await db.distrogrid_tenants.update_one({"id": tenant["id"]}, {"$set": update})
+    return {**tenant, **update}
+
+
+async def tenant_invoices(tenant: dict, limit: int = 12) -> list[dict]:
+    if not tenant.get("stripe_customer_id"):
+        return []
+    listing = await _stripe(stripe.Invoice.list, customer=tenant["stripe_customer_id"], limit=limit)
+    return [{
+        "id": row.get("id"), "number": row.get("number"), "status": row.get("status"), "currency": row.get("currency"),
+        "amount_due": row.get("amount_due"), "amount_paid": row.get("amount_paid"), "created": _iso_from_unix(row.get("created")),
+        "hosted_invoice_url": row.get("hosted_invoice_url"), "invoice_pdf": row.get("invoice_pdf"),
+    } for row in (listing.get("data") or [])]
+
+
+def billing_view(tenant: dict) -> dict:
+    return {key: tenant.get(key) for key in (
+        "portal_plan", "api_plan", "billing_cycle", "subscription_status", "current_period_end", "cancel_at_period_end",
+        "billing_email", "billing_exempt", "stripe_customer_id", "stripe_subscription_id", "billing_synced_at",
+    )} | {"monthly_value_cents": monthly_value_cents(tenant)}
+
+
+def plan_prices_view(tenant: dict) -> dict:
+    return {cycle: {
+        "portal": plan_price_cents("portal", tenant.get("portal_plan"), cycle),
+        "api": plan_price_cents("api", tenant.get("api_plan"), cycle),
+    } for cycle in ("monthly", "annual")}
+
+
+@router.get("/tenant/billing")
+async def tenant_billing(user=Depends(current_user)):
+    require_tenant_permission(user, "billing:view")
+    tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]})
+    if not tenant:
+        raise HTTPException(404, "DistroGrid tenant not found")
+    sync_error = None; invoices: list[dict] = []
+    if _stripe_key() and tenant.get("stripe_customer_id"):
+        try:
+            tenant = await sync_tenant_subscription(tenant)
+            invoices = await tenant_invoices(tenant)
+        except HTTPException as exc:
+            sync_error = exc.detail
+    return {**billing_view(tenant), "prices": plan_prices_view(tenant), "invoices": invoices, "stripe_ready": bool(_stripe_key()),
+            "can_manage": user.get("role") in {"owner", "admin"}, "sync_error": sync_error,
+            "plan_options": portal_plan_options(), "usage": await tenant_plan_usage(tenant),
+            "can_change_plan": tenant.get("portal_plan") in SELF_SERVE_PORTAL_PLANS and not tenant.get("billing_exempt")}
+
+
+@router.post("/tenant/billing/checkout")
+async def tenant_billing_checkout(payload: BillingCheckoutRequest, request: Request, user=Depends(require_tenant_roles("owner", "admin"))):
+    tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]})
+    if not tenant:
+        raise HTTPException(404, "DistroGrid tenant not found")
+    if tenant.get("billing_exempt"):
+        raise HTTPException(409, "Billing for this account is handled directly by The Record Base")
+    url = await create_billing_checkout(tenant, payload.billing_cycle)
+    await audit(action="billing.checkout_started", actor=user["id"], tenant_id=tenant["id"], after={"billing_cycle": payload.billing_cycle}, request_id=request.headers.get("x-request-id"))
+    return {"url": url}
+
+
+@router.post("/tenant/billing/portal")
+async def tenant_billing_portal(user=Depends(require_tenant_roles("owner", "admin"))):
+    tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]})
+    if not tenant or not tenant.get("stripe_customer_id"):
+        raise HTTPException(409, "Start a subscription before managing billing")
+    session = await _stripe(stripe.billing_portal.Session.create, customer=tenant["stripe_customer_id"], return_url=tenant_billing_url(tenant))
+    return {"url": session["url"]}
+
+
+SELF_SERVE_PORTAL_PLANS = ("starter", "pro", "scale")
+PLAN_CHANGE_STATUSES = {"active", "trialing"}
+
+
+class TenantPlanChange(BaseModel):
+    portal_plan: Literal["starter", "pro", "scale"]
+    billing_cycle: Literal["monthly", "annual"]
+
+
+async def tenant_plan_usage(tenant: dict) -> dict:
+    tenant_id = tenant["id"]
+    return {
+        "artists": await db.distrogrid_artists.count_documents({"tenant_id": tenant_id, "status": {"$ne": "inactive"}}),
+        "staff": await db.distrogrid_users.count_documents({"tenant_id": tenant_id, "role": {"$in": list(STAFF_ROLES)}, "status": "active"}),
+        "releases_this_year": await portal_releases_used(tenant_id),
+    }
+
+
+def portal_plan_options() -> list[dict]:
+    return [{
+        "key": key, "name": PORTAL_PLANS[key]["name"],
+        "prices": {cycle: plan_price_cents("portal", key, cycle) for cycle in ("monthly", "annual")},
+        "limits": {"artists": PORTAL_PLANS[key].get("artists"), "staff": PORTAL_PLANS[key].get("staff"), "releases_per_year": PORTAL_PLANS[key].get("submissions")},
+    } for key in SELF_SERVE_PORTAL_PLANS]
+
+
+def plan_downgrade_blockers(tenant: dict, plan_key: str, usage: dict) -> list[str]:
+    """What must be removed before moving to a smaller plan."""
+    plan = PORTAL_PLANS[plan_key]; name = plan["name"]; problems = []
+    artists = tenant.get("artist_limit") if tenant.get("artist_limit") is not None else plan.get("artists")
+    if artists is not None and usage["artists"] > artists:
+        problems.append(f"{name} allows {artists:,} active artists and you have {usage['artists']:,}. Deactivate {usage['artists'] - artists:,} first.")
+    if plan.get("staff") is not None and usage["staff"] > plan["staff"]:
+        problems.append(f"{name} allows {plan['staff']:,} staff accounts and you have {usage['staff']:,}. Remove {usage['staff'] - plan['staff']:,} first.")
+    releases = tenant.get("release_limit") if tenant.get("release_limit") is not None else plan.get("submissions")
+    if releases is not None and usage["releases_this_year"] > releases:
+        problems.append(f"{name} includes {releases:,} releases a year and you've already sent {usage['releases_this_year']:,} this year.")
+    return problems
+
+
+@router.post("/tenant/billing/plan")
+async def tenant_billing_change_plan(payload: TenantPlanChange, request: Request, user=Depends(require_tenant_roles("owner", "admin"))):
+    """Self-serve upgrade or downgrade between Starter, Pro and Scale.
+
+    Upgrades are charged now (prorated) and only apply if the card pays;
+    downgrades take effect now and the unused time is credited on the next invoice.
+    """
+    tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]})
+    if not tenant:
+        raise HTTPException(404, "DistroGrid tenant not found")
+    if tenant.get("billing_exempt"):
+        raise HTTPException(409, "Billing for this account is handled directly by The Record Base")
+    current_plan = tenant.get("portal_plan")
+    if current_plan not in SELF_SERVE_PORTAL_PLANS:
+        raise HTTPException(409, "Enterprise plans are changed by The Record Base. Contact your TRB representative.")
+    current_cycle = tenant.get("billing_cycle") or "monthly"
+    if payload.portal_plan == current_plan and payload.billing_cycle == current_cycle:
+        raise HTTPException(409, "You're already on this plan")
+    live = bool(tenant.get("stripe_subscription_id")) and tenant.get("subscription_status") in LIVE_SUBSCRIPTION_STATUSES
+    if live and tenant.get("subscription_status") not in PLAN_CHANGE_STATUSES:
+        raise HTTPException(409, "Update your payment method before changing plans")
+    usage = await tenant_plan_usage(tenant)
+    blockers = plan_downgrade_blockers(tenant, payload.portal_plan, usage)
+    if blockers:
+        raise HTTPException(409, " ".join(blockers))
+    changed = {**tenant, "portal_plan": payload.portal_plan}
+    old_value = (plan_price_cents("portal", current_plan, current_cycle) or 0) * (12 if current_cycle == "monthly" else 1)
+    new_value = (plan_price_cents("portal", payload.portal_plan, payload.billing_cycle) or 0) * (12 if payload.billing_cycle == "monthly" else 1)
+    upgrade = new_value > old_value
+    if live:
+        items = await subscription_line_items(changed, payload.billing_cycle)
+        subscription = await _stripe(stripe.Subscription.retrieve, id=tenant["stripe_subscription_id"])
+        removed = [{"id": item["id"], "deleted": True} for item in ((subscription.get("items") or {}).get("data") or [])]
+        # Stripe bills right away when the interval changes, so treat that like an upgrade:
+        # charge now and leave the subscription untouched if the card is declined.
+        charge_now = upgrade or payload.billing_cycle != current_cycle
+        extra = {"proration_behavior": "always_invoice", "payment_behavior": "error_if_incomplete"} if charge_now else {"proration_behavior": "create_prorations"}
+        await _stripe(stripe.Subscription.modify, id=tenant["stripe_subscription_id"], items=[*removed, *items], **extra)
+    update = {"portal_plan": payload.portal_plan, "billing_cycle": payload.billing_cycle, "updated_at": now_iso()}
+    await db.distrogrid_tenants.update_one({"id": tenant["id"]}, {"$set": update})
+    tenant = {**tenant, **update}
+    if live:
+        tenant = await sync_tenant_subscription(tenant)
+    await audit(action="billing.plan_changed", actor=user["id"], tenant_id=tenant["id"],
+                before={"portal_plan": current_plan, "billing_cycle": current_cycle}, after=update, request_id=request.headers.get("x-request-id"))
+    return {**billing_view(tenant), "prices": plan_prices_view(tenant), "entitlements": tenant_entitlements(tenant), "upgrade": upgrade}
+
+
+class TenantBillingCancel(BaseModel):
+    reason: Optional[str] = Field(default=None, max_length=1000)
+
+
+@router.post("/tenant/billing/cancel")
+async def tenant_billing_cancel(payload: TenantBillingCancel, request: Request, user=Depends(require_tenant_roles("owner", "admin"))):
+    """Cancel at the end of the paid period; the portal stays open until then."""
+    tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]})
+    if not tenant or not tenant.get("stripe_subscription_id") or tenant.get("subscription_status") in {None, "canceled", "incomplete_expired"}:
+        raise HTTPException(409, "There is no active subscription to cancel")
+    if tenant.get("billing_exempt"):
+        raise HTTPException(409, "Billing for this account is handled directly by The Record Base")
+    extra = {"cancellation_details": {"comment": payload.reason[:500]}} if payload.reason else {}
+    await _stripe(stripe.Subscription.modify, id=tenant["stripe_subscription_id"], cancel_at_period_end=True, **extra)
+    tenant = await sync_tenant_subscription(tenant)
+    await audit(action="billing.subscription_cancelled", actor=user["id"], tenant_id=tenant["id"], after={"at_period_end": True}, reason=payload.reason, request_id=request.headers.get("x-request-id"))
+    return billing_view(tenant)
+
+
+@router.post("/tenant/billing/resume")
+async def tenant_billing_resume(request: Request, user=Depends(require_tenant_roles("owner", "admin"))):
+    tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]})
+    if not tenant or not tenant.get("stripe_subscription_id") or not tenant.get("cancel_at_period_end"):
+        raise HTTPException(409, "This subscription is not scheduled to cancel")
+    await _stripe(stripe.Subscription.modify, id=tenant["stripe_subscription_id"], cancel_at_period_end=False)
+    tenant = await sync_tenant_subscription(tenant)
+    await audit(action="billing.subscription_resumed", actor=user["id"], tenant_id=tenant["id"], request_id=request.headers.get("x-request-id"))
+    return billing_view(tenant)
+
+
+async def _stripe_webhook_secret() -> Optional[str]:
+    configured = os.environ.get("DISTROGRID_STRIPE_WEBHOOK_SECRET")
+    if configured:
+        return configured
+    ciphertext = ((await _stripe_settings()).get("webhook") or {}).get("secret_ciphertext")
+    if ciphertext and _credential_decryptor:
+        try:
+            return _credential_decryptor(ciphertext)
+        except Exception:
+            return None
+    return None
+
+
+@router.post("/stripe/webhook")
+async def distrogrid_stripe_webhook(request: Request):
+    secret = await _stripe_webhook_secret()
+    if not secret:
+        raise HTTPException(503, "DistroGrid Stripe webhook is not configured")
+    payload = await request.body()
+    try:
+        event = stripe.Webhook.construct_event(payload, request.headers.get("stripe-signature", ""), secret)
+    except Exception as exc:
+        raise HTTPException(400, "Invalid Stripe signature") from exc
+    try:
+        await db.distrogrid_stripe_events.insert_one({"_id": event["id"], "type": event["type"], "received_at": now_iso()})
+    except DuplicateKeyError:
+        return {"received": True, "duplicate": True}
+    try:
+        return await _apply_stripe_event(event)
+    except Exception:
+        # Let Stripe's retry reprocess the event instead of dropping it as a duplicate.
+        await db.distrogrid_stripe_events.delete_one({"_id": event["id"]})
+        raise
+
+
+async def _apply_stripe_event(event) -> dict:
+    obj = event["data"]["object"]
+    metadata = obj.get("metadata") or {}
+    tenant_id = metadata.get("distrogrid_tenant_id") or obj.get("client_reference_id")
+    tenant = await db.distrogrid_tenants.find_one({"id": tenant_id}) if tenant_id else None
+    if not tenant and obj.get("customer"):
+        tenant = await db.distrogrid_tenants.find_one({"stripe_customer_id": obj.get("customer")})
+    if not tenant:
+        return {"received": True, "ignored": True}
+    update: dict[str, Any] = {}
+    if event["type"] == "checkout.session.completed":
+        update.update({"stripe_customer_id": obj.get("customer") or tenant.get("stripe_customer_id"), "stripe_subscription_id": obj.get("subscription") or tenant.get("stripe_subscription_id")})
+    elif event["type"].startswith("customer.subscription."):
+        update["stripe_subscription_id"] = obj.get("id")
+    elif event["type"].startswith("invoice."):
+        update["last_invoice"] = {"id": obj.get("id"), "status": obj.get("status"), "amount_paid": obj.get("amount_paid"), "amount_due": obj.get("amount_due"),
+                                  "hosted_invoice_url": obj.get("hosted_invoice_url"), "event": event["type"], "at": now_iso()}
+    if update:
+        await db.distrogrid_tenants.update_one({"id": tenant["id"]}, {"$set": update})
+        tenant = {**tenant, **update}
+    tenant = await sync_tenant_subscription(tenant)
+    await audit(action=f"billing.{event['type']}", actor="stripe", tenant_id=tenant["id"], target=obj.get("id"), after={"subscription_status": tenant.get("subscription_status")})
+    return {"received": True}
+
+
+@router.get("/admin/billing/stripe")
+async def admin_stripe_status(request: Request):
+    await require_admin(request, "distrogrid_billing")
+    settings = await _stripe_settings()
+    webhook = settings.get("webhook") or {}
+    status: dict[str, Any] = {
+        "configured": bool(_stripe_key()), "mode": _stripe_mode(), "account": None, "error": None,
+        "webhook": {"configured": bool(await _stripe_webhook_secret()), "url": f"{DISTROGRID_PUBLIC_ORIGIN}/api/distrogrid/stripe/webhook",
+                    "endpoint_id": webhook.get("endpoint_id"), "created_at": webhook.get("created_at"), "events": STRIPE_WEBHOOK_EVENTS},
+        "prices": [],
+    }
+    expected = [(product, key, cycle) for product, plans in (("portal", PORTAL_PLANS), ("api", API_PLANS)) for key in plans for cycle in ("monthly", "annual") if plan_price_cents(product, key, cycle) is not None]
+    if not status["configured"]:
+        status["prices"] = [{"product": p, "plan": k, "cycle": c, "amount_cents": plan_price_cents(p, k, c), "status": "not_checked"} for p, k, c in expected]
+        return status
+    try:
+        account = await _stripe(stripe.Account.retrieve)
+        status["account"] = {"id": account.get("id"), "name": (account.get("settings") or {}).get("dashboard", {}).get("display_name") or account.get("business_profile", {}).get("name") or account.get("email")}
+        keys = [stripe_lookup_key(p, k, c) for p, k, c in expected]
+        by_key = {}
+        for start in range(0, len(keys), 10):  # Stripe accepts at most 10 lookup keys per request.
+            found = await _stripe(stripe.Price.list, lookup_keys=keys[start:start + 10], active=True, limit=100)
+            by_key.update({row.get("lookup_key"): row for row in (found.get("data") or [])})
+        for p, k, c in expected:
+            row = by_key.get(stripe_lookup_key(p, k, c)); cents = plan_price_cents(p, k, c)
+            status["prices"].append({"product": p, "plan": k, "cycle": c, "amount_cents": cents, "price_id": (row or {}).get("id"),
+                                     "status": "ready" if row and row.get("unit_amount") == cents else "outdated" if row else "missing"})
+    except HTTPException as exc:
+        status["error"] = exc.detail
+    return status
+
+
+@router.post("/admin/billing/stripe/provision")
+async def admin_stripe_provision(request: Request):
+    admin = await require_admin(request, "distrogrid_billing")
+    created = {}
+    for product, plans in (("portal", PORTAL_PLANS), ("api", API_PLANS)):
+        for key in plans:
+            for cycle in ("monthly", "annual"):
+                if plan_price_cents(product, key, cycle) is not None:
+                    created[stripe_lookup_key(product, key, cycle)] = await ensure_stripe_price(product, key, cycle)
+    await audit(action="billing.stripe_prices_provisioned", actor=str(admin.get("_id") or admin.get("id")), after={"prices": len(created)})
+    return {"prices": created}
+
+
+@router.post("/admin/billing/stripe/webhook")
+async def admin_stripe_webhook_setup(request: Request):
+    admin = await require_admin(request, "distrogrid_billing")
+    if not _credential_encryptor:
+        raise HTTPException(503, "Secure credential storage is not configured on the server")
+    previous = ((await _stripe_settings()).get("webhook") or {}).get("endpoint_id")
+    if previous:
+        try:
+            await _stripe(stripe.WebhookEndpoint.delete, sid=previous)
+        except HTTPException:
+            pass
+    endpoint = await _stripe(stripe.WebhookEndpoint.create, url=f"{DISTROGRID_PUBLIC_ORIGIN}/api/distrogrid/stripe/webhook",
+                             enabled_events=STRIPE_WEBHOOK_EVENTS, description="DistroGrid label subscriptions")
+    await db.distrogrid_settings.update_one({"_id": "stripe"}, {"$set": {"webhook": {
+        "endpoint_id": endpoint["id"], "secret_ciphertext": _credential_encryptor(endpoint["secret"]), "created_at": now_iso(),
+    }}}, upsert=True)
+    await audit(action="billing.stripe_webhook_configured", actor=str(admin.get("_id") or admin.get("id")), target=endpoint["id"])
+    return {"endpoint_id": endpoint["id"], "url": endpoint.get("url")}
+
+
+async def _admin_billing_tenant(tenant_id: str) -> dict:
+    tenant = await db.distrogrid_tenants.find_one({"id": tenant_id})
+    if not tenant:
+        raise HTTPException(404, "DistroGrid tenant not found")
+    return tenant
+
+
+@router.post("/admin/tenants/{tenant_id}/billing/checkout-link")
+async def admin_billing_checkout_link(tenant_id: str, payload: BillingCheckoutRequest, request: Request):
+    admin = await require_admin(request, "distrogrid_billing")
+    tenant = await _admin_billing_tenant(tenant_id)
+    url = await create_billing_checkout(tenant, payload.billing_cycle)
+    await audit(action="billing.checkout_link_created", actor=str(admin.get("_id") or admin.get("id")), tenant_id=tenant_id, after={"billing_cycle": payload.billing_cycle})
+    return {"url": url}
+
+
+@router.post("/admin/tenants/{tenant_id}/billing/sync")
+async def admin_billing_sync(tenant_id: str, request: Request):
+    await require_admin(request, "distrogrid_billing")
+    tenant = await sync_tenant_subscription(await _admin_billing_tenant(tenant_id))
+    return {**billing_view(tenant), "invoices": await tenant_invoices(tenant)}
+
+
+@router.post("/admin/tenants/{tenant_id}/billing/cancel")
+async def admin_billing_cancel(tenant_id: str, payload: AdminBillingCancel, request: Request):
+    admin = await require_admin(request, "distrogrid_billing")
+    tenant = await _admin_billing_tenant(tenant_id)
+    if not tenant.get("stripe_subscription_id"):
+        raise HTTPException(409, "This label has no Stripe subscription")
+    if payload.at_period_end:
+        await _stripe(stripe.Subscription.modify, id=tenant["stripe_subscription_id"], cancel_at_period_end=True)
+    else:
+        await _stripe(stripe.Subscription.cancel, subscription_exposed_id=tenant["stripe_subscription_id"])
+    tenant = await sync_tenant_subscription(tenant)
+    await audit(action="billing.subscription_cancelled", actor=str(admin.get("_id") or admin.get("id")), tenant_id=tenant_id, after={"at_period_end": payload.at_period_end}, reason=payload.reason)
+    return billing_view(tenant)
+
+
+@router.post("/admin/tenants/{tenant_id}/billing/resume")
+async def admin_billing_resume(tenant_id: str, request: Request):
+    admin = await require_admin(request, "distrogrid_billing")
+    tenant = await _admin_billing_tenant(tenant_id)
+    if not tenant.get("stripe_subscription_id") or not tenant.get("cancel_at_period_end"):
+        raise HTTPException(409, "This subscription is not scheduled to cancel")
+    await _stripe(stripe.Subscription.modify, id=tenant["stripe_subscription_id"], cancel_at_period_end=False)
+    tenant = await sync_tenant_subscription(tenant)
+    await audit(action="billing.subscription_resumed", actor=str(admin.get("_id") or admin.get("id")), tenant_id=tenant_id)
+    return billing_view(tenant)
+
+
+@router.post("/admin/tenants/{tenant_id}/billing/plan")
+async def admin_billing_change_plan(tenant_id: str, payload: AdminBillingPlanChange, request: Request):
+    """Change a label's plans; a live subscription is moved with proration."""
+    admin = await require_admin(request, "distrogrid_billing")
+    tenant = await _admin_billing_tenant(tenant_id)
+    if not payload.portal_plan and not payload.api_plan:
+        raise HTTPException(422, "Choose a portal plan, an API plan, or both")
+    previous = {"portal_plan": tenant.get("portal_plan"), "api_plan": tenant.get("api_plan"), "billing_cycle": tenant.get("billing_cycle")}
+    changed = {**tenant, "portal_plan": payload.portal_plan, "api_plan": payload.api_plan}
+    live = tenant.get("stripe_subscription_id") and tenant.get("subscription_status") in LIVE_SUBSCRIPTION_STATUSES
+    if live:
+        items = await subscription_line_items(changed, payload.billing_cycle)
+        subscription = await _stripe(stripe.Subscription.retrieve, id=tenant["stripe_subscription_id"])
+        removed = [{"id": item["id"], "deleted": True} for item in ((subscription.get("items") or {}).get("data") or [])]
+        await _stripe(stripe.Subscription.modify, id=tenant["stripe_subscription_id"], items=[*removed, *items], proration_behavior="create_prorations")
+    update = {"portal_plan": payload.portal_plan, "api_plan": payload.api_plan, "billing_cycle": payload.billing_cycle, "updated_at": now_iso()}
+    await db.distrogrid_tenants.update_one({"id": tenant_id}, {"$set": update})
+    tenant = {**tenant, **update}
+    if live:
+        tenant = await sync_tenant_subscription(tenant)
+    await audit(action="billing.plan_changed", actor=str(admin.get("_id") or admin.get("id")), tenant_id=tenant_id,
+                before=previous, after=update, reason=payload.reason)
+    return {**billing_view(tenant), "entitlements": tenant_entitlements(tenant)}
+
+
+@router.patch("/admin/tenants/{tenant_id}/billing")
+async def admin_billing_update(tenant_id: str, payload: AdminBillingUpdate, request: Request):
+    admin = await require_admin(request, "distrogrid_billing")
+    tenant = await _admin_billing_tenant(tenant_id)
+    update: dict[str, Any] = {"updated_at": now_iso()}
+    if "billing_email" in payload.model_fields_set and payload.billing_email:
+        update["billing_email"] = str(payload.billing_email)
+        if tenant.get("stripe_customer_id"):
+            await _stripe(stripe.Customer.modify, id=tenant["stripe_customer_id"], email=str(payload.billing_email))
+    if "billing_exempt" in payload.model_fields_set and payload.billing_exempt is not None:
+        update["billing_exempt"] = payload.billing_exempt
+    await db.distrogrid_tenants.update_one({"id": tenant_id}, {"$set": update})
+    await audit(action="billing.account_updated", actor=str(admin.get("_id") or admin.get("id")), tenant_id=tenant_id,
+                before={key: tenant.get(key) for key in ("billing_email", "billing_exempt")}, after=update, reason=payload.reason)
+    return billing_view({**tenant, **update})
+
+
 @router.get("/admin/overview")
 async def admin_overview(request: Request):
     await require_admin(request, "distrogrid_overview")
@@ -3412,6 +5379,9 @@ async def admin_set_tenant_domain(tenant_id: str, payload: TenantDomainUpdate, r
     update = {"domains": domains, "updated_at": now_iso()}
     if payload.make_primary and payload.status == "verified":
         update["primary_domain"] = host
+    elif payload.status != "verified" and normalize_hostname(tenant.get("primary_domain")) == host:
+        # A disabled or unverified hostname must no longer route or sign in to the portal.
+        update["primary_domain"] = None
     await db.distrogrid_tenants.update_one({"id": tenant_id}, {"$set": update})
     if payload.status == "pending":
         try:
@@ -3483,11 +5453,13 @@ async def admin_update_tenant_capacity(tenant_id: str, payload: AdminTenantCapac
     tenant = await db.distrogrid_tenants.find_one({"id": tenant_id})
     if not tenant:
         raise HTTPException(404, "DistroGrid tenant not found")
-    update = {"artist_limit": payload.artist_limit, "updated_at": now_iso()}
+    provided = payload.model_fields_set or {"artist_limit"}
+    update = {field: getattr(payload, field) for field in ("artist_limit", "release_limit") if field in provided}
+    update["updated_at"] = now_iso()
     await db.distrogrid_tenants.update_one({"id": tenant_id}, {"$set": update})
     await audit(
-        action="tenant.artist_limit.updated", actor=str(admin.get("_id") or admin.get("id")), tenant_id=tenant_id,
-        target=tenant_id, before={"artist_limit": tenant.get("artist_limit")}, after=update,
+        action="tenant.capacity.updated", actor=str(admin.get("_id") or admin.get("id")), tenant_id=tenant_id,
+        target=tenant_id, before={"artist_limit": tenant.get("artist_limit"), "release_limit": tenant.get("release_limit")}, after=update,
         reason=payload.reason, request_id=request.headers.get("x-request-id"),
     )
     return {"id": tenant_id, **update, "entitlements": tenant_entitlements({**tenant, **update})}
@@ -3515,6 +5487,10 @@ async def admin_release_action(release_id: str, payload: AdminReleaseAction, req
     if not release:
         raise HTTPException(404, "DistroGrid release not found")
     timestamp = now_iso()
+    if payload.action != "retry_delivery" and release.get("distrogrid_label_status") != "approved":
+        # The tenant's label decision always comes first; staff tooling must not
+        # move an unapproved portal release into the TRB queue or approve it.
+        raise HTTPException(409, "This release is still waiting for the label's approval")
     if payload.action == "rescan":
         update = {"moderation_status": "PENDING", "status": "pending", "updated_at": timestamp}
         if _moderation_runner and release.get("distrogrid_environment") != "test":
@@ -3580,7 +5556,10 @@ async def admin_domains(request: Request):
 async def admin_billing(request: Request):
     await require_admin(request, "distrogrid_billing")
     tenants = await db.distrogrid_tenants.find({"$or": [{"portal_plan": {"$ne": None}}, {"api_plan": {"$ne": None}}]}).sort("updated_at", -1).limit(500).to_list(500)
-    return {"data": [{"tenant_id": row["id"], "company_name": row.get("company_name"), "portal_plan": row.get("portal_plan"), "api_plan": row.get("api_plan"), "subscription_status": row.get("subscription_status") or "not_connected", "stripe_customer_id": row.get("stripe_customer_id"), "billing_email": row.get("billing_email"), "updated_at": row.get("updated_at")} for row in tenants]}
+    rows = [{"tenant_id": row["id"], "company_name": row.get("company_name"), "status": row.get("status"), **billing_view(row),
+             "subscription_status": row.get("subscription_status") or ("comped" if row.get("billing_exempt") else "not_started"),
+             "last_invoice": row.get("last_invoice"), "updated_at": row.get("updated_at")} for row in tenants]
+    return {"data": rows, "mrr_cents": sum(row["monthly_value_cents"] for row in rows), "stripe_mode": _stripe_mode()}
 
 
 @router.get("/admin/royalties")
@@ -3588,7 +5567,37 @@ async def admin_royalties(request: Request, limit: int = Query(100, ge=1, le=500
     await require_admin(request, "distrogrid_royalties")
     statements = await db.distrogrid_statements.find({}).sort("period", -1).limit(limit).to_list(limit)
     payout_requests = await db.distrogrid_payout_requests.find({}).sort("created_at", -1).limit(limit).to_list(limit)
-    return {"statements": [json_safe(row) for row in statements], "payout_requests": [json_safe(row) for row in payout_requests]}
+    tenant_ids = list({row.get("tenant_id") for row in [*statements, *payout_requests] if row.get("tenant_id")})
+    tenants = {row["id"]: row.get("company_name") for row in await db.distrogrid_tenants.find({"id": {"$in": tenant_ids}}, {"id": 1, "company_name": 1}).to_list(len(tenant_ids) or 1)}
+    def named(row):
+        return {**json_safe(row), "tenant_name": tenants.get(row.get("tenant_id"), "Unknown label")}
+    return {"fee_percent": float(DISTROGRID_ROYALTY_FEE_PERCENT), "statements": [named(row) for row in statements], "payout_requests": [named(row) for row in payout_requests]}
+
+
+@router.post("/admin/payout-requests/{payout_id}/decision")
+async def admin_payout_decision(payout_id: str, payload: AdminPayoutDecision, request: Request):
+    """Record that TRB paid an artist (or declined the request)."""
+    admin = await require_admin(request, "distrogrid_royalties")
+    payout = await db.distrogrid_payout_requests.find_one({"id": payout_id})
+    if not payout:
+        raise HTTPException(404, "Payout request not found")
+    if payout.get("status") != "requested":
+        raise HTTPException(409, "This payout request has already been decided")
+    timestamp = now_iso(); actor = str(admin.get("_id") or admin.get("id"))
+    update = {"status": payload.decision, "decided_at": timestamp, "decided_by": actor, "decision_reason": payload.reason, "payment_reference": payload.reference}
+    result = await db.distrogrid_payout_requests.update_one({"id": payout_id, "status": "requested"}, {"$set": update})
+    if not result.matched_count:
+        raise HTTPException(409, "This payout request has already been decided")
+    if payload.decision == "paid":
+        await db.distrogrid_royalty_ledger.insert_one({
+            "id": str(uuid.uuid4()), "tenant_id": payout["tenant_id"], "beneficiary_user_id": payout["beneficiary_user_id"],
+            "kind": "payout", "amount_cents": int(payout["amount_cents"]), "status": "paid", "currency": "usd",
+            "payout_request_id": payout_id, "payment_reference": payload.reference, "environment": "live",
+            "created_at": timestamp, "updated_at": timestamp,
+        })
+    await audit(action=f"bank.payout_{payload.decision}", actor=actor, tenant_id=payout["tenant_id"], target=payout_id,
+                after={"amount_cents": payout["amount_cents"], "reference": payload.reference}, reason=payload.reason, request_id=request.headers.get("x-request-id"))
+    return {"id": payout_id, **update}
 
 
 @router.get("/admin/audit")
@@ -3598,7 +5607,7 @@ async def admin_audit_events(request: Request, tenant_id: Optional[str] = None, 
     if tenant_id:
         query["tenant_id"] = tenant_id
     if action:
-        query["action"] = {"$regex": action, "$options": "i"}
+        query["action"] = {"$regex": re.escape(action), "$options": "i"}
     rows = await db.distrogrid_audit_events.find(query).sort("created_at", -1).limit(limit).to_list(limit)
     return {"data": [json_safe(row) for row in rows]}
 
@@ -3639,6 +5648,11 @@ async def startup() -> None:
             slug = f"{base_slug[:41]}-{suffix}"
         await db.distrogrid_tenants.update_one({"id": tenant["id"]}, {"$set": {"portal_slug": slug, "updated_at": now_iso()}})
     await db.distrogrid_api_usage.create_index([("tenant_id", 1), ("month", 1)], unique=True)
+    await db.distrogrid_portal_release_usage.create_index([("tenant_id", 1), ("year", 1)], unique=True)
+    await db.distrogrid_royalty_ledger.create_index([("tenant_id", 1), ("import_key", 1)], unique=True, partialFilterExpression={"import_key": {"$type": "string"}})
+    await db.distrogrid_royalty_ledger.create_index([("tenant_id", 1), ("beneficiary_user_id", 1), ("created_at", -1)])
+    await db.distrogrid_statements.create_index([("tenant_id", 1), ("period", 1), ("environment", 1)], unique=True)
+    await db.distrogrid_tenants.create_index("stripe_customer_id", sparse=True)
     await db.distrogrid_api_rate_windows.create_index([("key_id", 1), ("minute", 1)], unique=True)
     await db.distrogrid_api_keys.create_index("key_hash", unique=True)
     await db.distrogrid_webhooks.update_many({"status": "active", "secret_encrypted": {"$exists": False}}, {"$set": {"status": "needs_rotation", "updated_at": now_iso()}})
@@ -3650,6 +5664,13 @@ async def startup() -> None:
     await db.distrogrid_invitations.create_index("token_hash", unique=True)
     await db.distrogrid_api_rate_windows.create_index("expires_at", expireAfterSeconds=0)
     await db.releases.create_index([("distrogrid_tenant_id", 1), ("id", 1)])
+    await db.distrogrid_analytics.create_index([("tenant_id", 1), ("date", 1)])
+    await db.distrogrid_analytics.create_index([("tenant_id", 1), ("submitter_id", 1), ("date", 1)])
+    await db.distrogrid_analytics.create_index("import_id")
+    await db.distrogrid_analytics_imports.create_index([("created_at", -1)])
+    await db.distrogrid_bulk_imports.create_index([("tenant_id", 1), ("created_at", -1)])
+    await db.releases.create_index([("distrogrid_tenant_id", 1), ("distrogrid_bulk_import_id", 1)], sparse=True)
+    await db.presave_campaigns.create_index([("distrogrid_tenant_id", 1), ("release_date", -1)], sparse=True)
 
 
 register_shared_asset_routes("/releases/{release_id}/artwork", "artwork")

@@ -41,6 +41,8 @@ import { SOCIAL_PRODUCT_NAME } from '../../components/SocialBrand';
 import { Layout } from '../../components/Layout';
 import { adminPanelRoles, userCanAccessAdminRoles } from '../../components/ProtectedRoute';
 import { useAuth } from '../../contexts/AuthContext';
+import { getCurrentHostname } from '../../lib/portalHost';
+import AdminOverview from './AdminOverview';
 
 const sections = [
   {
@@ -183,6 +185,10 @@ export default function AdminStaffMenu() {
     }))
     .filter((section) => section.items.length > 0);
   const totalItems = visibleSections.reduce((count, section) => count + section.items.length, 0);
+
+  if (getCurrentHostname().startsWith('admin.')) {
+    return <Layout><AdminOverview user={user} sections={visibleSections} /></Layout>;
+  }
 
   return (
     <Layout>

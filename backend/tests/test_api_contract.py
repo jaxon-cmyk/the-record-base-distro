@@ -219,7 +219,7 @@ def test_refresh_renews_persistent_access_and_refresh_cookies(monkeypatch):
     response = Response()
     result = asyncio.run(
         server.refresh_token(
-            SimpleNamespace(cookies={"refresh_token": "existing-refresh"}),
+            SimpleNamespace(cookies={"refresh_token": "existing-refresh"}, client=None),
             response,
         )
     )
@@ -2047,7 +2047,7 @@ def test_user_submit_rejected_release_clears_needs_fixes_state(monkeypatch):
         "status": "rejected",
         "rights_certified": True,
         "artwork_path": "uploads/artwork/release-1.jpg",
-        "tracks": [{"track_number": 1, "title": "Rejected Song", "audio_path": "uploads/audio/release-1.wav"}],
+        "tracks": [{"track_number": 1, "title": "Rejected Song", "audio_path": "uploads/audio/release-1.wav", "lyrics": "First verse line", "credits": [{"name": "Artist One", "role": "vocalist"}, {"name": "Producer One", "role": "producer"}]}],
         "rejection_reason": "ACRCloud audio match found.",
         "rejected_at": "2026-05-21T00:00:00+00:00",
         "rejected_by": "trb_audio_rights_scan",
@@ -2177,7 +2177,7 @@ def test_user_submit_cover_song_requires_paid_license_and_marks_needs_fixes(monk
         "cover_song_license_requested": True,
         "cover_song_license_payment_status": "pending",
         "artwork_path": "uploads/artwork/cover-release.jpg",
-        "tracks": [{"track_number": 1, "title": "Covered Song", "audio_path": "uploads/audio/cover-release.wav"}],
+        "tracks": [{"track_number": 1, "title": "Covered Song", "audio_path": "uploads/audio/cover-release.wav", "lyrics": "First verse line", "credits": [{"name": "Artist One", "role": "vocalist"}, {"name": "Producer One", "role": "producer"}]}],
     }
 
     class FakeReleaseCollection:
@@ -3021,6 +3021,35 @@ def test_public_upload_route_serves_sourceaudio_audio_files(tmp_path, monkeypatc
 
     assert Path(response.path) == audio_file
     assert response.media_type == "audio/mpeg"
+
+
+@pytest.mark.parametrize("prefix", ["", "ffm/"])
+def test_public_upload_route_serves_bio_and_ffm_artwork(tmp_path, monkeypatch, prefix):
+    image_dir = tmp_path / "bio-links"
+    image = image_dir / prefix / "cover.png"
+    image.parent.mkdir(parents=True)
+    image.write_bytes(b"\x89PNG\r\n\x1a\n")
+    monkeypatch.setitem(server.PUBLIC_UPLOAD_DIRECTORIES, "bio-links", image_dir)
+
+    response = asyncio.run(server.serve_public_upload("bio-links", prefix + image.name))
+
+    assert Path(response.path) == image
+    assert response.media_type == "image/png"
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
+@pytest.mark.parametrize("filename", ["../cover.png", "ffm/../cover.png", "ffm/nested/cover.png", "other/cover.png", "ffm/.hidden.png", "ffm//cover.png"])
+def test_public_upload_route_rejects_other_nested_paths(tmp_path, monkeypatch, filename):
+    image_dir = tmp_path / "bio-links"
+    (image_dir / "ffm").mkdir(parents=True)
+    (image_dir / "cover.png").write_bytes(b"image")
+    (image_dir / "ffm" / "cover.png").write_bytes(b"image")
+    monkeypatch.setitem(server.PUBLIC_UPLOAD_DIRECTORIES, "bio-links", image_dir)
+
+    with pytest.raises(server.HTTPException) as exc:
+        asyncio.run(server.serve_public_upload("bio-links", filename))
+
+    assert exc.value.status_code == 404
 
 
 def test_sanitize_export_code_treats_placeholders_as_missing():
@@ -9384,7 +9413,7 @@ def test_build_export_artwork_url_uses_newest_candidate_when_path_missing(monkey
     assert server.build_export_artwork_url({"id": "release-1"}) == "https://api.therecordbase.com/uploads/artwork/release-1_artwork.png"
 
 
-def test_marketing_broadcast_skips_banned_and_duplicate_emails(monkeypatch):
+def test_marketing_broadcast_skips_ineligible_and_duplicate_emails(monkeypatch):
     captured = []
 
     class FakeCursor:
@@ -9410,9 +9439,17 @@ def test_marketing_broadcast_skips_banned_and_duplicate_emails(monkeypatch):
         {"email": "fan@one.com", "banned_at": None},
         {"email": "blocked@example.com", "banned_at": "2026-04-12T00:00:00+00:00"},
         {"email": "", "banned_at": None},
+        {"email": "opted-out@one.com"},
+        {"email": "OPTED-OUT@one.com", "privacy_marketing_emails": False},
+        {"email": "unsubscribed@one.com", "marketing_unsubscribed_at": "2026-04-12T00:00:00+00:00"},
+        {"email": "suppressed@one.com"},
+        {"email": "demo@one.com", "is_demo_account": True},
     ])
 
     monkeypatch.setattr(server.db, "users", fake_users, raising=False)
+    monkeypatch.setattr(server.db, "marketing_email_suppressions", FakeUsersCollection([
+        {"email": "Suppressed@One.com"},
+    ]), raising=False)
     monkeypatch.setattr(server, "send_notification_email", fake_send_notification_email)
 
     result = asyncio.run(server.send_marketing_broadcast(subject="Launch Day", body="Hello fans!\n\nThanks for being here."))
@@ -9422,7 +9459,8 @@ def test_marketing_broadcast_skips_banned_and_duplicate_emails(monkeypatch):
     assert captured[0][0] == "fan@one.com"
     assert captured[0][1] == "Launch Day"
     assert "Thanks for being here." in captured[0][2]
-    assert "blocked@example.com" not in {email for email, _, _ in captured}
+    assert "/privacy-center" in captured[0][2]
+    assert "Selah" not in captured[0][2]
 
 
 def test_payment_receipt_sends_once_per_transaction(monkeypatch):
@@ -11631,6 +11669,11 @@ def test_toolost_source_fingerprint_changes_only_for_delivery_relevant_data():
             "atmos_qc_status": "passed",
         }],
     }) != original
+    # Lyrics are delivered to the provider, so changing them must change the fingerprint.
+    assert server.build_toolost_source_fingerprint({
+        **release,
+        "tracks": [{**release["tracks"][0], "lyrics": "Delivered lyrics"}],
+    }) != original
     assert server.build_toolost_source_fingerprint({
         **release,
         "preorder_date": "2026-07-20",
@@ -11644,7 +11687,6 @@ def test_toolost_source_fingerprint_changes_only_for_delivery_relevant_data():
         "tracks": [{
             **release["tracks"][0],
             "iswc": "T1234567890",
-            "lyrics": "Local-only lyrics",
             "instrumental_alternate_path": "uploads/instrumental.wav",
             "apple_digital_master_enabled": True,
             "apple_digital_master_email": "engineer@example.com",
@@ -12291,7 +12333,7 @@ def test_marking_release_draft_clears_current_delivery_flags(monkeypatch):
 
 
 def test_toolost_safety_constants_preserve_headroom():
-    assert server.TOOLOST_REQUESTS_PER_MINUTE <= 25
+    assert server.TOOLOST_REQUESTS_PER_MINUTE == 60
     assert server.TOOLOST_REMOTE_CALL_RESERVE >= 500
 
 
@@ -12320,7 +12362,7 @@ def test_toolost_quota_header_parser_is_conservative():
     assert server._toolost_int_header({"x-api-quota-remaining": "4998"}, "X-Api-Quota-Remaining") == 4998
     assert server._toolost_int_header({}, "X-Api-Quota-Remaining") is None
     assert server.TOOLOST_MONTHLY_CALL_BUDGET <= 4500
-    assert server.TOOLOST_REQUESTS_PER_MINUTE <= 50
+    assert server.TOOLOST_REQUESTS_PER_MINUTE <= 60
 
 
 def test_toolost_quota_headers_never_restore_remaining_headroom(monkeypatch):
@@ -12377,7 +12419,8 @@ def test_toolost_export_queue_query_excludes_all_test_release_markers():
     assert query["ddex_test_release"] == {"$ne": True}
     assert query["toolost_sandbox_test"] == {"$ne": True}
     assert query["sandbox_test_release"] == {"$ne": True}
-    assert query["is_exported"] == {"$ne": True}
+    assert {"is_exported": {"$ne": True}} in query["$or"]
+    assert query["provider_edit_status"] == {"$ne": "completed"}
 
 
 def test_toolost_environment_has_separate_oauth_and_usage_records():

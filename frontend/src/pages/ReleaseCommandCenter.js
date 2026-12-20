@@ -292,6 +292,7 @@ export default function ReleaseCommandCenter() {
                     <p className="text-sm text-gray-400">Share links, fan capture, and campaign assets in one place.</p>
                   </div>
                 </div>
+                {release.provider_edit_original_status && <p className="mb-5 rounded-lg border border-sky-400/25 bg-sky-500/5 p-3 text-sm text-sky-100">{release.provider_edit_status === 'completed' ? 'The team confirmed your release update is complete.' : release.provider_edit_status === 'submitted' ? 'Your update was submitted to the provider and is awaiting confirmed completion.' : 'Your changes are being reviewed before the team submits an update to your existing release.'} Your existing release and track identifiers are retained.</p>}
                 <div className="grid sm:grid-cols-3 gap-3 mb-5">
                   {[
                     { label: 'Fan Signups', value: fanSummary?.total_signups || 0, icon: Users },

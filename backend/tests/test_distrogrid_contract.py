@@ -18,8 +18,10 @@ def module_constants():
 
 def test_public_plan_prices_and_capacity_are_stable():
     constants = module_constants()
-    assert constants["PORTAL_PLANS"]["starter"]["monthly"] == 79
-    assert constants["PORTAL_PLANS"]["pro"]["submissions"] == 2_000
+    assert constants["PORTAL_PLANS"]["starter"]["monthly"] == 100
+    assert constants["PORTAL_PLANS"]["starter"]["annual"] == 1_000
+    assert constants["PORTAL_PLANS"]["starter"]["submissions"] == 2_000
+    assert constants["PORTAL_PLANS"]["pro"]["submissions"] == 5_000
     assert constants["PORTAL_PLANS"]["scale"]["artists"] == 1_000
     assert constants["API_PLANS"]["launch"]["monthly"] == 149
     assert constants["API_PLANS"]["growth"]["requests"] == 250_000

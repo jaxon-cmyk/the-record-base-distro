@@ -11,6 +11,7 @@ export function FFMAuth({children}) {
  const switchWorkspace=id=>{if(!workspaces.some(v=>v.id===id))return;try{localStorage.setItem('ffm-workspace-'+accountUser.id,id);}catch{}window.location.assign('/dashboard');};
  const logout=async()=>{await api.post('/auth/logout');setAccountUser(null);setWorkspace(null);delete api.defaults.headers.common['X-FFM-Workspace'];};
  const user=accountUser?{...accountUser,...(workspace?{name:workspace.name,plan:workspace.plan,plan_name:workspace.plan_name}:{}),workspace_role:workspace?.role||'owner'}:null;
- return <Context.Provider value={{user,accountUser,loading,setUser,refresh,logout,config,workspaces,workspace,switchWorkspace,refreshWorkspaces}}>{children}</Context.Provider>;
+ const canUseArtists=['marketer','pro_marketer','enterprise'].includes(accountUser?.plan);
+ return <Context.Provider value={{user,accountUser,canUseArtists,loading,setUser,refresh,logout,config,workspaces,workspace,switchWorkspace,refreshWorkspaces}}>{children}</Context.Provider>;
 }
 export const useAuth=()=>useContext(Context);

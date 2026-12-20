@@ -540,6 +540,8 @@ const normalizeCreditRole = (role = '') => {
     mastering: 'Mastering Engineer',
     vocalist: 'Vocalist',
     singer: 'Vocalist',
+    vocals: 'Vocalist',
+    'lead vocals': 'Vocalist',
     instrumentalist: 'Instrumentalist',
     performer: 'Performer',
     arranger: 'Arranger',
@@ -1229,11 +1231,17 @@ export default function Upload({ enterpriseMode = false, cmgMode = false, runtim
   const importedEditMode = Boolean(isEditMode && existingRelease?.imported_from_catalog);
   const canSaveAsDraft = !isEditMode || editingStoredDraft;
   const submittedEditMode = Boolean(isEditMode && existingRelease && !editingStoredDraft && !importedEditMode);
+  const existingProviderEditMode = Boolean(isEditMode && existingRelease && !existingRelease.toolost_sandbox_test && !existingRelease.sandbox_test_release && (
+    existingRelease.provider_edit_original_status || existingRelease.live_at || existingRelease.distributed_at || existingRelease.exported_at
+    || existingRelease.toolost_production_export_status === 'submitted'
+    || ['live', 'released', 'delivered', 'distributed', 'pending_distribution', 'completed', 'delivery_completed'].includes(existingReleaseStatus)
+  ));
+  // CMG submits through /releases/{id}/submit, which enforces lyrics + vocals + producer, so check them up front.
+  const requireNewTrackCredits = !adminEditMode && !runtime && !importedEditMode && !existingProviderEditMode;
   const primaryAssetFilesLocked = Boolean(
     isEditMode
     && existingRelease
-    && !editingStoredDraft
-    && !releaseNeedsFixes
+    && (existingRelease.provider_edit_original_status || (!editingStoredDraft && !releaseNeedsFixes))
   );
 
   useEffect(() => {
@@ -1807,7 +1815,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false, runtim
               isInstrumental: Boolean(track.is_instrumental ?? data.is_instrumental),
               isExplicit: Boolean(track.is_explicit ?? track.explicit ?? data.is_explicit ?? data.explicit),
               cleanVersion: Boolean(track.clean_version),
-              lyrics: track.lyrics || '',
+              lyrics: typeof track.lyrics === 'string' ? track.lyrics : track.lyrics?.text || track.lyrics?.content || '',
               audioFile: null,
               existingAudioUrl: track.audio_url || '',
               instrumentalAlternateFile: null,
@@ -2721,12 +2729,25 @@ export default function Upload({ enterpriseMode = false, cmgMode = false, runtim
           return failTrackValidation(index, `Track ${index + 1} writer ${writer.name.trim()} needs a Composer or Lyricist role.`, 'writers');
         }
       }
-      for (const credit of (track.credits || []).map(normalizeCreditEntry)) {
+      const trackCredits = (track.credits || []).map(normalizeCreditEntry);
+      for (const credit of trackCredits) {
         const hasStartedCredit = credit.name.trim() || credit.roles.length > 0;
         if (!hasStartedCredit) continue;
         if (!credit.name.trim()) return failTrackValidation(index, `Track ${index + 1} has a credit role without a name.`, 'credits');
         if (credit.name.trim().length > 120) return failTrackValidation(index, `Track ${index + 1} credit names must be 120 characters or fewer.`, 'credits');
         if (credit.roles.length === 0) return failTrackValidation(index, `Track ${index + 1} credit ${credit.name.trim()} needs at least one role.`, 'credits');
+      }
+      if (requireNewTrackCredits) {
+        const creditedRoles = new Set(trackCredits.filter((credit) => credit.name.trim()).flatMap((credit) => credit.roles));
+        if (!track.isInstrumental && !track.lyrics?.trim()) {
+          return failTrackValidation(index, `Track ${index + 1} needs lyrics.`, 'lyrics');
+        }
+        if (!track.isInstrumental && !['Vocalist', 'Background Vocals', 'Choir'].some((role) => creditedRoles.has(role))) {
+          return failTrackValidation(index, `Track ${index + 1} needs a named vocals credit.`, 'credits');
+        }
+        if (!creditedRoles.has('Producer')) {
+          return failTrackValidation(index, `Track ${index + 1} needs a named Producer credit.`, 'credits');
+        }
       }
     }
     return true;
@@ -3405,8 +3426,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false, runtim
         secondary_genre: effectiveSecondaryGenre || null,
         language,
         release_date: releaseDate ? format(releaseDate, 'yyyy-MM-dd') : format(new Date(), 'yyyy-MM-dd'),
-        release_time: releaseTime,
-        release_timezone: releaseTimezone,
+        release_time: existingProviderEditMode ? (existingRelease.release_time || '00:00') : releaseTime,
+        release_timezone: existingProviderEditMode ? (existingRelease.release_timezone || existingRelease.time_zone || null) : releaseTimezone,
         preorder_date: preorderDate || null,
         is_instrumental: tracks.length > 0 && tracks.every((track) => Boolean(track.isInstrumental)),
         license_type: licenseType,
@@ -3900,7 +3921,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false, runtim
           return;
         } catch (addonsErr) {
           console.error('Failed to start release add-ons checkout:', addonsErr);
-          setErrorMessage(addonsErr.response?.data?.detail || addonsErr.message || 'Your release was submitted, but the release add-on checkout could not start.');
+          setError(addonsErr.response?.data?.detail || addonsErr.message || 'Your release was submitted, but the release add-on checkout could not start.');
         }
       }
       
@@ -4382,6 +4403,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false, runtim
                 <Input
                   id="releaseTime"
                   type="time"
+                  disabled={existingProviderEditMode}
                   value={releaseTime}
                   onChange={(e) => setReleaseTime(e.target.value)}
                   className="mt-1 bg-surface border-white/10 text-white"
@@ -4390,7 +4412,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false, runtim
               </div>
               <div>
                 <Label className="text-gray-300">Release Timezone *</Label>
-                <Select value={releaseTimezone} onValueChange={setReleaseTimezone}>
+                <Select value={releaseTimezone} onValueChange={setReleaseTimezone} disabled={existingProviderEditMode}>
                   <SelectTrigger aria-label="Release timezone" className="mt-1 bg-surface border-white/10 text-white" data-testid="release-timezone">
                     <SelectValue placeholder="Select timezone" />
                   </SelectTrigger>
@@ -4410,6 +4432,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false, runtim
                   <Input
                     id="originalReleaseDate"
                     type="date"
+                    disabled={existingProviderEditMode}
                     value={originalReleaseDate}
                     onChange={(event) => setOriginalReleaseDate(event.target.value)}
                     className="mt-1 bg-surface border-white/10 text-white"
@@ -4422,6 +4445,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false, runtim
                   <Input
                     id="preorderDate"
                     type="date"
+                    disabled={existingProviderEditMode}
                     value={preorderDate}
                     max={releaseDate ? format(releaseDate, 'yyyy-MM-dd') : undefined}
                     onChange={(event) => setPreorderDate(event.target.value)}
@@ -5000,7 +5024,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false, runtim
               <div className="grid gap-5 sm:grid-cols-2">
                 <div>
                   <Label className="text-gray-300">Licensing Type *</Label>
-                  <Select value={licenseType} onValueChange={setLicenseType}>
+                  <Select value={licenseType} onValueChange={setLicenseType} disabled={existingProviderEditMode}>
                     <SelectTrigger aria-label="Licensing type" className="mt-1 bg-surface border-white/10 text-white" data-testid="license-type">
                       <SelectValue />
                     </SelectTrigger>
@@ -5649,6 +5673,17 @@ export default function Upload({ enterpriseMode = false, cmgMode = false, runtim
                             >
                               <Users className="h-4 w-4" aria-hidden="true" />
                               Writers
+                            </TabsTrigger>
+                          ) : null}
+                          {isSimpleUpload ? (
+                            <TabsTrigger
+                              value="credits"
+                              className="shrink-0 justify-start gap-2 text-gray-400 data-[state=active]:bg-[#0070f3]/15 data-[state=active]:text-white lg:w-full"
+                              data-testid={`track-${trackIndex + 1}-credits-tab`}
+                              id={`track-${trackIndex + 1}-credits-tab`}
+                            >
+                              <Users className="h-4 w-4" aria-hidden="true" />
+                              {requireNewTrackCredits ? 'Credits *' : 'Credits'}
                             </TabsTrigger>
                           ) : (
                             <TabsTrigger
@@ -6405,14 +6440,19 @@ export default function Upload({ enterpriseMode = false, cmgMode = false, runtim
                               </Select>
                             </div>
                             <div>
-                              <Label className="text-gray-300">Lyrics</Label>
+                              <Label htmlFor={`track-${trackIndex + 1}-lyrics`} className="text-gray-300">
+                                {requireNewTrackCredits ? 'Lyrics *' : 'Lyrics'}
+                              </Label>
                               <Textarea
+                                id={`track-${trackIndex + 1}-lyrics`}
+                                aria-required={requireNewTrackCredits}
                                 value={track.lyrics || ''}
                                 onChange={(event) => updateTrack(trackIndex, 'lyrics', event.target.value)}
-                                placeholder="Paste the complete lyrics exactly as performed. Leave blank only when lyrics are unavailable."
+                                placeholder="Enter the lyrics as performed."
                                 className="mt-1 min-h-52 whitespace-pre-wrap bg-surface border-white/10 text-white"
                                 data-testid={`track-${trackIndex + 1}-lyrics`}
                               />
+
                             </div>
                           </div>
                         )}
@@ -6490,8 +6530,14 @@ export default function Upload({ enterpriseMode = false, cmgMode = false, runtim
                     tabIndex={0}
                     className="rounded-lg border border-white/10 bg-black/20 p-4"
                   >
-                    <Label className="text-gray-300">Additional Credits</Label>
-                    <p className="text-xs text-gray-400 mt-1">Add optional production and performance credits separately from the required writer roles.</p>
+                    <Label className="text-gray-300">Production and Performance Credits</Label>
+                    <p className="text-xs text-gray-400 mt-1">
+                      {requireNewTrackCredits
+                        ? track.isInstrumental
+                          ? 'Name at least one Producer.'
+                          : 'Name at least one producer and one vocalist. One person can hold both roles.'
+                        : 'Add production and performance credits separately from the writer roles.'}
+                    </p>
                     <div className="space-y-3 mt-2">
                       {(track.credits || []).map((credit, creditIndex) => (
                         <div key={creditIndex} className="grid gap-2 rounded-lg border border-white/10 bg-surface p-3 sm:grid-cols-[minmax(0,1fr)_minmax(200px,0.8fr)_auto] sm:items-start">

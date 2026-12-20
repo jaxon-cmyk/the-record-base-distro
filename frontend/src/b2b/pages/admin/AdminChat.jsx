@@ -5,22 +5,12 @@ import { PageHeader } from "@/b2b/components/Layout/DashboardLayout";
 import { Modal, Row, Field, Input } from "@/b2b/pages/admin/AdminTenants";
 import { Plus, Trash2, Hash, Lock, Loader2, Palette, Save, Users, Pencil, Bell, ArrowUp, ArrowDown } from "lucide-react";
 import { toast } from "sonner";
+import { PLATFORM_ROLE_OPTIONS, formatRoleLabel } from "@/b2b/lib/utils";
 
-const PLATFORM_ROLE_OPTIONS = [
-  ["super_admin", "Super Admin"],
-  ["admin", "Admin"],
-  ["tenant_super_admin", "Tenant Owner"],
-  ["tenant_admin", "Tenant Admin"],
-  ["artist", "Artist"],
-];
 const DEFAULT_ANNOUNCEMENT_ROLES = ["super_admin", "admin"];
 
 function normalizeList(values) {
   return Array.from(new Set((values || []).map((value) => String(value || "").trim()).filter(Boolean)));
-}
-
-function formatRoleLabel(role) {
-  return PLATFORM_ROLE_OPTIONS.find(([value]) => value === role)?.[1] || role;
 }
 
 export default function AdminChat() {

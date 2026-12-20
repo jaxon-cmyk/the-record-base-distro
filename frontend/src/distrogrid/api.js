@@ -4,7 +4,6 @@ import { getBackendBaseUrl } from '../lib/backendUrl';
 export const distroGridApi = axios.create({
   baseURL: `${typeof window === 'undefined' ? getBackendBaseUrl() : window.location.origin}/api/distrogrid`,
   withCredentials: true,
-  headers: { 'Content-Type': 'application/json' },
 });
 
 export const getPlans = () => distroGridApi.get('/plans');
@@ -15,7 +14,19 @@ export const requestPasswordReset = (payload) => distroGridApi.post('/auth/forgo
 export const resetPassword = (payload) => distroGridApi.post('/auth/reset-password', payload);
 export const logout = () => distroGridApi.post('/auth/logout');
 export const getMe = () => distroGridApi.get('/me');
-export const getReleases = () => distroGridApi.get('/releases');
+// The API pages releases (at most 100 per call); follow next_cursor so labels
+// with a large catalog see every release, not only the first page.
+export const getReleases = async () => {
+  const releases = [];
+  let after;
+  for (let page = 0; page < 200; page += 1) {
+    const response = await distroGridApi.get('/releases', { params: { limit: 100, ...(after ? { after } : {}) } });
+    releases.push(...(response.data?.data || []));
+    after = response.data?.next_cursor;
+    if (!after) break;
+  }
+  return { data: { data: releases } };
+};
 export const createRelease = (payload) => distroGridApi.post('/releases', payload);
 export const updateRelease = (id, payload) => distroGridApi.patch(`/releases/${id}`, payload);
 export const submitRelease = (id) => distroGridApi.post(`/releases/${id}/submit-to-label`);
@@ -60,3 +71,43 @@ export const getWebhookDeliveries = id => distroGridApi.get(`/tenant/webhooks/${
 export const retryWebhookDelivery = (id, event) => distroGridApi.post(`/tenant/webhooks/${id}/deliveries/${event}/retry`);
 
 export const getTenantActivity = () => distroGridApi.get('/tenant/activity');
+
+export const getBankSummary = () => distroGridApi.get('/bank/summary');
+export const getOwnerBankSummary = () => distroGridApi.get('/bank/owner-summary');
+export const requestPayout = (payload) => distroGridApi.post('/bank/payout-requests', payload);
+export const getStatements = () => distroGridApi.get('/statements');
+export const statementCsvUrl = (period) => `${distroGridApi.defaults.baseURL}/statements/${encodeURIComponent(period)}.csv`;
+export const getReporting = () => distroGridApi.get('/tenant/reporting');
+export const getBilling = () => distroGridApi.get('/tenant/billing');
+export const startBillingCheckout = (billing_cycle) => distroGridApi.post('/tenant/billing/checkout', { billing_cycle });
+export const openBillingPortal = () => distroGridApi.post('/tenant/billing/portal');
+export const cancelBilling = (reason) => distroGridApi.post('/tenant/billing/cancel', { reason: reason || null });
+export const resumeBilling = () => distroGridApi.post('/tenant/billing/resume');
+export const changePlan = (portal_plan, billing_cycle) => distroGridApi.post('/tenant/billing/plan', { portal_plan, billing_cycle });
+export const getEmailIdentity = () => distroGridApi.get('/tenant/email-identity');
+export const saveEmailIdentity = (payload) => distroGridApi.put('/tenant/email-identity', payload);
+export const verifyEmailIdentity = () => distroGridApi.post('/tenant/email-identity/verify');
+export const updateContentId = (id, payload) => distroGridApi.put(`/releases/${id}/content-id`, payload);
+export const previewCatalogTransfer = () => distroGridApi.get('/catalog-transfer/preview');
+export const importCatalogTransfer = (release_ids) => distroGridApi.post('/catalog-transfer/import', { confirmation: 'IMPORT', release_ids });
+export const getAnalytics = (days = 28, release_id) => distroGridApi.get('/tenant/analytics', { params: { days, ...(release_id ? { release_id } : {}) } });
+
+// Bulk release upload (label staff)
+export const bulkTemplateUrl = () => `${distroGridApi.defaults.baseURL}/bulk-uploads/template.csv`;
+const sheetForm = (file, extra = {}) => { const form = new FormData(); form.append('file', file); Object.entries(extra).forEach(([key, value]) => form.append(key, value)); return form; };
+export const previewBulkUpload = (file) => distroGridApi.post('/bulk-uploads/preview', sheetForm(file));
+export const createBulkUpload = (file) => distroGridApi.post('/bulk-uploads', sheetForm(file, { rights_confirmed: 'true' }));
+export const getBulkUploads = () => distroGridApi.get('/bulk-uploads');
+export const getBulkUpload = (id) => distroGridApi.get(`/bulk-uploads/${id}`);
+export const uploadBulkArtwork = (releaseId, file, onProgress) => distroGridApi.post(`/bulk-uploads/releases/${releaseId}/artwork`, sheetForm(file), { onUploadProgress: event => onProgress?.(event.total ? event.loaded / event.total : 0) });
+export const uploadBulkAudio = (releaseId, track, file, onProgress) => distroGridApi.post(`/bulk-uploads/releases/${releaseId}/tracks/${track}/audio`, sheetForm(file), { onUploadProgress: event => onProgress?.(event.total ? event.loaded / event.total : 0) });
+export const sendBulkReleases = (release_ids) => distroGridApi.post('/bulk-uploads/send', { release_ids });
+
+// Pre-save pages
+export const getPresaves = () => distroGridApi.get('/tenant/presaves');
+export const createPresave = (release_id) => distroGridApi.post('/tenant/presaves', { release_id });
+export const updatePresave = (id, payload) => distroGridApi.patch(`/tenant/presaves/${id}`, payload);
+export const presaveFansUrl = (id) => `${distroGridApi.defaults.baseURL}/tenant/presaves/${id}/fans.csv`;
+export const getPublicPresave = (slug) => distroGridApi.get(`/public/presave/${encodeURIComponent(slug)}`);
+export const joinPresave = (slug, payload) => distroGridApi.post(`/public/presave/${encodeURIComponent(slug)}/signup`, payload);
+export const startSpotifyPresave = (slug, payload) => distroGridApi.post(`/public/presave/${encodeURIComponent(slug)}/spotify`, payload);

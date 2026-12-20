@@ -113,14 +113,14 @@ export default function AdminMarketing() {
               </p>
             </div>
             <p className="text-xs text-gray-400 mt-2">
-              Includes all registered accounts with an email address that are not currently banned.
+              Includes registered users with an email address, excluding bans, demo accounts, duplicates, and opt-outs.
             </p>
           </div>
           <div className="rounded-2xl border border-white/10 bg-surface-elevated p-5">
             <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Scope</p>
             <p className="text-white font-medium">All users</p>
             <p className="text-xs text-gray-400 mt-2">
-              This first version broadcasts to the full eligible account list.
+              Broadcasts go to the full eligible account list.
             </p>
           </div>
           <div className="rounded-2xl border border-white/10 bg-surface-elevated p-5">
@@ -144,8 +144,9 @@ export default function AdminMarketing() {
             )}
 
             <div>
-              <Label className="text-gray-300">Subject</Label>
+              <Label htmlFor="marketing-subject" className="text-gray-300">Subject</Label>
               <Input
+                id="marketing-subject"
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
                 placeholder="New release drop, event update, or campaign note"
@@ -155,8 +156,9 @@ export default function AdminMarketing() {
             </div>
 
             <div>
-              <Label className="text-gray-300">Message</Label>
+              <Label htmlFor="marketing-body" className="text-gray-300">Message</Label>
               <Textarea
+                id="marketing-body"
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
                 placeholder="Write the email copy here. Paragraph breaks are preserved."
@@ -171,13 +173,14 @@ export default function AdminMarketing() {
             <div className="rounded-2xl border border-white/10 bg-black/20 p-4 space-y-4">
               <div className="flex items-start gap-3">
                 <Checkbox
+                  aria-labelledby="marketing-confirm-label"
                   checked={acknowledged}
                   onCheckedChange={(checked) => setAcknowledged(Boolean(checked))}
                   className="mt-1 border-white/20 data-[state=checked]:bg-[#0070f3] data-[state=checked]:border-[#0070f3]"
                   data-testid="marketing-confirm-checkbox"
                 />
                 <div>
-                  <p className="text-sm text-white font-medium">I understand this sends to the full eligible audience.</p>
+                  <p id="marketing-confirm-label" className="text-sm text-white font-medium">I understand this sends to the full eligible audience.</p>
                   <p className="text-xs text-gray-400 mt-1">
                     Use this for announcements, launches, or other approved marketing emails.
                   </p>
@@ -185,8 +188,9 @@ export default function AdminMarketing() {
               </div>
 
               <div>
-                <Label className="text-gray-300">Type SEND to confirm</Label>
+                <Label htmlFor="marketing-confirm-text" className="text-gray-300">Type SEND to confirm</Label>
                 <Input
+                  id="marketing-confirm-text"
                   value={confirmTyped}
                   onChange={(e) => setConfirmTyped(e.target.value)}
                   placeholder="SEND"

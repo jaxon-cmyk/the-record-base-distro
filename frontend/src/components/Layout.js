@@ -1,7 +1,7 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { adminAPI, authAPI, labelSiteAPI, notificationsAPI, paymentsAPI, publicAPI } from '../lib/api';
-import { adminPanelRoles, getAdminLandingPath, getAdminHomeLabel, userCanAccessAdminRoles } from './ProtectedRoute';
+import { adminPanelRoles, getAdminLandingPath, userCanAccessAdminRoles } from './ProtectedRoute';
 import { Badge } from './ui/badge';
 import { 
   LayoutDashboard, Music, Wallet, Users, Activity,
@@ -38,6 +38,7 @@ import { getCurrentHostname, isPortalSubdomain, shouldLookupWhiteLabelPortalByHo
 import { toast } from './ui/sonner';
 import { SUPPORT_CENTER_URL } from '../lib/support';
 import { SOCIAL_PRODUCT_NAME } from './SocialBrand';
+import { AdminWorkspace } from './AdminWorkspace';
 
 const adminNavItems = [
   { path: '/admin/boardroom', label: 'Overview', roles: adminPanelRoles.boardroom, icon: Building2, group: 'Overview' },
@@ -717,76 +718,27 @@ export function Layout({ children }) {
   ) : null;
 
   if (isAdminHost) {
-    const adminTitle = user?.name || 'Admin Workspace';
-    const adminHomePath = getAdminLandingPath(user);
-    const adminHomeLabel = getAdminHomeLabel();
+    const staffOnlyItems = [
+      { path: '/admin/staff-helper', label: 'Staff Helper', roles: adminPanelRoles.staffHelper, icon: Sparkles },
+      { path: '/admin/staff-help', label: 'Staff Help', roles: adminPanelRoles.staffHelp, icon: HelpCircle },
+      { path: '/admin/distrogrid', label: 'DistroGrid', roles: adminPanelRoles.distroGrid, icon: Building2 },
+      { path: '/admin/enterprise-access', label: 'Enterprise Access', roles: adminPanelRoles.enterpriseAccess, icon: Building2 },
+      { path: '/admin/boardroom#royalty-streams', label: 'Royalty & Stream Imports', roles: adminPanelRoles.boardroom, icon: Wallet },
+    ].filter(item => userCanAccessAdminRoles(user, item.roles));
+    const labels = {
+      '/admin/boardroom': 'Boardroom & Imports',
+      '/admin/queue': 'Release Queue',
+      '/admin/releases': 'Catalog / Releases',
+      '/admin/export': 'Delivery & Export',
+      '/admin/bank': 'Bank & Royalties',
+      '/admin/users': 'Artists, Labels & Users',
+      '/admin/tickets': 'Support Desk / Tickets',
+    };
+    const items = [...visibleAdminNavItems.map(item => ({ ...item, label: labels[item.path] || item.label })), ...staffOnlyItems];
     return (
-      <div className="min-h-screen bg-[#050505] text-white">
-        {impersonationBanner}
-        <header className="sticky top-0 z-50 border-b border-white/10 bg-black/90 backdrop-blur">
-          <div className="max-w-[1680px] mx-auto px-4 sm:px-5 lg:px-6">
-            <div className="flex h-16 items-center gap-4">
-              <Link to={adminHomePath} className="flex items-center gap-2 shrink-0 whitespace-nowrap mr-3">
-                <div className="w-8 h-8 rounded bg-[linear-gradient(135deg,#0070f3,#66a8ff)] flex items-center justify-center shrink-0 shadow-lg shadow-[#0070f3]/25">
-                  <Sparkles className="w-4 h-4 text-white" />
-                </div>
-                <span className="font-unbounded font-bold text-white text-base xl:text-lg hidden xl:block whitespace-nowrap leading-none">
-                  {adminHomeLabel}
-                </span>
-              </Link>
-
-              {adminSearchBox}
-
-              <div className="ml-auto flex items-center gap-3 shrink-0">
-                <div className="hidden md:block text-right leading-tight">
-                  <p className="text-[10px] uppercase tracking-[0.24em] text-white/35">Signed in as</p>
-                  <p className="text-sm text-white/85 truncate max-w-[220px]">{adminTitle}</p>
-                </div>
-                <Badge className="border-emerald-400/30 bg-emerald-400/10 text-emerald-300 hidden sm:inline-flex">
-                  <ShieldCheck className="mr-2 h-3.5 w-3.5" />
-                  Admin Only
-                </Badge>
-                <Button
-                  onClick={handleAdminLogout}
-                  variant="ghost"
-                  className="relative flex h-10 w-10 items-center justify-center rounded-full p-0 text-gray-300 hover:bg-white/5 hover:text-white"
-                >
-                  <LogOut className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-          </div>
-        </header>
-
-        <main className="min-h-screen">
-          <div className="border-b border-white/10 bg-black/80 px-4 py-3 backdrop-blur">
-            <div className="max-w-[1680px] mx-auto flex gap-2 overflow-x-auto pb-1 sm:px-1">
-              {visibleAdminNavItems.map((item) => {
-                const Icon = item.icon;
-                const active = isAdminNavItemActive(item, location);
-                return (
-                  <Link
-                    key={item.path}
-                    to={item.path}
-                    className={`whitespace-nowrap rounded-full border px-4 py-2 text-sm transition-colors flex items-center gap-2 ${
-                      active
-                        ? 'border-white/15 bg-white text-black'
-                        : 'border-white/10 bg-white/[0.04] text-white/70 hover:bg-white/[0.08] hover:text-white'
-                    }`}
-                  >
-                    {Icon ? <Icon className="h-4 w-4" /> : null}
-                    {item.label}
-                  </Link>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="px-4 py-6 sm:px-6 lg:px-8 xl:px-10">
-            {children}
-          </div>
-        </main>
-      </div>
+      <AdminWorkspace items={items} location={location} search={adminSearchBox} user={user} homePath={getAdminLandingPath(user)} logout={handleAdminLogout} impersonationBanner={impersonationBanner} active={(item, currentLocation) => item.path.includes('#') ? currentLocation.pathname + currentLocation.hash === item.path : !(item.path === '/admin/boardroom' && currentLocation.hash === '#royalty-streams') && isAdminNavItemActive(item, currentLocation)}>
+        {children}
+      </AdminWorkspace>
     );
   }
 

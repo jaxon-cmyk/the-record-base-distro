@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Layout } from '../../components/Layout';
+import { ReleaseAutoReviewControls, ReleaseAutoReviewDecision } from '../../components/ReleaseAutoReview';
 import { adminAPI } from '../../lib/api';
 import { getPlanSortRank } from '../../lib/entitlements';
 import { formatAcoustIdScore, getAcoustIdInsight, getModerationChecks, getVideoScanHeadline, getVideoScanSupportNote } from '../../lib/moderation';
@@ -15,6 +16,9 @@ import {
   Music, Trash2, Flag, Play, Sparkles, RefreshCw, FileText, ExternalLink, Send
 } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { getCurrentHostname } from '../../lib/portalHost';
+import { QueueReviewNavigator, matchesQueueView } from './AdminReleaseWorkspace';
+import { ApprovalDecisionPanel, ApprovalReviewHeader, ReviewProgress, reviewSectionIds } from './ApprovalReviewDashboard';
 
 const sanitizeDisplayCode = (value) => {
   if (!value || String(value).startsWith('TRB')) return 'Not Assigned';
@@ -326,6 +330,8 @@ const approvalChecklistGroups = [
 ];
 
 const approvalChecklistKeys = approvalChecklistGroups.flatMap((group) => group.items.map(([key]) => key));
+const approvalNeedsOverride = release => release.moderation_status !== 'CLEARED'
+  || ['requested', 'responded'].includes((release.verification_status || '').toLowerCase());
 
 export default function AdminQueue({ sandboxMode = false }) {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -334,6 +340,11 @@ export default function AdminQueue({ sandboxMode = false }) {
   const [loading, setLoading] = useState(true);
   const [vevoLoading, setVevoLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [queueView, setQueueView] = useState('all');
+  const [activeReviewId, setActiveReviewId] = useState(null);
+  const reviewPanelRef = useRef(null);
+  const reviewInboxRef = useRef(null);
+  const isAdminWorkspace = getCurrentHostname().startsWith('admin.');
   const [selectedRelease, setSelectedRelease] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
   const [rejectTrackIndex, setRejectTrackIndex] = useState(0);
@@ -409,6 +420,7 @@ export default function AdminQueue({ sandboxMode = false }) {
   }, [isVideoQueue]);
 
   const setQueueType = (nextType) => {
+    if (isAdminWorkspace) { setQueueView('all'); setActiveReviewId(null); }
     const nextParams = new URLSearchParams(searchParams);
     if (nextType === 'video') {
       nextParams.set('type', 'video');
@@ -420,7 +432,7 @@ export default function AdminQueue({ sandboxMode = false }) {
 
   const handleApprove = async (release) => {
     const releaseId = release.id;
-    const force = release.moderation_status !== 'CLEARED' || ['requested', 'responded'].includes((release.verification_status || '').toLowerCase());
+    const force = approvalNeedsOverride(release);
     const completedChecklist = approvalChecklists[releaseId] || [];
     const internalNotes = queueDrafts[releaseId]?.admin_internal_notes ?? release.admin_internal_notes ?? '';
     setApprovalErrors((current) => ({ ...current, [releaseId]: '' }));
@@ -700,7 +712,10 @@ export default function AdminQueue({ sandboxMode = false }) {
     return [...releases]
       .filter((release) => {
         if (!query) return true;
-        return release.title.toLowerCase().includes(query) ||
+        return String(release.title || '').toLowerCase().includes(query) ||
+          String(release.upc || '').toLowerCase().includes(query) ||
+          String(release.isrc || '').toLowerCase().includes(query) ||
+          release.tracks?.some(track => String(track.isrc || '').toLowerCase().includes(query)) ||
           release.primary_artists?.some((artist) => artist.toLowerCase().includes(query)) ||
           release.owner?.plan?.toLowerCase().includes(query) ||
           release.label_name?.toLowerCase().includes(query);
@@ -725,6 +740,14 @@ export default function AdminQueue({ sandboxMode = false }) {
         return (left.created_at || '').localeCompare(right.created_at || '');
       });
   }, [releases, search]);
+
+  const visibleQueue = isAdminWorkspace ? filteredReleases.filter(release => matchesQueueView(release, queueView)) : filteredReleases;
+  const activeReview = visibleQueue.find(release => release.id === activeReviewId) || visibleQueue[0];
+  const reviewCards = isAdminWorkspace ? (activeReview ? [activeReview] : []) : filteredReleases;
+  const selectQueueReview = (releaseId) => {
+    setActiveReviewId(releaseId);
+    requestAnimationFrame(() => reviewPanelRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  };
 
   const buildSplitSummary = (release) => {
     const collaboratorSplits = Array.isArray(release?.collaborator_splits) ? release.collaborator_splits : [];
@@ -1149,7 +1172,7 @@ export default function AdminQueue({ sandboxMode = false }) {
 
   return (
     <Layout>
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <div className={isAdminWorkspace ? "trb-release-workspace" : "max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8"}>
         {/* Header */}
         <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="flex items-center gap-3">
@@ -1170,6 +1193,7 @@ export default function AdminQueue({ sandboxMode = false }) {
             </div>
           </div>
           <div className="flex flex-wrap gap-3">
+            {isAdminWorkspace && <Button type="button" variant="outline" onClick={loadQueue} disabled={loading} className="border-white/10 text-white hover:bg-white/5"><RefreshCw className="w-4 h-4 mr-2"/> Refresh queue</Button>}
             <Button
               type="button"
               onClick={handleRescanAllInQueue}
@@ -1186,6 +1210,10 @@ export default function AdminQueue({ sandboxMode = false }) {
             </Button>
           </div>
         </div>
+
+        {!sandboxMode && !isVideoQueue && (isAdminWorkspace ? (
+          <details className="trb-release-settings"><summary>Auto Review settings <span>Configure review rules and automated delivery</span></summary><div className="trb-release-settings-content"><ReleaseAutoReviewControls onChange={loadQueue} /></div></details>
+        ) : <ReleaseAutoReviewControls onChange={loadQueue} />)}
 
         {!sandboxMode && <div className="mb-6 inline-flex rounded-lg border border-white/10 bg-surface p-1">
           <Button
@@ -1211,9 +1239,9 @@ export default function AdminQueue({ sandboxMode = false }) {
             <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-[0.2em] text-emerald-300">Automated music review</p>
-                <p className="mt-1 text-sm text-gray-300">Complete, validated live API uploads enter this queue automatically. Automated checks help reviewers, but staff must make the approval decision.</p>
+                <p className="mt-1 text-sm text-gray-300">Complete, validated live API uploads enter review automatically. Auto Review follows the settings above; anything needing additional review stays here for staff.</p>
               </div>
-              <span className="mt-2 w-fit rounded-full border border-white/10 bg-black/30 px-3 py-1 text-xs text-gray-300 sm:mt-0">Staff approval required</span>
+              <span className="mt-2 w-fit rounded-full border border-white/10 bg-black/30 px-3 py-1 text-xs text-gray-300 sm:mt-0">Staff handles additional review</span>
             </div>
           </div>
         )}
@@ -1247,28 +1275,30 @@ export default function AdminQueue({ sandboxMode = false }) {
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search releases..."
+            placeholder="Search releases, artists, UPC or ISRC..."
             className="pl-10 bg-surface border-white/10 text-white max-w-md"
             data-testid="queue-search"
           />
         </div>
+
+        {isAdminWorkspace && <div ref={reviewInboxRef} className="trb-approval-anchor"><QueueReviewNavigator releases={releases} visible={visibleQueue} view={queueView} setView={setQueueView} selected={activeReview} onSelect={selectQueueReview} formatAge={formatQueueAge} moderationConfig={moderationConfig} loading={loading} now={queueAgeNow} /></div>}
 
         {/* Queue */}
         {loading ? (
           <div className="flex items-center justify-center py-20">
             <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
           </div>
-        ) : filteredReleases.length === 0 ? (
+        ) : visibleQueue.length === 0 ? (
           <div className="text-center py-20">
             <CheckCircle2 className="w-16 h-16 text-emerald-500/50 mx-auto mb-4" />
-            <h3 className="text-xl font-semibold text-white mb-2">Queue is empty</h3>
+            <h3 className="text-xl font-semibold text-white mb-2">{isAdminWorkspace && releases.length ? "No matching submissions" : "Queue is empty"}</h3>
             <p className="text-gray-400">
-              {sandboxMode ? 'No Delivery API sandbox test releases are pending approval at this time' : isVideoQueue ? 'No video releases pending approval at this time' : 'No releases pending approval at this time'}
+              {isAdminWorkspace && releases.length ? 'Try another review category or search to see pending releases.' : sandboxMode ? 'No Delivery API sandbox test releases are pending approval at this time' : isVideoQueue ? 'No video releases pending approval at this time' : 'No releases pending approval at this time'}
             </p>
           </div>
         ) : (
-          <div className="space-y-4">
-            {filteredReleases.map((release, i) => {
+          <div ref={reviewPanelRef} className={isAdminWorkspace ? "trb-release-review-panel space-y-4" : "space-y-4"}>
+            {reviewCards.map((release, i) => {
               const artworkUrl = release.download_artwork_url || release.artwork_url || release.artwork_external_url;
               const isVideoRelease = (release.distribution_mode || '').toLowerCase() === 'video';
               const videoPreviewUrl = release.video_preview_url || release.download_video_url;
@@ -1279,15 +1309,113 @@ export default function AdminQueue({ sandboxMode = false }) {
               const isApprovalReady = isApprovalChecklistComplete;
               const editChangeSummary = Array.isArray(release.edit_change_summary) ? release.edit_change_summary : [];
               const hasEditChangeSummary = editChangeSummary.length > 0;
+              const coverBlocked = release.is_cover_song && release.cover_song_license_payment_status !== 'paid';
+              const decisionActions = (
+                <div className="flex lg:flex-col gap-3">
+                  <Button
+                    onClick={() => handleApprove(release)}
+                    disabled={actionLoading || coverBlocked || !isApprovalReady}
+                    className={`flex-1 lg:flex-none text-white ${isApprovalReady ? 'bg-emerald-500 hover:bg-emerald-600' : 'bg-white/10 text-gray-400 hover:bg-white/10'}`}
+                    data-testid={`approve-${release.id}`}
+                  >
+                    <CheckCircle2 className="w-4 h-4 mr-2" />
+                    Approve
+                  </Button>
+                  {approvalErrors[release.id] && (
+                    <p className="basis-full text-sm text-red-300" role="alert">{approvalErrors[release.id]}</p>
+                  )}
+                  {release.moderation_status === 'FLAGGED' ? (
+                    <>
+                      <Button
+                        onClick={() => openRejectDialog(release)}
+                        disabled={actionLoading}
+                        variant="outline"
+                        className="flex-1 lg:flex-none border-red-500/50 text-red-400 hover:bg-red-500/10"
+                        data-testid={`reject-${release.id}`}
+                      >
+                        <XCircle className="w-4 h-4 mr-2" />
+                        Needs Fixes
+                      </Button>
+                      {['requested', 'responded'].includes(release.verification_status) ? (
+                        <Button
+                          onClick={() => handleAcceptVerification(release.id)}
+                          disabled={actionLoading}
+                          variant="outline"
+                          className="flex-1 lg:flex-none border-[#0070f3]/50 text-[#0070f3] hover:bg-[#0070f3]/10"
+                          data-testid={`accept-verification-${release.id}`}
+                        >
+                          <CheckCircle2 className="w-4 h-4 mr-2" />
+                          Accept Verification
+                        </Button>
+                      ) : (
+                        <Button
+                          onClick={() => handleRequestVerification(release.id)}
+                          disabled={actionLoading}
+                          variant="outline"
+                          className="flex-1 lg:flex-none border-amber-500/50 text-amber-300 hover:bg-amber-500/10"
+                          data-testid={`request-verification-${release.id}`}
+                        >
+                          <XCircle className="w-4 h-4 mr-2" />
+                          Verification Required
+                        </Button>
+                      )}
+                      <Button
+                        onClick={() => handleEscalateToHigherUp(release)}
+                        disabled={actionLoading}
+                        variant="outline"
+                        className="flex-1 lg:flex-none border-amber-400/50 text-amber-200 hover:bg-amber-500/10"
+                        data-testid={`escalate-${release.id}`}
+                      >
+                        <Flag className="w-4 h-4 mr-2" />
+                        Escalate to a Higher Up
+                      </Button>
+                    </>
+                  ) : (
+                    <Button
+                      onClick={() => openRejectDialog(release)}
+                      disabled={actionLoading}
+                      variant="outline"
+                      className="flex-1 lg:flex-none border-red-500/50 text-red-400 hover:bg-red-500/10"
+                      data-testid={`reject-${release.id}`}
+                    >
+                      <XCircle className="w-4 h-4 mr-2" />
+                      Needs Fixes
+                    </Button>
+                  )}
+                  <Button
+                    onClick={() => handleDelete(release.id, release.title)}
+                    disabled={actionLoading}
+                    variant="ghost"
+                    className="flex-1 lg:flex-none text-gray-500 hover:text-red-400 hover:bg-red-500/10"
+                    data-testid={`delete-${release.id}`}
+                  >
+                    <Trash2 className="w-4 h-4 mr-2" />
+                    Mark Taken Down
+                  </Button>
+                </div>
+              );
+
               return (
               <motion.div
                 key={release.id}
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: i * 0.05 }}
-                className="p-6 rounded-lg bg-surface border border-white/10"
+                transition={{ delay: isAdminWorkspace ? 0 : i * 0.05 }}
+                className={isAdminWorkspace ? "trb-approval-dashboard" : "p-6 rounded-lg bg-surface border border-white/10"}
                 data-testid={`queue-item-${release.id}`}
               >
+                {isAdminWorkspace && (
+                  <ApprovalReviewHeader release={release} queue={visibleQueue} selectReview={selectQueueReview}
+                    returnToQueue={() => reviewInboxRef.current?.scrollIntoView({ block: 'start' })}
+                    status={moderationConfig[release.moderation_status]?.label || release.moderation_status || 'Pending Scan'}
+                    age={formatQueueAge(release, queueAgeNow)} />
+                )}
+                <div className={isAdminWorkspace ? "trb-approval-grid" : undefined}>
+                <div className={isAdminWorkspace ? "trb-approval-main" : undefined}>
+                <div id={isAdminWorkspace ? reviewSectionIds.evidence : undefined}
+                  tabIndex={isAdminWorkspace ? -1 : undefined}
+                  className={isAdminWorkspace ? "trb-approval-section trb-approval-anchor" : undefined}>
+                {isAdminWorkspace && <h3>Moderation and evidence</h3>}
                 {release.moderation_status && (
                   <div className="mb-4 flex flex-wrap items-center gap-2">
                     <span className={`px-3 py-1 rounded-full text-xs font-medium ${moderationConfig[release.moderation_status]?.className || moderationConfig.PENDING.className}`}>
@@ -1323,6 +1451,7 @@ export default function AdminQueue({ sandboxMode = false }) {
                     {release.edit_submitted_at && <span className="ml-2 text-xs text-gray-400">(based on latest resubmission)</span>}
                   </div>
                 )}
+                {!sandboxMode && !isVideoQueue && <ReleaseAutoReviewDecision release={release} onChange={loadQueue} />}
                 {renderAutomatedReviewSummary(release)}
                 {renderAcoustIdInsight(release)}
                 {release.verification_status === 'responded' && release.verification_response_message && (
@@ -1372,7 +1501,13 @@ export default function AdminQueue({ sandboxMode = false }) {
                     </div>
                   </div>
                 )}
-                <div className="flex flex-col lg:flex-row lg:items-center gap-6">
+                {isAdminWorkspace && renderModerationChecks(release)}
+                </div>
+                <div className={isAdminWorkspace ? undefined : "flex flex-col lg:flex-row lg:items-center gap-6"}>
+                  <div id={isAdminWorkspace ? reviewSectionIds.release : undefined}
+                    tabIndex={isAdminWorkspace ? -1 : undefined}
+                    className={isAdminWorkspace ? "trb-approval-section trb-approval-anchor trb-approval-assets" : "contents"}>
+                  {isAdminWorkspace && <h3>Release and assets</h3>}
                   {/* Artwork */}
                   <div className="w-24 h-24 rounded bg-surface-elevated flex items-center justify-center shrink-0 overflow-hidden border border-white/10">
                     {artworkUrl ? (
@@ -1396,9 +1531,18 @@ export default function AdminQueue({ sandboxMode = false }) {
                         </span>
                       )}
                       <AccountPriorityBadge level={(release.owner?.account_priority_level || 'default').toLowerCase()} />
-                      <span className="px-2 py-0.5 rounded-full text-[11px] uppercase tracking-[0.18em] bg-[#0070f3]/10 text-[#66a8ff] border border-[#0070f3]/20">
-                        {formatPlanLabel(release.owner?.plan)}
-                      </span>
+                      {release.distrogrid_tenant_id ? (
+                        <span
+                          className="px-2 py-0.5 rounded-full text-[11px] uppercase tracking-[0.18em] bg-[#0070f3]/10 text-[#66a8ff] border border-[#0070f3]/20"
+                          title="Submitted through a DistroGrid portal and approved by that label"
+                        >
+                          DistroGrid · {release.distrogrid_tenant_name || 'Label'} · Label approved
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] uppercase tracking-[0.18em] bg-[#0070f3]/10 text-[#66a8ff] border border-[#0070f3]/20">
+                          {formatPlanLabel(release.owner?.plan)}
+                        </span>
+                      )}
                       {release.is_cover_song && (
                         <span className={`px-2 py-0.5 rounded-full text-[11px] uppercase tracking-[0.18em] border ${
                           release.cover_song_license_payment_status === 'paid'
@@ -1674,9 +1818,14 @@ export default function AdminQueue({ sandboxMode = false }) {
                       </div>
                     )}
 
-                    {renderModerationChecks(release)}
-
-                    <div className={`mt-3 rounded border p-4 ${isApprovalChecklistComplete ? 'border-emerald-400/30 bg-emerald-500/10' : 'border-amber-400/20 bg-surface-elevated'}`}>
+                    {!isAdminWorkspace && renderModerationChecks(release)}
+                  </div>
+                  </div>
+                  <div className={isAdminWorkspace ? undefined : "flex-1 min-w-0"}>
+                    <div id={isAdminWorkspace ? reviewSectionIds.checklist : undefined}
+                      tabIndex={isAdminWorkspace ? -1 : undefined}
+                      className={isAdminWorkspace ? "trb-approval-section trb-approval-anchor" : `mt-3 rounded border p-4 ${isApprovalChecklistComplete ? 'border-emerald-400/30 bg-emerald-500/10' : 'border-amber-400/20 bg-surface-elevated'}`}>
+                      {isAdminWorkspace && <h3>Approval checklist</h3>}
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <p className={`text-xs uppercase tracking-[0.2em] ${isApprovalChecklistComplete ? 'text-emerald-200' : 'text-amber-200'}`}>{isApprovalChecklistComplete ? 'Approval Review Complete' : 'Required Approval Review'}</p>
@@ -1686,10 +1835,14 @@ export default function AdminQueue({ sandboxMode = false }) {
                           {completedApprovalChecklist.length}/{approvalChecklistKeys.length} complete
                         </span>
                       </div>
-                      <div className="mt-4 grid gap-4 xl:grid-cols-2">
+                      {isAdminWorkspace && <ReviewProgress completed={completedApprovalChecklist.length} total={approvalChecklistKeys.length} />}
+                      <div className={isAdminWorkspace ? "trb-approval-checklist" : "mt-4 grid gap-4 xl:grid-cols-2"}>
                         {approvalChecklistGroups.map((group) => (
                           <fieldset key={group.title} className="min-w-0">
-                            <legend className="text-xs font-semibold uppercase tracking-[0.16em] text-gray-400">{group.title}</legend>
+                            <legend className="text-xs font-semibold uppercase tracking-[0.16em] text-gray-400">
+                              {group.title}
+                              {isAdminWorkspace && <span>{group.items.filter(([key]) => completedApprovalChecklist.includes(key)).length}/{group.items.length}</span>}
+                            </legend>
                             <div className="mt-2 space-y-2">
                               {group.items.map(([itemKey, label]) => (
                                 <label key={itemKey} className="flex cursor-pointer items-start gap-2 text-sm text-gray-200">
@@ -1799,7 +1952,9 @@ export default function AdminQueue({ sandboxMode = false }) {
                       </div>
                     </div>
 
-                    <div className="mt-3 rounded bg-surface-elevated border border-white/5 p-4">
+                    <div id={isAdminWorkspace ? reviewSectionIds.notes : undefined} tabIndex={isAdminWorkspace ? -1 : undefined}
+                      className={isAdminWorkspace ? "trb-approval-section trb-approval-anchor" : "mt-3 rounded bg-surface-elevated border border-white/5 p-4"}>
+                      {isAdminWorkspace && <h3>Internal notes</h3>}
                       <div className="flex items-center gap-2 mb-3">
                         <Flag className="w-4 h-4 text-[#66a8ff]" />
                         <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Priority Queue</p>
@@ -1843,89 +1998,15 @@ export default function AdminQueue({ sandboxMode = false }) {
                     </div>
                   </div>
 
-                  {/* Actions */}
-                  <div className="flex lg:flex-col gap-3">
-                    <Button
-                      onClick={() => handleApprove(release)}
-                      disabled={actionLoading || (release.is_cover_song && release.cover_song_license_payment_status !== 'paid') || !isApprovalReady}
-                      className={`flex-1 lg:flex-none text-white ${isApprovalReady ? 'bg-emerald-500 hover:bg-emerald-600' : 'bg-white/10 text-gray-400 hover:bg-white/10'}`}
-                      data-testid={`approve-${release.id}`}
-                    >
-                      <CheckCircle2 className="w-4 h-4 mr-2" />
-                      Approve
-                    </Button>
-                    {approvalErrors[release.id] && (
-                      <p className="basis-full text-sm text-red-300" role="alert">{approvalErrors[release.id]}</p>
-                    )}
-                    {release.moderation_status === 'FLAGGED' ? (
-                      <>
-                        <Button
-                          onClick={() => openRejectDialog(release)}
-                          disabled={actionLoading}
-                          variant="outline"
-                          className="flex-1 lg:flex-none border-red-500/50 text-red-400 hover:bg-red-500/10"
-                          data-testid={`reject-${release.id}`}
-                        >
-                          <XCircle className="w-4 h-4 mr-2" />
-                          Needs Fixes
-                        </Button>
-                        {['requested', 'responded'].includes(release.verification_status) ? (
-                          <Button
-                            onClick={() => handleAcceptVerification(release.id)}
-                            disabled={actionLoading}
-                            variant="outline"
-                            className="flex-1 lg:flex-none border-[#0070f3]/50 text-[#0070f3] hover:bg-[#0070f3]/10"
-                            data-testid={`accept-verification-${release.id}`}
-                          >
-                            <CheckCircle2 className="w-4 h-4 mr-2" />
-                            Accept Verification
-                          </Button>
-                        ) : (
-                          <Button
-                            onClick={() => handleRequestVerification(release.id)}
-                            disabled={actionLoading}
-                            variant="outline"
-                            className="flex-1 lg:flex-none border-amber-500/50 text-amber-300 hover:bg-amber-500/10"
-                            data-testid={`request-verification-${release.id}`}
-                          >
-                            <XCircle className="w-4 h-4 mr-2" />
-                            Verification Required
-                          </Button>
-                        )}
-                        <Button
-                          onClick={() => handleEscalateToHigherUp(release)}
-                          disabled={actionLoading}
-                          variant="outline"
-                          className="flex-1 lg:flex-none border-amber-400/50 text-amber-200 hover:bg-amber-500/10"
-                          data-testid={`escalate-${release.id}`}
-                        >
-                          <Flag className="w-4 h-4 mr-2" />
-                          Escalate to a Higher Up
-                        </Button>
-                      </>
-                    ) : (
-                      <Button
-                        onClick={() => openRejectDialog(release)}
-                        disabled={actionLoading}
-                        variant="outline"
-                        className="flex-1 lg:flex-none border-red-500/50 text-red-400 hover:bg-red-500/10"
-                        data-testid={`reject-${release.id}`}
-                      >
-                        <XCircle className="w-4 h-4 mr-2" />
-                        Needs Fixes
-                      </Button>
-                    )}
-                    <Button
-                      onClick={() => handleDelete(release.id, release.title)}
-                      disabled={actionLoading}
-                      variant="ghost"
-                      className="flex-1 lg:flex-none text-gray-500 hover:text-red-400 hover:bg-red-500/10"
-                      data-testid={`delete-${release.id}`}
-                    >
-                      <Trash2 className="w-4 h-4 mr-2" />
-                      Mark Taken Down
-                    </Button>
-                  </div>
+                  {!isAdminWorkspace && decisionActions}
+                </div>
+                </div>
+                {isAdminWorkspace && (
+                  <ApprovalDecisionPanel completed={completedApprovalChecklist.length} total={approvalChecklistKeys.length}
+                    coverBlocked={coverBlocked} overrideRequired={approvalNeedsOverride(release)}>
+                    {decisionActions}
+                  </ApprovalDecisionPanel>
+                )}
                 </div>
               </motion.div>
               );

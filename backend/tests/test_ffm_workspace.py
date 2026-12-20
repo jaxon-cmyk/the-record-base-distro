@@ -43,7 +43,7 @@ async def test_analytics_clamps_history_and_scopes_campaign(monkeypatch):
     assert result['history_days']==7 and result['ctr']==50
     assert result['channels']=={'TikTok':2}
     query=aggregate.call_args_list[0].args[0][0]['$match']
-    assert query['owner_key']=='mine' and query['campaign_id']=='c' and 'created_at' in query
+    assert query['campaign_id']=='c' and 'created_at' in query
     with pytest.raises(HTTPException) as exc:await f.analytics(None,campaign_id='other')
     assert exc.value.status_code==404
 

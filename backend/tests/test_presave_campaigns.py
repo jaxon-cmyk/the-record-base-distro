@@ -99,6 +99,8 @@ def service(monkeypatch):
     db.presave_store_sync_jobs=Collection()
     fake.require_admin_panel_access=server.require_admin_panel_access
     monkeypatch.setattr(c,'S',fake);monkeypatch.setattr(c,'utcnow',lambda:NOW)
+    # These tests cover the Spotify flow; the paused default is tested separately below.
+    monkeypatch.setenv('SPOTIFY_PRESAVE_ENABLED','true')
     return fake
 
 
@@ -698,3 +700,38 @@ def test_legacy_presaves_do_not_search_missing_spotify_after_completion(monkeypa
     result=asyncio.run(server.attempt_spotify_presaves_for_release({'release_date':'2020-01-01','upc':'123456789012'}))
     assert result['saved_count']==0
     lookup.assert_not_awaited()
+
+
+def test_spotify_paused_hides_presave_and_skips_spotify_calls(service, monkeypatch):
+    monkeypatch.delenv('SPOTIFY_PRESAVE_ENABLED', raising=False)
+    monkeypatch.delenv('DISTROGRID_SPOTIFY_PRESAVE', raising=False)
+    future = campaign(release_date='2026-12-30')
+    assert c.public_data(future)['spotify_presave_available'] is False
+    service.db.presave_campaigns.docs = [future]
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(c.campaign_spotify_start('next-song', c.SpotifyFanInput(email='fan@example.com', consent=True)))
+    assert error.value.status_code == 503
+    service.spotify_find_album_by_upc = AsyncMock(side_effect=AssertionError('Spotify must not be called'))
+    service.db.presave_campaign_signups.docs = [{'id': 'fan-1', 'campaign_id': 'campaign-1', 'refresh_token_encrypted': c.encode_token('refresh')}]
+    asyncio.run(c.worker_once())
+    service.spotify_put.assert_not_called(); service.attempt_spotify_presaves_for_release.assert_not_called()
+
+
+def test_upc_lookup_uses_acrcloud_by_catalog_isrc_while_spotify_paused(service, monkeypatch):
+    monkeypatch.delenv('SPOTIFY_PRESAVE_ENABLED', raising=False)
+    service.spotify_find_album_by_upc = AsyncMock(side_effect=AssertionError('Spotify must not be called'))
+    service.db.releases.docs = [{'id': 'release-1', 'upc': '123456789012', 'tracks': [{'isrc': 'USABC2600001'}, {'isrc': 'USABC2600002'}]}]
+    seen = []
+    async def acr(data):
+        seen.append(data.isrc)
+        other = {'isrc': data.isrc, 'upc': '00999999999999', 'platform_links': {'deezer': 'https://www.deezer.com/track/9'}, 'album_links': {'deezer': 'https://www.deezer.com/album/9'}}
+        match = {'isrc': data.isrc, 'upc': '0123456789012', 'title': 'Next song', 'platform_links': {'deezer': 'https://www.deezer.com/track/1'},
+                 'album_links': {'spotify': ALBUM, 'apple_music': 'https://music.apple.com/us/album/next/1', 'deezer': 'https://www.deezer.com/album/1'}}
+        return {'candidates': [other, match] if data.isrc == 'USABC2600002' else [other]}
+    monkeypatch.setattr(c, 'lookup_metadata', acr)
+    result = asyncio.run(c.lookup_upc_metadata(c.LookupInput(upc='123456789012')))
+    assert seen == ['USABC2600001', 'USABC2600002']
+    links = result['candidates'][0]['platform_links']
+    assert links['spotify'] == ALBUM and links['deezer'] == 'https://www.deezer.com/album/1' and links['apple_music'].startswith('https://music.apple.com/')
+    service.db.releases.docs = []
+    assert asyncio.run(c.lookup_upc_metadata(c.LookupInput(upc='123456789012')))['candidates'] == []

@@ -143,10 +143,42 @@ async def owned(campaign_id, user):
     return campaign
 
 
+# Spotify pre-save (fans' library saves and Spotify store lookups) is paused on
+# therecordbase.com and DistroGrid until TRB's Spotify app access is restored.
+# Store links come from ACRCloud meanwhile. Turn Spotify back on with
+# SPOTIFY_PRESAVE_ENABLED=true.
+def spotify_presave_enabled():
+    return any(os.environ.get(name, '').strip().lower() in {'1', 'true', 'yes', 'on'}
+               for name in ('SPOTIFY_PRESAVE_ENABLED', 'DISTROGRID_SPOTIFY_PRESAVE'))
+
+
+def distrogrid_spotify_enabled():
+    return spotify_presave_enabled()
+
+
+def spotify_paused(campaign=None):
+    return not spotify_presave_enabled()
+
+
+def campaign_page_url(campaign):
+    # DistroGrid label campaigns live on the label's own branded portal.
+    return campaign.get('public_page_url') or f'{S.FRONTEND_URL}/pre-save/c/{campaign["slug"]}'
+
+
+def campaign_sign_off(campaign):
+    return html.escape(str(campaign.get('brand_name') or 'The Record Base'))
+
+
 async def public_campaign(slug):
     campaign = await S.db.presave_campaigns.find_one({'slug': slug, 'active': True}, {'_id': 0})
     if not campaign:
         raise HTTPException(404, 'Campaign not found')
+    if campaign.get('distrogrid_tenant_id'):
+        # Label campaigns are paid for by the label's DistroGrid plan, not a TRB artist plan.
+        tenant = await S.db.distrogrid_tenants.find_one({'id': campaign['distrogrid_tenant_id']}, {'_id': 0, 'status': 1})
+        if not tenant or tenant.get('status') != 'active':
+            raise HTTPException(404, 'Campaign not found')
+        return campaign
     user = await S.load_bio_link_owner(campaign)
     if not user:
         raise HTTPException(404, 'Campaign not found')
@@ -162,10 +194,10 @@ def public_data(campaign):
     upcoming = campaign['release_date'] > utcnow().date().isoformat()
     waiting = not bool(store_links(campaign.get('platform_links')))
     return {key: campaign.get(key) for key in ('id', 'slug', 'title', 'artist_name', 'description', 'artwork_url', 'release_date', 'platform_links')} | {
-        'public_url': f'{S.FRONTEND_URL}/pre-save/c/{campaign["slug"]}',
+        'public_url': campaign_page_url(campaign),
         'pre_save_eligible': upcoming or waiting,
         'email_signup_available': True,
-        'spotify_presave_available': upcoming and S.spotify_is_configured(),
+        'spotify_presave_available': upcoming and S.spotify_is_configured() and spotify_presave_enabled(),
         'store_link_count': len(store_links(campaign.get('platform_links'))),
     }
 
@@ -185,7 +217,7 @@ async def artist_data(campaign):
 async def list_campaigns(request: Request):
     user = await owner(request)
     rows = await S.db.presave_campaigns.find({'owner_key': str(user['_id'])}, {'_id': 0}).sort('created_at', -1).to_list(500)
-    return {'items': [await artist_data(row) for row in rows], 'metadata_configured': bool(os.environ.get('ACRCLOUD_METADATA_TOKEN')), 'spotify_configured': S.spotify_is_configured()}
+    return {'items': [await artist_data(row) for row in rows], 'metadata_configured': bool(os.environ.get('ACRCLOUD_METADATA_TOKEN')), 'spotify_configured': S.spotify_is_configured() and spotify_presave_enabled()}
 
 
 async def save_campaign(data, user, existing=None):
@@ -294,7 +326,40 @@ async def lookup_release_by_upc(upc):
     return {'title': album.get('name') or match.get('name') or '', 'artist_name': ', '.join(item.get('name', '') for item in album.get('artists') or []), 'upc': upc, 'isrc': '', 'artwork_url': next((item.get('url') for item in album.get('images') or [] if item.get('url')), ''), 'platform_links': {'spotify': match['url']}, 'metadata_source_url': source, 'source': 'spotify_upc'}
 
 
+def _valid_isrc(value):
+    isrc = re.sub(r'[^A-Za-z0-9]', '', str(value or '')).upper()
+    return isrc if re.fullmatch(r'[A-Z]{2}[A-Z0-9]{3}\d{7}', isrc) else ''
+
+
+async def catalog_isrcs_for_upc(upc, extra=()):
+    # ACRCloud can't search by UPC, so use the ISRCs of the release in TRB's catalog.
+    isrcs = [_valid_isrc(value) for value in extra]
+    candidates = {upc, upc.lstrip('0'), upc.zfill(13), upc.zfill(14)} - {''}
+    release = await S.db.releases.find_one({'upc': {'$in': list(candidates)}}, {'_id': 0, 'isrc': 1, 'tracks': 1})
+    if release:
+        isrcs.append(_valid_isrc(release.get('isrc')))
+        isrcs.extend(_valid_isrc((track or {}).get('isrc')) for track in (release.get('tracks') or []) if isinstance(track, dict))
+    return [isrc for isrc in dict.fromkeys(isrcs) if isrc][:3]
+
+
+async def acr_upc_metadata(upc, isrcs=()):
+    # Look tracks up by ISRC and keep only the album whose barcode matches this UPC.
+    for isrc in await catalog_isrcs_for_upc(upc, isrcs):
+        result = await lookup_metadata(LookupInput(isrc=isrc))
+        for candidate in result.get('candidates') or []:
+            if _valid_isrc(candidate.get('isrc')) not in ('', isrc) or not same_upc(candidate.get('upc'), upc):
+                continue
+            links = dict(candidate.get('album_links') or {})
+            for name, url in (candidate.get('platform_links') or {}).items():
+                links.setdefault(name, url)
+            return {'status': 'matched', 'candidates': [{**candidate, 'upc': upc, 'platform_links': links, 'source': 'acrcloud_isrc_upc'}], 'warnings': [],
+                    'message': 'Release found through ACRCloud. Review the store links before applying.'}
+    return {'status': 'not_found', 'candidates': [], 'message': 'No verified store match for this UPC yet. Unreleased music may not be indexed; add known store links manually.'}
+
+
 async def lookup_upc_metadata(data):
+    if not spotify_presave_enabled():
+        return await acr_upc_metadata(normalize_upc(data.upc), [data.isrc] if data.isrc else ())
     release = await lookup_release_by_upc(data.upc)
     if not release:
         return {'status': 'not_found', 'candidates': [], 'message': 'No verified release match for this UPC yet. Check the barcode or add known store links; unreleased music may not be indexed.'}
@@ -461,6 +526,8 @@ async def campaign_signup(slug: str, data: FanInput):
 @router.post('/public/pre-save-campaigns/{slug}/spotify')
 async def campaign_spotify_start(slug: str, data: SpotifyFanInput):
     campaign = await public_campaign(slug)
+    if spotify_paused(campaign):
+        raise HTTPException(503, 'Spotify pre-save is not available for this release. Join the email list instead.')
     if not data.consent:
         raise HTTPException(422, 'Confirm permission to save this release to your Spotify library')
     if not S.spotify_is_configured():
@@ -468,7 +535,7 @@ async def campaign_spotify_start(slug: str, data: SpotifyFanInput):
     if campaign['release_date'] <= utcnow().date().isoformat():
         raise HTTPException(400, 'Pre-save is closed for this release')
     state = secrets.token_urlsafe(32)
-    await S.db.spotify_pre_save_sessions.insert_one({'id': str(uuid.uuid4()), 'state': state, 'campaign_id': campaign['id'], 'campaign_slug': campaign['slug'], 'email': str(data.email).lower(), 'created_at': utcnow().isoformat(), 'expires_at': utcnow() + timedelta(minutes=15)})
+    await S.db.spotify_pre_save_sessions.insert_one({'id': str(uuid.uuid4()), 'state': state, 'campaign_id': campaign['id'], 'campaign_slug': campaign['slug'], 'return_url': campaign_page_url(campaign), 'email': str(data.email).lower(), 'created_at': utcnow().isoformat(), 'expires_at': utcnow() + timedelta(minutes=15)})
     # Consent requires only library writes, not follows or playlists.
     query = {'response_type': 'code', 'client_id': S.SPOTIFY_CLIENT_ID, 'redirect_uri': S.SPOTIFY_REDIRECT_URI, 'scope': 'user-library-modify', 'state': state, 'show_dialog': 'true'}
     return {'auth_url': f'https://accounts.spotify.com/authorize?{urlencode(query)}'}
@@ -478,7 +545,7 @@ async def campaign_callback(state, code=None, error=None):
     session = await S.db.spotify_pre_save_sessions.find_one_and_delete({'state': state, 'campaign_id': {'$exists': True}})
     if not session:
         raise HTTPException(400, 'Spotify connection expired. Please try again.')
-    path = f'{S.FRONTEND_URL}/pre-save/c/{session["campaign_slug"]}'
+    path = session.get('return_url') or f'{S.FRONTEND_URL}/pre-save/c/{session["campaign_slug"]}'
     expiry = session.get('expires_at')
     if not expiry or expiry.replace(tzinfo=timezone.utc) <= utcnow():
         return RedirectResponse(path + '?spotify_error=expired', status_code=302)
@@ -557,9 +624,9 @@ async def resolve_campaign_links(campaign, force=False):
     if (force or (eligible and due)) and (campaign.get('upc') or campaign.get('isrc') or source):
         try:
             if campaign.get('upc'):
-                # UPC first verifies the release-level Spotify album, then uses
+                # UPC first verifies the release-level album, then uses
                 # that release's track only to enrich other destination links.
-                result = await lookup_upc_metadata(LookupInput(upc=campaign['upc']))
+                result = await lookup_upc_metadata(LookupInput(upc=campaign['upc'], isrc=campaign.get('isrc') or ''))
             else:
                 result = await lookup_metadata(LookupInput(isrc=campaign.get('isrc') or '', source_url='' if campaign.get('isrc') else source))
             exact = (
@@ -578,7 +645,7 @@ async def resolve_campaign_links(campaign, force=False):
                 raise
             # Store discovery must not block saving an already known Spotify release.
             await S.db.presave_campaigns.update_one({'id': campaign['id']}, {'$set': {'last_metadata_refresh_at': utcnow().isoformat(), 'metadata_sync_status': 'failed'}})
-    if (force or eligible) and not links.get('spotify') and not campaign.get('upc') and campaign.get('isrc'):
+    if spotify_presave_enabled() and (force or eligible) and not links.get('spotify') and not campaign.get('upc') and campaign.get('isrc'):
         track = await S.spotify_find_track_by_isrc(campaign['isrc'])
         if track and str(track.get('isrc') or '').upper() == campaign['isrc'].upper() and spotify_target(track.get('url')):
             links['spotify'] = track['url']
@@ -720,7 +787,7 @@ async def sync_release_campaign_link(campaign):
     await S.db.releases.update_one({'id': campaign['release_id']}, {'$set': {
         'trb_presave_campaign_id': campaign['id'],
         'trb_presave_campaign_slug': campaign['slug'],
-        'pre_save_url': f"{S.FRONTEND_URL}/pre-save/c/{campaign['slug']}",
+        'pre_save_url': campaign_page_url(campaign),
     }})
 
 
@@ -868,9 +935,9 @@ async def send_ready_campaign_notifications():
             # Reserve this attempt before sending; a restart cannot immediately
             # send the same notification again. Failed sends retry in an hour.
             await S.db.presave_campaign_signups.update_one({'id': signup['id']}, {'$set': {'release_ready_email_retry_at': (utcnow() + timedelta(hours=1)).isoformat()}})
-            url = f"{S.FRONTEND_URL}/pre-save/c/{campaign['slug']}"
+            url = campaign_page_url(campaign)
             title = html.escape(str(campaign['title']))
-            body = f'<h2>{title} is ready to hear</h2><p>You joined the release list. Your listening links are ready.</p><p><a href="{html.escape(url, quote=True)}">Listen to {title}</a></p><p>The Record Base</p>'
+            body = f'<h2>{title} is ready to hear</h2><p>You joined the release list. Your listening links are ready.</p><p><a href="{html.escape(url, quote=True)}">Listen to {title}</a></p><p>{campaign_sign_off(campaign)}</p>'
             result = await S.send_notification_email(signup['email'], f"Ready to listen: {campaign['title']}", body, text=f"{campaign['title']} is ready. Listen here: {url}")
             if result:
                 await S.db.presave_campaign_signups.update_one({'id': signup['id']}, {'$set': {'release_ready_email_sent_at': utcnow().isoformat()}})
@@ -899,7 +966,7 @@ async def send_service_ready_notifications(campaigns):
                 url = store_links(campaign['platform_links'])[platform]
                 label = SERVICE_LABELS[platform]
                 title = html.escape(str(campaign['title']))
-                body = f'<h2>{title} is ready on {label}</h2><p>You asked us to let you know when this release was available on {label}.</p><p><a href="{html.escape(url, quote=True)}">Listen on {label}</a></p><p>The Record Base</p>'
+                body = f'<h2>{title} is ready on {label}</h2><p>You asked us to let you know when this release was available on {label}.</p><p><a href="{html.escape(url, quote=True)}">Listen on {label}</a></p><p>{campaign_sign_off(campaign)}</p>'
                 result = await S.send_notification_email(signup['email'], f"Ready on {label}: {campaign['title']}", body, text=f"{campaign['title']} is ready on {label}: {url}")
                 if result:
                     await S.db.presave_campaign_signups.update_one({'id': signup['id']}, {'$set': {sent_key: utcnow().isoformat()}})
@@ -912,8 +979,28 @@ async def send_service_ready_notifications(campaigns):
             break
 
 
+async def sync_distrogrid_known_links():
+    # Copy store links TRB already holds for the release into label pages (no network calls).
+    campaigns = await S.db.presave_campaigns.find({'active': True, 'distrogrid_tenant_id': {'$exists': True}, 'release_id': {'$exists': True}}, {'_id': 0}).to_list(2000)
+    for campaign in campaigns:
+        release = await S.db.releases.find_one({'id': campaign['release_id']}, {'_id': 0})
+        if not release:
+            continue
+        links = dict(campaign.get('platform_links') or {})
+        for name, url in S.build_platform_links(release).items():
+            if name in links:
+                continue
+            try:
+                links.update(store_links({name: url}))
+            except (HTTPException, ValueError):
+                pass
+        if links != (campaign.get('platform_links') or {}):
+            await S.db.presave_campaigns.update_one({'id': campaign['id']}, {'$set': {'platform_links': links, 'last_lookup_at': utcnow().isoformat()}})
+
+
 async def worker_once():
     await generate_catalog_campaigns()
+    await sync_distrogrid_known_links()
     forced_refreshes = await process_store_sync_batch()
     await send_ready_campaign_notifications()
     spotify_configured = S.spotify_is_configured()
@@ -927,7 +1014,7 @@ async def worker_once():
     for campaign in campaigns:
         release_date = campaign.get('release_date', '')
         should_refresh = campaign_metadata_refresh_due(campaign)
-        should_process = spotify_configured and release_date <= today and campaign['id'] in pending_ids
+        should_process = spotify_configured and not spotify_paused(campaign) and release_date <= today and campaign['id'] in pending_ids
         if not should_refresh and not should_process:
             continue
         try:
@@ -946,7 +1033,7 @@ async def worker_once():
             S.logger.exception('Pre-save processing failed for campaign %s', campaign['id'])
         except Exception:
             S.logger.exception('Pre-save processing failed for campaign %s', campaign['id'])
-    if not spotify_configured:
+    if not spotify_configured or not spotify_presave_enabled():
         return
     # Finish legacy TRB pre-saves as well; no saves before the public release day.
     ids = await S.db.pre_save_signups.distinct('release_id', {'spotify_refresh_token': {'$exists': True}, 'spotify_saved_at': {'$exists': False}, 'spotify_reconnect_required': {'$ne': True}})

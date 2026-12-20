@@ -103,3 +103,44 @@ def test_unknown_release_is_not_found(export_setup):
     with pytest.raises(HTTPException) as exc:
         asyncio.run(server.download_release_assets_zip('missing', None))
     assert exc.value.status_code == 404
+
+
+def test_zip_includes_saved_lyrics_and_excludes_unreviewed_transcripts(export_setup):
+    release, _ = export_setup
+    release['tracks'][0]['lyrics'] = {'text': 'Line one\nLine two'}
+    release['tracks'].extend([
+        {'track_number': 2, 'lyrics_transcription': {'status': 'ready', 'text': 'Unreviewed draft'}},
+        {'track_number': 3, 'is_instrumental': True, 'lyrics': 'Stale lyrics'},
+    ])
+    files = download(release)
+    assert {name: value for name, value in files.items() if name.startswith('lyrics/')} == {
+        'lyrics/track_01.txt': b'Line one\nLine two\n',
+    }
+
+
+def test_only_saved_lyrics_change_delivery_fingerprint(export_setup):
+    release, _ = export_setup
+    original = server.build_toolost_source_fingerprint(release)
+    release['tracks'][0]['lyrics_transcription'] = {'status': 'ready', 'text': 'Draft words'}
+    assert server.build_toolost_source_fingerprint(release) == original
+    release['tracks'][0]['lyrics'] = 'Reviewed words'
+    assert server.build_toolost_source_fingerprint(release) != original
+
+
+@pytest.mark.parametrize(('track', 'error'), [
+    ({'lyrics': '  ', 'credits': [{'name': 'Singer', 'role': 'Vocalist'}, {'name': 'Producer', 'role': 'Producer'}]}, 'lyrics'),
+    ({'lyrics': 'Words', 'credits': [{'name': '  ', 'role': 'Vocalist'}, {'name': 'Producer', 'role': 'Producer'}]}, 'vocals credit'),
+    ({'lyrics': 'Words', 'credits': [{'name': 'Singer', 'role': 'Vocalist'}]}, 'Producer credit'),
+    ({'is_instrumental': True}, 'Producer credit'),
+    ({'is_instrumental': True, 'producers': ['A Producer']}, None),
+    ({'lyrics': {'content': 'Words'}, 'credits': [{'name': 'One Person', 'roles': ['Lead Vocals', 'Producer']}]}, None),
+])
+def test_new_music_track_requirements(track, error):
+    release = {'tracks': [track]}
+    if error:
+        with pytest.raises(HTTPException) as exc:
+            server.validate_new_music_track_requirements(release)
+        assert exc.value.status_code == 400
+        assert error in exc.value.detail
+    else:
+        server.validate_new_music_track_requirements(release)

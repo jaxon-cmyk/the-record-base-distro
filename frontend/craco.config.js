@@ -23,14 +23,11 @@ if (config.enableHealthCheck) {
 }
 
 let webpackConfig = {
+  // react-scripts 5 bundles an ESLint 8 webpack plugin, but this project uses
+  // ESLint 9, so the built-in lint step fails the build with "Invalid Options".
+  // Linting runs separately with `npm run lint` (see eslint.config.js).
   eslint: {
-    configure: {
-      extends: ["plugin:react-hooks/recommended"],
-      rules: {
-        "react-hooks/rules-of-hooks": "error",
-        "react-hooks/exhaustive-deps": "warn",
-      },
-    },
+    enable: false,
   },
   webpack: {
     alias: {

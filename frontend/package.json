@@ -63,6 +63,7 @@
     "build:trb": "craco build && node scripts/generate-seo-snapshots.mjs",
     "build:crm": "npm --prefix ../crm/web ci --no-audit --no-fund && npm --prefix ../crm/web run build && node scripts/install-crm-build.mjs",
     "test": "craco test",
+    "lint": "eslint src",
     "build:ffm": "BUILD_PATH=build-ffm craco build --config ffm.config.js && node scripts/prepare-ffm-build.mjs"
   },
   "browserslist": {

@@ -3,7 +3,8 @@ import secrets, uuid
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from urllib.parse import urlparse
 from pymongo.errors import DuplicateKeyError
 from . import ffm_site as F
 router=APIRouter()
@@ -68,20 +69,77 @@ async def workspaces(request:Request):
     items=[{'id':user['id'],'name':user['name'],'role':'owner','kind':'account','account_name':user['name'],'plan':F.plan_id(user),'plan_name':F.PLANS[F.plan_id(user)]['name'],'audience_access':True}]
     if limits(user)['business']:
         folders=await F.S.db.ffm_artist_folders.find({'owner_id':user['id'],'archived':{'$ne':True}},{'_id':0}).sort('name',1).to_list(5000)
-        items.extend({'id':v['id'],'name':v['name'],'role':'owner','kind':'folder','account_name':user['name'],'plan':F.plan_id(user),'plan_name':F.PLANS[F.plan_id(user)]['name'],'audience_access':True} for v in folders)
+        items.extend({'id':v['id'],'name':v['name'],'image_url':v.get('image_url',''),'role':'owner','kind':'folder','account_name':user['name'],'plan':F.plan_id(user),'plan_name':F.PLANS[F.plan_id(user)]['name'],'audience_access':True} for v in folders)
     grants=await F.S.db.ffm_team_members.find({'user_id':user['id'],'active':True},{'_id':0}).to_list(500)
     for grant in grants:
         owner=await resolve_owner(grant['owner_id'])
         if not owner or owner.get('status')!='active' or not owner.get('email_verified') or not limits(owner)['business'] or not user.get('email_verified'):continue
+        active=await F.S.db.ffm_team_members.find({'owner_id':owner['id'],'active':True},{'_id':0}).to_list(500)
+        cap=limits(owner)
+        if len(active)+1>cap['account_seats']:continue
         common={'role':grant['role'],'account_name':owner['name'],'plan':F.plan_id(owner),'plan_name':F.PLANS[F.plan_id(owner)]['name'],'audience_access':bool(grant.get('audience_access'))}
         if grant['scope']=='account':items.append({'id':owner['id'],'name':owner['name'],'kind':'account',**common})
         folders=await F.S.db.ffm_artist_folders.find({'owner_id':owner['id'],'archived':{'$ne':True}},{'_id':0}).sort('name',1).to_list(5000)
-        items.extend({'id':v['id'],'name':v['name'],'kind':'folder',**common} for v in folders if covers(grant,v['id']))
+        items.extend({'id':v['id'],'name':v['name'],'image_url':v.get('image_url',''),'kind':'folder',**common} for v in folders if covers(grant,v['id']) and sum(covers(member,v['id']) for member in active)<=cap['folder_seats'])
     return {'items':items,'limits':limits(user)}
+
+@router.get('/artists')
+async def artists(request:Request):
+    """Roster summaries only for accessible workspaces; never return fan identities."""
+    actor=await F.current_user(request)
+    if not limits(actor)['business']:raise HTTPException(403,'A business plan is required for the Artists page.')
+    result=await workspaces(request)
+    items={v['id']:{**v,'links':0,'bio_pages':0,'visits':0,'signups':0 if v['audience_access'] else None,'spotify_connections':0 if v['audience_access'] else None,'history_days':F.PLANS[v['plan']]['history_days']} for v in result['items']}
+    keys=list(items)
+    campaigns=await F.S.db.ffm_presave_campaigns.find({'owner_key':{'$in':keys}},{'_id':0,'id':1,'owner_key':1,'archived':1}).to_list(None)
+    campaign_owners={v['id']:v['owner_key'] for v in campaigns}
+    for row in campaigns:
+        if not row.get('archived'):items[row['owner_key']]['links']+=1
+    profiles=await F.S.db.ffm_bio_links.find({'owner_key':{'$in':keys}},{'_id':0,'id':1,'owner_key':1,'image_url':1}).to_list(None)
+    bio_owners={v['id']:v['owner_key'] for v in profiles}
+    for row in profiles:
+        item=items[row['owner_key']];item['bio_pages']+=1
+        if not item.get('image_url'):item['image_url']=row.get('image_url') or ''
+    async def grouped(collection,query,key):
+        return await collection.aggregate([{'$match':query},{'$group':{'_id':'$'+key,'count':{'$sum':1}}}],maxTimeMS=15000).to_list(None)
+    # Apply each owner's current history entitlement, including on shared rosters.
+    visit_scopes=[];bio_scopes=[]
+    for key,item in items.items():
+        period={'created_at':{'$gte':(F.now()-timedelta(days=item['history_days'])).isoformat()}} if item['history_days']>0 else {}
+        visit_scopes.append({'campaign_id':{'$in':[cid for cid,owner in campaign_owners.items() if owner==key]},**period})
+        ids=[profile for profile,owner in bio_owners.items() if owner==key]
+        if ids:bio_scopes.append({'bio_link_id':{'$in':ids},**period})
+    if visit_scopes:
+        for row in await grouped(F.S.db.ffm_campaign_events,{'event':'visit','$or':visit_scopes},'campaign_id'):
+            items[campaign_owners[row['_id']]]['visits']+=row['count']
+    if bio_scopes:
+        for row in await grouped(F.S.db.ffm_bio_link_events,{'event':'visit','$or':bio_scopes},'bio_link_id'):
+            items[bio_owners[row['_id']]]['visits']+=row['count']
+    allowed_campaigns=[key for key,owner in campaign_owners.items() if items[owner]['audience_access']]
+    allowed_bios=[key for key,owner in bio_owners.items() if items[owner]['audience_access']]
+    if allowed_campaigns:
+        query={'campaign_id':{'$in':allowed_campaigns}}
+        for row in await grouped(F.S.db.ffm_presave_campaign_signups,query,'campaign_id'):
+            items[campaign_owners[row['_id']]]['signups']+=row['count']
+        for row in await grouped(F.S.db.ffm_presave_campaign_signups,{**query,'refresh_token_encrypted':{'$exists':True}},'campaign_id'):
+            items[campaign_owners[row['_id']]]['spotify_connections']+=row['count']
+    if allowed_bios:
+        for row in await grouped(F.S.db.ffm_bio_link_signups,{'bio_link_id':{'$in':allowed_bios}},'bio_link_id'):
+            items[bio_owners[row['_id']]]['signups']+=row['count']
+    return {'items':list(items.values()),'limits':result['limits']}
 
 class FolderInput(BaseModel):
     model_config=ConfigDict(extra='forbid')
     name:str=Field(min_length=2,max_length=100)
+    image_url:str=Field(default='',max_length=2000)
+
+    @field_validator('image_url')
+    @classmethod
+    def secure_image(cls,value):
+        value=value.strip();parsed=urlparse(value)
+        if value and not (value.startswith('/uploads/bio-links/ffm/') or (parsed.scheme=='https' and parsed.hostname and not parsed.username and not parsed.password)):
+            raise ValueError('Use an uploaded image or a secure HTTPS image URL.')
+        return value
 
 @router.get('/business')
 async def business(request:Request):
@@ -97,7 +155,7 @@ async def create_folder(data:FolderInput,request:Request):
     user=await F.current_user(request);require_business(user)
     name=data.name.strip()
     if len(name)<2:raise HTTPException(422,'Enter an artist name.')
-    record={'id':'folder_'+uuid.uuid4().hex,'owner_id':user['id'],'name':name,'created_at':F.now().isoformat()}
+    record={'id':'folder_'+uuid.uuid4().hex,'owner_id':user['id'],'name':name,'image_url':data.image_url,'created_at':F.now().isoformat()}
     await F.S.db.ffm_artist_folders.insert_one(record)
     await audit(user['id'],user['id'],'folder.created',record['id'])
     record.pop('_id',None)
@@ -108,7 +166,9 @@ async def rename_folder(folder_id:str,data:FolderInput,request:Request):
     user=await F.current_user(request);require_business(user)
     name=data.name.strip()
     if len(name)<2:raise HTTPException(422,'Enter an artist name.')
-    result=await F.S.db.ffm_artist_folders.update_one({'id':folder_id,'owner_id':user['id']},{'$set':{'name':name}})
+    changes={'name':name,'updated_at':F.now().isoformat()}
+    if 'image_url' in data.model_fields_set:changes['image_url']=data.image_url
+    result=await F.S.db.ffm_artist_folders.update_one({'id':folder_id,'owner_id':user['id'],'archived':{'$ne':True}},{'$set':changes})
     if not result.matched_count:raise HTTPException(404,'Artist folder not found.')
     await audit(user['id'],user['id'],'folder.renamed',folder_id)
     return {'ok':True}

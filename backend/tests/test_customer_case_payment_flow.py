@@ -60,6 +60,7 @@ class CasePaymentTests(unittest.IsolatedAsyncioTestCase):
                         extract_stripe_subscription_id=lambda obj: None,
                         extract_stripe_object_id=lambda obj: obj,
                         parse_stripe_timestamp=lambda value: None,
+                        get_stripe_subscription_period_end=lambda obj: None,
                         get_current_user=AsyncMock(return_value={'_id': 'u1'}), STRIPE_API_KEY='test',
                         json=json, logger=logging.getLogger(__name__),
                         normalize_giveaway_plan=lambda value: None, GIVEAWAY_PROMO_CODE='test-giveaway',

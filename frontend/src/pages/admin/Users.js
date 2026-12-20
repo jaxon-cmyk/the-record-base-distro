@@ -17,6 +17,8 @@ import {
   Building2, Headphones, UserCog, Ban, DollarSign, Trash2, FileSignature, Clock3, MailCheck, ShieldAlert, LogIn, KeyRound
 } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { getCurrentHostname } from '../../lib/portalHost';
+import AdminUsersDirectory from './AdminUsersDirectory';
 
 const planOptions = [
   { value: 'artist', label: 'Artist', color: 'text-gray-300', bg: 'bg-gray-500/20' },
@@ -158,6 +160,7 @@ const formatBanCountdown = (bannedUntil) => {
 };
 
 export default function AdminUsers() {
+  const isAdminWorkspace = getCurrentHostname().startsWith('admin.');
   const [emailUser, setEmailUser] = useState(null);
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -638,9 +641,117 @@ export default function AdminUsers() {
     );
   };
 
+  const renderUserActions = (u, includePrimary = true) => (
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      {includePrimary && <>
+      <Button size="sm" variant="ghost" disabled={!u.email} onClick={() => setEmailUser(u)} className="text-sky-300 hover:bg-sky-500/10">
+        Send email
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => openEdit(u)}
+        className="text-[#0070f3] hover:bg-[#0070f3]/10"
+        data-testid={`edit-user-${u.id}`}
+      >
+        Edit
+      </Button>
+      </>}
+      {!internalRoles.includes(u.role) && (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => handleImpersonate(u)}
+          disabled={impersonatingId === u.id || !!u.banned_at}
+          className="whitespace-nowrap text-emerald-200 hover:bg-emerald-500/10"
+          title={u.banned_at ? 'Banned accounts cannot be impersonated' : 'Act as this user'}
+        >
+          {impersonatingId === u.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
+          <span className="sr-only sm:not-sr-only sm:ml-1">Act as user</span>
+        </Button>
+      )}
+      {u.mfa_enabled && u.admin_mfa_reset_allowed && (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => handleResetMfa(u)}
+          disabled={mfaResettingId === u.id}
+          className="whitespace-nowrap text-amber-200 hover:bg-amber-500/10"
+          title="Clear this user's authenticator and recovery codes"
+          data-testid={`reset-mfa-${u.id}`}
+        >
+          {mfaResettingId === u.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
+          <span className="sr-only sm:not-sr-only sm:ml-1">Reset authenticator</span>
+        </Button>
+      )}
+      {u.banned_at ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => handleUnban(u)}
+          className="text-emerald-300 hover:bg-emerald-500/10"
+        >
+          Unban
+        </Button>
+      ) : (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => openBanDialog(u)}
+          className="text-red-300 hover:bg-red-500/10"
+        >
+          Ban
+        </Button>
+      )}
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => openManualReviewDialog(u)}
+        className="whitespace-nowrap text-amber-200 hover:bg-amber-500/10"
+      >
+        Initiate Manual Review
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => handleForceAgeCheck(u)}
+        disabled={ageCheckSavingId === u.id}
+        className="whitespace-nowrap text-sky-200 hover:bg-sky-500/10"
+      >
+        {ageCheckSavingId === u.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldAlert className="w-4 h-4" />}
+        <span className="sr-only sm:not-sr-only sm:ml-1">Force Age Check</span>
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => openAgeStatusDialog(u)}
+        className="whitespace-nowrap text-emerald-200 hover:bg-emerald-500/10"
+      >
+        Set Age Status
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => openTosDialog(u)}
+        className="text-sky-300 hover:bg-sky-500/10"
+      >
+        View TOS Signing
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => openDeleteDialog(u)}
+        className="text-red-400 hover:bg-red-500/10"
+        title="Delete account"
+      >
+        <Trash2 className="w-4 h-4" />
+      </Button>
+    </div>
+  );
+
   return (
     <Layout>
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <div className={isAdminWorkspace ? "trb-users-workspace" : "max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8"}>
         {/* Header */}
         <div className="mb-8 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -649,7 +760,7 @@ export default function AdminUsers() {
             </div>
             <div>
               <h1 className="font-unbounded text-2xl font-bold text-white" data-testid="admin-users-title">
-                All Users
+                {isAdminWorkspace ? 'Artists, labels & users' : 'All Users'}
               </h1>
               <p className="text-gray-400 text-sm">
                 {users.length} total users on the platform
@@ -711,7 +822,7 @@ export default function AdminUsers() {
         )}
 
         {/* Stats Bar */}
-        <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-10 gap-3 mb-6">
+        {!isAdminWorkspace && <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-10 gap-3 mb-6">
           {[
             { label: 'Total', count: users.length, color: 'text-white' },
             { label: 'Artist', count: users.filter(u => u.plan === 'artist').length, color: 'text-gray-300' },
@@ -729,10 +840,12 @@ export default function AdminUsers() {
               <p className="text-xs text-gray-500">{s.label}</p>
             </div>
           ))}
-        </div>
+        </div>}
 
         {/* Users Table */}
-        {loading ? (
+        {isAdminWorkspace ? (
+          <AdminUsersDirectory users={users} filtered={filtered} filterKey={search + "|" + filterPlan} loading={loading} renderUserActions={renderUserActions} onEdit={openEdit} onEmail={setEmailUser} planBadge={planBadge} roleBadge={roleBadge} partnerBadge={partnerBadge} priorityBadge={accountPriorityBadge} manualReviewBadge={manualReviewBadge} ageCheckBadge={ageCheckBadge} getBanLabel={getBanLabel} formatBanCountdown={formatBanCountdown} roleIcon={roleIcon} internalRoles={internalRoles} roleDefaults={roleDefaults} />
+        ) : loading ? (
           <div className="flex items-center justify-center py-20">
             <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
           </div>
@@ -801,109 +914,7 @@ export default function AdminUsers() {
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <div className="flex flex-wrap items-center justify-end gap-2">
-                          <Button size="sm" variant="ghost" disabled={!u.email} onClick={() => setEmailUser(u)} className="text-sky-300 hover:bg-sky-500/10">
-                            Send email
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => openEdit(u)}
-                            className="text-[#0070f3] hover:bg-[#0070f3]/10"
-                            data-testid={`edit-user-${u.id}`}
-                          >
-                            Edit
-                          </Button>
-                          {!internalRoles.includes(u.role) && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => handleImpersonate(u)}
-                              disabled={impersonatingId === u.id || !!u.banned_at}
-                              className="whitespace-nowrap text-emerald-200 hover:bg-emerald-500/10"
-                              title={u.banned_at ? 'Banned accounts cannot be impersonated' : 'Act as this user'}
-                            >
-                              {impersonatingId === u.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
-                              <span className="sr-only sm:not-sr-only sm:ml-1">Act as user</span>
-                            </Button>
-                          )}
-                          {u.mfa_enabled && u.admin_mfa_reset_allowed && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => handleResetMfa(u)}
-                              disabled={mfaResettingId === u.id}
-                              className="whitespace-nowrap text-amber-200 hover:bg-amber-500/10"
-                              title="Clear this user's authenticator and recovery codes"
-                              data-testid={`reset-mfa-${u.id}`}
-                            >
-                              {mfaResettingId === u.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
-                              <span className="sr-only sm:not-sr-only sm:ml-1">Reset authenticator</span>
-                            </Button>
-                          )}
-                          {u.banned_at ? (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => handleUnban(u)}
-                              className="text-emerald-300 hover:bg-emerald-500/10"
-                            >
-                              Unban
-                            </Button>
-                          ) : (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => openBanDialog(u)}
-                              className="text-red-300 hover:bg-red-500/10"
-                            >
-                              Ban
-                            </Button>
-                          )}
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => openManualReviewDialog(u)}
-                            className="whitespace-nowrap text-amber-200 hover:bg-amber-500/10"
-                          >
-                            Initiate Manual Review
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => handleForceAgeCheck(u)}
-                            disabled={ageCheckSavingId === u.id}
-                            className="whitespace-nowrap text-sky-200 hover:bg-sky-500/10"
-                          >
-                            {ageCheckSavingId === u.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldAlert className="w-4 h-4" />}
-                            <span className="sr-only sm:not-sr-only sm:ml-1">Force Age Check</span>
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => openAgeStatusDialog(u)}
-                            className="whitespace-nowrap text-emerald-200 hover:bg-emerald-500/10"
-                          >
-                            Set Age Status
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => openTosDialog(u)}
-                            className="text-sky-300 hover:bg-sky-500/10"
-                          >
-                            View TOS Signing
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => openDeleteDialog(u)}
-                            className="text-red-400 hover:bg-red-500/10"
-                            title="Delete account"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </Button>
-                        </div>
+                        {renderUserActions(u)}
                       </td>
                     </motion.tr>
                   );

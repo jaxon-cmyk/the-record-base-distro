@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Badge } from '../components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table';
 import { Loader2, Menu, Plus, Mail, Clock3, CircleCheckBig, LockKeyhole } from 'lucide-react';
-import { hasEnterprisePortalAccess } from '../lib/entitlements';
+import { getEntitlementPlan, hasEnterprisePortalAccess } from '../lib/entitlements';
 import ManualReviewNotice from '../components/ManualReviewNotice';
 import { isManualReviewActive } from '../lib/manualReview';
 
@@ -75,7 +75,10 @@ export default function Team() {
   const canAccessTeamManagement = hasEnterprisePortalAccess(user);
   const manualReviewLocked = isManualReviewActive(user);
   const subLabelName = user?.label_name || user?.artist_name || 'Sub-Label';
-  const seatCap = Number(user?.team_seat_limit || user?.seat_limit || user?.max_team_seats || defaultSeatCap);
+  const explicitSeatLimit = Number(user?.team_seat_limit || user?.seat_limit || user?.max_team_seats || 0);
+  // Label plan accounts have unlimited team members unless an admin set a specific limit.
+  const unlimitedSeats = !explicitSeatLimit && getEntitlementPlan(user) === 'label';
+  const seatCap = unlimitedSeats ? Infinity : (explicitSeatLimit || defaultSeatCap);
   const usedSeats = (teamData.members || []).length;
   const remainingSeats = Math.max(0, seatCap - usedSeats);
 
@@ -266,11 +269,11 @@ export default function Team() {
                 <div className="flex flex-wrap gap-3">
                   <div className="rounded-2xl border border-white/10 bg-black/60 px-4 py-3">
                     <p className="text-xs uppercase tracking-[0.2em] text-[#c0c0c0]">Seats Used</p>
-                    <p className="mt-1 text-xl font-semibold">{usedSeats}/{seatCap} Admins</p>
+                    <p className="mt-1 text-xl font-semibold">{unlimitedSeats ? `${usedSeats} Admins` : `${usedSeats}/${seatCap} Admins`}</p>
                   </div>
                   <div className="rounded-2xl border border-white/10 bg-black/60 px-4 py-3">
                     <p className="text-xs uppercase tracking-[0.2em] text-[#c0c0c0]">Remaining</p>
-                    <p className="mt-1 text-xl font-semibold">{remainingSeats}</p>
+                    <p className="mt-1 text-xl font-semibold">{unlimitedSeats ? 'Unlimited' : remainingSeats}</p>
                   </div>
                   <Dialog open={inviteOpen} onOpenChange={(open) => !manualReviewLocked && setInviteOpen(open)}>
                     <DialogTrigger asChild>
