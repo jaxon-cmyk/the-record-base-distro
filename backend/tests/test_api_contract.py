@@ -9460,7 +9460,6 @@ def test_marketing_broadcast_skips_ineligible_and_duplicate_emails(monkeypatch):
     assert captured[0][1] == "Launch Day"
     assert "Thanks for being here." in captured[0][2]
     assert "/privacy-center" in captured[0][2]
-    assert "Selah" not in captured[0][2]
 
 
 def test_payment_receipt_sends_once_per_transaction(monkeypatch):

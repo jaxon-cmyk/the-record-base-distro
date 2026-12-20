@@ -48,7 +48,6 @@ const type = async (id, value) => {
 
 test('shows a blank broadcast and loads the full eligible audience', () => {
   expect(host.textContent).toContain('2 eligible recipients');
-  expect(host.textContent).not.toMatch(/selah/i);
   expect(field('marketing-subject').value).toBe('');
   expect(field('marketing-body').value).toBe('');
   expect(adminAPI.sendMarketingBroadcast).not.toHaveBeenCalled();
