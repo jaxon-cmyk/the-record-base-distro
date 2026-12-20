@@ -63,9 +63,7 @@ def request_token(url: str, data: dict, environment: str) -> dict:
             f"Delivery API {environment} OAuth failed ({error}). {guidance}"
             if guidance else f"Delivery API {environment} rejected the OAuth token request (HTTP {status})."
         )
-        # A provider 401 is about TRB's client credentials, not the admin's
-        # session; passing it through makes the browser refresh/log out.
-        raise HTTPException(502 if status < 400 or status == 401 else status, detail)
+        raise HTTPException(status if status >= 400 else 502, detail)
     access_token = (payload.get("access_token") or payload.get("accessToken")) if isinstance(payload, dict) else None
     if not isinstance(access_token, str) or not access_token:
         raise HTTPException(502, f"Delivery API {environment} returned an invalid OAuth token response.")

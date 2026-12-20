@@ -4,8 +4,6 @@ import { Clock, Disc3, Home, Library, Loader2, MoreHorizontal, Music2, Pause, Pl
 import { publicAPI } from '../lib/api';
 import { Button } from '../components/ui/button';
 import VerifiedBadge from '../components/VerifiedBadge';
-import { useDocumentMeta } from '../components/useDocumentMeta';
-import { createBreadcrumbSchema, createMusicReleaseSchema } from '../lib/seo';
 import {
   Dialog,
   DialogContent,
@@ -214,31 +212,6 @@ export default function PublicAlbumPage() {
   const artistSlug = releaseProfileMatchesDisplay ? (release?.artist_public_slug || release?.artist?.public_slug || release?.artist_id || release?.artist_name) : '';
   const artistImage = releaseProfileMatchesDisplay ? (release?.artist?.profile_image_url || release?.artist?.image_url || release?.artwork_url || '') : (release?.artwork_url || '');
   const releaseType = tracks.length > 1 ? 'Album' : 'Single';
-
-  useDocumentMeta({
-    title: release?.title ? `${release.title} by ${displayArtistName} | The Record Base` : 'Release | The Record Base',
-    description: release?.title ? `Listen to ${release.title}, a ${releaseType.toLowerCase()} by ${displayArtistName}, on The Record Base.` : 'Listen to music releases on The Record Base.',
-    canonicalPath: `/album/${releaseId}`,
-    noindex: !loading && Boolean(error),
-    image: release?.artwork_url || undefined,
-    imageAlt: release?.title ? `${release.title} by ${displayArtistName}` : 'The Record Base',
-    ogType: 'music.album',
-    structuredData: release ? [
-      createBreadcrumbSchema([
-        { name: 'Home', path: '/' },
-        { name: displayArtistName, path: artistSlug ? `/artist/${artistSlug}` : `/store` },
-        { name: release.title, path: `/album/${releaseId}` },
-      ]),
-      createMusicReleaseSchema({
-        title: release.title,
-        artist: displayArtistName,
-        path: `/album/${releaseId}`,
-        image: release.artwork_url,
-        releaseDate: release.release_date,
-        type: releaseType === 'Album' ? 'MusicAlbum' : 'MusicRecording',
-      }),
-    ] : undefined,
-  });
 
   const toggleTrack = async (track, index) => {
     if (!track?.audio_url) return;

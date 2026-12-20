@@ -4,9 +4,7 @@ import { SUPPORT_CENTER_URL, SUPPORT_EMAIL } from './support';
 export const SEO_SITE_NAME = 'The Record Base';
 export const SEO_SITE_URL = 'https://therecordbase.com';
 export const SEO_DEFAULT_DESCRIPTION = 'Distribute music, launch smarter releases, and manage label workflows with a public-facing platform built for artists, labels, and managers.';
-// Social crawlers expect a raster image and generally do not render SVG favicons.
-// Keep this at a fixed 1200 × 630 so links have a reliable, full-size preview.
-export const SEO_DEFAULT_IMAGE_PATH = '/og-image.png';
+export const SEO_DEFAULT_IMAGE_PATH = '/favicon.svg';
 
 export function buildSeoUrl(path = '') {
   const normalizedPath = !path
@@ -133,20 +131,5 @@ export function createProfileSchema({
     url: buildSeoUrl(path),
     image: image || undefined,
     sameAs: sameAs.filter(Boolean),
-  };
-}
-
-export function createMusicReleaseSchema({ title, artist, path, image, releaseDate, type = 'MusicAlbum' }) {
-  return {
-    '@context': 'https://schema.org',
-    '@type': type,
-    name: title,
-    url: buildSeoUrl(path),
-    image: image || getDefaultSeoImage(),
-    datePublished: releaseDate || undefined,
-    byArtist: artist ? {
-      '@type': 'MusicGroup',
-      name: artist,
-    } : undefined,
   };
 }

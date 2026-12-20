@@ -966,11 +966,8 @@ export default function Bank() {
                   <span className="text-gray-400">Available Funds</span>
                 </div>
                 <p className="font-unbounded text-3xl font-bold text-white">
-                  ${overviewBalance.toFixed(2)}
+                  ${availablePayoutBalance.toFixed(2)}
                 </p>
-                {isLabelTeamScope && (
-                  <p className="mt-2 text-xs text-gray-400">Your requestable balance: ${availablePayoutBalance.toFixed(2)}. Team members request their own earnings.</p>
-                )}
                 <div className="mt-4 h-2 overflow-hidden rounded-full bg-white/10" aria-label={`${payoutProgressPercent.toFixed(0)}% toward payout minimum`}>
                   <div
                     className="h-full rounded-full bg-emerald-400 transition-all"
@@ -1014,7 +1011,7 @@ export default function Bank() {
                   <div className="w-10 h-10 rounded-lg bg-emerald-500/20 flex items-center justify-center">
                     <PiggyBank className="w-5 h-5 text-emerald-400" />
                   </div>
-                  <span className="text-gray-400">Total Credits</span>
+                  <span className="text-gray-400">Net Income</span>
                 </div>
                 <p className="font-unbounded text-3xl font-bold text-white">
                   ${(summary?.net_income || 0).toFixed(2)}
@@ -1038,7 +1035,7 @@ export default function Bank() {
                   {totalImportedStreams.toLocaleString()}
                 </p>
                 <p className="mt-3 text-xs text-gray-400">
-                  Stream counts from imported usage and royalty reports; estimates are not withdrawable.
+                  Stream rows credited through usage and royalty imports.
                 </p>
               </motion.div>
 
@@ -1112,7 +1109,7 @@ export default function Bank() {
                       <div className="w-10 h-10 rounded-lg bg-emerald-500/20 flex items-center justify-center">
                         <PiggyBank className="w-5 h-5 text-emerald-400" />
                       </div>
-                      <span className="text-gray-400">Artist Balance After Debits</span>
+                      <span className="text-gray-400">Artist Net Earnings</span>
                     </div>
                     <p className="font-unbounded text-3xl font-bold text-white">
                       ${(summary?.team_artist_totals?.total_net_income || 0).toFixed(2)}
@@ -1263,7 +1260,7 @@ export default function Bank() {
             <div className="rounded-lg bg-surface border border-white/10 p-6 mb-8">
               <h2 className="font-unbounded font-semibold text-white mb-2">Imported Stream Activity</h2>
               <p className="text-sm text-gray-400 mb-6">
-                Usage estimates are informational and do not add to your payout balance. Credited amounts come from royalty reports and account credits.
+                This shows the stream counts and import dates that were applied to your earnings from Spotify, Apple Music, and other usage summaries.
               </p>
 
               <div className="grid gap-4 sm:grid-cols-2 mb-6">
@@ -1356,7 +1353,6 @@ export default function Bank() {
                     <tbody>
                       {summary.transaction_history.map((entry) => {
                         const amount = Number(entry.amount || 0);
-                        const isEstimate = String(entry.type || '').toLowerCase() === 'estimate';
                         const isCredit = (entry.type || 'Credit').toLowerCase() === 'credit' || amount >= 0;
                         return (
                           <tr key={entry.id} className="border-b border-white/5 last:border-b-0">
@@ -1375,9 +1371,9 @@ export default function Bank() {
                             <td className="py-4 pr-4 text-white">{Number(entry.gross_amount || entry.estimated_gross_amount || 0) > 0 ? formatMoney(entry.gross_amount || entry.estimated_gross_amount || 0) : '—'}</td>
                             <td className="py-4 pr-4 text-amber-300">{Number(entry.platform_fee_amount || entry.estimated_platform_fee_amount || 0) > 0 ? formatMoney(entry.platform_fee_amount || entry.estimated_platform_fee_amount || 0) : '—'}</td>
                             <td className={`py-4 pr-4 font-semibold ${isCredit ? 'text-emerald-400' : 'text-amber-300'}`}>
-                              {isEstimate ? 'Not credited' : `${isCredit ? '+' : '-'}$${Math.abs(amount).toFixed(2)}`}
+                              {isCredit ? '+' : '-'}${Math.abs(amount).toFixed(2)}
                             </td>
-                            <td className="py-4 text-gray-300">{String(entry.type || '').toLowerCase() === 'estimate' ? 'Estimate · not credited' : (entry.status || 'completed')}</td>
+                            <td className="py-4 text-gray-300">{entry.status || 'completed'}</td>
                           </tr>
                         );
                       })}

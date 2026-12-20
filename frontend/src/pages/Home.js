@@ -245,24 +245,6 @@ export default function Home() {
 
       <section className="border-b border-border py-24">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="grid gap-10 rounded-[28px] border border-electric/25 bg-gradient-to-br from-primary/15 via-card to-card p-8 sm:p-12 lg:grid-cols-[1fr_auto] lg:items-center">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.3em] text-electric">Now live · White-label distribution</p>
-              <h2 className="mt-5 font-unbounded text-4xl leading-tight text-foreground sm:text-5xl">Meet DistroGrid.</h2>
-              <p className="mt-5 max-w-2xl text-sm leading-7 text-muted-foreground sm:text-base">
-                DistroGrid is The Record Base platform for distribution businesses and label teams. Run a branded artist portal on your own domain, review releases with your team, and track delivery from one workspace. API access is available separately for teams building their own experience.
-              </p>
-            </div>
-            <a href="https://distrogrid.therecordbase.com/" className="inline-flex items-center justify-center gap-2 rounded-md bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground transition-colors hover:bg-electric-hover">
-              Explore DistroGrid
-              <ArrowRight className="h-4 w-4" />
-            </a>
-          </div>
-        </div>
-      </section>
-
-      <section className="border-b border-border py-24">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="grid gap-5 lg:grid-cols-3">
             {publicTestimonials.map((item) => (
               <div key={item.name} className="rounded-[28px] border border-border bg-card p-7">

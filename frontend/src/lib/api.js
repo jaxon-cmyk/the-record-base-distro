@@ -1251,7 +1251,6 @@ export const adminAPI = {
   updateRoadmapItem: (id, data) => api.patch(`/admin/roadmap/${id}`, data),
   deleteRoadmapItem: (id) => api.delete(`/admin/roadmap/${id}`),
   getLegalPages: () => api.get('/admin/legal-pages'),
-  getMasterAgreementV101Draft: () => api.get('/admin/legal-drafts/master-agreement-v10.1'),
   updateLegalPage: (slug, data) => api.patch(`/admin/legal-pages/${slug}`, data),
   getCompanyPolicyCategories: () => api.get('/admin/company-policies/categories'),
   getCompanyPolicies: () => api.get('/admin/company-policies'),

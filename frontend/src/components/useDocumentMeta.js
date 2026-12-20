@@ -49,7 +49,6 @@ export function useDocumentMeta({
   noindex = false,
   canonicalPath,
   image,
-  imageAlt = 'The Record Base',
   ogType = 'website',
   structuredData,
 }) {
@@ -67,13 +66,11 @@ export function useDocumentMeta({
       ogType: 'meta[property="og:type"]',
       ogUrl: 'meta[property="og:url"]',
       ogImage: 'meta[property="og:image"]',
-      ogImageAlt: 'meta[property="og:image:alt"]',
       ogSiteName: 'meta[property="og:site_name"]',
       twitterCard: 'meta[name="twitter:card"]',
       twitterTitle: 'meta[name="twitter:title"]',
       twitterDescription: 'meta[name="twitter:description"]',
       twitterImage: 'meta[name="twitter:image"]',
-      twitterImageAlt: 'meta[name="twitter:image:alt"]',
       structuredData: '#trb-structured-data',
     };
 
@@ -104,14 +101,12 @@ export function useDocumentMeta({
     upsertPropertyMeta('og:type', ogType);
     upsertPropertyMeta('og:url', resolvedCanonicalUrl);
     upsertPropertyMeta('og:image', resolvedImage);
-    upsertPropertyMeta('og:image:alt', imageAlt);
     upsertPropertyMeta('og:site_name', SEO_SITE_NAME);
 
     upsertNamedMeta('twitter:card', 'summary_large_image');
     upsertNamedMeta('twitter:title', resolvedTitle);
     upsertNamedMeta('twitter:description', resolvedDescription);
     upsertNamedMeta('twitter:image', resolvedImage);
-    upsertNamedMeta('twitter:image:alt', imageAlt);
 
     if (resolvedStructuredData) {
       upsertStructuredData(resolvedStructuredData);
@@ -136,5 +131,5 @@ export function useDocumentMeta({
         current.replaceWith(prior);
       });
     };
-  }, [title, description, noindex, canonicalPath, image, imageAlt, ogType, serializedStructuredData]);
+  }, [title, description, noindex, canonicalPath, image, ogType, serializedStructuredData]);
 }

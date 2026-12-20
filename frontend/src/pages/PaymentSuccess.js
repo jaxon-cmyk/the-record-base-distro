@@ -35,9 +35,6 @@ export default function PaymentSuccess() {
       try {
         const { data } = await paymentsAPI.checkStatus(sessionId);
         const currentFlow = searchParams.get('flow') || '';
-        const isCustomerCase = data.purpose === 'customer_case_fee';
-        if (isCustomerCase) setFlow('customer_case_fee');
-        const caseFulfilled = !isCustomerCase || data.fulfillment_status === 'processed';
         const isSignupCardCheck = currentFlow === 'signup_card_check' || data.purpose === 'signup_card_check';
         const isReleaseAddons = currentFlow === 'release_addons' || data.purpose === 'release_addons';
         const isTrbTodayBasic = currentFlow === 'trb_today_basic'
@@ -45,7 +42,7 @@ export default function PaymentSuccess() {
           || (data.purpose === 'verification_subscription' && data.plan === 'basic');
         const releaseAddonsFulfilled = !isReleaseAddons || data.fulfillment_status === 'processed';
         const signupCardCheckVerified = isSignupCardCheck && (data.card_check_status === 'verified' || data.payment_status === 'verified' || data.status === 'complete');
-        if ((data.payment_status === 'paid' && releaseAddonsFulfilled && caseFulfilled) || signupCardCheckVerified) {
+        if ((data.payment_status === 'paid' && releaseAddonsFulfilled) || signupCardCheckVerified) {
           setPlan(data.plan || 'label');
           setReleaseId(data.release_id || '');
           setDistributionMode(data.distribution_mode || 'music');
@@ -53,10 +50,6 @@ export default function PaymentSuccess() {
           setReleaseSubmissionStatus(data.release_submission_status || '');
           await refreshUser();
           setStatus('success');
-          if (isCustomerCase) {
-            setTimeout(() => navigate('/billing', { replace: true }), 2500);
-            return;
-          }
           if (isSignupCardCheck) {
             setTimeout(() => {
               navigate(signupNextPath, {
@@ -178,19 +171,7 @@ export default function PaymentSuccess() {
             <div className="w-20 h-20 rounded-full bg-emerald-500/20 flex items-center justify-center mx-auto mb-6">
               <CheckCircle2 className="w-10 h-10 text-emerald-400" />
             </div>
-            {flow === 'customer_case_fee' ? (
-              <>
-                <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Case Payment Complete</h1>
-                <p className="text-gray-400 mb-8">
-                  Your payment is confirmed and the case is closed. Returning to your Billing Center.
-                </p>
-                <Link to="/billing">
-                  <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-billing">
-                    Return to Billing
-                  </Button>
-                </Link>
-              </>
-            ) : flow === 'trb_today_basic' ? (
+            {flow === 'trb_today_basic' ? (
               <>
                 <h1 className="font-unbounded text-2xl font-bold text-white mb-2">{SOCIAL_PRODUCT_NAME} Basic Is Active</h1>
                 <p className="text-gray-400 mb-8">
@@ -347,9 +328,9 @@ export default function PaymentSuccess() {
                 ? 'Your checkout session has expired. Please try again.'
                 : 'We could not confirm your payment. If you were charged, please contact support.'}
             </p>
-            <Link to={flow === 'customer_case_fee' ? '/billing' : flow === 'trb_today_basic' ? '/social/verification' : '/pricing'}>
+            <Link to={flow === 'trb_today_basic' ? '/social/verification' : '/pricing'}>
               <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8">
-                {flow === 'customer_case_fee' ? 'Back to Billing' : flow === 'trb_today_basic' ? `Back to ${SOCIAL_PRODUCT_NAME}` : 'Back to Pricing'}
+                {flow === 'trb_today_basic' ? `Back to ${SOCIAL_PRODUCT_NAME}` : 'Back to Pricing'}
               </Button>
             </Link>
           </div>

@@ -528,11 +528,6 @@ async def startup():
     await S.db.ffm_api_keys.create_index([('owner_id',1),('created_at',-1)])
     await S.db.ffm_api_usage.create_index('expires_at',expireAfterSeconds=0)
     await S.db.ffm_api_idempotency.create_index('expires_at',expireAfterSeconds=0)
-    for name,keys in [('ffm_email_suppressions','email'),('ffm_domains','hostname'),('ffm_brand_kits','id'),('ffm_reports','token_hash'),('ffm_artist_subscribers',[('owner_key',1),('artist_key',1),('email',1)]),('ffm_distribution_connections',[('account_id',1),('workspace_id',1)])]:
-        await S.db[name].create_index(keys,unique=True)
-    for name in ('ffm_connection_requests','ffm_artist_subscription_tokens'):
-        await S.db[name].create_index('token_hash',unique=True)
-        await S.db[name].create_index('expires_at',expireAfterSeconds=0)
     await campaigns.start()
 
 
@@ -572,8 +567,7 @@ async def analytics(request:Request,days:int=0,campaign_id:str=''):
     if days<0 or days>3650:raise HTTPException(422,'Choose an insight range between 0 and 3650 days.')
     allowed=PLANS[plan_id(user)]['history_days']
     window=min(days,allowed) if days and allowed>0 else allowed if allowed>0 else days
-    links=await S.db.ffm_presave_campaigns.find({'owner_key':user['id']},{'id':1,'title':1}).to_list(None)
-    query={'campaign_id':{'$in':[row['id'] for row in links]}}
+    query={'owner_key':user['id']}
     since=(now()-timedelta(days=window)).isoformat() if window>0 else None
     if since:query['created_at']={'$gte':since}
     if campaign_id:
@@ -654,12 +648,3 @@ router.include_router(business_router)
 
 from .ffm_api import router as company_api_router
 router.include_router(company_api_router)
-
-from .ffm_tools import router as release_tools_router
-from .ffm_domains import router as domains_router
-from .ffm_connections import router as connections_router, main_router as distribution_connection_router
-from .ffm_subscriptions import router as subscriptions_router
-router.include_router(release_tools_router)
-router.include_router(domains_router)
-router.include_router(connections_router)
-router.include_router(subscriptions_router)

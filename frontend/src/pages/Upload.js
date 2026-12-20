@@ -1236,8 +1236,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false, runtim
     || existingRelease.toolost_production_export_status === 'submitted'
     || ['live', 'released', 'delivered', 'distributed', 'pending_distribution', 'completed', 'delivery_completed'].includes(existingReleaseStatus)
   ));
-  // CMG submits through /releases/{id}/submit, which enforces lyrics + vocals + producer, so check them up front.
-  const requireNewTrackCredits = !adminEditMode && !runtime && !importedEditMode && !existingProviderEditMode;
+  const requireNewTrackCredits = !adminEditMode && !cmgMode && !runtime && !importedEditMode && !existingProviderEditMode;
   const primaryAssetFilesLocked = Boolean(
     isEditMode
     && existingRelease
@@ -3921,7 +3920,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false, runtim
           return;
         } catch (addonsErr) {
           console.error('Failed to start release add-ons checkout:', addonsErr);
-          setError(addonsErr.response?.data?.detail || addonsErr.message || 'Your release was submitted, but the release add-on checkout could not start.');
+          setErrorMessage(addonsErr.response?.data?.detail || addonsErr.message || 'Your release was submitted, but the release add-on checkout could not start.');
         }
       }
       
@@ -5673,17 +5672,6 @@ export default function Upload({ enterpriseMode = false, cmgMode = false, runtim
                             >
                               <Users className="h-4 w-4" aria-hidden="true" />
                               Writers
-                            </TabsTrigger>
-                          ) : null}
-                          {isSimpleUpload ? (
-                            <TabsTrigger
-                              value="credits"
-                              className="shrink-0 justify-start gap-2 text-gray-400 data-[state=active]:bg-[#0070f3]/15 data-[state=active]:text-white lg:w-full"
-                              data-testid={`track-${trackIndex + 1}-credits-tab`}
-                              id={`track-${trackIndex + 1}-credits-tab`}
-                            >
-                              <Users className="h-4 w-4" aria-hidden="true" />
-                              {requireNewTrackCredits ? 'Credits *' : 'Credits'}
                             </TabsTrigger>
                           ) : (
                             <TabsTrigger

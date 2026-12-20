@@ -106,12 +106,12 @@ async def artists(request:Request):
     visit_scopes=[];bio_scopes=[]
     for key,item in items.items():
         period={'created_at':{'$gte':(F.now()-timedelta(days=item['history_days'])).isoformat()}} if item['history_days']>0 else {}
-        visit_scopes.append({'campaign_id':{'$in':[cid for cid,owner in campaign_owners.items() if owner==key]},**period})
+        visit_scopes.append({'owner_key':key,**period})
         ids=[profile for profile,owner in bio_owners.items() if owner==key]
         if ids:bio_scopes.append({'bio_link_id':{'$in':ids},**period})
     if visit_scopes:
-        for row in await grouped(F.S.db.ffm_campaign_events,{'event':'visit','$or':visit_scopes},'campaign_id'):
-            items[campaign_owners[row['_id']]]['visits']+=row['count']
+        for row in await grouped(F.S.db.ffm_campaign_events,{'event':'visit','$or':visit_scopes},'owner_key'):
+            items[row['_id']]['visits']+=row['count']
     if bio_scopes:
         for row in await grouped(F.S.db.ffm_bio_link_events,{'event':'visit','$or':bio_scopes},'bio_link_id'):
             items[bio_owners[row['_id']]]['visits']+=row['count']

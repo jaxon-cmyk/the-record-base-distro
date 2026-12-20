@@ -126,7 +126,6 @@ function downloadRosterTemplate() {
 export default function EnterpriseArtists() {
   const { user } = useAuth();
   const [artists, setArtists] = useState([]);
-  const [artistSlotUsage, setArtistSlotUsage] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -140,9 +139,9 @@ export default function EnterpriseArtists() {
   const fileInputRef = useRef(null);
 
   const canAccessRoster = hasArtistRosterAccess(user);
-  const artistLimit = artistSlotUsage?.limit ?? getPlanArtistLimit(user);
+  const artistLimit = getPlanArtistLimit(user);
   const hasArtistLimit = Number.isInteger(artistLimit);
-  const artistSlotsUsed = artistSlotUsage?.used ?? artists.length;
+  const artistSlotsUsed = artists.length;
   const artistSlotsRemaining = hasArtistLimit ? Math.max(artistLimit - artistSlotsUsed, 0) : null;
   const artistLimitReached = hasArtistLimit && artistSlotsRemaining <= 0;
   const canCreateArtistProfile = editingId || !artistLimitReached;
@@ -198,12 +197,8 @@ export default function EnterpriseArtists() {
     setLoading(true);
     const loadingTimer = window.setTimeout(() => setLoading(false), 2500);
     try {
-      const [{ data }, { data: slotUsage }] = await Promise.all([
-        enterpriseArtistsAPI.getAll(),
-        enterpriseArtistsAPI.getSlotUsage(),
-      ]);
+      const { data } = await enterpriseArtistsAPI.getAll();
       setArtists(data);
-      setArtistSlotUsage(slotUsage);
       setError('');
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to load artist roster.');
@@ -211,11 +206,6 @@ export default function EnterpriseArtists() {
       window.clearTimeout(loadingTimer);
       setLoading(false);
     }
-  };
-
-  const refreshArtistSlotUsage = async () => {
-    const { data } = await enterpriseArtistsAPI.getSlotUsage();
-    setArtistSlotUsage(data);
   };
 
   const updateForm = (field, value) => {
@@ -236,7 +226,7 @@ export default function EnterpriseArtists() {
       return;
     }
     if (!editingId && artistLimitReached) {
-      setError(`Your plan includes ${artistLimit} artist slot${artistLimit === 1 ? '' : 's'}. Primary artists use these slots; featured artists do not.`);
+      setError(`Your plan includes ${artistLimit} artist roster profile${artistLimit === 1 ? '' : 's'}. Upgrade to add more artists.`);
       return;
     }
 
@@ -256,7 +246,6 @@ export default function EnterpriseArtists() {
         setArtists((current) => [data, ...current]);
         setSuccess('Artist profile saved.');
       }
-      await refreshArtistSlotUsage();
       resetForm();
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to save artist profile.');
@@ -295,7 +284,6 @@ export default function EnterpriseArtists() {
     try {
       await enterpriseArtistsAPI.delete(artistId);
       setArtists((current) => current.filter((artist) => artist.id !== artistId));
-      await refreshArtistSlotUsage();
       if (editingId === artistId) {
         resetForm();
       }
@@ -317,7 +305,6 @@ export default function EnterpriseArtists() {
     try {
       const { data } = await enterpriseArtistsAPI.importCsv(file);
       setArtists(data.artists || []);
-      await refreshArtistSlotUsage();
       setSuccess(`CSV imported. ${data.created} created, ${data.updated} updated, ${data.skipped} skipped.`);
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to import roster CSV.');
@@ -358,7 +345,7 @@ export default function EnterpriseArtists() {
           <div className="rounded-lg border border-[#0070f3]/20 bg-[#0070f3]/10 px-4 py-3 space-y-3">
             <p className="text-sm text-blue-100">
               {hasArtistLimit
-                ? `Your plan includes ${artistLimit} artist slot${artistLimit === 1 ? '' : 's'} shared by saved artists and primary artists on releases, with ${artistSlotsRemaining} open slot${artistSlotsRemaining === 1 ? '' : 's'} remaining.`
+                ? `Your plan includes ${artistLimit} artist roster profile${artistLimit === 1 ? '' : 's'} with ${artistSlotsRemaining} open slot${artistSlotsRemaining === 1 ? '' : 's'} remaining.`
                 : 'Saved artist profiles flow into the enterprise upload library and are available across the private portal.'}
             </p>
             <div className="flex flex-col sm:flex-row gap-3">
@@ -448,7 +435,7 @@ export default function EnterpriseArtists() {
               <div className="flex items-start gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
                 <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-200" />
                 <p>
-                  Your plan includes {artistLimit} artist slot{artistLimit === 1 ? '' : 's'}. Edit an existing artist or upgrade to add more.
+                  Your plan includes {artistLimit} artist roster profile{artistLimit === 1 ? '' : 's'}. Edit an existing artist or upgrade to add more.
                 </p>
               </div>
             )}

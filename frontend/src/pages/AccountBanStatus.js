@@ -44,7 +44,6 @@ export default function AccountBanStatus() {
   }, [banStatus?.banned_until]);
   const remainingMs = bannedUntilMs == null ? null : bannedUntilMs - now;
   const isPermanent = Boolean(banStatus?.permanent || !banStatus?.banned_until);
-  const banWindowEnded = !isPermanent && remainingMs != null && remainingMs <= 0;
   const hasBanDetails = Boolean(banStatus?.active || banStatus?.reason || banStatus?.message || banStatus?.banned_at);
   const reason = banStatus.reason || banStatus.message || 'No reason was provided. Contact support if you need more information.';
 
@@ -70,14 +69,12 @@ export default function AccountBanStatus() {
               <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-red-400/30 bg-red-500/15">
                 <ShieldAlert className="h-7 w-7 text-red-200" />
               </div>
-              <p className="mt-6 text-xs font-semibold uppercase tracking-[0.24em] text-red-200">{banWindowEnded ? 'Ban period ended' : 'Login Blocked'}</p>
+              <p className="mt-6 text-xs font-semibold uppercase tracking-[0.24em] text-red-200">Login Blocked</p>
               <h1 className="mt-3 font-unbounded text-3xl font-bold leading-tight text-white sm:text-4xl">
-                {banWindowEnded ? 'Your scheduled ban period has ended.' : 'Your account is banned right now.'}
+                Your account is banned right now.
               </h1>
               <p className="mt-4 text-sm leading-7 text-white/70">
-                {banWindowEnded
-                  ? 'Sign in again to check your current account status. Any separate restrictions or a newer ban still apply.'
-                  : 'We stopped the sign-in attempt and brought you here so you can see the ban details. You will not be able to use account tools while this restriction is active.'}
+                We stopped the sign-in attempt and brought you here so you can see the ban details. You will not be able to use account tools while this restriction is active.
               </p>
 
               <div className="mt-8 rounded-2xl border border-white/10 bg-black/25 p-5">
@@ -86,7 +83,7 @@ export default function AccountBanStatus() {
                   <p className="text-sm font-medium text-white">{isPermanent ? 'Permanent ban' : 'Time remaining'}</p>
                 </div>
                 <p className="mt-3 font-unbounded text-3xl font-bold text-white">
-                  {isPermanent ? 'Permanent' : bannedUntilMs == null ? 'End time unavailable' : formatCountdown(remainingMs)}
+                  {formatCountdown(remainingMs)}
                 </p>
               </div>
             </section>

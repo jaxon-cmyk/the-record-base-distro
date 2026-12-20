@@ -71,24 +71,18 @@ const sortReleasesForRoster = (items, selectedArtistKey) => {
   });
 };
 
-// Mirrors release_reached_stores() in backend/server.py: once sent to stores, takedown only.
-const releaseReachedStores = (release) => Boolean(
-  release?.provider_edit_original_status
-  || release?.exported_at || release?.distributed_at || release?.live_at
-  || release?.toolost_production_submitted_at
-  || release?.toolost_production_export_status === 'submitted'
-);
-
 const canDeleteReleaseFromCatalog = (release) => {
+  if (release?.provider_edit_original_status) return false;
   const status = (release?.status || '').toLowerCase();
-  return ['draft', 'owner_review', 'pending', 'rejected', 'store_rejected', 'approved'].includes(status) && !releaseReachedStores(release);
+  const hasStoreDelivery = Boolean(release?.exported_at || release?.distributed_at || release?.live_at);
+  return ['draft', 'owner_review', 'pending', 'rejected', 'store_rejected'].includes(status) || (status === 'approved' && !hasStoreDelivery);
 };
 
 const canRequestReleaseTakedown = (release) => {
   const status = (release?.status || '').toLowerCase();
   if (['takedown_requested', 'takedown_completed'].includes(status)) return false;
   if (canDeleteReleaseFromCatalog(release)) return false;
-  return ['approved', 'dummy_store_accepted', 'pending_distribution', 'distributed', 'live'].includes(status) || releaseReachedStores(release);
+  return ['approved', 'dummy_store_accepted', 'pending_distribution', 'distributed', 'live'].includes(status) || Boolean(release?.provider_edit_original_status || release?.exported_at || release?.distributed_at || release?.live_at);
 };
 
 const canDeleteReleaseFromWebsite = (release) => {

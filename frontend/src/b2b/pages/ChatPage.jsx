@@ -5,7 +5,6 @@ import { useAutoRefresh } from "@/b2b/hooks/useAutoRefresh";
 import { PageHeader } from "@/b2b/components/Layout/DashboardLayout";
 import { Send, Hash, Lock, Users, Loader2, Trash2, MessageSquare, AtSign, Bell, LifeBuoy, X } from "lucide-react";
 import { toast } from "sonner";
-import { formatRoleLabel } from "@/b2b/lib/utils";
 
 const DEFAULT_ANNOUNCEMENT_ROLES = ["super_admin", "admin"];
 
