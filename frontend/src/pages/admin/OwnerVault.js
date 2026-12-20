@@ -372,6 +372,7 @@ export default function AdminOwnerVault() {
                         <span className={`px-2.5 py-1 rounded-full border ${verified ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200' : 'border-amber-500/30 bg-amber-500/10 text-amber-200'}`}>
                           {(item.compliance_status || 'PENDING').toUpperCase()}
                         </span>
+                        <span className="text-gray-300">{(item.compliance_form_type || 'Form type not recorded').toUpperCase()}</span>
                         <span className="text-gray-500">
                           {item.compliance_uploaded_at ? `Uploaded ${new Date(item.compliance_uploaded_at).toLocaleString()}` : 'No upload timestamp'}
                         </span>

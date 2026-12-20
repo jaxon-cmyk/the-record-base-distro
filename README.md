@@ -2,7 +2,7 @@
 
 ## Jaxon West Music Admin
 
-`https://jaxonwestmusic.com/admin` is a separate owner-only project inbox for Jaxon West Music. Its owner-requested first-run password is stored only in the backend source. The server hashes it in MongoDB, burns it after its first successful login, and requires a new password before contact or email controls are available. Keep the first password private and do not reuse it anywhere else.
+`https://jaxonwestmusic.com/admin` is a separate owner-only project inbox for Jaxon West Music. Its first-run password is read from the `JAXONWESTMUSIC_ADMIN_BOOTSTRAP_PASSWORD` environment variable and is only needed until the admin credential exists in MongoDB. The server hashes it in MongoDB, burns it after its first successful login, and requires a new password before contact or email controls are available. Keep the first password private and do not reuse it anywhere else.
 
 Jaxon West Music invoicing is isolated from The Record Base billing. Configure these production variables with credentials from the Jaxon West Music Stripe account only:
 

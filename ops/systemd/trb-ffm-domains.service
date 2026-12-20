@@ -1,0 +1,9 @@
+[Unit]
+Description=Provision verified TRB Links custom domains
+After=network-online.target
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/home/ubuntu/the-record-base-distro
+ExecStart=/usr/bin/flock -n /tmp/trb-ffm-domains.lock /home/ubuntu/the-record-base-distro/.venv/bin/python ops/deploy/provision-ffm-domains.py
+TimeoutStartSec=600

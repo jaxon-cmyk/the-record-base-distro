@@ -1,0 +1,790 @@
+--- a/backend/distrogrid_api.py
++++ b/backend/distrogrid_api.py
+@@ -6,6 +6,8 @@
+ 
+ from __future__ import annotations
+ 
++import csv
++import io
+ import hashlib
+ import hmac
+ import ipaddress
+@@ -56,19 +58,231 @@
+ REFRESH_COOKIE = "distrogrid_refresh_token"
+ JWT_ALGORITHM = "HS256"
+ 
+-PORTAL_PLANS = {
+-    "starter": {"name": "Starter", "monthly": 79, "annual": 790, "artists": 50, "submissions": 250, "staff": 3, "portals": 1, "features": ["branded_portal", "custom_domain", "artist_self_service", "artist_invites", "team_roles", "release_metadata", "label_review", "automatic_quality_review", "delivery_tracking", "statements", "branded_email", "standard_support"], "highlights": ["Custom portal domain and SSL", "Branded artist sign-in", "3 staff seats", "Label review and release status", "Branded transactional email", "Standard support"]},
+-    "pro": {"name": "Pro", "monthly": 199, "annual": 1990, "artists": 250, "submissions": 2000, "staff": 10, "portals": 1, "features": ["branded_portal", "custom_domain", "artist_self_service", "artist_invites", "team_roles", "release_metadata", "label_review", "automatic_quality_review", "delivery_tracking", "statements", "branded_email", "catalog_migration", "content_id", "priority_support"], "highlights": ["Everything in Starter", "10 staff seats", "Catalog transfer workflow", "Content ID requests", "Priority support"]},
+-    "scale": {"name": "Scale", "monthly": 399, "annual": 3990, "artists": 1000, "submissions": 10000, "staff": None, "portals": 1, "features": ["branded_portal", "custom_domain", "artist_self_service", "artist_invites", "team_roles", "release_metadata", "label_review", "automatic_quality_review", "delivery_tracking", "statements", "branded_email", "catalog_migration", "content_id", "priority_support"], "highlights": ["Everything in Pro", "Unlimited staff seats", "1,000 active artists", "10,000 submissions per year", "Priority support"]},
+-    "enterprise": {"name": "Enterprise", "monthly": None, "annual": None, "artists": None, "submissions": None, "staff": None, "portals": None, "features": ["branded_portal", "custom_domain", "artist_self_service", "artist_invites", "team_roles", "release_metadata", "label_review", "automatic_quality_review", "delivery_tracking", "statements", "branded_email", "catalog_migration", "content_id", "custom_sla", "dedicated_onboarding"], "highlights": ["Custom artist and staff capacity", "Tailored service model", "Dedicated onboarding", "Custom SLA scoped before activation"]},
+-}
+-
+-API_PLANS = {
+-    "launch": {"name": "Launch API", "monthly": 149, "annual": 1490, "requests": 25000, "submissions": 500, "labels": 2, "keys": 3, "webhooks": 5, "rpm": 60, "retention_days": None, "features": ["test_live_environments", "release_api", "asset_api", "metadata_api", "submission_api", "delivery_reads", "catalog_reads", "royalty_reads", "signed_webhooks"], "highlights": ["Test and live environments", "Release, metadata, and asset APIs", "3 API keys across test and live", "5 signed webhook endpoints", "Moderation and delivery status events", "60 requests per minute"]},
+-    "growth": {"name": "Growth API", "monthly": 399, "annual": 3990, "requests": 250000, "submissions": 5000, "labels": 10, "keys": 10, "webhooks": 15, "rpm": 300, "retention_days": None, "features": ["test_live_environments", "release_api", "asset_api", "metadata_api", "submission_api", "delivery_reads", "catalog_reads", "royalty_reads", "signed_webhooks", "priority_support"], "highlights": ["Everything in Launch", "250,000 requests per month", "5,000 submissions per year", "10 API keys and 15 webhooks", "300 requests per minute"]},
+-    "scale": {"name": "Scale API", "monthly": 899, "annual": 8990, "requests": 1000000, "submissions": 25000, "labels": 25, "keys": 25, "webhooks": 50, "rpm": 1000, "retention_days": None, "features": ["test_live_environments", "release_api", "asset_api", "metadata_api", "submission_api", "delivery_reads", "catalog_reads", "royalty_reads", "signed_webhooks", "technical_contact", "priority_support"], "highlights": ["Everything in Growth", "1,000,000 requests per month", "25,000 submissions per year", "25 API keys and 50 webhooks", "1,000 requests per minute", "Named technical contact"]},
+-    "enterprise": {"name": "Enterprise API", "monthly": None, "annual": None, "requests": None, "submissions": None, "labels": None, "keys": None, "webhooks": None, "rpm": None, "retention_days": None, "features": ["test_live_environments", "release_api", "asset_api", "metadata_api", "submission_api", "delivery_reads", "catalog_reads", "royalty_reads", "signed_webhooks", "technical_contact", "custom_sla"], "highlights": ["Custom throughput and capacity", "Test and live environments", "Signed status webhooks", "Support and SLA scoped before activation"]},
+-}
++PORTAL_PLANS = {'starter': {'name': 'Starter',
++             'monthly': 79,
++             'annual': 790,
++             'artists': 50,
++             'submissions': 250,
++             'staff': 3,
++             'portals': 1,
++             'features': ['branded_portal',
++                          'custom_domain',
++                          'artist_self_service',
++                          'artist_invites',
++                          'team_roles',
++                          'release_metadata',
++                          'label_review',
++                          'automatic_quality_review',
++                          'delivery_tracking',
++                          'statements',
++                          'branded_email',
++                          'standard_support',
++                          'content_id'],
++             'highlights': ['Branded portal, custom domain and SSL',
++                            '50 artists and 3 staff seats',
++                            'Artist signup and label approvals',
++                            'Shared TRB release uploader',
++                            'Delivery tracking and statements',
++                            'Standard support']},
++ 'pro': {'name': 'Pro',
++         'monthly': 199,
++         'annual': 1990,
++         'artists': 250,
++         'submissions': 2000,
++         'staff': 10,
++         'portals': 1,
++         'features': ['branded_portal',
++                      'custom_domain',
++                      'artist_self_service',
++                      'artist_invites',
++                      'team_roles',
++                      'release_metadata',
++                      'label_review',
++                      'automatic_quality_review',
++                      'delivery_tracking',
++                      'statements',
++                      'branded_email',
++                      'standard_support',
++                      'content_id',
++                      'catalog_migration',
++                      'priority_support',
++                      'catalog_export'],
++         'highlights': ['Everything in Starter',
++                        'Catalog CSV exports',
++                        'Link an existing TRB catalog',
++                        '250 artists and 10 staff seats',
++                        'Priority support']},
++ 'scale': {'name': 'Scale',
++           'monthly': 399,
++           'annual': 3990,
++           'artists': 1000,
++           'submissions': 10000,
++           'staff': None,
++           'portals': 1,
++           'features': ['branded_portal',
++                        'custom_domain',
++                        'artist_self_service',
++                        'artist_invites',
++                        'team_roles',
++                        'release_metadata',
++                        'label_review',
++                        'automatic_quality_review',
++                        'delivery_tracking',
++                        'statements',
++                        'branded_email',
++                        'standard_support',
++                        'content_id',
++                        'catalog_migration',
++                        'priority_support',
++                        'catalog_export',
++                        'audit_trail'],
++           'highlights': ['Everything in Pro',
++                          'Tenant activity audit dashboard',
++                          'Unlimited staff seats',
++                          '1,000 artists and 10,000 submissions/year',
++                          'Priority support']},
++ 'enterprise': {'name': 'Enterprise',
++                'monthly': None,
++                'annual': None,
++                'artists': None,
++                'submissions': None,
++                'staff': None,
++                'portals': None,
++                'features': ['branded_portal',
++                             'custom_domain',
++                             'artist_self_service',
++                             'artist_invites',
++                             'team_roles',
++                             'release_metadata',
++                             'label_review',
++                             'automatic_quality_review',
++                             'delivery_tracking',
++                             'statements',
++                             'branded_email',
++                             'standard_support',
++                             'content_id',
++                             'catalog_migration',
++                             'priority_support',
++                             'catalog_export',
++                             'audit_trail',
++                             'custom_sla',
++                             'dedicated_onboarding'],
++                'highlights': ['Everything in Scale',
++                               'Custom capacity and portal arrangements',
++                               'Dedicated onboarding',
++                               'Custom SLA scoped before activation']}}
++
++API_PLANS = {'launch': {'name': 'Launch API',
++            'monthly': 149,
++            'annual': 1490,
++            'requests': 25000,
++            'submissions': 500,
++            'labels': 2,
++            'keys': 3,
++            'webhooks': 5,
++            'rpm': 60,
++            'retention_days': None,
++            'features': ['test_live_environments',
++                         'release_api',
++                         'asset_api',
++                         'metadata_api',
++                         'submission_api',
++                         'delivery_reads',
++                         'catalog_reads',
++                         'royalty_reads',
++                         'signed_webhooks'],
++            'highlights': ['Core release, upload and delivery APIs',
++                           'Test/live keys and signed webhooks',
++                           'Catalog, royalty and aggregate analytics reads',
++                           '3 API keys and 5 webhook endpoints',
++                           '60 requests/minute']},
++ 'growth': {'name': 'Growth API',
++            'monthly': 399,
++            'annual': 3990,
++            'requests': 250000,
++            'submissions': 5000,
++            'labels': 10,
++            'keys': 10,
++            'webhooks': 15,
++            'rpm': 300,
++            'retention_days': None,
++            'features': ['test_live_environments',
++                         'release_api',
++                         'asset_api',
++                         'metadata_api',
++                         'submission_api',
++                         'delivery_reads',
++                         'catalog_reads',
++                         'royalty_reads',
++                         'signed_webhooks',
++                         'priority_support',
++                         'release_analytics',
++                         'catalog_export'],
++            'highlights': ['Everything in Launch',
++                           'Per-release stream and revenue reporting',
++                           'Catalog CSV export API',
++                           '10 keys and 15 webhook endpoints',
++                           '300 requests/minute',
++                           'Priority support']},
++ 'scale': {'name': 'Scale API',
++           'monthly': 899,
++           'annual': 8990,
++           'requests': 1000000,
++           'submissions': 25000,
++           'labels': 25,
++           'keys': 25,
++           'webhooks': 50,
++           'rpm': 1000,
++           'retention_days': None,
++           'features': ['test_live_environments',
++                        'release_api',
++                        'asset_api',
++                        'metadata_api',
++                        'submission_api',
++                        'delivery_reads',
++                        'catalog_reads',
++                        'royalty_reads',
++                        'signed_webhooks',
++                        'priority_support',
++                        'release_analytics',
++                        'catalog_export',
++                        'technical_contact',
++                        'usage_diagnostics'],
++           'highlights': ['Everything in Growth',
++                          'Monthly usage and capacity diagnostics API',
++                          '25 keys and 50 webhook endpoints',
++                          '1,000 requests/minute',
++                          'Named technical contact']},
++ 'enterprise': {'name': 'Enterprise API',
++                'monthly': None,
++                'annual': None,
++                'requests': None,
++                'submissions': None,
++                'labels': None,
++                'keys': None,
++                'webhooks': None,
++                'rpm': None,
++                'retention_days': None,
++                'features': ['test_live_environments',
++                             'release_api',
++                             'asset_api',
++                             'metadata_api',
++                             'submission_api',
++                             'delivery_reads',
++                             'catalog_reads',
++                             'royalty_reads',
++                             'signed_webhooks',
++                             'priority_support',
++                             'release_analytics',
++                             'catalog_export',
++                             'technical_contact',
++                             'usage_diagnostics',
++                             'custom_sla',
++                             'dedicated_onboarding'],
++                'highlights': ['Everything in Scale',
++                               'Custom throughput and capacity',
++                               'Dedicated integration onboarding',
++                               'Custom SLA scoped before activation']}}
+ 
+ API_SCOPES = {
+     "releases:read", "releases:write", "assets:write", "submissions:write",
+@@ -316,6 +530,28 @@
+             "log_retention_days": api.get("retention_days"),
+         },
+     }
++
++
++def require_plan_feature(tenant: dict, product: str, feature: str) -> None:
++    plans = PORTAL_PLANS if product == "portal" else API_PLANS
++    if feature not in plans.get(tenant.get(f"{product}_plan"), {}).get("features", []):
++        raise HTTPException(403, f"Your {product} plan does not include {feature.replace('_', ' ')}. Upgrade your plan to use this feature.")
++
++
++async def require_portal_feature(user: dict, feature: str) -> dict:
++    tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]}) or {}
++    require_plan_feature(tenant, "portal", feature)
++    return tenant
++
++
++def catalog_csv(rows: list[dict]) -> Response:
++    output = io.StringIO(); writer = csv.writer(output)
++    writer.writerow(["release_id", "title", "primary_artists", "upc", "release_date", "status", "delivery_status"])
++    for row in rows:
++        values = [row.get("id"), row.get("title"), "; ".join(row.get("primary_artists") or []), row.get("upc"), row.get("release_date"), row.get("status"), row.get("delivery_status")]
++        # Prevent spreadsheet software from executing artist-supplied formula cells.
++        writer.writerow(["'" + str(v) if str(v or "").lstrip().startswith(("=", "+", "-", "@", "\t", "\r", "\n")) else (v or "") for v in values])
++    return Response(output.getvalue(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="distrogrid-catalog.csv"'})
+ 
+ 
+ def hash_password(value: str) -> str:
+@@ -1677,6 +1913,7 @@
+ async def preview_existing_trb_catalog(user=Depends(current_user)):
+     require_role(user, ARTIST_ROLES, "Only an artist can link their existing TRB catalog")
+     require_tenant_permission(user, "releases:create")
++    await require_portal_feature(user, "catalog_migration")
+     source_user, releases = await existing_trb_catalog_for_portal_user(user)
+     eligible = [release for release in releases if not release.get("distrogrid_tenant_id") or release.get("distrogrid_tenant_id") == user["tenant_id"]]
+     return {
+@@ -1693,6 +1930,7 @@
+     """Link selected, user-owned canonical records to this portal without copying them."""
+     require_role(user, ARTIST_ROLES, "Only an artist can link their existing TRB catalog")
+     require_tenant_permission(user, "releases:create")
++    await require_portal_feature(user, "catalog_migration")
+     source_user, releases = await existing_trb_catalog_for_portal_user(user)
+     if not source_user:
+         raise HTTPException(404, "No existing TRB account was found for this portal email")
+@@ -2223,11 +2461,14 @@
+     return {"tenant": tenant, "key": key, "environment": key["environment"], "scopes": set(key.get("scopes") or [])}
+ 
+ 
+-def require_scope(scope: str):
++def require_scope(scope: str, *, feature: Optional[str] = None):
+     async def dependency(principal=Depends(api_principal)):
+         if scope not in principal["scopes"]:
+             raise HTTPException(403, f"Missing scope: {scope}")
++        if feature:
++            require_plan_feature(principal["tenant"], "api", feature)
+         return principal
++    dependency.distrogrid_feature = feature
+     dependency.distrogrid_scope = scope
+     return dependency
+ 
+@@ -2490,6 +2731,46 @@
+     return {"data": [json_safe(row) for row in rows]}
+ 
+ 
++@router.get("/tenant/catalog.csv")
++async def tenant_catalog_export(user=Depends(current_user)):
++    require_tenant_permission(user, "releases:view")
++    await require_portal_feature(user, "catalog_export")
++    query = {"distrogrid_tenant_id": user["tenant_id"], "distrogrid_environment": "live"}
++    if user.get("role") in ARTIST_ROLES:
++        query["distrogrid_submitter_id"] = user["id"]
++    rows = await db.releases.find(query).sort("id", 1).to_list(None)
++    return catalog_csv(rows)
++
++
++@router.get("/tenant/activity")
++async def tenant_activity(limit: int = Query(100, ge=1, le=500), user=Depends(require_tenant_roles("owner", "admin"))):
++    require_tenant_permission(user, "team:manage")
++    await require_portal_feature(user, "audit_trail")
++    rows = await db.distrogrid_audit_events.find({"tenant_id": user["tenant_id"]}).sort("created_at", -1).limit(limit).to_list(limit)
++    # Summary only: omit internal before/after payloads, IPs and request metadata.
++    return {"data": [{key: row.get(key) for key in ("id", "action", "actor", "target", "created_at")} for row in rows]}
++
++
++@public_api.get("/catalog/export", response_class=Response, responses={200: {"description": "Tenant catalog CSV", "content": {"text/csv": {"schema": {"type": "string"}}}}})
++async def api_catalog_export(principal=Depends(require_scope("releases:read", feature="catalog_export"))):
++    rows = await db.releases.find({"distrogrid_tenant_id": principal["tenant"]["id"], "distrogrid_environment": principal["environment"]}).sort("id", 1).to_list(None)
++    return catalog_csv(rows)
++
++
++@public_api.get("/analytics/releases")
++async def api_release_analytics(limit: int = Query(100, ge=1, le=500), principal=Depends(require_scope("analytics:read", feature="release_analytics"))):
++    rows = await db.releases.find({"distrogrid_tenant_id": principal["tenant"]["id"], "distrogrid_environment": principal["environment"]}).sort("id", 1).limit(limit).to_list(limit)
++    return {"data": [{"release_id": row["id"], "title": row.get("title"), "upc": row.get("upc"), "streams": int(float(row.get("streams") or 0)), "revenue": round(float(row.get("revenue") or 0), 2)} for row in rows], "reporting": "Updated when usage reports are imported; delivery does not imply analytics are available.", "limit": limit}
++
++
++@public_api.get("/usage")
++async def api_usage_diagnostics(principal=Depends(require_scope("webhooks:manage", feature="usage_diagnostics"))):
++    tenant = principal["tenant"]; plan = API_PLANS[tenant["api_plan"]]
++    month = datetime.now(timezone.utc).strftime("%Y-%m")
++    usage = await db.distrogrid_api_usage.find_one({"tenant_id": tenant["id"], "month": month}) or {}
++    return {"month": month, "plan": tenant["api_plan"], "requests": int(usage.get("requests") or 0), "request_limit": plan["requests"], "requests_per_minute_per_key": plan["rpm"], "active_keys": await db.distrogrid_api_keys.count_documents({"tenant_id": tenant["id"], "status": "active"}), "key_limit": plan["keys"], "webhook_endpoints": await db.distrogrid_webhooks.count_documents({"tenant_id": tenant["id"], "status": "active"}), "webhook_limit": plan["webhooks"], "accounting": "Tenant monthly request usage and capacity include both test and live environments."}
++
++
+ @public_api.get("/analytics/streams")
+ async def api_stream_analytics(principal=Depends(require_scope("analytics:read"))):
+     rows = await db.releases.find({"distrogrid_tenant_id": principal["tenant"]["id"], "distrogrid_environment": principal["environment"]}, {"streams": 1, "revenue": 1}).to_list(None)
+@@ -2724,6 +3005,7 @@
+                 continue
+             operation["security"] = [{"DistroGridKey": []}] if scopes else []
+             operation["x-required-scopes"] = scopes
++            operation["x-required-features"] = sorted({feature for dependency in route.dependant.dependencies if (feature := getattr(dependency.call, "distrogrid_feature", None))})
+             for parameter in operation.get("parameters", []):
+                 if (scopes and parameter.get("name", "").lower() == "authorization") or (parameter.get("name", "").lower() == "idempotency-key" and route.path.endswith(("/releases", "/submit"))):
+                     parameter["required"] = True
+--- a/frontend/src/distrogrid/DistroGridApp.js
++++ b/frontend/src/distrogrid/DistroGridApp.js
+@@ -13,35 +13,307 @@
+ import './tenant-auth.css';
+ 
+ const fallbackPlans = {
+-  portal: {
+-    starter: { name: 'Starter', monthly: 79, annual: 790, artists: 50, submissions: 250, staff: 3, portals: 1, features: ["branded_portal","custom_domain","artist_invites","team_roles","label_review","automatic_quality_review","delivery_tracking","statements","standard_support"] },
+-    pro: { name: 'Pro', monthly: 199, annual: 1990, artists: 250, submissions: 2000, staff: 10, portals: 1, features: ["branded_portal","custom_domain","artist_invites","team_roles","label_review","automatic_quality_review","delivery_tracking","statements","priority_support"] },
+-    scale: { name: 'Scale', monthly: 399, annual: 3990, artists: 1000, submissions: 10000, staff: null, portals: null, features: ["branded_portal","custom_domain","artist_invites","team_roles","label_review","automatic_quality_review","delivery_tracking","statements","guided_migration","priority_support"] },
+-    enterprise: { name: 'Enterprise', monthly: null, annual: null, artists: null, submissions: null, staff: null, portals: null, features: ["branded_portal","custom_domain","artist_invites","team_roles","label_review","automatic_quality_review","delivery_tracking","statements","guided_migration","custom_sla","dedicated_onboarding"] },
++  "portal": {
++    "starter": {
++      "name": "Starter",
++      "monthly": 79,
++      "annual": 790,
++      "artists": 50,
++      "submissions": 250,
++      "staff": 3,
++      "portals": 1,
++      "features": [
++        "branded_portal",
++        "custom_domain",
++        "artist_self_service",
++        "artist_invites",
++        "team_roles",
++        "release_metadata",
++        "label_review",
++        "automatic_quality_review",
++        "delivery_tracking",
++        "statements",
++        "branded_email",
++        "standard_support",
++        "content_id"
++      ],
++      "highlights": [
++        "Branded portal, custom domain and SSL",
++        "50 artists and 3 staff seats",
++        "Artist signup and label approvals",
++        "Shared TRB release uploader",
++        "Delivery tracking and statements",
++        "Standard support"
++      ]
++    },
++    "pro": {
++      "name": "Pro",
++      "monthly": 199,
++      "annual": 1990,
++      "artists": 250,
++      "submissions": 2000,
++      "staff": 10,
++      "portals": 1,
++      "features": [
++        "branded_portal",
++        "custom_domain",
++        "artist_self_service",
++        "artist_invites",
++        "team_roles",
++        "release_metadata",
++        "label_review",
++        "automatic_quality_review",
++        "delivery_tracking",
++        "statements",
++        "branded_email",
++        "standard_support",
++        "content_id",
++        "catalog_migration",
++        "priority_support",
++        "catalog_export"
++      ],
++      "highlights": [
++        "Everything in Starter",
++        "Catalog CSV exports",
++        "Link an existing TRB catalog",
++        "250 artists and 10 staff seats",
++        "Priority support"
++      ]
++    },
++    "scale": {
++      "name": "Scale",
++      "monthly": 399,
++      "annual": 3990,
++      "artists": 1000,
++      "submissions": 10000,
++      "staff": null,
++      "portals": 1,
++      "features": [
++        "branded_portal",
++        "custom_domain",
++        "artist_self_service",
++        "artist_invites",
++        "team_roles",
++        "release_metadata",
++        "label_review",
++        "automatic_quality_review",
++        "delivery_tracking",
++        "statements",
++        "branded_email",
++        "standard_support",
++        "content_id",
++        "catalog_migration",
++        "priority_support",
++        "catalog_export",
++        "audit_trail"
++      ],
++      "highlights": [
++        "Everything in Pro",
++        "Tenant activity audit dashboard",
++        "Unlimited staff seats",
++        "1,000 artists and 10,000 submissions/year",
++        "Priority support"
++      ]
++    },
++    "enterprise": {
++      "name": "Enterprise",
++      "monthly": null,
++      "annual": null,
++      "artists": null,
++      "submissions": null,
++      "staff": null,
++      "portals": null,
++      "features": [
++        "branded_portal",
++        "custom_domain",
++        "artist_self_service",
++        "artist_invites",
++        "team_roles",
++        "release_metadata",
++        "label_review",
++        "automatic_quality_review",
++        "delivery_tracking",
++        "statements",
++        "branded_email",
++        "standard_support",
++        "content_id",
++        "catalog_migration",
++        "priority_support",
++        "catalog_export",
++        "audit_trail",
++        "custom_sla",
++        "dedicated_onboarding"
++      ],
++      "highlights": [
++        "Everything in Scale",
++        "Custom capacity and portal arrangements",
++        "Dedicated onboarding",
++        "Custom SLA scoped before activation"
++      ]
++    }
+   },
+-  api: {
+-    launch: { name: 'Launch API', monthly: 149, annual: 1490, requests: 25000, submissions: 500, labels: 2, keys: 3, webhooks: 5, rpm: 60, retention_days: 7, features: ["test_live_environments","release_api","asset_api","metadata_api","submission_api","delivery_reads","catalog_reads","royalty_reads","signed_webhooks"] },
+-    growth: { name: 'Growth API', monthly: 399, annual: 3990, requests: 250000, submissions: 5000, labels: 10, keys: 10, webhooks: 15, rpm: 300, retention_days: 30, features: ["test_live_environments","release_api","asset_api","metadata_api","submission_api","delivery_reads","catalog_reads","royalty_reads","signed_webhooks","priority_support"] },
+-    scale: { name: 'Scale API', monthly: 899, annual: 8990, requests: 1000000, submissions: 25000, labels: 25, keys: 25, webhooks: 50, rpm: 1000, retention_days: 90, features: ["test_live_environments","release_api","asset_api","metadata_api","submission_api","delivery_reads","catalog_reads","royalty_reads","signed_webhooks","technical_contact","priority_support"] },
+-    enterprise: { name: 'Enterprise API', monthly: null, annual: null, requests: null, submissions: null, labels: null, keys: null, webhooks: null, rpm: null, retention_days: null, features: ["test_live_environments","release_api","asset_api","metadata_api","submission_api","delivery_reads","catalog_reads","royalty_reads","signed_webhooks","technical_contact","custom_sla"] },
+-  },
++  "api": {
++    "launch": {
++      "name": "Launch API",
++      "monthly": 149,
++      "annual": 1490,
++      "requests": 25000,
++      "submissions": 500,
++      "labels": 2,
++      "keys": 3,
++      "webhooks": 5,
++      "rpm": 60,
++      "retention_days": null,
++      "features": [
++        "test_live_environments",
++        "release_api",
++        "asset_api",
++        "metadata_api",
++        "submission_api",
++        "delivery_reads",
++        "catalog_reads",
++        "royalty_reads",
++        "signed_webhooks"
++      ],
++      "highlights": [
++        "Core release, upload and delivery APIs",
++        "Test/live keys and signed webhooks",
++        "Catalog, royalty and aggregate analytics reads",
++        "3 API keys and 5 webhook endpoints",
++        "60 requests/minute"
++      ]
++    },
++    "growth": {
++      "name": "Growth API",
++      "monthly": 399,
++      "annual": 3990,
++      "requests": 250000,
++      "submissions": 5000,
++      "labels": 10,
++      "keys": 10,
++      "webhooks": 15,
++      "rpm": 300,
++      "retention_days": null,
++      "features": [
++        "test_live_environments",
++        "release_api",
++        "asset_api",
++        "metadata_api",
++        "submission_api",
++        "delivery_reads",
++        "catalog_reads",
++        "royalty_reads",
++        "signed_webhooks",
++        "priority_support",
++        "release_analytics",
++        "catalog_export"
++      ],
++      "highlights": [
++        "Everything in Launch",
++        "Per-release stream and revenue reporting",
++        "Catalog CSV export API",
++        "10 keys and 15 webhook endpoints",
++        "300 requests/minute",
++        "Priority support"
++      ]
++    },
++    "scale": {
++      "name": "Scale API",
++      "monthly": 899,
++      "annual": 8990,
++      "requests": 1000000,
++      "submissions": 25000,
++      "labels": 25,
++      "keys": 25,
++      "webhooks": 50,
++      "rpm": 1000,
++      "retention_days": null,
++      "features": [
++        "test_live_environments",
++        "release_api",
++        "asset_api",
++        "metadata_api",
++        "submission_api",
++        "delivery_reads",
++        "catalog_reads",
++        "royalty_reads",
++        "signed_webhooks",
++        "priority_support",
++        "release_analytics",
++        "catalog_export",
++        "technical_contact",
++        "usage_diagnostics"
++      ],
++      "highlights": [
++        "Everything in Growth",
++        "Monthly usage and capacity diagnostics API",
++        "25 keys and 50 webhook endpoints",
++        "1,000 requests/minute",
++        "Named technical contact"
++      ]
++    },
++    "enterprise": {
++      "name": "Enterprise API",
++      "monthly": null,
++      "annual": null,
++      "requests": null,
++      "submissions": null,
++      "labels": null,
++      "keys": null,
++      "webhooks": null,
++      "rpm": null,
++      "retention_days": null,
++      "features": [
++        "test_live_environments",
++        "release_api",
++        "asset_api",
++        "metadata_api",
++        "submission_api",
++        "delivery_reads",
++        "catalog_reads",
++        "royalty_reads",
++        "signed_webhooks",
++        "priority_support",
++        "release_analytics",
++        "catalog_export",
++        "technical_contact",
++        "usage_diagnostics",
++        "custom_sla",
++        "dedicated_onboarding"
++      ],
++      "highlights": [
++        "Everything in Scale",
++        "Custom throughput and capacity",
++        "Dedicated integration onboarding",
++        "Custom SLA scoped before activation"
++      ]
++    }
++  }
+ };
+ 
+ const planFeatureLabels = {
++  catalog_export:'Catalog CSV exports', catalog_migration:'Link an existing TRB catalog', content_id:'Content ID requests subject to rights approval', audit_trail:'Tenant activity audit dashboard', release_analytics:'Per-release stream and revenue reporting', usage_diagnostics:'API usage and capacity diagnostics', statements:'Royalty statements', branded_email:'Branded transactional email', standard_support:'Standard support', priority_support:'Priority support', technical_contact:'Named technical contact', dedicated_onboarding:'Dedicated onboarding', custom_sla:'Custom SLA scoped before activation',
+   branded_portal:'White-label portal and tenant branding', custom_domain:'Custom domain and managed SSL', artist_self_service:'Artist sign-in and self-service release drafts', artist_invites:'Artist invitations and roster management', team_roles:'Staff invitations, roles, and permissions', release_metadata:'Sectioned metadata editing and validation', label_review:'Label approval before quality review', automatic_quality_review:'Automated quality checks with Staff Queue approval', delivery_tracking:'Store-level delivery status and exceptions',
+   test_live_environments:'Separate test and live environments', release_api:'Release creation and reads', asset_api:'Artwork and audio asset APIs', metadata_api:'Validated metadata operations', submission_api:'Release submission and status', delivery_reads:'Delivery and store-status reads', catalog_reads:'Tenant catalog reads', royalty_reads:'Royalty statement reads', signed_webhooks:'HMAC-signed webhooks',
+ };
+ 
+ const comparisonRows = {
+-  portal: [
+-    ['CAPACITY','Active artists','50','250','1,000','Custom'], ['','Release submissions / year','250','2,000','10,000','Custom'], ['','Staff accounts','3','10','Unlimited','Unlimited'], ['','Branded portals','1','1','1','Custom'],
+-    ['INCLUDED WORKFLOW','Artist self-service','yes','yes','yes','yes'], ['','Staff roles and permissions','yes','yes','yes','yes'], ['','Tenant release approval','yes','yes','yes','yes'], ['','Automated quality checks','yes','yes','yes','yes'], ['','Store-level delivery tracking','yes','yes','yes','yes'], ['','DistroGrid API access','Separate plan','Separate plan','Separate plan','Separate plan'],
+-  ],
+-  api: [
+-    ['CAPACITY','Requests / month','25,000','250,000','1,000,000','Custom'], ['','Release submissions / year','500','5,000','25,000','Custom'], ['','API keys','3','10','25','Custom'], ['','Webhook endpoints','5','15','50','Custom'], ['','Requests / minute','60','300','1,000','Custom'],
+-    ['INCLUDED API','Release and metadata endpoints','yes','yes','yes','yes'], ['','Artwork and audio assets','yes','yes','yes','yes'], ['','Submission and delivery status','yes','yes','yes','yes'], ['','Catalog and royalty reads','yes','yes','yes','yes'], ['','Signed webhooks','yes','yes','yes','yes'],
+-  ],
++  portal: [['CAPACITY','Active artists','artists'],['','Release submissions / year','submissions'],['','Staff accounts','staff'],['','Branded portals','portals']],
++  api: [['CAPACITY','Requests / month','requests'],['','Release submissions / year','submissions'],['','API keys','keys'],['','Webhook endpoints','webhooks'],['','Requests / minute','rpm']],
+ };
++const comparisonFeatures = {
++  portal: ['branded_portal','custom_domain','artist_self_service','team_roles','label_review','automatic_quality_review','delivery_tracking','statements','content_id','catalog_migration','catalog_export','audit_trail','standard_support','priority_support','dedicated_onboarding','custom_sla'],
++  api: ['test_live_environments','release_api','asset_api','submission_api','delivery_reads','catalog_reads','royalty_reads','signed_webhooks','release_analytics','catalog_export','usage_diagnostics','priority_support','technical_contact','dedicated_onboarding','custom_sla'],
++};
++function planComparisonRows(product, plans, keys) {
++  return [...comparisonRows[product].map(([group,label,field])=>[group,label,...keys.map(key=>{
++    const value=plans[key]?.[field];return value==null?(field==='staff'?'Unlimited':'Custom'):value.toLocaleString();
++  })]),...comparisonFeatures[product].map((feature,index)=>[index===0?'FEATURE ACCESS':'',planFeatureLabels[feature],...keys.map(key=>{
++    const features=plans[key]?.features||[];
++    if(feature==='standard_support'&&features.includes('priority_support'))return 'Priority';
++    return features.includes(feature)?'yes':'no';
++  })]),...(product==='portal'?[['','DistroGrid API access',...keys.map(()=>'Separate plan')]]:[])];
++}
+ 
+ const tenantPermissionOptions = [
+   ['releases:view','View releases'], ['releases:create','Create and edit releases'],
+@@ -119,13 +391,13 @@
+   const [plans, setPlans] = useState(fallbackPlans); const [annual, setAnnual] = useState(false); const [product, setProduct] = useState('portal');
+   useEffect(() => { dg.getPlans().then(({data}) => setPlans(data)).catch(() => {}); }, []);
+   const entries = Object.entries(plans[product] || {}).filter(([key]) => key !== 'enterprise');
+-  const cardFeatures = (key, plan) => (plan.features || []).slice(0, 8);
++  const cardFeatures = (key, plan) => plan.highlights || (plan.features || []).map(feature=>planFeatureLabels[feature]||feature);
+   const planKeys = product === 'portal' ? ['starter','pro','scale','enterprise'] : ['launch','growth','scale','enterprise'];
+-  return <div className="dg-site"><PublicNav /><main className="dg-page dg-pricing-page"><div className="dg-section-heading"><small>PLAN-BACKED ACCESS</small><h1>Pricing built for real operations.</h1><p>Every account receives explicit product entitlements and capacity limits. Portal and API access stay separate, so you only pay for what your team uses.</p></div><div className="dg-pricing-switch"><button className={product==='portal'?'active':''} onClick={()=>setProduct('portal')}>White-label portal</button><button className={product==='api'?'active':''} onClick={()=>setProduct('api')}>Build with the API</button></div><label className="dg-annual"><input type="checkbox" checked={annual} onChange={e=>setAnnual(e.target.checked)} /> Annual billing <b>Save up to two months</b></label><div className="dg-price-grid">{entries.map(([key,plan],i)=><article className={i===1?'featured':''} key={key}>{i===1&&<em>MOST POPULAR</em>}<small>{plan.name}</small><div className="dg-price"><b>${annual?plan.annual:plan.monthly}</b><span>/{annual?'year':'month'}</span></div><p>{product==='portal'?`${plan.artists.toLocaleString()} active artists · ${plan.submissions.toLocaleString()} submissions/year`:`${plan.requests.toLocaleString()} requests/month · ${plan.submissions.toLocaleString()} submissions/year · ${plan.rpm.toLocaleString()} requests/minute`}</p><div className="dg-plan-capacity">{product==='portal'?<span><b>{plan.staff||'Unlimited'}</b> staff seats</span>:<><span><b>{plan.keys}</b> API keys</span><span><b>{plan.webhooks}</b> webhook endpoints</span></>}</div><Link className="dg-button" to={`/apply?product=${product}&plan=${key}&billing=${annual?'annual':'monthly'}`}>Apply for {plan.name}</Link><div className="dg-plan-includes"><small>INCLUDED WORKFLOW</small><ul>{cardFeatures(key,plan).map(feature=><li key={feature}><Check /> {planFeatureLabels[feature] || feature}</li>)}</ul></div></article>)}</div><div className="dg-enterprise"><div><small>ENTERPRISE</small><h3>{product==='portal'?'Custom capacity or a tailored service model?':'Custom throughput or an integration requirement?'}</h3><p>Tell us what your team needs. Enterprise capacity and any additional services are scoped with your team before activation.</p></div><Link className="dg-secondary" to={`/apply?product=${product}&plan=enterprise&billing=annual`}>Talk to us <ArrowRight /></Link></div><section className="dg-plan-foundation"><div className="dg-section-heading"><small>EVERY ACCOUNT</small><h2>Clear controls from day one.</h2></div><div>{[
++  return <div className="dg-site"><PublicNav /><main className="dg-page dg-pricing-page"><div className="dg-section-heading"><small>PLAN-BACKED ACCESS</small><h1>Pricing built for real operations.</h1><p>Every account receives explicit product entitlements and capacity limits. Portal and API access stay separate, so you only pay for what your team uses.</p></div><div className="dg-pricing-switch"><button className={product==='portal'?'active':''} onClick={()=>setProduct('portal')}>White-label portal</button><button className={product==='api'?'active':''} onClick={()=>setProduct('api')}>Build with the API</button></div><label className="dg-annual"><input type="checkbox" checked={annual} onChange={e=>setAnnual(e.target.checked)} /> Annual billing <b>Save up to two months</b></label><div className="dg-price-grid">{entries.map(([key,plan],i)=><article className={i===1?'featured':''} key={key}>{i===1&&<em>MOST POPULAR</em>}<small>{plan.name}</small><div className="dg-price"><b>${annual?plan.annual:plan.monthly}</b><span>/{annual?'year':'month'}</span></div><p>{product==='portal'?`${plan.artists.toLocaleString()} active artists · ${plan.submissions.toLocaleString()} submissions/year`:`${plan.requests.toLocaleString()} requests/month · ${plan.submissions.toLocaleString()} submissions/year · ${plan.rpm.toLocaleString()} requests/minute`}</p><div className="dg-plan-capacity">{product==='portal'?<span><b>{plan.staff||'Unlimited'}</b> staff seats</span>:<><span><b>{plan.keys}</b> API keys</span><span><b>{plan.webhooks}</b> webhook endpoints</span></>}</div><Link className="dg-button" to={`/apply?product=${product}&plan=${key}&billing=${annual?'annual':'monthly'}`}>Apply for {plan.name}</Link><div className="dg-plan-includes"><small>INCLUDED WORKFLOW</small><ul>{cardFeatures(key,plan).map(feature=><li key={feature}><Check /> {feature}</li>)}</ul></div></article>)}</div><div className="dg-enterprise"><div><small>ENTERPRISE</small><h3>{product==='portal'?'Custom capacity or a tailored service model?':'Custom throughput or an integration requirement?'}</h3><p>Tell us what your team needs. Enterprise capacity and any additional services are scoped with your team before activation.</p></div><Link className="dg-secondary" to={`/apply?product=${product}&plan=enterprise&billing=annual`}>Talk to us <ArrowRight /></Link></div><section className="dg-plan-foundation"><div className="dg-section-heading"><small>EVERY ACCOUNT</small><h2>Clear controls from day one.</h2></div><div>{[
+     [ShieldCheck,'Plan enforcement','Artist and staff seats, release submissions, API keys, webhooks, and request rates follow the selected plan.'],
+     [Users2,'Permissioned teams','Owners choose staff roles and granular permissions while artists remain scoped to their own work.'],
+     [Activity,'Operational visibility','Review state, moderation, delivery, and API usage stay visible within the tenant workspace.'],
+-  ].map(([Icon,title,copy])=><article key={title}><Icon/><h3>{title}</h3><p>{copy}</p></article>)}</div></section><section className="dg-comparison-section"><div className="dg-section-heading"><small>FEATURE COMPARISON</small><h2>See exactly what each plan unlocks.</h2><p>Plan features are returned with each authenticated tenant. Artist, staff, API key, webhook, request, and release submission limits are applied to the account.</p></div><div className="dg-comparison-wrap"><table className="dg-comparison"><thead><tr><th>Feature</th>{planKeys.map((key,index)=><th className={index===1?'popular':''} key={key}>{plans[product]?.[key]?.name || key}{index===1&&<small>Most popular</small>}</th>)}</tr></thead><tbody>{comparisonRows[product].map(([group,label,...values])=><tr key={`${group}-${label}`} className={group?'group-start':''}>{<th>{group&&<small>{group}</small>}<span>{label}</span></th>}{values.map((value,valueIndex)=><td key={`${label}-${valueIndex}`} className={valueIndex===1?'popular':''}>{value==='yes'?<CheckCircle2 className="yes" aria-label="Included"/>:value==='no'?<span className="no" aria-label="Not included">—</span>:value}</td>)}</tr>)}</tbody></table></div></section><div className="dg-pricing-cta"><div><small>NOT SURE WHICH FITS?</small><h2>Start with your operating model.</h2><p>Tell us how many artists, releases, staff members, and API clients you expect. We’ll validate the plan before activation.</p></div><Link className="dg-button" to={`/apply?product=${product}`}>Apply for access <ArrowRight/></Link></div></main><footer className="dg-footer"><Brand/><span>© 2026 The Record Base. DistroGrid is a TRB platform.</span><div><Link to="/developers">API</Link><Link to="/docs">API docs</Link><Link to="/apply">Apply</Link></div></footer></div>;
++  ].map(([Icon,title,copy])=><article key={title}><Icon/><h3>{title}</h3><p>{copy}</p></article>)}</div></section><section className="dg-comparison-section"><div className="dg-section-heading"><small>FEATURE COMPARISON</small><h2>See exactly what each plan unlocks.</h2><p>Plan features are returned with each authenticated tenant. Artist, staff, API key, webhook, request, and release submission limits are applied to the account.</p></div><div className="dg-comparison-wrap"><table className="dg-comparison"><thead><tr><th>Feature</th>{planKeys.map((key,index)=><th className={index===1?'popular':''} key={key}>{plans[product]?.[key]?.name || key}{index===1&&<small>Most popular</small>}</th>)}</tr></thead><tbody>{planComparisonRows(product,plans[product]||{},planKeys).map(([group,label,...values])=><tr key={`${group}-${label}`} className={group?'group-start':''}>{<th>{group&&<small>{group}</small>}<span>{label}</span></th>}{values.map((value,valueIndex)=><td key={`${label}-${valueIndex}`} className={valueIndex===1?'popular':''}>{value==='yes'?<CheckCircle2 className="yes" aria-label="Included"/>:value==='no'?<span className="no" aria-label="Not included">—</span>:value}</td>)}</tr>)}</tbody></table></div></section><div className="dg-pricing-cta"><div><small>NOT SURE WHICH FITS?</small><h2>Start with your operating model.</h2><p>Tell us how many artists, releases, staff members, and API clients you expect. We’ll validate the plan before activation.</p></div><Link className="dg-button" to={`/apply?product=${product}`}>Apply for access <ArrowRight/></Link></div></main><footer className="dg-footer"><Brand/><span>© 2026 The Record Base. DistroGrid is a TRB platform.</span><div><Link to="/developers">API</Link><Link to="/docs">API docs</Link><Link to="/apply">Apply</Link></div></footer></div>;
+ }
+ 
+ function Developers() {
+@@ -206,6 +478,16 @@
+   return <div className="dg-workspace"><aside><Brand/>{demo&&<span className="dg-demo-account-label">Demo account</span>}<nav>{items.map(([key,path,Icon,label])=><Link key={key} className={`${active===key?'active ':''}nav-${key}`.trim()} to={`${basePath}${path}`}><Icon/>{label}</Link>)}<a className="dg-workspace-docs" href="https://distrogrid.therecordbase.com/docs" target="_blank" rel="noreferrer"><Code2/> API documentation</a></nav><div className="dg-account"><span>{(user?.name||'DG').slice(0,2).toUpperCase()}</span><div><b>{user?.name}</b><small>{demo?'Demo account':tenant?.company_name}</small></div><button onClick={onLogout}><LogOut/></button></div></aside><main><div className="dg-mobile-resources"><a href="https://distrogrid.therecordbase.com/docs" target="_blank" rel="noreferrer">API documentation</a>{tenantCan(user,"api:manage")&&entitlements?.api_plan&&<Link to={`${basePath}/api`}>API &amp; webhooks</Link>}</div>{children}</main></div>;
+ }
+ 
++function PlanTools({session}) {
++  const [events,setEvents]=useState(null);const [error,setError]=useState('');
++  const features=session.entitlements?.portal_features||[];
++  const canAudit=features.includes('audit_trail')&&['owner','admin'].includes(session.user.role)&&tenantCan(session.user,'team:manage');
++  const canExport=features.includes('catalog_export')&&tenantCan(session.user,'releases:view');
++  if(!canAudit&&!canExport)return null;
++  const load=async()=>{setError('');try{const {data}=await dg.getTenantActivity();setEvents(data.data||[])}catch(err){setError(err.response?.data?.detail||'Could not load activity.')}};
++  return <section className="dg-panel dg-plan-tools"><header><div><h2>Plan tools</h2><p>Additional capabilities included in your portal tier.</p></div></header><div className="dg-actions">{canExport&&<a className="dg-secondary" href={`${dg.distroGridApi.defaults.baseURL}/tenant/catalog.csv`}>Download catalog CSV</a>}{canAudit&&<button className="dg-secondary" onClick={load}>View activity audit</button>}</div>{error&&<p role="alert">{error}</p>}{events&&<div className="dg-docs-table-wrap"><table><thead><tr><th>Time</th><th>Action</th><th>Actor</th><th>Target</th></tr></thead><tbody>{events.map((event,index)=><tr key={event.id||index}><td>{event.created_at}</td><td>{event.action}</td><td>{event.actor}</td><td>{event.target}</td></tr>)}</tbody></table>{!events.length&&<p>No tenant activity yet.</p>}</div>}</section>;
++}
++
+ function WorkspaceOverview({ session, releases, onLogout, preview = false, basePath='/workspace' }) {
+   const counts={review:releases.filter(r=>r.status==='label_review').length,moderation:releases.filter(r=>['PENDING','PROCESSING','REVIEW'].includes(r.moderation_status)).length,live:releases.filter(r=>r.status==='live').length};
+   const canWrite=canCreateRelease(session.user);
+@@ -214,8 +496,8 @@
+   const health = preview
+     ? [['Domain & SSL','Verified'],['Branded email','Healthy'],['quality review','Operational'],['Delivery provider','Operational']]
+     : [['Domain & SSL','Needs configuration'],['Branded email','SPF / DKIM pending'],['quality review','Operational'],['Delivery provider','Operational']];
+-  const includedFeatures=session.entitlements?.portal_plan?session.entitlements.portal_features:session.entitlements?.api_features;
+-  return <WorkspaceShell {...session} onLogout={onLogout} basePath={basePath} active="overview" demo={preview}><div className="dg-work-head"><div><small>{session.tenant.company_name.toUpperCase()}</small><h1>Good morning, {session.user.name?.split(' ')[0]}.</h1><p>Here’s what needs attention across your release operation.</p></div>{canWrite&&<Link className="dg-button" to={`${basePath}/releases/new`}><Plus/> New release</Link>}</div>{preview&&<div className="dg-preview-note"><span>Demo account</span><p>Explore every area using representative catalog and operations data. Nothing here affects a live tenant.</p></div>}<section className="dg-entitlement-card"><div><small>ACCOUNT PLAN</small><h2>{session.entitlements?.portal_plan?`${planLabel(session.entitlements.portal_plan)} portal`:'Portal not included'}{session.entitlements?.api_plan?` · ${planLabel(session.entitlements.api_plan)} API`:''}</h2><p>Current account limits are applied to roster, staff access, and API usage.</p></div><div className="dg-entitlement-limits">{session.entitlements?.portal_plan&&<><span><b>{limits.artists??'Custom'}</b><small>active artists</small></span><span><b>{limits.staff??'Unlimited'}</b><small>staff seats</small></span></>}{session.entitlements?.api_plan&&<><span><b>{limits.api_requests_per_month?.toLocaleString()??'Custom'}</b><small>API requests / month</small></span><span><b>{limits.api_keys??'Custom'}</b><small>API keys</small></span><span><b>{limits.webhook_endpoints??'Custom'}</b><small>webhook endpoints</small></span></>}</div><div className="dg-entitlement-access"><small>INCLUDED WORKFLOW</small><div>{(includedFeatures||[]).slice(0,6).map(feature=><span key={feature}>{planFeatureLabels[feature]||feature}</span>)}</div></div></section><div className="dg-kpis"><article><span>Active releases</span><b>{releases.length}</b><small><Activity/> Canonical catalog</small></article><article><span>Awaiting label review</span><b>{counts.review}</b><small><CircleAlert/> Your team’s action</small></article><article><span>In quality review</span><b>{counts.moderation}</b><small><ShieldCheck/> Checks run automatically; staff approves</small></article><article><span>Live releases</span><b>{counts.live}</b><small><RadioTower/> Store-level status</small></article></div><div className="dg-work-grid"><section className="dg-panel"><header><div><h2>Release operations</h2><p>Latest tenant activity</p></div><Link to={`${basePath}/releases`}>View all</Link></header><div className="dg-release-table"><div className="head"><span>Release</span><span>Label state</span><span>quality review</span><span>Delivery</span></div>{releases.slice(0,6).map(r=><Link to={`${basePath}/releases/${r.id}`} key={r.id}><span><i>{(r.title||'R').slice(0,2).toUpperCase()}</i><b>{r.title}<small>{(r.primary_artists||[]).join(', ')}</small></b></span><span className="dg-pill">{r.distrogrid_label_status||'draft'}</span><span className="dg-pill">{r.moderation_status||'not started'}</span><span>{r.delivery_status||'not submitted'} <ChevronRight/></span></Link>)}{!releases.length&&<div className="dg-empty"><FileAudio2/><b>No releases yet</b><p>Create your first canonical release record.</p></div>}</div></section><aside className="dg-panel dg-health"><header><div><h2>Operational health</h2><p>Tenant readiness</p></div><b className="dg-pill green">Operational</b></header>{health.map(([a,b],i)=><div key={a}><i className={!preview&&i<2?'warn':''}/><span><b>{a}</b><small>{b}</small></span></div>)}</aside></div></WorkspaceShell>;
++  const includedFeatures=[...new Set([...(session.entitlements?.portal_features||[]),...(session.entitlements?.api_features||[])])];
++  return <WorkspaceShell {...session} onLogout={onLogout} basePath={basePath} active="overview" demo={preview}><div className="dg-work-head"><div><small>{session.tenant.company_name.toUpperCase()}</small><h1>Good morning, {session.user.name?.split(' ')[0]}.</h1><p>Here’s what needs attention across your release operation.</p></div>{canWrite&&<Link className="dg-button" to={`${basePath}/releases/new`}><Plus/> New release</Link>}</div>{preview&&<div className="dg-preview-note"><span>Demo account</span><p>Explore every area using representative catalog and operations data. Nothing here affects a live tenant.</p></div>}<section className="dg-entitlement-card"><div><small>ACCOUNT PLAN</small><h2>{session.entitlements?.portal_plan?`${planLabel(session.entitlements.portal_plan)} portal`:'Portal not included'}{session.entitlements?.api_plan?` · ${planLabel(session.entitlements.api_plan)} API`:''}</h2><p>Current account limits are applied to roster, staff access, and API usage.</p></div><div className="dg-entitlement-limits">{session.entitlements?.portal_plan&&<><span><b>{limits.artists??'Custom'}</b><small>active artists</small></span><span><b>{limits.staff??'Unlimited'}</b><small>staff seats</small></span></>}{session.entitlements?.api_plan&&<><span><b>{limits.api_requests_per_month?.toLocaleString()??'Custom'}</b><small>API requests / month</small></span><span><b>{limits.api_keys??'Custom'}</b><small>API keys</small></span><span><b>{limits.webhook_endpoints??'Custom'}</b><small>webhook endpoints</small></span></>}</div><div className="dg-entitlement-access"><small>INCLUDED WORKFLOW</small><div>{(includedFeatures||[]).map(feature=><span key={feature}>{planFeatureLabels[feature]||feature}</span>)}</div></div></section><PlanTools session={session}/><div className="dg-kpis"><article><span>Active releases</span><b>{releases.length}</b><small><Activity/> Canonical catalog</small></article><article><span>Awaiting label review</span><b>{counts.review}</b><small><CircleAlert/> Your team’s action</small></article><article><span>In quality review</span><b>{counts.moderation}</b><small><ShieldCheck/> Checks run automatically; staff approves</small></article><article><span>Live releases</span><b>{counts.live}</b><small><RadioTower/> Store-level status</small></article></div><div className="dg-work-grid"><section className="dg-panel"><header><div><h2>Release operations</h2><p>Latest tenant activity</p></div><Link to={`${basePath}/releases`}>View all</Link></header><div className="dg-release-table"><div className="head"><span>Release</span><span>Label state</span><span>quality review</span><span>Delivery</span></div>{releases.slice(0,6).map(r=><Link to={`${basePath}/releases/${r.id}`} key={r.id}><span><i>{(r.title||'R').slice(0,2).toUpperCase()}</i><b>{r.title}<small>{(r.primary_artists||[]).join(', ')}</small></b></span><span className="dg-pill">{r.distrogrid_label_status||'draft'}</span><span className="dg-pill">{r.moderation_status||'not started'}</span><span>{r.delivery_status||'not submitted'} <ChevronRight/></span></Link>)}{!releases.length&&<div className="dg-empty"><FileAudio2/><b>No releases yet</b><p>Create your first canonical release record.</p></div>}</div></section><aside className="dg-panel dg-health"><header><div><h2>Operational health</h2><p>Tenant readiness</p></div><b className="dg-pill green">Operational</b></header>{health.map(([a,b],i)=><div key={a}><i className={!preview&&i<2?'warn':''}/><span><b>{a}</b><small>{b}</small></span></div>)}</aside></div></WorkspaceShell>;
+ }
+ 
+ function Workspace() {
+@@ -346,7 +628,7 @@
+     <DemoHeader eyebrow="DEVELOPER ACCESS" title="API & webhooks" description="Create test and live credentials. Live submissions enter quality checks and remain in Staff Queue for approval."/>
+     {message&&<div className="dg-notice" role="status">{message}</div>}
+     <div className="dg-demo-two dg-live-settings">
+-      <section className="dg-panel dg-demo-brand"><h2>Create API key</h2><form onSubmit={create} className="dg-stack-form"><label>Key name<input required value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></label><label>Environment<select value={form.environment} onChange={e=>setForm({...form,environment:e.target.value})}><option value="test">Test — sandbox validation</option><option value="live">Live — production submissions</option></select></label><div><b className="dg-field-title">API scopes</b><div className="dg-permission-grid">{['releases:read','releases:write','assets:write','submissions:write','delivery:read','royalties:read','analytics:read','webhooks:manage'].map(scope=><label key={scope}><input type="checkbox" checked={form.scopes.includes(scope)} onChange={e=>setForm({...form,scopes:e.target.checked?[...form.scopes,scope]:form.scopes.filter(item=>item!==scope)})}/><span><b>{scope}</b></span></label>)}</div></div><button className="dg-button"><KeyRound/>Create key</button>{secret&&<label>One-time API key<textarea readOnly rows="3" value={secret} onFocus={e=>e.target.select()}/></label>}</form></section>
++      <section className="dg-panel dg-entitlement-card"><h2>{fallbackPlans.api[session.entitlements?.api_plan]?.name} features</h2><div className="dg-docs-scopes">{(session.entitlements?.api_features||[]).map(feature=><span key={feature}>{planFeatureLabels[feature]||feature}</span>)}</div><p>Growth adds /analytics/releases and /catalog/export. Scale also adds /usage. The API checks both your plan and key scope.</p></section><section className="dg-panel dg-demo-brand"><h2>Create API key</h2><form onSubmit={create} className="dg-stack-form"><label>Key name<input required value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></label><label>Environment<select value={form.environment} onChange={e=>setForm({...form,environment:e.target.value})}><option value="test">Test — sandbox validation</option><option value="live">Live — production submissions</option></select></label><div><b className="dg-field-title">API scopes</b><div className="dg-permission-grid">{['releases:read','releases:write','assets:write','submissions:write','delivery:read','royalties:read','analytics:read','webhooks:manage'].map(scope=><label key={scope}><input type="checkbox" checked={form.scopes.includes(scope)} onChange={e=>setForm({...form,scopes:e.target.checked?[...form.scopes,scope]:form.scopes.filter(item=>item!==scope)})}/><span><b>{scope}</b></span></label>)}</div></div><button className="dg-button"><KeyRound/>Create key</button>{secret&&<label>One-time API key<textarea readOnly rows="3" value={secret} onFocus={e=>e.target.select()}/></label>}</form></section>
+       <section className="dg-panel"><header><div><h2>Credentials</h2><p>{keys.filter(key=>key.status==='active').length} active keys</p></div></header><div className="dg-settings-list dg-manage-list">{keys.map(key=><div key={key.id} className={key.status!=='active'?'is-inactive':''}><span><KeyRound/></span><div><b>{key.name}</b><small>{key.prefix}… · {key.environment} · {(key.scopes||[]).length} scopes</small></div><em>{key.status}</em>{key.status==='active'&&<button onClick={()=>revoke(key)}>Revoke</button>}</div>)}{!keys.length&&<div className="dg-empty"><KeyRound/><b>No API keys yet</b><p>Create a test key to begin integration.</p></div>}</div></section>
+       <section className="dg-panel dg-demo-brand"><h2>Create webhook</h2><p>Receive HMAC-SHA256 signed moderation and delivery status events. Test and live endpoints are separate.</p><form onSubmit={createWebhook} className="dg-stack-form"><label>Endpoint name<input required value={webhookForm.name} onChange={e=>setWebhookForm({...webhookForm,name:e.target.value})}/></label><label>HTTPS endpoint<input required type="url" placeholder="https://example.com/webhooks/distrogrid" value={webhookForm.url} onChange={e=>setWebhookForm({...webhookForm,url:e.target.value})}/></label><label>Environment<select value={webhookForm.environment} onChange={e=>setWebhookForm({...webhookForm,environment:e.target.value})}><option value="test">Test</option><option value="live">Live</option></select></label><div><b className="dg-field-title">Events</b><div className="dg-permission-grid">{['release.moderation.completed','delivery.status.changed'].map(event=><label key={event}><input type="checkbox" checked={webhookForm.events.includes(event)} onChange={e=>setWebhookForm({...webhookForm,events:e.target.checked?[...webhookForm.events,event]:webhookForm.events.filter(item=>item!==event)})}/><span><b>{event}</b></span></label>)}</div></div><button className="dg-button" disabled={!webhookForm.events.length}>Create webhook</button>{webhookSecret&&<label>One-time signing secret<textarea readOnly rows="3" value={webhookSecret} onFocus={e=>e.target.select()}/></label>}</form><small>Verify X-DistroGrid-Signature as HMAC-SHA256 of X-DistroGrid-Timestamp, a period, and the raw request body. Reject stale timestamps.</small></section>
+       <section className="dg-panel"><header><div><h2>Webhook endpoints</h2><p>{webhooks.filter(webhook=>webhook.status==='active').length} active endpoints</p></div></header><div className="dg-settings-list dg-manage-list">{webhooks.map(webhook=><div key={webhook.id} className={webhook.status!=='active'?'is-inactive':''}><span><RadioTower/></span><div><b>{webhook.name}</b><small>{webhook.environment || 'legacy'} · {webhook.url} · {(webhook.events||[]).join(', ')}</small><small>{webhook.status==='needs_rotation'?'Recreate this endpoint to generate a usable signing secret.':`Last delivered: ${webhook.last_delivery_at || 'Never'} · Failures: ${webhook.failure_count || 0}`}</small></div><em>{webhook.status}</em>{webhook.status==='active'&&<div className="dg-row-actions"><button onClick={()=>testWebhook(webhook)}>Send test</button><button onClick={()=>viewDeliveries(webhook)}>Deliveries</button><button onClick={()=>disableWebhook(webhook)}>Disable</button></div>}</div>)}{!webhooks.length&&<div className="dg-empty"><RadioTower/><b>No webhooks yet</b><p>Create a test endpoint to receive sandbox events.</p></div>}</div></section>
+--- a/frontend/src/distrogrid/api.js
++++ b/frontend/src/distrogrid/api.js
+@@ -56,3 +56,5 @@
+ export const testTenantWebhook = (id, event) => distroGridApi.post(`/tenant/webhooks/${id}/test`, { event });
+ export const getWebhookDeliveries = id => distroGridApi.get(`/tenant/webhooks/${id}/deliveries`);
+ export const retryWebhookDelivery = (id, event) => distroGridApi.post(`/tenant/webhooks/${id}/deliveries/${event}/retry`);
++
++export const getTenantActivity = () => distroGridApi.get('/tenant/activity');
+--- a/frontend/src/distrogrid/ApiDocs.js
++++ b/frontend/src/distrogrid/ApiDocs.js
+@@ -48,7 +48,7 @@
+   };
+   useEffect(()=>{load();},[]);
+   const operations=useMemo(()=>Object.entries(data?.schema.paths||{}).flatMap(([path,methods])=>Object.entries(methods).filter(([method])=>['get','post','patch','put','delete'].includes(method)).map(([method,operation])=>({path,method,operation}))),[data]);
+-  const filtered=operations.filter(({path,method,operation})=>`${method} ${path} ${operation.summary||''} ${(operation['x-required-scopes']||[]).join(' ')}`.toLowerCase().includes(query.toLowerCase()));
++  const filtered=operations.filter(({path,method,operation})=>`${method} ${path} ${operation.summary||''} ${(operation['x-required-scopes']||[]).join(' ')} ${(operation['x-required-features']||[]).join(' ')}`.toLowerCase().includes(query.toLowerCase()));
+   const reference=data?.reference;
+   return <div className="dg-site">{navigation}<main className="dg-page dg-docs">
+     <header className="dg-docs-heading"><small>DISTROGRID DEVELOPER DOCUMENTATION</small><h1>Build your distribution integration.</h1><p>Public documentation for release uploads, catalog reads, quality review, reporting, and signed webhooks.</p><div className="dg-actions"><a className="dg-button" href={`${API_ORIGIN}/api/v1/openapi.json`}><Download size={17}/> OpenAPI JSON</a><a className="dg-secondary" href={`${API_ORIGIN}/api/v1/reference`}><BookOpen size={17}/> Machine-readable reference</a></div></header>
+@@ -62,6 +62,6 @@
+       <section id="codes"><h2>UPC &amp; ISRC</h2><p>Supply a release UPC in <code>metadata.upc</code> (or top-level <code>upc</code>) and each track ISRC in <code>tracks[].isrc</code>. UPCs use digits only: 8, 12, 13, or 14 characters. ISRCs use the 12-character form <code>USAAA2600001</code>, without separators.</p><p>If you need new codes, leave them empty; assignment occurs during the eligible live distribution workflow. Codes can be absent from draft and submission responses. Sandbox does not promise assigned production codes. Read the release or delivery state later; webhook delivery data includes UPC and track ISRCs when available.</p></section>
+       <section id="webhooks"><h2>Signed webhooks</h2><p>Register a public HTTPS endpoint. Select the exact event strings below; test and live endpoints are separate.</p><div className="dg-docs-scopes">{reference?.webhooks.events.map(event=><code key={event}>{event}</code>)}</div><Code title="Register an endpoint">{`curl '${API_ORIGIN}/api/v1/webhooks' \\\n  -H "Authorization: Bearer $DISTROGRID_API_KEY" \\\n  -H 'Content-Type: application/json' \\\n  --data '{"name":"Delivery receiver","url":"https://your-app.example/webhooks/distrogrid","environment":"test","events":["release.moderation.completed","delivery.status.changed"]}'`}</Code><p>Store the returned <code>signing_secret</code>; it is shown once. The key’s environment determines endpoint environment. Use <code>POST /webhooks/WEBHOOK_ID/test</code> with JSON <code>{'{"event":"delivery.status.changed"}'}</code> to queue a signed test. The dashboard also has Send test, Deliveries, and Retry controls.</p><Code title="Example delivery.status.changed test event">{JSON.stringify(EVENT,null,2)}</Code><p>The release identifier is <code>data.release_id</code>. Delivery state is <code>data.status</code>; overall release and export states are <code>data.release_status</code> and <code>data.export_status</code>. Codes are <code>data.upc</code> and <code>data.tracks[].isrc</code>. Store states and DSP links are <code>data.stores</code> and <code>data.dsp_links</code>. Provider statuses can expand; preserve unknown values and display a neutral fallback.</p><Code title="Python signature verification">{VERIFY}</Code><p>Verify against the exact raw bytes before parsing JSON. Check the timestamp and signature, deduplicate <code>X-DistroGrid-Event-Id</code> durably, and acknowledge successful processing with 2xx. Retries keep the event ID and body while generating a fresh timestamp/signature.</p><p>Maximum {reference?.webhooks.maximum_attempts||10} automatic attempts. Retry delays in seconds: {reference?.webhooks.retry_delays_seconds.join(', ')||'60, 120, 240, 480, 960, 1920, 3600, 3600, 3600'}. The worker checks every 30 seconds, so delivery can occur after the scheduled time. Inspect delivery history and retry failed events through the API or dashboard.</p></section>
+       <section id="limits"><h2>Limits, reporting &amp; errors</h2><p>Request and submission allowances depend on the tenant’s API plan. Per-minute limits apply across requests on a key, including audio and artwork uploads. Monthly limits apply to the tenant. Read <code>X-RateLimit-Limit</code>, <code>X-RateLimit-Remaining</code>, <code>X-DistroGrid-Monthly-Limit</code>, and <code>X-DistroGrid-Monthly-Remaining</code>. Use <code>Retry-After</code> when supplied.</p><p>Analytics and royalty balances update when usage and earnings reports are imported. A release becoming live does not promise immediate analytics, royalties, or an API payout schedule.</p><div className="dg-docs-table-wrap"><table><thead><tr><th>Status</th><th>Meaning</th><th>Action</th></tr></thead><tbody>{[['400','Invalid request or missing idempotency key','Correct the request.'],['401','Missing, invalid or revoked key','Check the credential.'],['402','Cover license payment required','Complete the required license checkout before submission.'],['403','Missing scope or inactive access','Check scopes and account activation.'],['404','Resource not visible in this tenant/environment','Check IDs and key environment.'],['409','Locked release, concurrent operation or key conflict','Resolve the conflict; retry the same operation key if instructed.'],['422','Metadata or submission validation failed','Read the detail field and correct missing information.'],['429','Request or submission allowance reached','Back off or check your plan limits.'],['5xx','Service or integration unavailable','Retry safely with the same idempotency key.']].map(([status,meaning,action])=><tr key={status}><td>{status}</td><td>{meaning}</td><td>{action}</td></tr>)}</tbody></table></div></section>
+-      <section id="endpoints"><h2>Endpoint reference</h2><p>This list is loaded from the deployed OpenAPI schema. Public reference endpoints do not require a key; business operations require the indicated scope.</p><label className="dg-docs-search"><Search size={18}/><input aria-label="Search API endpoints" placeholder="Search by path, method, or scope" value={query} onChange={event=>setQuery(event.target.value)}/></label><p aria-live="polite">{data?`${filtered.length} operations`:error?'Reference unavailable':'Loading endpoint reference…'}</p>{filtered.map(({path,method,operation})=><details className="dg-docs-endpoint" key={`${method}:${path}`}><summary><b className={`dg-method ${method}`}>{method.toUpperCase()}</b><code>{path}</code><span>{operation.summary}</span></summary><div><p>{operation.description||'Use the request fields below. Resources are scoped to your tenant and API key environment.'}</p><p><strong>Authentication:</strong> {operation.security?.length?'Bearer key':'Public'}{operation['x-required-scopes']?.length?` · ${operation['x-required-scopes'].join(', ')}`:''}</p>{operation.parameters?.length>0&&<><h3>Parameters</h3><div className="dg-docs-table-wrap"><table><thead><tr><th>Name</th><th>Location</th><th>Required</th><th>Type</th></tr></thead><tbody>{operation.parameters.map(parameter=><tr key={`${parameter.in}:${parameter.name}`}><td><code>{parameter.name}</code></td><td>{parameter.in}</td><td>{parameter.required?'Yes':'No'}</td><td>{typeName(parameter.schema,data.schema)}</td></tr>)}</tbody></table></div></>}{Object.entries(operation.requestBody?.content||{}).map(([contentType,content])=><div key={contentType}><h3>Request body · {contentType}</h3><Fields schema={content.schema} document={data.schema}/></div>)}<h3>Responses</h3><p>{Object.entries(operation.responses||{}).map(([status,response])=>`${status}: ${response.description}`).join(' · ')}</p></div></details>)}{data&&!filtered.length&&<p>No matching endpoints. Try a path such as releases or webhooks.</p>}</section>
++      <section id="endpoints"><h2>Endpoint reference</h2><p>All API plans include the core uploader, signed webhooks, catalog and royalty reads, and aggregate stream analytics. Growth and above add per-release analytics and catalog CSV exports; Scale and Enterprise add usage diagnostics. Features require both the indicated key scope and an eligible plan.</p><p>This list is loaded from the deployed OpenAPI schema. Public reference endpoints do not require a key; business operations require the indicated scope.</p><label className="dg-docs-search"><Search size={18}/><input aria-label="Search API endpoints" placeholder="Search by path, method, or scope" value={query} onChange={event=>setQuery(event.target.value)}/></label><p aria-live="polite">{data?`${filtered.length} operations`:error?'Reference unavailable':'Loading endpoint reference…'}</p>{filtered.map(({path,method,operation})=><details className="dg-docs-endpoint" key={`${method}:${path}`}><summary><b className={`dg-method ${method}`}>{method.toUpperCase()}</b><code>{path}</code><span>{operation.summary}</span></summary><div><p>{operation.description||'Use the request fields below. Resources are scoped to your tenant and API key environment.'}</p><p><strong>Authentication:</strong> {operation.security?.length?'Bearer key':'Public'}{operation['x-required-scopes']?.length?` · ${operation['x-required-scopes'].join(', ')}`:''}</p>{operation['x-required-features']?.length>0&&<p><strong>Required plan features:</strong> {operation['x-required-features'].join(', ')}. Check the current pricing comparison for eligible tiers.</p>}{operation.parameters?.length>0&&<><h3>Parameters</h3><div className="dg-docs-table-wrap"><table><thead><tr><th>Name</th><th>Location</th><th>Required</th><th>Type</th></tr></thead><tbody>{operation.parameters.map(parameter=><tr key={`${parameter.in}:${parameter.name}`}><td><code>{parameter.name}</code></td><td>{parameter.in}</td><td>{parameter.required?'Yes':'No'}</td><td>{typeName(parameter.schema,data.schema)}</td></tr>)}</tbody></table></div></>}{Object.entries(operation.requestBody?.content||{}).map(([contentType,content])=><div key={contentType}><h3>Request body · {contentType}</h3><Fields schema={content.schema} document={data.schema}/></div>)}<h3>Responses</h3><p>{Object.entries(operation.responses||{}).map(([status,response])=>`${status}: ${response.description}`).join(' · ')}</p></div></details>)}{data&&!filtered.length&&<p>No matching endpoints. Try a path such as releases or webhooks.</p>}</section>
+     </div></div></main></div>;
+ }
+--- a/frontend/src/distrogrid/distrogrid.css
++++ b/frontend/src/distrogrid/distrogrid.css
+@@ -469,3 +469,5 @@
+ .dg-docs{max-width:1240px;margin:auto;padding-bottom:90px}.dg-docs-heading{max-width:900px;margin-bottom:40px}.dg-docs-heading>small{color:var(--dg-violet);font-size:12px;letter-spacing:.12em;font-weight:700}.dg-docs-heading>p{font-size:18px;line-height:1.7}.dg-docs-layout{display:grid;grid-template-columns:205px minmax(0,1fr);gap:46px}.dg-docs-nav{position:sticky;top:24px;align-self:start;display:flex;flex-direction:column;gap:8px}.dg-docs-nav a{color:inherit;text-decoration:none;padding:10px 12px;border-radius:7px;font-size:14px}.dg-docs-nav a:hover{background:color-mix(in srgb,var(--dg-violet) 10%,transparent);color:var(--dg-violet)}.dg-docs-content{min-width:0}.dg-docs-content section{scroll-margin-top:25px;margin-bottom:56px}.dg-docs-content h2{font-size:27px;letter-spacing:-.025em;margin:0 0 20px}.dg-docs-content h3{font-size:16px;margin:24px 0 12px}.dg-docs-content p,.dg-docs-content li{font-size:15px;line-height:1.8}.dg-docs-content code{font-family:'Geist Mono',monospace;font-size:12px;overflow-wrap:anywhere}.dg-docs-code{margin:22px 0;min-width:0;overflow:hidden}.dg-docs-code pre{overflow:auto;white-space:pre;font-size:12px;line-height:1.7;max-height:540px;margin:0;padding:20px}.dg-docs-code>span{display:block;padding:12px 20px;border-bottom:1px solid #ffffff18}.dg-docs-scopes{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}.dg-docs-scopes code{padding:7px 9px;border:1px solid #a0a5b633;border-radius:6px}.dg-docs-table-wrap{overflow:auto;border:1px solid #a0a5b644;border-radius:8px;margin:15px 0}.dg-docs table{border-collapse:collapse;width:100%;font-size:13px;text-align:left;min-width:470px}.dg-docs th,.dg-docs td{padding:12px 14px;vertical-align:top;border-bottom:1px solid #a0a5b633}.dg-docs tr:last-child td{border-bottom:0}.dg-docs summary{cursor:pointer;padding:14px 0;font-weight:600}.dg-docs-search{display:flex;gap:10px;align-items:center;border:1px solid #a0a5b666;padding:12px 15px;border-radius:8px}.dg-docs-search input{flex:1;min-width:0;background:transparent;border:0;color:inherit;font:inherit;outline-offset:5px}.dg-docs-endpoint{border:1px solid #a0a5b644;border-radius:9px;margin:12px 0;overflow:hidden}.dg-docs-endpoint summary{padding:16px;display:flex;flex-wrap:wrap;gap:12px;align-items:center}.dg-docs-endpoint summary>code{flex:1;min-width:0}.dg-docs-endpoint summary>span{width:100%;font-size:12px;font-weight:400}.dg-docs-endpoint>div{padding:0 18px 20px}.dg-method{font-size:11px;color:var(--dg-violet);min-width:45px}.dg-method.get{color:#258068}.dg-method.delete{color:#cb4a4a}.dg-mobile-resources{display:none}
+ @media(max-width:900px){.dg-docs-layout{grid-template-columns:1fr;gap:30px}.dg-docs-nav{position:static;flex-direction:row;overflow:auto;white-space:nowrap;border-bottom:1px solid #a0a5b644;padding-bottom:8px}.dg-docs-heading h1{font-size:43px}.dg-docs-content h2{font-size:24px}}
+ @media(max-width:600px){.dg-docs .dg-actions{flex-wrap:wrap;gap:10px}.dg-docs .dg-actions a{font-size:13px;padding:12px}.dg-docs-heading h1{font-size:36px}.dg-docs-nav a{padding:8px;font-size:13px}.dg-docs-code pre{font-size:11px;padding:14px}.dg-mobile-resources{display:flex;flex-wrap:wrap;gap:18px;margin-bottom:20px;font-size:13px}.dg-mobile-resources a{color:var(--dg-violet);text-decoration:none;font-weight:600}}
++
++.dg-plan-tools{padding:24px;margin:20px 0}.dg-plan-tools .dg-actions{flex-wrap:wrap}.dg-plan-tools table{width:100%;text-align:left}.dg-plan-tools th,.dg-plan-tools td{padding:12px;word-break:break-word}

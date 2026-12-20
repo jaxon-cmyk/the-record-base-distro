@@ -1,0 +1,9 @@
+[Unit]
+Description=Start DistroGrid domain provisioning when a tenant requests a domain
+
+[Path]
+PathExistsGlob=/var/lib/therecordbase/distrogrid-domain-queue/*.json
+Unit=therecordbase-distrogrid-domain-provision.service
+
+[Install]
+WantedBy=multi-user.target

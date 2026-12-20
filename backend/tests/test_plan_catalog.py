@@ -16,11 +16,18 @@ server = importlib.import_module("backend.server")
 
 
 class FakeArtistProfiles:
-    def __init__(self, count):
+    def __init__(self, count, docs=None):
         self.count = count
+        self.docs = list(docs) if docs is not None else [
+            {"name": f"Artist {index}", "key": f"artist {index}"}
+            for index in range(count)
+        ]
 
     async def count_documents(self, _query):
         return self.count
+
+    def find(self, *_args, **_kwargs):
+        return FakeCursor(self.docs)
 
 
 class FakeAffiliatePages:
@@ -55,6 +62,14 @@ class FakeCursor:
 
     async def to_list(self, _limit):
         return list(self.docs)
+
+
+class FakeReleases:
+    def __init__(self, docs=None):
+        self.docs = list(docs or [])
+
+    def find(self, *_args, **_kwargs):
+        return FakeCursor(self.docs)
 
 
 class FakeGiveawayPaymentTransactions(FakePaymentTransactions):
@@ -168,6 +183,36 @@ def test_roster_limits_block_artist_and_musician_after_one_profile(monkeypatch):
         with pytest.raises(HTTPException) as exc_info:
             asyncio.run(server.enforce_artist_roster_limit(user, additional_count=1))
         assert exc_info.value.status_code == 403
+
+
+def test_artist_slots_combine_saved_profiles_and_release_primary_artists(monkeypatch):
+    user = {"_id": "user-1", "role": "artist", "plan": "musician", "active_paid_plan": "musician", "has_paid_subscription": True}
+    monkeypatch.setattr(server, "db", SimpleNamespace(
+        artist_profiles=FakeArtistProfiles(1, [{"name": "Jaxon West", "key": "jaxon west"}]),
+        releases=FakeReleases([{ "id": "release-1", "primary_artists_full": [{"name": "Jaxon West"}] }]),
+    ))
+
+    # The profile and release share the one slot.
+    asyncio.run(server.enforce_artist_roster_limit(user, artist_names=[{"name": "Jaxon West"}]))
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(server.enforce_artist_roster_limit(user, artist_names=[{"name": "New Primary Artist"}]))
+    assert exc_info.value.status_code == 403
+    assert "Featured artists do not" in exc_info.value.detail
+
+
+def test_artist_slot_update_can_replace_its_primary_artist(monkeypatch):
+    user = {"_id": "user-1", "role": "artist", "plan": "musician", "active_paid_plan": "musician", "has_paid_subscription": True}
+    monkeypatch.setattr(server, "db", SimpleNamespace(
+        artist_profiles=FakeArtistProfiles(0),
+        releases=FakeReleases([{ "id": "release-1", "primary_artists_full": [{"name": "Old Artist"}] }]),
+    ))
+
+    asyncio.run(server.enforce_artist_roster_limit(
+        user,
+        artist_names=[{"name": "Replacement Artist"}],
+        exclude_release_id="release-1",
+    ))
 
 
 def test_trb_select_program_plans_have_unlimited_roster(monkeypatch):

@@ -1,0 +1,70 @@
+name: App CI
+
+on:
+  pull_request:
+    paths:
+      - "backend/**"
+      - "frontend/**"
+      - "conftest.py"
+      - ".github/workflows/app-ci.yml"
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "frontend/**"
+      - "conftest.py"
+      - ".github/workflows/app-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MONGO_URL: mongodb://localhost:27017
+      DB_NAME: trb_ci
+      JWT_SECRET: ci-jwt-secret-that-is-longer-than-thirty-two-characters
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements-dev.txt
+      - name: Run backend tests
+        # Known pre-existing failures are listed in backend/tests/known_failures.txt.
+        run: python -m pytest backend/tests -q -p no:cacheprovider
+
+  frontend-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci --no-audit --no-fund --legacy-peer-deps
+      - name: Build TRB frontend
+        # Matches ops/deploy/redeploy-production.sh. CI=false keeps CRA from failing on warnings.
+        env:
+          CI: "false"
+          DISABLE_ESLINT_PLUGIN: "true"
+          REACT_APP_BACKEND_URL: https://therecordbase.com
+        run: npx craco build

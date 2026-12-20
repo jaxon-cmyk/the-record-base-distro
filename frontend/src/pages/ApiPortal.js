@@ -119,6 +119,10 @@ export default function ApiPortal() {
     mode: 'test',
     scopes: fallbackDefaultScopes,
   });
+  const [webhooks, setWebhooks] = useState([]);
+  const [webhookUrl, setWebhookUrl] = useState('');
+  const [newWebhookSecret, setNewWebhookSecret] = useState('');
+  const [savingWebhook, setSavingWebhook] = useState(false);
 
   const frontendEligible = hasApiPortalAccess(user);
 
@@ -129,10 +133,16 @@ export default function ApiPortal() {
     try {
       const { data } = await apiPortalAPI.getSummary();
       setSummary(data || null);
+      const hooks = await apiPortalAPI.getDeliveryWebhooks();
+      setWebhooks(hooks.data?.webhooks || []);
       const defaults = data?.default_scopes?.length ? data.default_scopes : fallbackDefaultScopes;
+      const usedModes = new Set((data?.api_keys || []).filter((key) => key.status === 'active').map((key) => key.mode || 'test'));
       setKeyForm((current) => ({
         ...current,
         scopes: current.scopes.length ? current.scopes : defaults,
+        mode: data?.access?.one_key_per_mode && usedModes.has(current.mode)
+          ? (usedModes.has('test') ? 'live' : 'test')
+          : current.mode,
       }));
     } catch (err) {
       setError(err.response?.data?.detail || 'Unable to load API Portal.');
@@ -153,6 +163,12 @@ export default function ApiPortal() {
   const allowedScopes = summary?.allowed_scopes || fallbackScopes.map(([scope]) => scope);
   const selectedScopes = useMemo(() => new Set(keyForm.scopes), [keyForm.scopes]);
   const keys = summary?.api_keys || [];
+  const activeKeyModes = new Set(keys.filter((key) => key.status === 'active').map((key) => key.mode || 'test'));
+  const keyLimit = summary?.access?.key_limit || 10;
+  const canCreateKey = Boolean(summary?.access?.can_create_api_keys) && (summary?.usage_summary?.active_keys || 0) < keyLimit && (!summary?.access?.one_key_per_mode || !activeKeyModes.has(keyForm.mode));
+  const activeWebhookCount = webhooks.filter((hook) => hook.active).length;
+  const canManageWebhooks = Boolean(summary?.access?.can_manage_webhooks);
+  const webhookLimit = summary?.access?.webhook_limit || 5;
   const releases = summary?.releases || [];
   const usageEvents = summary?.recent_usage_events || [];
   const usageSummary = summary?.usage_summary || {};
@@ -204,6 +220,31 @@ export default function ApiPortal() {
     await navigator.clipboard.writeText(newKey.key);
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1600);
+  };
+
+  const createWebhook = async (event) => {
+    event.preventDefault();
+    setSavingWebhook(true);
+    setError('');
+    try {
+      const { data } = await apiPortalAPI.createDeliveryWebhook({ url: webhookUrl });
+      setNewWebhookSecret(data.signing_secret || '');
+      setWebhookUrl('');
+      await loadSummary({ quiet: true });
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Unable to create webhook.');
+    } finally {
+      setSavingWebhook(false);
+    }
+  };
+
+  const deleteWebhook = async (id) => {
+    try {
+      await apiPortalAPI.deleteDeliveryWebhook(id);
+      await loadSummary({ quiet: true });
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Unable to disable webhook.');
+    }
   };
 
   if (!frontendEligible && !loading) {
@@ -291,10 +332,21 @@ export default function ApiPortal() {
           <>
             <div className="mb-8 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
               <MetricCard label="Active Keys" value={formatNumber(usageSummary.active_keys)} helper={`${formatNumber(usageSummary.total_keys)} total keys`} icon={KeyRound} />
-              <MetricCard label="API Requests" value={formatNumber(usageSummary.total_requests)} helper={`${Math.round(Number(usageSummary.error_rate || 0) * 100)}% error rate`} icon={Activity} tone="text-emerald-300" />
+              <MetricCard label="API Requests This Month" value={formatNumber(usageSummary.monthly_requests)} helper={usageSummary.monthly_limit ? `of ${formatNumber(usageSummary.monthly_limit)} monthly requests` : 'Custom account allowance'} icon={Activity} tone="text-emerald-300" />
               <MetricCard label="Ingested Releases" value={formatNumber(releaseSummary.total_releases)} helper={`${formatNumber(releaseSummary.track_count)} tracks visible`} icon={Music} tone="text-cyan-300" />
               <MetricCard label="Action Needed" value={formatNumber(releaseSummary.action_needed_releases)} helper={`${formatNumber(releaseSummary.distributed_releases)} exported or live`} icon={AlertTriangle} tone="text-amber-300" />
             </div>
+
+            <section className="mb-8 rounded-3xl border border-white/10 bg-surface p-6">
+              <h2 className="font-unbounded text-xl text-white">Delivery-status webhooks</h2>
+              <p className="mt-2 text-sm text-gray-400">Receive signed delivery.status events at a public HTTPS endpoint. The signing secret appears once. {activeWebhookCount}/{webhookLimit} active endpoints.</p>
+              <form onSubmit={createWebhook} className="mt-4 flex flex-col gap-3 sm:flex-row">
+                <Input type="url" required value={webhookUrl} onChange={(event) => setWebhookUrl(event.target.value)} placeholder="https://example.com/webhooks/trb" className="border-white/10 bg-black/30 text-white" />
+                <Button disabled={savingWebhook || !canManageWebhooks || activeWebhookCount >= webhookLimit} className="bg-[#0070f3] text-white">{savingWebhook ? 'Adding...' : 'Add endpoint'}</Button>
+              </form>
+              {newWebhookSecret && <p className="mt-4 break-all rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 font-mono text-xs text-amber-100">Save signing secret now: {newWebhookSecret}</p>}
+              <div className="mt-4 space-y-2">{webhooks.filter((hook) => hook.active).map((hook) => <div key={hook.id} className="flex items-center justify-between gap-3 rounded-xl border border-white/10 p-3 text-sm text-gray-300"><span className="break-all">{hook.url}</span>{canManageWebhooks && <Button type="button" variant="outline" onClick={() => deleteWebhook(hook.id)} className="shrink-0 border-red-400/20 text-red-200">Disable</Button>}</div>)}</div>
+            </section>
 
             <div className="mb-8 grid gap-6 xl:grid-cols-[0.95fr_1.05fr]">
               <form onSubmit={createKey} className="rounded-3xl border border-white/10 bg-surface p-6">
@@ -304,7 +356,7 @@ export default function ApiPortal() {
                     <h2 className="mt-2 font-unbounded text-2xl text-white">Generate a scoped API key</h2>
                   </div>
                   <div className="rounded-full border border-white/10 px-3 py-1 text-xs text-gray-300">
-                    {formatNumber(usageSummary.active_keys)}/10 active
+                    {formatNumber(usageSummary.active_keys)}/{keyLimit} active
                   </div>
                 </div>
 
@@ -321,10 +373,11 @@ export default function ApiPortal() {
                     onChange={(event) => setKeyForm((current) => ({ ...current, mode: event.target.value }))}
                     className="rounded-md border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none focus:border-[#0070f3]"
                   >
-                    <option value="test">Test</option>
-                    <option value="live">Live</option>
+                    <option value="test" disabled={summary?.access?.one_key_per_mode && activeKeyModes.has('test')}>Test</option>
+                    <option value="live" disabled={summary?.access?.one_key_per_mode && activeKeyModes.has('live')}>Live</option>
                   </select>
                 </div>
+                {summary?.access?.one_key_per_mode && <p className="mt-3 text-sm text-gray-400">Label includes one isolated test key and one production live key. Revoke a key to replace that slot.</p>}
 
                 <div className="mt-5">
                   <p className="text-sm font-semibold text-white">Scopes</p>
@@ -344,7 +397,7 @@ export default function ApiPortal() {
                   </div>
                 </div>
 
-                <Button disabled={creating || loading} className="mt-5 w-full bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                <Button disabled={creating || loading || !canCreateKey} className="mt-5 w-full bg-[#0070f3] text-white hover:bg-[#328bf6]">
                   {creating ? 'Generating...' : 'Generate API Key'}
                 </Button>
               </form>
@@ -378,7 +431,7 @@ export default function ApiPortal() {
                       </div>
                       <div className="mt-4 flex flex-col gap-3 text-xs text-gray-500 sm:flex-row sm:items-center sm:justify-between">
                         <span>Created {formatDate(key.created_at)} / Last used {formatDate(key.last_used_at)}</span>
-                        {key.status === 'active' && (
+                        {key.status === 'active' && summary?.access?.can_create_api_keys && (
                           <Button type="button" variant="outline" disabled={revokingId === key.id} onClick={() => revokeKey(key.id)} className="border-red-400/20 bg-red-500/10 text-red-100 hover:bg-red-500/20">
                             {revokingId === key.id ? 'Deleting...' : 'Delete key'}
                           </Button>

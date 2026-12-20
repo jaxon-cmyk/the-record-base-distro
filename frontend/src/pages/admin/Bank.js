@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
 import { DollarSign, FileUp, Loader2, Upload, Wallet } from 'lucide-react';
 import { Layout } from '../../components/Layout';
+import { useAuth } from '../../contexts/AuthContext';
 import { adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -12,6 +13,7 @@ import {
 } from '../../components/ui/select';
 
 export default function AdminBank() {
+  const { user } = useAuth();
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [completingWithdrawalId, setCompletingWithdrawalId] = useState(null);
@@ -20,6 +22,8 @@ export default function AdminBank() {
   const [adjustAmount, setAdjustAmount] = useState('');
   const [adjustReason, setAdjustReason] = useState('');
   const [adjusting, setAdjusting] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resettingAll, setResettingAll] = useState(false);
   const [bulkAmounts, setBulkAmounts] = useState({});
   const [bulkReason, setBulkReason] = useState('Royalty balance entry');
   const [bulkSearch, setBulkSearch] = useState('');
@@ -27,6 +31,7 @@ export default function AdminBank() {
   const [earningsCsvFile, setEarningsCsvFile] = useState(null);
   const [earningsImporting, setEarningsImporting] = useState(false);
   const [earningsImportResult, setEarningsImportResult] = useState(null);
+  const [earningsMappings, setEarningsMappings] = useState({});
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
@@ -113,6 +118,69 @@ export default function AdminBank() {
     }
   };
 
+  const handleRoyaltyReset = async () => {
+    const account = (summary?.adjustable_users || []).find((item) => item.id === adjustUserId);
+    if (!account) {
+      setError('Choose an artist account first.');
+      return;
+    }
+    const reason = window.prompt(`Reason for resetting ${account.email || account.name}'s Bank balance and artist-visible royalty history:`)?.trim();
+    if (!reason) return;
+    const confirmation = window.prompt(`Type ${account.email} to confirm this royalty reset:`)?.trim();
+    if (confirmation !== account.email) return;
+    setResetting(true);
+    setError('');
+    setSuccess('');
+    try {
+      const { data } = await adminAPI.resetArtistRoyalties({ target_user_id: account.id, reason });
+      setSuccess(data?.message || 'Artist royalties reset.');
+      await loadSummary();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to reset artist royalties.');
+    } finally {
+      setResetting(false);
+    }
+  };
+
+  const handleResetAllRoyalties = async () => {
+    setError('');
+    setSuccess('');
+    let accountCount;
+    try {
+      const { data } = await adminAPI.getResetAllArtistRoyaltiesPreview();
+      accountCount = Number(data?.account_count || 0);
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not count artist accounts. No reset was started.');
+      return;
+    }
+    if (!accountCount) {
+      setSuccess('There are no artist accounts to reset.');
+      return;
+    }
+    const reason = window.prompt(`Reason for resetting all ${accountCount} artist Bank accounts:`)?.trim();
+    if (!reason) return;
+    const confirmation = window.prompt(`This will zero balances and clear prior royalty entries from the active Bank view for ${accountCount} artist accounts. Type RESET ALL ARTIST ROYALTIES to continue:`)?.trim();
+    if (confirmation !== 'RESET ALL ARTIST ROYALTIES') return;
+    setResettingAll(true);
+    try {
+      const { data } = await adminAPI.resetAllArtistRoyalties({
+        reason,
+        confirmation,
+        batch_id: window.crypto.randomUUID(),
+      });
+      if (data?.failed_count) {
+        setError(`${data.message}. Batch ${data.batch_id}; review the failed accounts before trying again.`);
+      } else {
+        setSuccess(data?.message || 'All artist royalties reset.');
+      }
+      await loadSummary();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to reset all artist royalties.');
+    } finally {
+      setResettingAll(false);
+    }
+  };
+
   const handleBulkAdjustment = async () => {
     const entries = Object.entries(bulkAmounts)
       .map(([targetUserId, rawAmount]) => ({ targetUserId, amount: Number(rawAmount) }))
@@ -163,12 +231,10 @@ export default function AdminBank() {
     setEarningsImporting(true);
     setError('');
     setSuccess('');
-    setEarningsImportResult(null);
     try {
-      const { data } = await adminAPI.uploadRoyaltyReport(earningsCsvFile);
+      const { data } = await adminAPI.uploadRoyaltyReport(earningsCsvFile, earningsMappings);
       setEarningsImportResult(data);
-      setEarningsCsvFile(null);
-      setSuccess(data?.message || 'Earnings CSV imported and Bank balances updated.');
+      setSuccess(data?.skipped_rows ? '' : (data?.message || 'Earnings CSV imported and Bank balances updated.'));
       await loadSummary();
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to import the earnings CSV.');
@@ -232,7 +298,7 @@ export default function AdminBank() {
                   <Input
                     type="file"
                     accept=".csv,text/csv"
-                    onChange={(event) => setEarningsCsvFile(event.target.files?.[0] || null)}
+                    onChange={(event) => { setEarningsCsvFile(event.target.files?.[0] || null); setEarningsMappings({}); setEarningsImportResult(null); }}
                     className="bg-transparent border-white/10 text-white"
                   />
                   <span className="text-xs text-gray-500">The dated filename determines the monthly period. Re-uploading that month replaces the prior amount instead of duplicating it.</span>
@@ -249,8 +315,32 @@ export default function AdminBank() {
               {earningsImportResult && (
                 <div className="mt-4 rounded-lg border border-emerald-500/20 bg-emerald-500/10 p-4 text-sm text-emerald-100">
                   <div className="flex items-center gap-2"><FileUp className="w-4 h-4" /><span>{earningsImportResult.period || 'Monthly period'} imported</span></div>
-                  <p className="mt-2">{earningsImportResult.matched_rows || 0} artists matched · ${Number(earningsImportResult.total_amount || 0).toFixed(2)} total · {earningsImportResult.users_updated || 0} balances updated</p>
-                  {!!earningsImportResult.skipped_rows && <p className="mt-1 text-amber-200">{earningsImportResult.skipped_rows} row(s) could not be matched.</p>}
+                  <p className="mt-2">{earningsImportResult.matched_rows || 0} {earningsImportResult.source_format === 'track_earning_summary' ? 'UPCs' : 'artists'} matched · ${Number(earningsImportResult.total_amount || 0).toFixed(2)} total · {earningsImportResult.users_updated || 0} balances updated</p>
+                  {!!earningsImportResult.skipped_rows && <p className="mt-1 text-amber-200">{earningsImportResult.skipped_rows} track row(s) remain uncredited. Review the unmatched UPCs below and select an account only when you know the owner.</p>}
+                  {earningsImportResult.artist_breakdown?.filter((entry) => entry.status === 'unmatched' || entry.status === 'ambiguous_release_owner').map((entry) => (
+                    <div key={entry.upc || entry.artist_key} className="mt-3 flex flex-wrap items-center gap-3 border-t border-white/10 pt-3">
+                      <div className="min-w-48 flex-1">
+                        <strong>{entry.upc ? `UPC ${entry.upc}` : entry.artist_name}</strong>
+                        {entry.upc && <span className="ml-2 text-gray-300">{entry.release_title || entry.artist_name}</span>}
+                        <span className="ml-2 text-gray-400">{entry.row_count} tracks · ${Number(entry.amount || 0).toFixed(2)}</span>
+                        {entry.status === 'ambiguous_release_owner' && <span className="ml-2 text-amber-200">Multiple release owners</span>}
+                      </div>
+                      <select
+                        aria-label={`Account for ${entry.upc || entry.artist_name}`}
+                        className="min-w-64 rounded border border-white/20 bg-[#111827] px-3 py-2 text-white"
+                        value={earningsMappings[entry.upc || entry.artist_key] || ''}
+                        onChange={(event) => setEarningsMappings((current) => ({ ...current, [entry.upc || entry.artist_key]: event.target.value }))}
+                      >
+                        <option value="">Select account</option>
+                        {adjustableUsers.map((account) => <option key={account.id} value={account.id}>{account.artist_name || account.name || account.label_name || account.email} · {account.email}</option>)}
+                      </select>
+                    </div>
+                  ))}
+                  {earningsImportResult.skipped_rows > 0 && Object.values(earningsMappings).some(Boolean) && (
+                    <Button className="mt-4 bg-[#0070f3] text-white" disabled={earningsImporting || !earningsCsvFile} onClick={handleEarningsCsvUpload}>
+                      Reimport with selected accounts
+                    </Button>
+                  )}
                 </div>
               )}
               <div className="mt-4">
@@ -351,6 +441,17 @@ export default function AdminBank() {
                   'Apply Earnings Adjustment'
                 )}
               </Button>
+              {user?.role === 'owner' && (
+                <div className="mt-6 border-t border-white/10 pt-5">
+                  <p className="text-sm text-gray-400">For documented accounting corrections only: reset the selected artist's Bank balances to $0 and clear prior royalty entries from their active Bank view. Audit records remain available to staff. Pending payouts block a reset.</p>
+                  <Button type="button" onClick={handleRoyaltyReset} disabled={!adjustUserId || resetting} className="mt-3 bg-red-700 text-white hover:bg-red-600">
+                    {resetting ? 'Resetting...' : 'Reset Artist Royalties'}
+                  </Button>
+                  <Button type="button" onClick={handleResetAllRoyalties} disabled={resettingAll || resetting} className="mt-3 ml-0 sm:ml-3 bg-red-950 text-white hover:bg-red-900">
+                    {resettingAll ? 'Resetting All...' : 'Reset All Artist Royalties'}
+                  </Button>
+                </div>
+              )}
             </motion.div>
 
             <motion.div

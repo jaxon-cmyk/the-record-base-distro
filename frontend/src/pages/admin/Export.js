@@ -30,6 +30,17 @@ import {
   DialogFooter,
 } from '../../components/ui/dialog';
 import { Checkbox } from '../../components/ui/checkbox';
+import { ProviderEditPanel } from '../../components/ProviderEditPanel';
+import { ExportLyrics } from './ExportLyrics';
+
+const exportStages = [
+  ['info', 'Release info'],
+  ['tracks', 'Tracks & lyrics'],
+  ['art', 'Artwork & files'],
+  ['preferences', 'Distribution settings'],
+  ['review', 'Review & delivery'],
+];
+
 
 const deliveryStoreLabels = {
   spotify: 'Spotify',
@@ -134,16 +145,17 @@ function isTooLostDraftReady(release, isSandbox) {
     return release.toolost_sandbox_draft_ready === true
       && Boolean(release.toolost_sandbox_release_id);
   }
-  return release.toolost_production_export_status === 'draft_ready'
+  return release.toolost_production_draft_current !== false
+    && release.toolost_production_export_status === 'draft_ready'
     && (release.toolost_production_completed_stages || []).includes('draft_ready')
     && Boolean(release.toolost_production_release_id);
 }
 
-function buildAdminReleaseEditUrl(releaseId) {
+function buildAdminReleaseEditUrl(releaseId, existingEdit = false) {
   const params = new URLSearchParams({
     releaseId,
     adminEdit: '1',
-    returnTo: '/admin/export',
+    returnTo: existingEdit ? '/admin/export?queue=edits' : '/admin/export',
   });
   return `/upload?${params.toString()}`;
 }
@@ -172,7 +184,7 @@ function sanitizeProviderText(value) {
     .replace(/api-sandbox\.toolost\.com/gi, 'sandbox.delivery-api.internal')
     .replace(/api\.toolost\.com/gi, 'delivery-api.internal')
     .replace(/too\s*lost/gi, 'Delivery API')
-    .replace(/toolost/gi, 'provider');
+    .replace(/toolost/gi, 'Delivery API');
 }
 
 function formatApiErrorMessage(detail, fallback) {
@@ -433,13 +445,16 @@ const moderationConfig = {
 
 export default function AdminExport() {
   const [releases, setReleases] = useState([]);
+  const [queueView, setQueueView] = useState(() => new URLSearchParams(window.location.search).get('queue') === 'edits' ? 'edits' : 'new');
   const [loading, setLoading] = useState(true);
   const [toolostExportLoading, setToolostExportLoading] = useState(false);
   const [toolostStatus, setToolostStatus] = useState(null);
   const [toolostStatusError, setToolostStatusError] = useState('');
   const [toolostAuthLoading, setToolostAuthLoading] = useState(false);
+  const [toolostCredentialFeedback, setToolostCredentialFeedback] = useState(null);
   const [pendingCount, setPendingCount] = useState(null);
   const [selectedRelease, setSelectedRelease] = useState(null);
+  const [exportStage, setExportStage] = useState('info');
   const [formState, setFormState] = useState({});
   const [actionLoading, setActionLoading] = useState('');
   const [copiedField, setCopiedField] = useState('');
@@ -515,7 +530,7 @@ export default function AdminExport() {
         setSuccessMessage('Delivery API OAuth connected for the configured environment.');
         window.history.replaceState({}, document.title, window.location.pathname);
       } else if (callbackStatus === 'error') {
-        setErrorMessage(params.get('message') || 'Delivery API OAuth failed for the configured environment.');
+        setErrorMessage(formatApiErrorMessage(params.get('message'), 'Delivery API OAuth failed for the configured environment.'));
         window.history.replaceState({}, document.title, window.location.pathname);
       }
     };
@@ -531,8 +546,31 @@ export default function AdminExport() {
   };
 
   const openReleaseDetail = (release) => {
+    setExportStage(release.requires_existing_release_update ? 'review' : 'info');
     setSelectedRelease(release);
   };
+
+  const approveLyrics = async (number, draftId, lyrics) => {
+    const releaseId = selectedRelease.id;
+    const { data } = await adminAPI.approveExportLyrics(releaseId, number, { draft_id: draftId, lyrics });
+    const applyLyrics = (release) => ({
+      ...release,
+      toolost_sandbox_test_passed: false,
+      toolost_sandbox_draft_ready: false,
+      toolost_production_draft_current: false,
+      tracks: release.tracks.map((track) => track.lyrics_transcription?.id === draftId
+        ? { ...track, lyrics: data.lyrics, lyrics_transcription: null }
+        : track),
+    });
+    setSelectedRelease((release) => release?.id === releaseId ? applyLyrics(release) : release);
+    setReleases((current) => current.map((release) => release.id === releaseId ? applyLyrics(release) : release));
+  };
+
+  const moveExportStage = (id) => {
+    setExportStage(id);
+    window.requestAnimationFrame(() => document.getElementById(`export-stage-${id}`)?.focus());
+  };
+  const exportStageIndex = exportStages.findIndex(([id]) => id === exportStage);
 
   const formatJson = (value) => {
     if (!value) return '';
@@ -719,12 +757,14 @@ export default function AdminExport() {
       ['Primary Artists', selectedRelease.primary_artists?.join(', ')],
       ['Featured Artists', selectedRelease.featured_artists?.join(', ')],
       ['Instagram / TikTok', buildCombinedSocials(selectedRelease)],
+      ['Format', selectedRelease.release_format],
       ['Genre', selectedRelease.genre],
       ['Secondary Genre', selectedRelease.secondary_genre],
       ['Language', selectedRelease.language],
       ['Release Date', selectedRelease.release_date],
       ['Transfer Release', selectedRelease.is_transfer ? 'YES' : 'NO'],
       ['Original Release Date', selectedRelease.original_release_date],
+      ['UPC', sanitizeDisplayUpc(selectedRelease.upc)],
       ['Original UPC', sanitizeDisplayCode(selectedRelease.original_upc)],
       ['Original ISRC', sanitizeDisplayCode(selectedRelease.original_isrc)],
       ['Label Name', selectedRelease.label_name],
@@ -868,29 +908,32 @@ export default function AdminExport() {
       return {
         ...track,
         upc: selectedRelease.upc,
-        artistsText: providerPreview
-          ? formatCreditsList(providerPreview.artists)
-          : [
-            ...(track.primary_artists || []),
-            ...(track.featured_artists || []).map((artist) => `feat. ${artist}`),
-          ].filter(Boolean).join(', ') || '—',
-        writersText: providerPreview
-          ? formatCreditsList(providerPreview.writers)
-          : (track.songwriter_names || []).join(', ') || '—',
-        creditsText: providerPreview
-          ? formatCreditsList(providerPreview.credits)
-          : formatCreditsList(track.credits),
-        hasTooLostPreview: Boolean(providerPreview),
+        track_number: getTrackNumber(track, index),
+        artistsText: [
+          ...(track.primary_artists?.length ? track.primary_artists : selectedRelease.primary_artists),
+          ...(track.featured_artists || []).map((artist) => `feat. ${artist}`),
+        ].filter(Boolean).join(', ') || '—',
+        writersText: (track.songwriter_names || selectedRelease.songwriter_names || []).join(', ') || '—',
+        creditsText: formatCreditsList(track.credits),
+        providerPreview,
         summaryText: formatTrackSummary(track, selectedRelease.upc),
         audioUrl: buildTrackUploadUrl(track),
+        sourceIndex: index + 1,
       };
     });
   }, [selectedRelease]);
 
-  const selectableReleaseIds = useMemo(
-    () => releases.map((release) => release.id),
-    [releases]
-  );
+  const editRequests = useMemo(() => releases.filter((release) => release.requires_existing_release_update), [releases]);
+  const newSubmissions = useMemo(() => releases.filter((release) => !release.requires_existing_release_update), [releases]);
+  const selectableReleaseIds = useMemo(() => newSubmissions.filter((release) => !release.toolost_export_locked).map((release) => release.id), [newSubmissions]);
+  const changeQueueView = (view) => {
+    setQueueView(view);
+    setSelectedIds([]);
+    const url = new URL(window.location.href);
+    if (view === 'edits') url.searchParams.set('queue', 'edits');
+    else url.searchParams.delete('queue');
+    window.history.replaceState({}, '', `${url.pathname}${url.search}`);
+  };
 
   const handleCopy = async (label, value) => {
     try {
@@ -947,6 +990,45 @@ export default function AdminExport() {
         [field]: nextValue,
       },
     }));
+  };
+
+  const updateTooLostOAuthCredentials = async (event) => {
+    event.preventDefault();
+    if (toolostAuthLoading) return;
+    const form = event.currentTarget;
+    const credentials = new FormData(form);
+    setToolostAuthLoading(true);
+    setToolostCredentialFeedback(null);
+    try {
+      const { data } = await adminAPI.updateTooLostOAuthCredentials(
+        credentials.get('client_id').trim(),
+        credentials.get('client_secret'),
+      );
+      form.elements.client_secret.value = '';
+      setToolostStatus((status) => {
+        if (!status) return status;
+        const sameClient = status.client_id === data.client_id;
+        const connected = sameClient && status.connected;
+        return {
+          ...status,
+          client_id: data.client_id,
+          client_id_configured: true,
+          client_secret_configured: true,
+          configured: true,
+          connected,
+          needs_oauth: !connected,
+          token: sameClient ? status.token : null,
+        };
+      });
+      setToolostCredentialFeedback({
+        saved: true,
+        message: 'OAuth credentials saved. Connect or reconnect the Delivery API, then test the connection.',
+      });
+    } catch {
+      setToolostCredentialFeedback({ saved: false, message: 'Could not save the OAuth credentials. Check your entries and try again.' });
+    } finally {
+      setToolostAuthLoading(false);
+    }
   };
 
   const connectTooLost = async () => {
@@ -1115,7 +1197,7 @@ export default function AdminExport() {
     if (toolostStatus?.is_sandbox && !window.confirm('Bulk Queue without API is a live action. It will move the selected original releases out of the export queue. Continue?')) return;
     const eligibleReleaseIds = selectedIds.filter((id) => {
       const release = releases.find((item) => item.id === id);
-      return release && release.moderation_status === 'CLEARED' && !release.edit_pending_review;
+      return release && !release.requires_existing_release_update && release.moderation_status === 'CLEARED' && !release.edit_pending_review;
     });
     if (eligibleReleaseIds.length === 0) {
       setErrorMessage('Select at least one cleared release before using bulk send.');
@@ -1162,7 +1244,7 @@ export default function AdminExport() {
 
   const handleBulkApiExport = async () => {
     if (selectedIds.length === 0 || actionLoading || !toolostStatus?.connected) return;
-    const selectedReleases = selectedIds.map((id) => releases.find((release) => release.id === id)).filter(Boolean);
+    const selectedReleases = selectedIds.map((id) => newSubmissions.find((release) => release.id === id)).filter(Boolean);
     if (!selectedReleases.length) return;
     if (!window.confirm(`Prepare and publish ${selectedReleases.length} selected release${selectedReleases.length === 1 ? '' : 's'} through the Delivery API? TRB will prepare the drafts first, then publish every draft that passes validation.`)) return;
     setActionLoading('bulk-api-export');
@@ -1265,12 +1347,12 @@ export default function AdminExport() {
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `delivery-api-test-export-${new Date().toISOString().slice(0, 10)}.csv`;
+      link.download = `delivery-api-bulk-import-${new Date().toISOString().slice(0, 10)}.csv`;
       document.body.appendChild(link);
       link.click();
       link.remove();
       window.URL.revokeObjectURL(url);
-      setSuccessMessage('Delivery API test export downloaded. This preview does not replace the current export flow.');
+      setSuccessMessage('Delivery API bulk import CSV downloaded for releases waiting in Export. Release statuses are unchanged.');
       window.setTimeout(() => setSuccessMessage(''), 3000);
     } catch (err) {
       console.error('Failed to download Delivery API test export:', err);
@@ -1300,10 +1382,10 @@ export default function AdminExport() {
             </div>
             <div>
               <h1 className="font-unbounded text-2xl font-bold text-white" data-testid="admin-export-title">
-                Pending Submissions Queue
+                Export & Release Edits
               </h1>
               <p className="text-gray-400 text-sm">
-                Review metadata, copy fields, and bridge approved releases into the distributor dashboard.
+                Deliver new releases and submit reviewed updates to existing releases.
               </p>
             </div>
           </div>
@@ -1321,10 +1403,10 @@ export default function AdminExport() {
               ) : (
                 <FileSpreadsheet className="w-4 h-4 mr-2" />
               )}
-              Download Delivery API Test CSV
+              Download Delivery API Bulk Import CSV
             </Button>
             <p className="max-w-sm text-xs text-gray-500 lg:text-right">
-              Pull every release in the system into a Delivery API-style CSV without changing the current export flow.
+              Only releases waiting in Export, using the 37-column Delivery API bulk import template. Downloading does not mark releases as exported.
             </p>
           </div>
         </div>
@@ -1372,6 +1454,53 @@ export default function AdminExport() {
               )}
             </div>
           </div>
+          {toolostStatus?.can_update_client_secret && (
+            <form method="post" onSubmit={updateTooLostOAuthCredentials} className="mt-4 border-t border-white/10 pt-4">
+              <div className="grid max-w-3xl gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="toolost-client-id" className="block text-sm font-medium text-white">
+                    Delivery API OAuth client ID
+                  </label>
+                  <Input
+                    id="toolost-client-id"
+                    name="client_id"
+                    defaultValue={toolostStatus.client_id || ''}
+                    autoComplete="off"
+                    spellCheck={false}
+                    maxLength={512}
+                    required
+                    disabled={toolostAuthLoading}
+                    className="mt-2 border-white/15 bg-black/20 text-white"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="toolost-client-secret" className="block text-sm font-medium text-white">
+                    Delivery API production client secret
+                  </label>
+                  <Input
+                    id="toolost-client-secret"
+                    name="client_secret"
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder="Enter the client secret"
+                    maxLength={4096}
+                    pattern="[!-~]+"
+                    required
+                    disabled={toolostAuthLoading}
+                    className="mt-2 border-white/15 bg-black/20 text-white"
+                  />
+                </div>
+              </div>
+              <Button type="submit" disabled={toolostAuthLoading} className="mt-3">
+                Save OAuth credentials
+              </Button>
+              {toolostCredentialFeedback && (
+                <p role={toolostCredentialFeedback.saved ? 'status' : 'alert'} className={`mt-2 text-sm ${toolostCredentialFeedback.saved ? 'text-green-300' : 'text-red-300'}`}>
+                  {toolostCredentialFeedback.message}
+                </p>
+              )}
+            </form>
+          )}
           <div className="mt-4 grid gap-3 sm:grid-cols-3">
             <div className="rounded-lg border border-white/10 bg-black/10 p-3">
               <p className="text-xs text-gray-500">TRB safety usage</p>
@@ -1403,11 +1532,11 @@ export default function AdminExport() {
               )}
               <div>
                 <p className="text-white font-semibold">
-                  {pendingCount > 0 ? `${pendingCount} submission${pendingCount !== 1 ? 's' : ''} ready` : 'All caught up'}
+                  {pendingCount > 0 ? `${pendingCount} item${pendingCount !== 1 ? 's' : ''} in the export queues` : 'All caught up'}
                 </p>
                 <p className="text-sm text-gray-400">
                   {pendingCount > 0
-                    ? `${pendingCount} approved release${pendingCount === 1 ? '' : 's'} waiting for distribution`
+                    ? `${newSubmissions.length} new submission${newSubmissions.length === 1 ? '' : 's'} · ${editRequests.length} release edit${editRequests.length === 1 ? '' : 's'}`
                     : 'No pending submissions in the bridge queue'}
                 </p>
               </div>
@@ -1445,7 +1574,30 @@ export default function AdminExport() {
           </div>
         )}
 
-        {releases.length > 0 && (
+        <div className="mb-6 flex flex-wrap gap-3" aria-label="Export queues">
+          <Button type="button" variant="outline" aria-pressed={queueView === 'new'} onClick={() => changeQueueView('new')} className={queueView === 'new' ? 'border-sky-400 bg-sky-500/15 text-white' : 'border-white/10 text-gray-300'}>New submissions ({newSubmissions.length})</Button>
+          <Button type="button" variant="outline" aria-pressed={queueView === 'edits'} onClick={() => changeQueueView('edits')} className={queueView === 'edits' ? 'border-sky-400 bg-sky-500/15 text-white' : 'border-white/10 text-gray-300'}>Release edits ({editRequests.length})</Button>
+        </div>
+
+        {queueView === 'edits' && <section aria-label="Release edit submissions" className="space-y-4">
+          <div className="rounded-xl border border-sky-400/25 bg-sky-500/5 p-5">
+            <h2 className="text-lg font-semibold text-white">Submit updates to existing releases</h2>
+            <p className="mt-2 text-sm text-gray-300">Review the requested changes, open the original release in the delivery dashboard, then record the Edit Request confirmation. Confirm completion separately after the changes are live.</p>
+            <p className="mt-2 text-xs text-sky-200">Release IDs, UPCs and track identifiers stay attached to the original upload. Provider submission currently requires the delivery dashboard.</p>
+          </div>
+          {loading ? <div className="flex justify-center py-16"><Loader2 className="h-8 w-8 animate-spin text-sky-300" /></div> : editRequests.length === 0 ? <div className="rounded-xl border border-white/10 bg-surface p-10 text-center"><CheckCircle2 className="mx-auto mb-3 h-10 w-10 text-emerald-400" /><h3 className="font-semibold text-white">No release edits waiting</h3><p className="mt-2 text-sm text-gray-400">Approved updates to delivered releases will appear here.</p></div> : editRequests.map((release) => <article key={release.id} className="rounded-xl border border-white/10 bg-surface p-5" data-testid={`edit-request-${release.id}`}>
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0"><h3 className="break-words font-semibold text-white">{release.title}</h3><p className="mt-1 text-sm text-gray-400">{release.primary_artists?.join(', ') || 'Unknown artist'}</p>
+                <p className="mt-2 text-xs text-gray-400 break-all">Original provider ID: {release.toolost_production_release_id || release.toolost_provider_release_id || 'Needs catalog reconciliation'} · UPC: {sanitizeDisplayUpc(release.upc)}</p>
+                <p className="mt-2 text-sm text-sky-200">{release.provider_edit_status === 'submitted' ? 'Submitted — awaiting confirmed completion' : release.edit_pending_review || release.moderation_status !== 'CLEARED' ? 'Awaiting TRB review' : 'Ready for Edit Request submission'}</p>
+              </div>
+              <Button type="button" onClick={() => openReleaseDetail(release)} className="shrink-0 bg-sky-500 text-white hover:bg-sky-600">{release.provider_edit_status === 'submitted' ? 'Review completion' : 'Review & submit edit'}</Button>
+            </div>
+          </article>)}
+        </section>}
+
+        {queueView === 'new' && <>
+        {newSubmissions.length > 0 && (
           <div className="mb-4 flex items-center justify-between gap-4">
             <div>
               <p className="text-sm text-gray-400">
@@ -1486,7 +1638,7 @@ export default function AdminExport() {
               <Checkbox
                 checked={selectableReleaseIds.length > 0 && selectedIds.length === selectableReleaseIds.length}
                 onCheckedChange={(checked) => toggleAll(Boolean(checked))}
-                disabled={Boolean(actionLoading)}
+                disabled={Boolean(actionLoading) || selectableReleaseIds.length === 0}
                 aria-label="Select all submissions"
               />
             </span>
@@ -1503,14 +1655,14 @@ export default function AdminExport() {
             <div className="flex items-center justify-center py-20">
               <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
             </div>
-          ) : releases.length === 0 ? (
+          ) : newSubmissions.length === 0 ? (
             <div className="text-center py-20">
               <CheckCircle2 className="w-16 h-16 text-emerald-500/40 mx-auto mb-4" />
               <h3 className="text-xl font-semibold text-white mb-2">No pending submissions</h3>
               <p className="text-gray-400">Approved releases will appear here for manual distribution.</p>
             </div>
           ) : (
-            releases.map((release, index) => (
+            newSubmissions.map((release, index) => (
               <motion.div
                 key={release.id}
                 initial={{ opacity: 0, y: 8 }}
@@ -1565,7 +1717,7 @@ export default function AdminExport() {
                   {release.automated_delivery_status === 'export_failed' && (
                     <div className="mt-2 rounded border border-red-400/30 bg-red-500/10 px-2 py-1 text-[11px] text-red-200">
                       <span className="font-medium">Automation failed:</span>{' '}
-                      {release.automated_delivery_error || release.toolost_production_export_error || 'Delivery API export failed.'}
+                      {sanitizeProviderText(release.automated_delivery_error || release.toolost_production_export_error || 'Delivery API export failed.')}
                     </div>
                   )}
                 </div>
@@ -1606,7 +1758,7 @@ export default function AdminExport() {
                     data-testid={`view-submission-${release.id}`}
                   >
                     <Eye className="w-4 h-4 mr-2" />
-                    View Data
+                    Open export
                   </Button>
                   <Button asChild type="button" variant="outline" className="border-[#0070f3]/30 text-[#9fc8ff] hover:bg-[#0070f3]/10">
                     <Link to={buildAdminReleaseEditUrl(release.id)}>
@@ -1615,20 +1767,21 @@ export default function AdminExport() {
                     </Link>
                   </Button>
                   {release.moderation_status === 'FLAGGED' && (
-                    <span className="text-xs text-red-300" title="Send to distribution is blocked until this release is fixed or an admin override is used from View Data.">Blocked</span>
+                    <span className="text-xs text-red-300" title="Review the flagged release under Open export.">Blocked</span>
                   )}
                 </div>
               </motion.div>
             ))
           )}
         </motion.div>
+        </>}
 
         <Dialog open={!!selectedRelease} onOpenChange={(open) => {
           if (!open && !actionLoading) {
             setSelectedRelease(null);
           }
         }}>
-          <DialogContent className="bg-surface border-white/10 max-w-3xl max-h-[90vh] overflow-y-auto">
+          <DialogContent className="bg-surface border-white/10 max-w-4xl max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle className="text-white font-unbounded">
                 {selectedRelease?.title || 'Submission Data'}
@@ -1640,8 +1793,25 @@ export default function AdminExport() {
 
             {selectedRelease && (
               <div className="space-y-6">
+                <nav aria-label="Export stages" className="flex flex-wrap gap-2 border-b border-white/10 pb-4">
+                  {exportStages.map(([id, label]) => (
+                    <Button key={id} id={`export-stage-${id}`} type="button" size="sm" variant="outline"
+                      aria-current={exportStage === id ? 'step' : undefined}
+                      className={exportStage === id ? 'border-sky-400/60 bg-sky-400/15 text-sky-100' : 'border-white/10 text-gray-300'}
+                      onClick={() => setExportStage(id)}>
+                      {label}
+                    </Button>
+                  ))}
+                </nav>
+                {copiedField && <p role="status" className="text-sm text-sky-200">{copiedField} copied.</p>}
+                {errorMessage && <p role="alert" className="text-sm text-red-300">{errorMessage}</p>}
+                <div hidden={exportStage !== 'review'} className="space-y-4">
+                {selectedRelease.requires_existing_release_update && <ProviderEditPanel release={selectedRelease} onUpdated={async (updated) => {
+                  setSelectedRelease(updated.provider_edit_status === 'completed' ? null : { ...updated, requires_existing_release_update: true });
+                  await loadPageData();
+                }} />}
                 <div className="rounded-xl border border-white/10 bg-surface-elevated px-4 py-3 text-sm text-gray-400">
-                  {copiedField ? `${copiedField} copied to clipboard.` : 'Copy any field below for fast manual entry.'}
+                  <p>After submitting manually, use Sent without API to update the export queue.</p>
                   {selectedRelease.toolost_sandbox_test_passed && (
                     <p className="mt-2 text-xs text-sky-200">
                       This exact queued version passed the Delivery API sandbox{selectedRelease.toolost_sandbox_tested_at ? ` on ${formatDateTime(selectedRelease.toolost_sandbox_tested_at)}` : ''}.
@@ -1665,36 +1835,21 @@ export default function AdminExport() {
                   )}
                 </div>
 
+                </div>
+                <div hidden={exportStage !== 'info'} className="space-y-4">
+                <p className="text-sm text-gray-300">For manual delivery, use the artist’s account if they need access to the release.</p>
                 <Button asChild type="button" variant="outline" className="w-full border-[#0070f3]/30 text-[#b8d8ff] hover:bg-[#0070f3]/10 hover:text-white">
-                  <Link to={buildAdminReleaseEditUrl(selectedRelease.id)}>
+                  <Link to={buildAdminReleaseEditUrl(selectedRelease.id, selectedRelease.requires_existing_release_update)}>
                     <Pencil className="w-4 h-4 mr-2" />
                     Edit Full Release Information
                   </Link>
                 </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => refreshProviderRelease(selectedRelease)}
-                  disabled={Boolean(actionLoading) || !toolostStatus?.connected || (!selectedRelease.toolost_production_release_id && !selectedRelease.toolost_sandbox_release_id)}
-                  className="w-full border-emerald-400/25 text-emerald-200 hover:bg-emerald-500/10"
-                >
-                  {actionLoading === `toolost-refresh-${selectedRelease.id}` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <RefreshCw className="w-4 h-4 mr-2" />}
-                  Pull Provider UPC, Status &amp; Catalog Data
-                </Button>
-                <p className="-mt-4 text-xs text-gray-500">
-                  Edit metadata, dates, artists, credits, licensing, territories, and delivery choices. Saved changes return through review; submitted artwork and audio stay locked.
-                </p>
-
-                {renderAcoustIdInsight(selectedRelease)}
-
-                <MetadataSection title="Quick Copy" rows={metadataRows} onCopy={handleCopy} onEdit={handleInlineMetadataEdit} />
-
-                <div className="grid gap-4">
-                  {detailSections.map((section) => (
-                    <MetadataSection key={section.title} title={section.title} rows={section.rows} onCopy={handleCopy} onEdit={handleInlineMetadataEdit} />
-                  ))}
+                <MetadataSection title="Album information" rows={metadataRows.slice(0, 20)} onCopy={handleCopy} onEdit={selectedRelease.requires_existing_release_update ? undefined : handleInlineMetadataEdit} />
+                {detailSections.slice(1, 3).map((section) => (
+                  <MetadataSection key={section.title} title={section.title} rows={section.rows} onCopy={handleCopy} onEdit={selectedRelease.requires_existing_release_update ? undefined : handleInlineMetadataEdit} />
+                ))}
                 </div>
-
+                <div hidden={exportStage !== 'art'} className="space-y-4">
                 <div className="grid sm:grid-cols-2 gap-4">
                   <a
                     href={adminAPI.downloadAssetsZipUrl(selectedRelease.id)}
@@ -1703,10 +1858,10 @@ export default function AdminExport() {
                     className="inline-flex items-center justify-center rounded-md border border-white/10 px-4 py-2 text-sm font-medium text-white hover:bg-white/5"
                   >
                     <Download className="w-4 h-4 mr-2" />
-                    Download All Assets Zip
+                    Download release files ZIP
                   </a>
                   <a
-                    href={buildUploadUrl(selectedRelease, 'artwork')}
+                    href={selectedRelease.download_artwork_url || buildUploadUrl(selectedRelease, 'artwork')}
                     target="_blank"
                     rel="noreferrer"
                     className="inline-flex items-center justify-center rounded-md border border-white/10 px-4 py-2 text-sm font-medium text-white hover:bg-white/5"
@@ -1785,12 +1940,15 @@ export default function AdminExport() {
                   </div>
                 </div>
 
+                </div>
+                <div hidden={exportStage !== 'tracks'} className="space-y-4">
                 {trackRows.length > 0 && (
                   <div className="rounded-xl border border-white/10 bg-surface-elevated overflow-hidden">
                     <div className="px-4 py-3 border-b border-white/10">
                       <h3 className="font-unbounded text-sm text-white">Track Details</h3>
-                      {trackRows.some((track) => track.hasTooLostPreview) && (
-                        <p className="mt-1 text-xs text-gray-500">Exact Delivery API artist, writer, and credit mapping generated locally. Viewing this preview uses no API calls.</p>
+                      <p className="mt-1 text-xs text-gray-400">Upload the audio, enter the track credits, and paste saved lyrics with line breaks intact.</p>
+                      {trackRows.some((track) => !track.lyrics && track.lyrics_transcription?.status === 'queued') && (
+                        <Button type="button" variant="ghost" size="sm" disabled={loading} onClick={loadPageData}>Refresh transcription status</Button>
                       )}
                     </div>
                     <div className="divide-y divide-white/5">
@@ -1818,19 +1976,43 @@ export default function AdminExport() {
 
                           <div className="grid gap-3 sm:grid-cols-3">
                             <div className="rounded-lg border border-white/10 bg-black/10 p-3">
-                              <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">{track.hasTooLostPreview ? 'Delivery API Artists' : 'Artists'}</p>
+                              <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Artists</p>
                               <p className="text-sm text-white whitespace-pre-wrap break-words">{track.artistsText}</p>
                             </div>
                             <div className="rounded-lg border border-white/10 bg-black/10 p-3">
-                              <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">{track.hasTooLostPreview ? 'Delivery API Writers' : 'Writers'}</p>
+                              <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Writers</p>
                               <p className="text-sm text-white whitespace-pre-wrap break-words">{track.writersText}</p>
                             </div>
                             <div className="rounded-lg border border-white/10 bg-black/10 p-3">
-                              <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">{track.hasTooLostPreview ? 'Delivery API Credits' : 'Credits'}</p>
+                              <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Credits</p>
                               <p className="text-sm text-white whitespace-pre-wrap break-words">{track.creditsText}</p>
                             </div>
                           </div>
 
+                          {track.providerPreview && (
+                            <details className="rounded-lg border border-white/10 p-3 text-sm text-gray-300">
+                              <summary className="cursor-pointer">Delivery API mapping</summary>
+                              <dl className="mt-2 space-y-1">
+                                {['artists', 'writers', 'credits'].map((field) => (
+                                  <div key={field} className="flex flex-wrap gap-2">
+                                    <dt className="capitalize">{field}</dt>
+                                    <dd>{formatCreditsList(track.providerPreview[field])}</dd>
+                                  </div>
+                                ))}
+                              </dl>
+                            </details>
+                          )}
+                          {track.audioUrl && track.lyrics_transcription?.status === 'ready' && (
+                            <audio controls preload="none" src={track.audioUrl} className="w-full" aria-label={`Play ${track.title}`} />
+                          )}
+                          <ExportLyrics
+                            key={track.lyrics_transcription?.id || 'saved'}
+                            track={track}
+                            number={track.sourceIndex}
+                            readOnly={selectedRelease.requires_existing_release_update || selectedRelease.toolost_export_locked || Boolean(actionLoading)}
+                            onApprove={approveLyrics}
+                            onCopy={handleCopy}
+                          />
                           <div className="flex flex-wrap items-center gap-3 text-sm">
                             {track.audioUrl ? (
                               <a href={track.audioUrl} target="_blank" rel="noreferrer" className="inline-flex items-center text-[#66a8ff] hover:text-white">
@@ -1861,11 +2043,39 @@ export default function AdminExport() {
                   </div>
                 )}
 
+                </div>
+                <div hidden={exportStage !== 'preferences'} className="space-y-4">
+                  <MetadataSection title="Store selection" rows={[['Territories', selectedRelease.territories], ['License Type', selectedRelease.license_type], ...metadataRows.filter(([label]) => ['Delivery Target', 'Delivery Store Mode', 'Selected Delivery Stores', 'Additional Delivery'].includes(label))]} onCopy={handleCopy} />
+                  <MetadataSection title={detailSections[3].title} rows={detailSections[3].rows} onCopy={handleCopy} />
+                  <p className="text-sm text-gray-300">Use these store selections and territory restrictions when submitting manually.</p>
+                </div>
+                <div hidden={exportStage !== 'review'} className="space-y-4">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => refreshProviderRelease(selectedRelease)}
+                  disabled={Boolean(actionLoading) || !toolostStatus?.connected || (!selectedRelease.toolost_production_release_id && !selectedRelease.toolost_sandbox_release_id)}
+                  className="w-full border-emerald-400/25 text-emerald-200 hover:bg-emerald-500/10"
+                >
+                  {actionLoading === `toolost-refresh-${selectedRelease.id}` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <RefreshCw className="w-4 h-4 mr-2" />}
+                  Pull Provider UPC, Status &amp; Catalog Data
+                </Button>
+
+                  {renderAcoustIdInsight(selectedRelease)}
+                  <details className="rounded-xl border border-white/10 p-3">
+                    <summary className="cursor-pointer text-sm text-gray-200">Release and delivery records</summary>
+                    <div className="mt-3 grid gap-3">
+                      {[detailSections[0], detailSections[4]].map((section) => (
+                        <MetadataSection key={section.title} title={section.title} rows={section.rows} onCopy={handleCopy} />
+                      ))}
+                    </div>
+                  </details>
                 <div className="grid sm:grid-cols-2 gap-4">
                   <div>
                     <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">UPC</p>
                     <Input
                       value={selectedForm.upc}
+                      disabled={selectedRelease.requires_existing_release_update}
                       onChange={(e) => updateCode(selectedRelease.id, 'upc', e.target.value)}
                       placeholder={sanitizeDisplayUpc(selectedRelease.upc)}
                       inputMode="numeric"
@@ -1878,6 +2088,7 @@ export default function AdminExport() {
                     <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">ISRC</p>
                     <Input
                       value={selectedForm.isrc}
+                      disabled={selectedRelease.requires_existing_release_update}
                       onChange={(e) => updateCode(selectedRelease.id, 'isrc', e.target.value)}
                       placeholder={sanitizeDisplayCode(selectedRelease.isrc)}
                       className="bg-surface-elevated border-white/10 text-white"
@@ -1903,7 +2114,7 @@ export default function AdminExport() {
                     type="button"
                     variant="outline"
                     onClick={() => openRejectDialog(selectedRelease)}
-                    disabled={Boolean(actionLoading)}
+                    disabled={Boolean(actionLoading) || selectedRelease.provider_edit_status === 'submitted'}
                     className="border-red-500/20 text-red-300 hover:bg-red-500/10"
                   >
                     {actionLoading === selectedRelease.id ? (
@@ -1911,7 +2122,7 @@ export default function AdminExport() {
                     ) : null}
                     Needs Fixes
                   </Button>
-                  {isTooLostDraftReady(selectedRelease, toolostStatus?.is_sandbox) && (
+                  {!selectedRelease.requires_existing_release_update && isTooLostDraftReady(selectedRelease, toolostStatus?.is_sandbox) && (
                     <Button
                       type="button"
                       variant="outline"
@@ -1931,7 +2142,7 @@ export default function AdminExport() {
                   <Button
                     type="button"
                     onClick={() => handleTooLostExport(selectedRelease)}
-                    disabled={Boolean(actionLoading) || selectedRelease.toolost_export_locked || !toolostStatus?.connected || (selectedRelease.is_cover_song && selectedRelease.cover_song_license_payment_status !== 'paid') || selectedRelease.is_exported || selectedRelease.exported_at}
+                    disabled={selectedRelease.requires_existing_release_update || Boolean(actionLoading) || selectedRelease.toolost_export_locked || !toolostStatus?.connected || (selectedRelease.is_cover_song && selectedRelease.cover_song_license_payment_status !== 'paid') || selectedRelease.is_exported || selectedRelease.exported_at}
                     className="bg-emerald-500 hover:bg-emerald-600 text-white"
                   >
                     {actionLoading === `toolost-${selectedRelease.id}` ? (
@@ -1949,7 +2160,7 @@ export default function AdminExport() {
                     type="button"
                     variant="outline"
                     onClick={() => handleMarkDistributed(selectedRelease)}
-                    disabled={Boolean(actionLoading) || selectedRelease.toolost_export_locked || selectedRelease.is_exported || selectedRelease.exported_at}
+                    disabled={selectedRelease.requires_existing_release_update || Boolean(actionLoading) || selectedRelease.toolost_export_locked || selectedRelease.is_exported || selectedRelease.exported_at}
                     className="border-white/10 text-gray-300 hover:bg-white/5"
                   >
                     {actionLoading === selectedRelease.id ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
@@ -1963,6 +2174,19 @@ export default function AdminExport() {
                       : 'Admin override is available: prepare and explicitly publish it through the Delivery API, or mark it Sent without API before moderation clears.'}
                   </p>
                 )}
+                </div>
+                <div className="flex flex-wrap justify-between gap-3 border-t border-white/10 pt-4">
+                  {exportStageIndex > 0 && (
+                    <Button type="button" variant="outline" onClick={() => moveExportStage(exportStages[exportStageIndex - 1][0])}>
+                      Back
+                    </Button>
+                  )}
+                  {exportStageIndex < exportStages.length - 1 && (
+                    <Button type="button" className="ml-auto" onClick={() => moveExportStage(exportStages[exportStageIndex + 1][0])}>
+                      Next · {exportStages[exportStageIndex + 1][1]}
+                    </Button>
+                  )}
+                </div>
               </div>
             )}
           </DialogContent>

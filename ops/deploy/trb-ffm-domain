@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Install root-owned at /usr/local/sbin/trb-ffm-domain. Accept public domain operations only.
+set -euo pipefail
+ACTION=${1:-}
+DOMAIN=${2:-}
+TOKEN=${3:-}
+[[ "$ACTION" == provision || "$ACTION" == remove ]] || exit 2
+[[ ${#DOMAIN} -le 253 && "$DOMAIN" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ && "$DOMAIN" == *.* ]] || exit 2
+[[ "$DOMAIN" != *..* && "$DOMAIN" != therecordbase.com && "$DOMAIN" != *.therecordbase.com && "$DOMAIN" != *.local && "$DOMAIN" != *.internal ]] || exit 2
+IFS='.' read -r -a LABELS <<< "$DOMAIN"
+for LABEL in "${LABELS[@]}"; do
+ [[ ${#LABEL} -ge 1 && ${#LABEL} -le 63 && "$LABEL" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || exit 2
+done
+TAG="trb-links-$(printf '%s' "$DOMAIN" | sha256sum | cut -c1-20)"
+AVAILABLE="/etc/nginx/sites-available/$TAG.conf"
+ENABLED="/etc/nginx/sites-enabled/$TAG.conf"
+if [[ "$ACTION" == remove ]]; then
+ [[ $# -eq 2 ]] || exit 2
+ if [[ -L "$ENABLED" ]]; then rm -- "$ENABLED"; nginx -t; systemctl reload nginx; fi
+ exit 0
+fi
+[[ $# -eq 3 && "$TOKEN" =~ ^trb-links-[A-Za-z0-9_-]{20,60}$ ]] || exit 2
+[[ "$(dig +short "$DOMAIN" CNAME | tr -d '\r' | tail -1)" == ffm.therecordbase.com. ]] || exit 3
+dig +short "_trb-links.$DOMAIN" TXT | tr -d '"\r' | grep -Fxq -- "$TOKEN" || exit 3
+BACKUP=$(mktemp /tmp/trb-ffm-domain.XXXXXX)
+HAD_OLD=0
+if [[ -f "$AVAILABLE" ]]; then cp -- "$AVAILABLE" "$BACKUP"; HAD_OLD=1; fi
+OK=0
+restore() {
+ if [[ "$OK" != 1 ]]; then
+  if [[ "$HAD_OLD" == 1 ]]; then cp -- "$BACKUP" "$AVAILABLE"; else rm -f -- "$ENABLED" "$AVAILABLE"; fi
+  nginx -t >/dev/null 2>&1 && systemctl reload nginx || true
+ fi
+ rm -f -- "$BACKUP"
+}
+trap restore EXIT
+cat > "$AVAILABLE" <<CONF
+server { listen 80; server_name $DOMAIN; location /.well-known/acme-challenge/ { root /var/www/certbot; } location / { return 301 https://\$host\$request_uri; } }
+CONF
+ln -sfn -- "$AVAILABLE" "$ENABLED"
+nginx -t
+systemctl reload nginx
+certbot certonly --non-interactive --webroot -w /var/www/certbot --cert-name "$TAG" -d "$DOMAIN" --keep-until-expiring --deploy-hook 'systemctl reload nginx'
+cat >> "$AVAILABLE" <<CONF
+server {
+ listen 443 ssl http2; server_name $DOMAIN;
+ ssl_certificate /etc/letsencrypt/live/$TAG/fullchain.pem;
+ ssl_certificate_key /etc/letsencrypt/live/$TAG/privkey.pem;
+ include /etc/letsencrypt/options-ssl-nginx.conf;
+ root /home/ubuntu/trb-ffm/frontend/build;
+ add_header X-Content-Type-Options nosniff always;
+ add_header Referrer-Policy strict-origin-when-cross-origin always;
+ location ^~ /static/ { try_files \$uri =404; expires 1y; }
+ location = /ffm-favicon.svg { try_files \$uri =404; }
+ location /platform-logos/ { try_files \$uri =404; }
+ location /uploads/bio-links/ { proxy_pass http://127.0.0.1:8001; proxy_set_header Host ffm.therecordbase.com; }
+ location /api/ffm/public/ { proxy_pass http://127.0.0.1:8001; proxy_set_header Host $DOMAIN; proxy_set_header X-Real-IP \$remote_addr; proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for; proxy_set_header X-Forwarded-Proto https; }
+ location /api/ { return 404; }
+ location ~ ^/(login|signup|dashboard|artists|business|billing|developers|settings|connections|growth)(/|\$) { return 302 https://ffm.therecordbase.com\$request_uri; }
+ location / { rewrite ^/(.*)\$ /api/ffm/public/domain/$DOMAIN/\$1 break; proxy_pass http://127.0.0.1:8001; proxy_set_header Host $DOMAIN; proxy_set_header X-Forwarded-Proto https; }
+}
+CONF
+nginx -t
+systemctl reload nginx
+OK=1

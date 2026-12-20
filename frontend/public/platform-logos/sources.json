@@ -1,0 +1,49 @@
+[
+  {
+    "file": "spotify.svg",
+    "source": "https://github.com/simple-icons/simple-icons/tree/4d29a35c954699b389a834aacc97dd6e7e74143c",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "applemusic.svg",
+    "source": "https://github.com/simple-icons/simple-icons/tree/4d29a35c954699b389a834aacc97dd6e7e74143c",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "youtube.svg",
+    "source": "https://github.com/simple-icons/simple-icons/tree/4d29a35c954699b389a834aacc97dd6e7e74143c",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "youtubemusic.svg",
+    "source": "https://github.com/simple-icons/simple-icons/tree/4d29a35c954699b389a834aacc97dd6e7e74143c",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "deezer.svg",
+    "source": "https://github.com/simple-icons/simple-icons/tree/4d29a35c954699b389a834aacc97dd6e7e74143c",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "tidal.svg",
+    "source": "https://github.com/simple-icons/simple-icons/tree/4d29a35c954699b389a834aacc97dd6e7e74143c",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "soundcloud.svg",
+    "source": "https://github.com/simple-icons/simple-icons/tree/4d29a35c954699b389a834aacc97dd6e7e74143c",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "awa.svg",
+    "source": "https://awa.fm/_next/static/media/simpleLogo.f323e80d.svg"
+  },
+  {
+    "file": "gaana.svg",
+    "source": "https://a10.gaanacdn.com/images/section/gaanaLogo_1736164356.svg"
+  },
+  {
+    "file": "kkbox.png",
+    "source": "https://www.kkcompany.com/wp-content/uploads/2026/08/KKBOX-1.png"
+  }
+]

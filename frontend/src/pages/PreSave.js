@@ -1,243 +1,120 @@
-import { useState, useEffect } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
-import { publicAPI } from '../lib/api';
-import { CalendarClock, CheckCircle2, Loader2, Mail, Music, Play } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { CalendarClock, CheckCircle2, Loader2, Music2 } from 'lucide-react';
+import { api, publicAPI } from '../lib/api';
+import { PlatformIcon } from '../components/bio-links/BioLinkPage';
+import { MusicPlatformLogo, MusicPlatformLink } from '../components/bio-links/MusicPlatformLink';
+import { MUSIC_PLATFORMS, MUSIC_PLATFORM_LABELS } from '../lib/musicPlatforms';
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from '../components/ui/dialog';
+import { useDocumentMeta } from '../components/useDocumentMeta';
 
-function SpotifyPlayButton({ href }) {
-  if (!href) return null;
-  return (
-    <a href={href} target="_blank" rel="noreferrer" className="block">
-      <Button type="button" className="w-full bg-[#1db954] text-black hover:bg-[#1ed760]">
-        <span className="mr-2 flex h-6 w-6 items-center justify-center rounded-full bg-black text-[#1db954]">
-          <Play className="h-3 w-3 fill-current" />
-        </span>
-        Play on Spotify
-      </Button>
-    </a>
-  );
-}
+const labels = MUSIC_PLATFORM_LABELS;
+const message = (err, fallback) => typeof err?.response?.data?.detail === 'string' ? err.response.data.detail : fallback;
 
 export default function PreSavePage() {
-  const { releaseId } = useParams();
+  const { releaseId, campaignSlug } = useParams();
+  const navigate = useNavigate();
   const [release, setRelease] = useState(null);
   const [email, setEmail] = useState('');
+  const [consent, setConsent] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
+  const [submitting, setSubmitting] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [connected, setConnected] = useState(false);
   const [joined, setJoined] = useState(false);
-
+  const [selectedServices, setSelectedServices] = useState([]);
+  const [serviceJoined, setServiceJoined] = useState(false);
+  const [savedServices, setSavedServices] = useState([]);
+  useDocumentMeta({ title: release ? `${release.title} — Pre-save` : 'Pre-save | The Record Base', description: release?.description || release?.marketing_settings?.fan_message || 'Connect Spotify to save this release when it arrives.', canonicalPath: campaignSlug ? `/pre-save/c/${campaignSlug}` : `/pre-save/${releaseId}`, image: release?.artwork_url, noindex: !release });
   useEffect(() => {
+    let alive = true;
+    setRelease(null); setLoading(true); setError(''); setSuccess(''); setEmail(''); setConsent(false); setSelectedServices([]); setServiceJoined(false);
     const params = new URLSearchParams(window.location.search);
-    if (params.get('joined') === '1') {
-      setJoined(true);
-      setSuccess('You are on the pre-save list.');
-    }
-  }, []);
-
-  useEffect(() => {
-    const loadRelease = async () => {
-      setLoading(true);
-      try {
-        const { data } = await publicAPI.getPreSaveRelease(releaseId);
-        setRelease(data);
-      } catch (err) {
-        setError(err.response?.data?.detail || 'Release not found');
-      } finally {
-        setLoading(false);
+    setConnected(params.get('spotify') === 'connected'); setJoined(params.get('joined') === '1');
+    if (params.has('spotify_error')) setError('Spotify was not connected. Please try again and approve library access.');
+    const request = campaignSlug ? api.get(`/public/pre-save-campaigns/${campaignSlug}`) : publicAPI.getPreSaveRelease(releaseId);
+    request.then(({ data }) => {
+      if (!alive) return;
+      if (!campaignSlug) {
+        // Old shared URLs resolve to the artist's current campaign slug.
+        const target = new URL(data.pre_save_url || `/pre-save/${encodeURIComponent(releaseId)}`, window.location.origin);
+        const canonicalPath = target.origin === window.location.origin && /^\/pre-save\/c\/[^/]+$/.test(target.pathname)
+          ? target.pathname : `/pre-save/${encodeURIComponent(releaseId)}`;
+        if (window.location.pathname !== canonicalPath) {
+          setRelease(data);
+          navigate(`${canonicalPath}${window.location.search}${window.location.hash}`, { replace: true });
+          return;
+        }
       }
-    };
-
-    loadRelease();
-  }, [releaseId]);
-
-  const handleSubmit = async () => {
-    setError('');
-    setSuccess('');
-    if (!email.trim()) {
-      setError('Email is required to join the pre-save list.');
-      return;
-    }
-
-    setSubmitting(true);
+      setRelease(data);
+    }).catch(err => alive && setError(message(err, 'This pre-save is unavailable.'))).finally(() => alive && setLoading(false));
+    return () => { alive = false; };
+  }, [releaseId, campaignSlug, navigate]);
+  const submit = async (spotify) => {
+    if (submitting) return;
+    setError(''); setSuccess(''); setSubmitting(spotify ? 'spotify' : 'email');
     try {
-      const { data } = await publicAPI.preSave(releaseId, { email: email.trim() });
-      setSuccess(data.message || 'You are on the pre-save list.');
-      setEmail('');
-      setJoined(true);
-      if (typeof window !== 'undefined') {
-        window.history.replaceState({}, '', `${window.location.pathname}?joined=1`);
+      const body = { email: email.trim(), ...(spotify ? { consent } : {}) };
+      if (spotify) {
+        if (!consent) { setError('Allow this release to be saved to your Spotify library first.'); return; }
+        const { data } = campaignSlug ? await api.post(`/public/pre-save-campaigns/${campaignSlug}/spotify`, body) : await publicAPI.startSpotifyPreSave(releaseId, body);
+        // Only the provider's authorization page is an acceptable redirect.
+        const target = new URL(data.auth_url);
+        if (target.protocol !== 'https:' || target.hostname !== 'accounts.spotify.com' || target.pathname !== '/authorize') throw new Error('Unexpected authorization destination');
+        window.location.assign(target.href);
+      } else {
+        const { data } = campaignSlug ? await api.post(`/public/pre-save-campaigns/${campaignSlug}/signups`, body) : await publicAPI.preSave(releaseId, body);
+        setJoined(true); setSuccess(data.message || 'You are on the release list.');
       }
-    } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to save your email.');
-    } finally {
-      setSubmitting(false);
-    }
+    } catch (err) { setError(message(err, 'Could not complete your request. Please try again.')); }
+    finally { setSubmitting(''); }
   };
-
+  const subscribeServices = async (event) => {
+    event.preventDefault();
+    if (!selectedServices.length || submitting) return;
+    setSubmitting('services'); setError('');
+    try {
+      const { data } = await api.post(`/public/pre-save-campaigns/${campaignSlug}/signups`, { email: email.trim(), platforms: selectedServices });
+      setSuccess(data.message); setServiceJoined(true); setSavedServices(current => [...new Set([...current,...selectedServices])]);
+    } catch (err) { setError(message(err, 'Could not save your service choices.')); }
+    finally { setSubmitting(''); }
+  };
+  const artists = release?.artist_name || (release?.primary_artists || []).map(item => typeof item === 'string' ? item : item.name).filter(Boolean).join(', ');
   const marketing = release?.marketing_settings || {};
-  const preSaveUrl = release?.pre_save_url || (releaseId && typeof window !== 'undefined' ? `${window.location.origin}/pre-save/${releaseId}` : '');
-  const spotifyUrl = (release?.spotify_release_url || '').trim();
-  const accentColor = marketing.accent_color || '#0070f3';
-  const themeKey = marketing.theme_key || 'midnight';
-  const backgroundClass = themeKey === 'sunset'
-    ? 'from-[#1f0d05] via-[#0a0a0a] to-[#3b1d0f]'
-    : themeKey === 'emerald'
-    ? 'from-[#052018] via-[#0a0a0a] to-[#0d2a20]'
-    : 'from-[#0f172a] via-[#0a0a0a] to-[#111827]';
+  const links = { ...(release?.platform_links || {}), ...(release?.spotify_release_url ? { spotify: release.spotify_release_url } : {}), ...(release?.apple_music_release_url ? { apple_music: release.apple_music_release_url } : {}) };
+  const upcoming = Boolean(release?.pre_save_eligible);
+  const visiblePlatforms = MUSIC_PLATFORMS.filter(({ id }) => Object.keys(links).length < 4 || links[id]);
+  return <main className="min-h-screen bg-[radial-gradient(ellipse_at_top,#1d3733_0%,#101114_60%)] px-5 py-12 text-white">
+    {loading ? <div className="flex min-h-[60vh] items-center justify-center"><Loader2 className="animate-spin" aria-label="Loading pre-save" /></div> : !release ? <div className="mx-auto max-w-md rounded-2xl border border-white/10 p-8 text-center"><Music2 className="mx-auto mb-4 text-gray-400" /><h1 className="text-xl">This pre-save is unavailable</h1><p className="mt-3 text-sm text-gray-400">{error}</p></div> : <div className="mx-auto max-w-md">
+      {release.artwork_url ? <img src={release.artwork_url} alt={`${release.title} cover artwork`} className="aspect-square w-full rounded-2xl object-cover shadow-2xl" /> : <div className="flex aspect-square items-center justify-center rounded-2xl bg-white/5"><Music2 size={64} className="text-lime-300" /></div>}
+      <div className="mt-7 text-center"><p className="inline-flex items-center gap-2 text-xs uppercase tracking-[.14em] text-lime-300"><CalendarClock size={14} />{release.release_date > new Date().toISOString().slice(0,10) ? `Coming ${release.release_date}` : Object.keys(links).length ? 'Listen now' : 'Listening links coming soon'}</p><h1 className="mt-4 text-3xl !font-[Manrope] font-bold">{marketing.headline || release.title}</h1><p className="mt-2 text-sm text-gray-300">{artists}</p>{(release.description || marketing.fan_message) && <p className="mt-4 whitespace-pre-line text-sm leading-6 text-gray-400">{release.description || marketing.fan_message}</p>}</div>
+      {error && <p role="alert" className="mt-6 rounded-xl border border-red-400/30 bg-red-400/10 p-4 text-sm text-red-200">{error}</p>}
+      {campaignSlug && <>
+        <section className="mt-7 space-y-3" aria-label="Music services">
+          {visiblePlatforms.map(({ id, label }) => release.release_date <= new Date().toISOString().slice(0,10) && links[id]
+            ? <MusicPlatformLink key={id} platform={id} href={links[id]} />
+            : <button key={id} type="button" className="music-platform-link text-left" aria-label={`Pre-save on ${label}`} onClick={() => { setSelectedServices([id]); setServiceJoined(false); setSuccess(''); setError(''); }}><MusicPlatformLogo platform={id} /><span className="music-platform-name">{label}</span><span className="music-platform-action">{savedServices.includes(id) ? 'Pre-saved' : 'Pre-save'}</span></button>)}
+        </section>
+        {connected && <p role="status" className="mt-5 text-center text-sm text-lime-300">Spotify is connected. We’ll save this release when it arrives.</p>}
+        <Dialog open={selectedServices.length > 0} onOpenChange={open => { if (!open) setSelectedServices([]); }}>
+          <DialogContent className="max-w-sm rounded-2xl border-white/15 bg-[#17191d] text-white">
+            <div className="flex items-center gap-3"><MusicPlatformLogo platform={selectedServices[0]} /><DialogTitle>Pre-save on {labels[selectedServices[0]]}</DialogTitle></div>
+            <DialogDescription className="text-gray-400">Enter your email and we’ll send you a direct {labels[selectedServices[0]]} link when this release is ready there.</DialogDescription>
+            {serviceJoined ? <div role="status" className="space-y-4"><p className="text-sm text-lime-300">You’re on the list for {labels[selectedServices[0]]}.</p><button type="button" onClick={() => setSelectedServices([])} className="w-full rounded-full bg-white p-3 text-sm font-semibold text-black">Done</button></div> : <form onSubmit={subscribeServices} className="space-y-4">
+              <label className="block text-xs text-gray-300">Email address<input aria-label="Service notification email" type="email" required maxLength={254} autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} className="mt-2 w-full rounded-xl border border-white/15 bg-black/20 p-3 text-sm" /></label>
+              <button type="submit" disabled={Boolean(submitting)} className="w-full rounded-full bg-white p-3 text-sm font-semibold text-black disabled:opacity-40">{submitting === 'services' ? 'Saving…' : `Pre-save on ${labels[selectedServices[0]]}`}</button>
+              <p className="text-xs leading-5 text-gray-400">This is an email reminder. It doesn’t add music to your library.</p>
+              {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+              {selectedServices[0] === 'spotify' && release.spotify_presave_available && <div className="space-y-3 border-t border-white/10 pt-4"><label className="flex items-start gap-2 text-xs leading-5 text-gray-300"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} className="mt-1" />Also allow TRB to save this release to my Spotify library.</label><button type="button" disabled={!consent || Boolean(submitting)} onClick={event => { if (event.currentTarget.form.reportValidity()) submit(true); }} className="w-full rounded-full bg-[#1ed760] p-3 text-sm font-semibold text-black disabled:opacity-40">Connect Spotify for automatic save</button></div>}
+            </form>}
+          </DialogContent>
+        </Dialog>
+      </>}
 
-  return (
-    <div className={`min-h-screen bg-gradient-to-br ${backgroundClass} flex items-center justify-center px-4 py-12`}>
-      {loading ? (
-        <Loader2 className="w-8 h-8 animate-spin text-[#0070f3]" />
-      ) : error && !release ? (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-6 text-red-300">{error}</div>
-      ) : (
-        <div className="w-full max-w-xl rounded-3xl border border-white/10 bg-surface p-8 shadow-2xl shadow-black/30">
-          <Link to="/" className="inline-flex items-center gap-2 mb-6">
-            <div className="w-8 h-8 rounded bg-[#0070f3] flex items-center justify-center">
-              <Music className="w-5 h-5 text-white" />
-            </div>
-            <span className="font-unbounded font-bold text-white">The Record Base</span>
-          </Link>
+      {!campaignSlug && ((upcoming && (!campaignSlug || release.spotify_presave_available)) ? connected ? <section className="mt-7 rounded-2xl border border-lime-300/20 bg-lime-300/5 p-6 text-center"><CheckCircle2 className="mx-auto mb-3 text-lime-300" /><h2 className="!font-[Manrope] text-xl font-semibold">Spotify is connected</h2><p className="mt-3 text-sm leading-6 text-gray-300">We’ll save this release to your library once release day arrives and it’s available on Spotify.</p></section> : <section className="mt-7 rounded-2xl border border-white/10 bg-white/[.04] p-6"><h2 className="!font-[Manrope] text-xl font-semibold">Be there from the first play</h2><p className="mt-2 text-sm leading-6 text-gray-400">Join the release list and we’ll email you the listening link when the song is ready.{release.spotify_presave_available && ' You can also connect Spotify for an automatic library save.'}</p>{joined && <p role="status" className="mt-4 text-sm text-lime-300">{success || 'You’re on the release list.'} {release.spotify_presave_available && 'Connect Spotify below for an automatic save.'}</p>}<form className="mt-5 space-y-4" onSubmit={event => { event.preventDefault(); submit(Boolean(release.spotify_presave_available)); }}><div><label htmlFor="presave-email" className="text-xs text-gray-300">Email address</label><input id="presave-email" type="email" required autoComplete="email" maxLength={254} value={email} onChange={event => setEmail(event.target.value)} className="mt-2 w-full rounded-xl border border-white/15 bg-black/20 p-3 text-sm outline-none focus:border-lime-300" placeholder="you@example.com" /></div>{release.spotify_presave_available && <><label className="flex items-start gap-3 text-xs leading-5 text-gray-300"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} className="mt-1 accent-lime-300" />Allow The Record Base to save this release to my Spotify library when it becomes available.</label><button type="submit" disabled={Boolean(submitting) || !consent} className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#1ed760] p-3 text-sm font-bold text-black disabled:opacity-40">{submitting === 'spotify' ? <Loader2 size={18} className="animate-spin" /> : <PlatformIcon platform="spotify" className="h-5 w-5" />}Pre-save on Spotify</button></>}{!campaignSlug && !joined && <button type={release.spotify_presave_available ? 'button' : 'submit'} onClick={release.spotify_presave_available ? event => { const form = event.currentTarget.form; if (form.reportValidity()) submit(false); } : undefined} disabled={Boolean(submitting)} className="w-full rounded-xl border border-white/15 p-3 text-sm text-gray-300">{submitting === 'email' ? 'Joining…' : release.spotify_presave_available ? 'Email me when it’s ready' : 'Email me when it’s ready'}</button>}<p className="text-center text-[10px] leading-4 text-gray-500">We’ll send a release-ready email with your listening link. Email signup alone does not save music to Spotify.</p></form></section> : <section className="mt-7"><h2 className="mb-4 text-center text-lg !font-[Manrope] font-semibold">{Object.keys(links).length ? 'Listen on your favorite platform' : 'Store links are on their way'}</h2><div className="space-y-3">{Object.entries(links).filter(([platform,url]) => labels[platform] && /^https:\/\//.test(url)).map(([platform,url]) => <MusicPlatformLink key={platform} platform={platform} href={url} />)}</div><p className="mt-4 text-center text-xs leading-5 text-gray-400">{campaignSlug ? 'You can request an email for any service above, including destinations that are still pending.' : 'Pre-save signup has closed. Connected Spotify saves complete as the release becomes available.'}</p></section>)}
 
-          <div className="flex flex-col items-center text-center">
-            {release?.artwork_url ? (
-              <img src={release.artwork_url} alt={release.title} className="w-56 h-56 rounded-2xl object-cover mb-6 shadow-lg" />
-            ) : (
-              <div className="w-56 h-56 rounded-2xl bg-surface-elevated flex items-center justify-center mb-6">
-                <Music className="w-10 h-10 text-gray-500" />
-              </div>
-            )}
-
-            <p className="inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs uppercase tracking-[0.2em]" style={{ border: `1px solid ${accentColor}55`, backgroundColor: `${accentColor}1A`, color: accentColor }}>
-              <CalendarClock className="w-3 h-3" />
-              Upcoming Release
-            </p>
-            <h1 className="font-unbounded text-3xl text-white mt-5 mb-3">{marketing.headline || release?.title}</h1>
-            <p className="text-lg mb-2" style={{ color: accentColor }}>{release?.primary_artists?.join(', ')}</p>
-            <p className="text-gray-400 mb-8">
-              Release date: {release?.release_date || 'TBA'}
-            </p>
-            {marketing.fan_message && (
-              <p className="text-sm text-gray-300 mb-8 max-w-md">{marketing.fan_message}</p>
-            )}
-          </div>
-
-          {spotifyUrl ? (
-            <div className="space-y-4 rounded-2xl border border-[#1db954]/25 bg-[#1db954]/10 p-5 text-center">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#1db954] text-black">
-                <Play className="h-5 w-5 fill-current" />
-              </div>
-              <div>
-                <h2 className="font-unbounded text-xl text-white">This release is live</h2>
-                <p className="mt-2 text-sm text-gray-300">Tap below to listen on Spotify.</p>
-              </div>
-              <SpotifyPlayButton href={spotifyUrl} />
-            </div>
-          ) : !release?.pre_save_eligible ? (
-            <div className="rounded-2xl border border-white/10 bg-surface-elevated p-5 text-center text-gray-300">
-              Pre-save is closed for this release. Check back soon for the streaming link.
-            </div>
-          ) : joined ? (
-            <div className="space-y-4 rounded-2xl border border-emerald-500/25 bg-emerald-500/10 p-5 text-center">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-300">
-                <CheckCircle2 className="h-6 w-6" />
-              </div>
-              <div>
-                <h2 className="font-unbounded text-xl text-white">You&apos;re on the list</h2>
-                <p className="mt-2 text-sm text-gray-300">
-                  We&apos;ll send you the Spotify link when the release goes live.
-                </p>
-              </div>
-              {success && (
-                <div className="rounded-lg border border-emerald-500/30 bg-black/20 px-4 py-3 text-sm text-emerald-300">
-                  {success}
-                </div>
-              )}
-              {preSaveUrl && (
-                <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3 text-left">
-                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Share this pre-save</p>
-                  <a
-                    href={preSaveUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-sm text-white break-all underline decoration-white/30 underline-offset-4 hover:decoration-white"
-                  >
-                    {preSaveUrl}
-                  </a>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="space-y-4 rounded-2xl border border-white/10 bg-surface-elevated p-5">
-              <div>
-                <h2 className="font-unbounded text-xl text-white mb-2">Join The Pre-save</h2>
-                <p className="text-sm text-gray-400">
-                  Drop your email and we&apos;ll send the release link when it goes live.
-                </p>
-              </div>
-
-              {error && (
-                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
-                  {error}
-                </div>
-              )}
-              {success && (
-                <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
-                  {success}
-                </div>
-              )}
-              {preSaveUrl && (
-                <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
-                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Pre-save link</p>
-                  <a
-                    href={preSaveUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-sm text-white break-all underline decoration-white/30 underline-offset-4 hover:decoration-white"
-                  >
-                    {preSaveUrl}
-                  </a>
-                </div>
-              )}
-
-              <div>
-                <label className="text-sm text-gray-300 flex items-center gap-2 mb-2">
-                  <Mail className="w-4 h-4" />
-                  Email
-                </label>
-                <Input
-                  type="email"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  placeholder="you@example.com"
-                  className="bg-surface border-white/10 text-white"
-                />
-              </div>
-
-              <Button
-                type="button"
-                onClick={handleSubmit}
-                disabled={submitting}
-                className="w-full text-white"
-                style={{ backgroundColor: accentColor }}
-              >
-                {submitting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                    Saving your pre-save...
-                  </>
-                ) : (
-                  'Pre-save This Release'
-                )}
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
+      <p className="mt-9 text-center text-[11px] text-gray-500">Powered by The Record Base</p>
+    </div>}
+  </main>;
 }

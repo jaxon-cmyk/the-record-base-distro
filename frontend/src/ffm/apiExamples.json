@@ -1,0 +1,22 @@
+{
+  "folder": {"name": "Example Artist"},
+  "link": {
+    "title": "Next Single",
+    "artist_name": "Example Artist",
+    "release_date": "2030-01-01",
+    "slug": "example-artist-next-single",
+    "upc": "",
+    "artwork_url": "",
+    "description": "Be first to hear the next release.",
+    "platform_links": {},
+    "rights_confirmed": true,
+    "active": false
+  },
+  "bio": {
+    "artist_name": "Example Artist",
+    "slug": "example-artist",
+    "bio": "New music and the latest updates.",
+    "active": false,
+    "links": [{"id": "website", "type": "custom", "title": "Artist website", "url": "https://example.com", "active": true}]
+  }
+}

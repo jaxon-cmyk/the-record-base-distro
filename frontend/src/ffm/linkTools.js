@@ -1,0 +1,12 @@
+import {MUSIC_PLATFORMS} from '../lib/musicPlatforms';
+export const today=()=>new Date().toISOString().slice(0,10);
+export const PAGE_DEFAULTS={brand_name:'',brand_logo_url:'',hide_branding:false,layout:'card',background_mode:'color',background_color:'#101916',background_image_url:'',text_color:'#ffffff',accent_color:'#dcf893',button_style:'rounded',service_order:MUSIC_PLATFORMS.map(p=>p.id),hidden_services:[],cta_labels:{},social_links:{},share_title:'',share_description:'',share_image_url:''};
+export const blankLink=(kind='presave')=>({title:'',artist_name:'',release_date:kind==='released'?today():'',release_time:'00:00',release_timezone:'UTC',slug:'',release_id:null,upc:'',isrc:'',artwork_url:'',description:'',platform_links:{},active:false,archived:false,rights_confirmed:false,page_settings:{...PAGE_DEFAULTS}});
+export const normalizeLink=row=>({...blankLink(),...row,archived:Boolean(row.archived),page_settings:{...PAGE_DEFAULTS,...(row.page_settings||{})}});
+export const linkPayload=row=>Object.fromEntries(Object.keys(blankLink()).map(key=>[key,row[key]??blankLink()[key]]));
+export const errorText=e=>{const d=e?.response?.data?.detail;return typeof d==='string'?d:Array.isArray(d)?d.map(v=>`${v.loc?.slice(1).join(' ').replaceAll('_',' ')||'Field'}: ${v.msg}`).join('. '):'Something went wrong. Please try again.';};
+export const linkState=row=>row.archived?'Archived':!row.active?'Draft':(row.release_at?new Date(row.release_at).getTime()>Date.now():row.release_date>today())?'Pre-save':'Released';
+export const campaignUrl=row=>row.public_url||`${window.location.origin}/p/${row.slug}`;
+export async function copyText(value){await navigator.clipboard.writeText(value);}
+export function visibleServices(row){const p={...PAGE_DEFAULTS,...row.page_settings},links=row.platform_links||{},order=[...new Set([...(p.service_order||[]),...MUSIC_PLATFORMS.map(v=>v.id)])];return order.map(id=>MUSIC_PLATFORMS.find(v=>v.id===id)).filter(v=>v&&!(p.hidden_services||[]).includes(v.id)&&(!row.available_platforms||row.available_platforms.includes(v.id))&&(Object.keys(links).length<4||links[v.id]));}
+export function pageStyle(row){const p={...PAGE_DEFAULTS,...row.page_settings};return {'--link-bg':p.background_color,'--link-text':p.text_color,'--link-accent':p.accent_color,...(p.background_mode==='image'&&p.background_image_url?{backgroundImage:`linear-gradient(#0006,#0006),url("${p.background_image_url}")`}:p.background_mode==='blur'&&row.artwork_url?{backgroundImage:`linear-gradient(#101916b8,#101916ed),url("${row.artwork_url}")`}:{})};}

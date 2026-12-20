@@ -1,0 +1,2 @@
+# The root-owned helper independently validates hostnames, CNAME and TXT proof.
+ubuntu ALL=(root) NOPASSWD: /usr/local/sbin/trb-ffm-domain *

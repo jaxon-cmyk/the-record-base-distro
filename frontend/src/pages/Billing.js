@@ -322,9 +322,9 @@ export default function Billing() {
                   </p>
                 </div>
                 <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
-                  <p className="text-xs uppercase tracking-[0.18em] text-gray-500 mb-2">Renewal Estimate</p>
-                  <p className="text-white font-semibold">{summary?.renewal_date ? new Date(summary.renewal_date).toLocaleDateString() : 'Not available yet'}</p>
-                  <p className="text-xs text-gray-400 mt-2">{summary?.payment_method_hint || 'Renewal timing appears after your first paid checkout succeeds.'}</p>
+                  <p className="text-xs uppercase tracking-[0.18em] text-gray-500 mb-2">{planStatus === 'canceling' ? 'Plan Access Ends' : 'Renewal Estimate'}</p>
+                  <p className="text-white font-semibold">{(planStatus === 'canceling' ? summary?.subscription_current_period_end : summary?.renewal_date) ? new Date(planStatus === 'canceling' ? summary.subscription_current_period_end : summary.renewal_date).toLocaleDateString() : 'Not available yet'}</p>
+                  <p className="text-xs text-gray-400 mt-2">{planStatus === 'canceling' ? 'Your paid perks remain active until this date.' : (summary?.payment_method_hint || 'Renewal timing appears after your first paid checkout succeeds.')}</p>
                 </div>
               </div>
 

@@ -99,12 +99,11 @@ TOOLOST_CLIENT_SECRET=<your Too Lost sandbox client secret>
 TOOLOST_REDIRECT_URI=https://therecordbase.com/api
 TOOLOST_SCOPES="read:catalog read:analytics read:releases read:profile read:preferences write:releases write:preferences read:earnings read:audience read:sales"
 # Safety controls: keep at least 500 calls unused and cap each fixed minute at
-# 25 calls. Even two adjacent buckets total at most 50, below Too Lost Free's
-# 60 requests in any rolling minute.
+# 60 calls.
 TOOLOST_MONTHLY_CALL_BUDGET=4500
 # Never lower this below 500, even if the plan changes.
 TOOLOST_REMOTE_CALL_RESERVE=500
-TOOLOST_REQUESTS_PER_MINUTE=25
+TOOLOST_REQUESTS_PER_MINUTE=60
 # Use a long random value; changing it invalidates the stored OAuth token.
 TOOLOST_TOKEN_ENCRYPTION_SECRET=<long random secret>
 ```
@@ -148,7 +147,7 @@ safety values are exactly the sandbox values intended for testing:
 ```bash
 test "$(sudo awk -F= '$1 == "TOOLOST_ENVIRONMENT" { print $2 }' /etc/therecordbase/backend.env)" = "sandbox"
 test "$(sudo awk -F= '$1 == "TOOLOST_MONTHLY_CALL_BUDGET" { print $2 }' /etc/therecordbase/backend.env)" = "4500"
-test "$(sudo awk -F= '$1 == "TOOLOST_REQUESTS_PER_MINUTE" { print $2 }' /etc/therecordbase/backend.env)" = "25"
+test "$(sudo awk -F= '$1 == "TOOLOST_REQUESTS_PER_MINUTE" { print $2 }' /etc/therecordbase/backend.env)" = "60"
 test "$(sudo awk -F= '$1 == "TOOLOST_REMOTE_CALL_RESERVE" { print $2 }' /etc/therecordbase/backend.env)" -ge 500
 ```
 
@@ -205,7 +204,7 @@ Validate the non-secret controls before starting the service:
 ```bash
 test "$(sudo awk -F= '$1 == "TOOLOST_ENVIRONMENT" { print $2 }' /etc/therecordbase/backend.env)" = "production"
 test "$(sudo awk -F= '$1 == "TOOLOST_MONTHLY_CALL_BUDGET" { print $2 }' /etc/therecordbase/backend.env)" = "4500"
-test "$(sudo awk -F= '$1 == "TOOLOST_REQUESTS_PER_MINUTE" { print $2 }' /etc/therecordbase/backend.env)" = "25"
+test "$(sudo awk -F= '$1 == "TOOLOST_REQUESTS_PER_MINUTE" { print $2 }' /etc/therecordbase/backend.env)" = "60"
 test "$(sudo awk -F= '$1 == "TOOLOST_REMOTE_CALL_RESERVE" { print $2 }' /etc/therecordbase/backend.env)" -ge 500
 sudo systemctl start therecordbase-backend
 sudo systemctl status therecordbase-backend --no-pager

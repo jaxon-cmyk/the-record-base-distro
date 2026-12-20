@@ -1,10 +1,21 @@
 if __package__:
+    from .toolost_oauth import request_token as request_toolost_oauth_token
+    from . import presave_campaigns, spotify_request_control, release_auto_review
     from .ticket_visibility import customer_ticket_view
+    from .toolost_live_edits import existing_provider_release_id, existing_provider_edit_url, requires_existing_release_update, validate_existing_release_update, existing_release_review_fields, was_resubmitted_after_delivery, has_prior_delivery_submission
 else:
+    from toolost_oauth import request_token as request_toolost_oauth_token
+    import presave_campaigns, spotify_request_control, release_auto_review
     from ticket_visibility import customer_ticket_view
+    from toolost_live_edits import existing_provider_release_id, existing_provider_edit_url, requires_existing_release_update, validate_existing_release_update, existing_release_review_fields, was_resubmitted_after_delivery, has_prior_delivery_submission
 
 from dotenv import load_dotenv
 load_dotenv()
+
+if __package__:
+    from . import track_lyrics
+else:
+    import track_lyrics
 
 from fastapi import FastAPI, APIRouter, HTTPException, Request, UploadFile, File, Form, Query, Header, Response, Depends, BackgroundTasks
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse, RedirectResponse
@@ -30,6 +41,7 @@ from bson import ObjectId
 import secrets
 import json
 import csv
+from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP
 import io
 import zipfile
 import asyncio
@@ -49,6 +61,8 @@ import time
 import fcntl
 import unicodedata
 import math
+import ipaddress
+import socket
 import requests
 import resend
 import stripe
@@ -92,6 +106,9 @@ JAXONWESTMUSIC_STRIPE_WEBHOOK_SECRET = (os.environ.get("JAXONWESTMUSIC_STRIPE_WE
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 audio_processing_tasks = {}
+LYRICS_PYTHON = os.environ.get("TRB_LYRICS_PYTHON", "").strip()
+LYRICS_MODEL = os.environ.get("TRB_LYRICS_MODEL", "").strip()
+_lyrics_task: Optional[asyncio.Task] = None
 SYSTEM_HEALTH_LOG_PATH = Path(
     os.environ.get(
         "SYSTEM_HEALTH_LOG_PATH",
@@ -135,11 +152,9 @@ client = AsyncIOMotorClient(
 db = client[os.environ['DB_NAME']]
 
 try:
-    from backend import b2b_api
+    from backend import distrogrid_api
 except ImportError:
-    import b2b_api
-
-b2b_api.attach_db(db)
+    import distrogrid_api
 
 # JWT Config
 JWT_ALGORITHM = "HS256"
@@ -528,10 +543,8 @@ TOOLOST_TOKEN_URL = _enforce_toolost_environment_url(
 # 4,500 and also preserves the last 500 remotely reported calls as a buffer.
 TOOLOST_MONTHLY_CALL_BUDGET = read_int_env("TOOLOST_MONTHLY_CALL_BUDGET", 4500, minimum=1, maximum=4500)
 TOOLOST_REMOTE_CALL_RESERVE = read_int_env("TOOLOST_REMOTE_CALL_RESERVE", 500, minimum=500, maximum=1000)
-# A fixed calendar-minute bucket can straddle a rolling provider window. Capping
-# each bucket at 25 means any two adjacent buckets total at most 50, safely below
-# delivery API's 60 requests/minute hard limit.
-TOOLOST_REQUESTS_PER_MINUTE = read_int_env("TOOLOST_REQUESTS_PER_MINUTE", 25, minimum=1, maximum=25)
+# Cap each calendar-minute bucket at the delivery API's 60 requests/minute limit.
+TOOLOST_REQUESTS_PER_MINUTE = read_int_env("TOOLOST_REQUESTS_PER_MINUTE", 60, minimum=1, maximum=60)
 TOOLOST_EXPORT_LOCK_STALE_SECONDS = read_int_env("TOOLOST_EXPORT_LOCK_STALE_SECONDS", 600, minimum=300, maximum=7200)
 TOOLOST_EXPORT_LOCK_HEARTBEAT_SECONDS = min(60, max(15, TOOLOST_EXPORT_LOCK_STALE_SECONDS // 4))
 # Source-file mutations renew a short lease while they are active. This keeps
@@ -1081,6 +1094,7 @@ ATMOS_UPLOAD_DIR = UPLOADS_ROOT / "atmos"
 MOTION_ARTWORK_UPLOAD_DIR = UPLOADS_ROOT / "motion-artwork"
 TRACK_VARIANT_UPLOAD_DIR = UPLOADS_ROOT / "track-variants"
 ARTWORK_UPLOAD_DIR = UPLOADS_ROOT / "artwork"
+DISTROGRID_BRANDING_UPLOAD_DIR = UPLOADS_ROOT / "distrogrid-branding"
 VIDEO_UPLOAD_DIR = UPLOADS_ROOT / "video"
 RELEASE_DOC_UPLOAD_DIR = UPLOADS_ROOT / "release-docs"
 RESUME_UPLOAD_DIR = UPLOADS_ROOT / "resumes"
@@ -1196,7 +1210,6 @@ MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD = max(
     min(1.0, float(os.environ.get("MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD", "0.8") or 0.8)),
 )
 MODERATION_AUTO_CLEAR_MIN_SOURCES = max(2, int(os.environ.get("MODERATION_AUTO_CLEAR_MIN_SOURCES", "2") or 2))
-MUSIC_QUEUE_AUTO_APPROVAL_ENABLED = os.environ.get("MUSIC_QUEUE_AUTO_APPROVAL_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
 AUTOMATED_RELEASE_DELIVERY_ENABLED = os.environ.get("AUTOMATED_RELEASE_DELIVERY_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
 AUTOMATED_RELEASE_DELIVERY_MAX_ATTEMPTS = max(1, int(os.environ.get("AUTOMATED_RELEASE_DELIVERY_MAX_ATTEMPTS", "3") or 3))
 WEB_EVIDENCE_ENABLED = os.environ.get("WEB_EVIDENCE_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
@@ -1245,6 +1258,7 @@ DEFAULT_CORS_ORIGINS = (
     "https://status.therecordbase.com",
     "https://store.therecordbase.com",
     "https://admin.therecordbase.com",
+    "https://distrogrid.therecordbase.com",
     "https://jaxonwestmusic.com",
     "https://www.jaxonwestmusic.com",
     "http://localhost:3000",
@@ -1254,6 +1268,7 @@ DEFAULT_CORS_ORIGINS = (
 PUBLIC_UPLOAD_DIRECTORIES = {
     "audio": AUDIO_UPLOAD_DIR,
     "artwork": ARTWORK_UPLOAD_DIR,
+    "distrogrid-branding": DISTROGRID_BRANDING_UPLOAD_DIR,
     "label-sites": LABEL_SITE_UPLOAD_DIR,
     "artist-sites": ARTIST_SITE_UPLOAD_DIR,
     "bio-links": BIO_LINK_UPLOAD_DIR,
@@ -1325,6 +1340,17 @@ async def is_allowed_request_origin(origin: str) -> bool:
             {"custom_portal_domain": hostname, "active": {"$ne": False}},
             {"_id": 1},
         )
+        if not site:
+            site = await db.distrogrid_tenants.find_one(
+                {
+                    "status": {"$in": ["active", "sandbox"]},
+                    "$or": [
+                        {"primary_domain": hostname},
+                        {"domains": {"$elemMatch": {"hostname": hostname, "status": "verified"}}},
+                    ],
+                },
+                {"_id": 1},
+            )
     except Exception as exc:
         logger.warning("Custom portal origin lookup failed for %s: %s", hostname, exc)
         return False
@@ -1332,7 +1358,7 @@ async def is_allowed_request_origin(origin: str) -> bool:
 
 
 class LabelSiteCORSMiddleware:
-    """Allow configured origins plus exact active label-site portal domains."""
+    """Allow configured origins plus exact active white-label portal domains."""
 
     def __init__(
         self,
@@ -1401,6 +1427,7 @@ def ensure_upload_dirs() -> None:
     MOTION_ARTWORK_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     TRACK_VARIANT_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     ARTWORK_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    DISTROGRID_BRANDING_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     VIDEO_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     RELEASE_DOC_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     RESUME_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -1789,18 +1816,7 @@ async def create_toolost_sandbox_authorization_url(user: dict, mode: str = "auth
 def post_toolost_token_form(data: dict) -> dict:
     if not TOOLOST_SANDBOX_CLIENT_ID or not TOOLOST_SANDBOX_CLIENT_SECRET:
         raise HTTPException(status_code=400, detail="delivery API sandbox Client ID and Client Secret must be configured")
-    try:
-        response = requests.post(TOOLOST_SANDBOX_TOKEN_URL, data=data, timeout=30)
-    except requests.RequestException as exc:
-        raise HTTPException(status_code=502, detail=f"delivery API token request failed: {exc}") from exc
-    try:
-        payload = response.json()
-    except ValueError:
-        payload = {"message": response.text[:500]}
-    if response.status_code >= 400:
-        message = payload.get("error_description") or payload.get("message") or payload.get("error") or "delivery API token request failed"
-        raise HTTPException(status_code=response.status_code, detail=message)
-    return payload
+    return request_toolost_oauth_token(TOOLOST_SANDBOX_TOKEN_URL, data, "sandbox")
 
 
 async def exchange_toolost_sandbox_code(code: str, state: Optional[str]) -> dict:
@@ -1993,11 +2009,19 @@ def decrypt_toolost_payload(value: str) -> dict:
     return json.loads(plaintext.decode("utf-8"))
 
 
-async def save_toolost_token(token_doc: dict) -> None:
+def toolost_token_settings_key(client_id: Optional[str]) -> str:
+    if TOOLOST_ENVIRONMENT != "production" or client_id is None or client_id == TOOLOST_CLIENT_ID:
+        return TOOLOST_TOKEN_SETTINGS_KEY
+    client_digest = hashlib.sha256(client_id.encode("utf-8")).hexdigest()
+    return f"{TOOLOST_TOKEN_SETTINGS_KEY}_{client_digest}"
+
+
+async def save_toolost_token(token_doc: dict, *, client_id: str) -> None:
+    key = toolost_token_settings_key(client_id)
     await db.site_settings.update_one(
-        {"key": TOOLOST_TOKEN_SETTINGS_KEY},
+        {"key": key},
         {"$set": {
-            "key": TOOLOST_TOKEN_SETTINGS_KEY,
+            "key": key,
             "encrypted_value": encrypt_toolost_payload(token_doc),
             "metadata": {key: token_doc.get(key) for key in ("token_type", "scope", "expires_in", "expires_at", "updated_at")},
             "updated_at": datetime.now(timezone.utc).isoformat(),
@@ -2006,8 +2030,9 @@ async def save_toolost_token(token_doc: dict) -> None:
     )
 
 
-async def load_toolost_token(include_secret: bool = False) -> Optional[dict]:
-    record = await db.site_settings.find_one({"key": TOOLOST_TOKEN_SETTINGS_KEY}, {"_id": 0})
+async def load_toolost_token(include_secret: bool = False, *, client_id: Optional[str] = None) -> Optional[dict]:
+    key = toolost_token_settings_key(client_id)
+    record = await db.site_settings.find_one({"key": key}, {"_id": 0})
     if not record:
         return None
     try:
@@ -2019,29 +2044,59 @@ async def load_toolost_token(include_secret: bool = False) -> Optional[dict]:
         return None
     if include_secret:
         return token_doc
-    return {key: token_doc.get(key) for key in ("token_type", "scope", "expires_in", "expires_at", "updated_at")}
+    metadata = {key: token_doc.get(key) for key in ("token_type", "scope", "expires_in", "expires_at", "updated_at")}
+    if (record.get("metadata") or {}).get("validation_error") == "token_invalid":
+        metadata["validation_error"] = "token_invalid"
+    return metadata
+
+
+async def mark_toolost_token_rejected(access_token: str) -> None:
+    """Remember rejection without invalidating a token refreshed concurrently."""
+    client_id, _ = await load_toolost_oauth_credentials()
+    key = toolost_token_settings_key(client_id)
+    record = await db.site_settings.find_one({"key": key}, {"_id": 0})
+    if not record:
+        return
+    encrypted_value = record.get("encrypted_value") or ""
+    token = decrypt_toolost_payload(encrypted_value)
+    if token.get("access_token") != access_token:
+        return
+    await db.site_settings.update_one(
+        {"key": key, "encrypted_value": encrypted_value},
+        {"$set": {"metadata.validation_error": "token_invalid"}},
+    )
+
+
+
+async def load_toolost_oauth_credentials() -> tuple[str, str]:
+    if TOOLOST_ENVIRONMENT != "production":
+        return TOOLOST_CLIENT_ID, TOOLOST_CLIENT_SECRET
+    credential = await db.toolost_oauth_credentials.find_one(
+        {"_id": "production"}, {"encrypted_value": 1},
+    )
+    if credential is None:
+        return TOOLOST_CLIENT_ID, TOOLOST_CLIENT_SECRET
+    try:
+        payload = decrypt_toolost_payload(credential.get("encrypted_value") or "")
+        client_id = payload.get("client_id", TOOLOST_CLIENT_ID)
+        secret = payload.get("client_secret")
+    except (InvalidTag, ValueError, TypeError, AttributeError):
+        raise HTTPException(status_code=503, detail="The saved Too Lost OAuth credentials could not be read") from None
+    if not isinstance(client_id, str) or not isinstance(secret, str) or not secret:
+        raise HTTPException(status_code=503, detail="The saved Too Lost OAuth credentials could not be read")
+    return client_id, secret
 
 
 def post_toolost_production_token_form(data: dict) -> dict:
-    if not TOOLOST_CLIENT_ID or not TOOLOST_CLIENT_SECRET:
+    if not data.get("client_id") or not data.get("client_secret"):
         raise HTTPException(status_code=400, detail=f"delivery API {TOOLOST_ENVIRONMENT} Client ID and Client Secret must be configured")
-    try:
-        response = requests.post(TOOLOST_TOKEN_URL, data=data, timeout=30)
-    except requests.RequestException as exc:
-        raise HTTPException(status_code=502, detail=f"delivery API {TOOLOST_ENVIRONMENT} token request failed: {exc}") from exc
-    try:
-        payload = response.json()
-    except ValueError:
-        payload = {"message": response.text[:500]}
-    if response.status_code >= 400:
-        message = payload.get("error_description") or payload.get("message") or payload.get("error") or f"delivery API {TOOLOST_ENVIRONMENT} token request failed"
-        raise HTTPException(status_code=response.status_code, detail=message)
-    return payload
+    return request_toolost_oauth_token(TOOLOST_TOKEN_URL, data, TOOLOST_ENVIRONMENT)
 
 
 async def create_toolost_authorization_url(user: dict) -> str:
-    if not TOOLOST_CLIENT_ID:
-        raise HTTPException(status_code=400, detail="TOOLOST_CLIENT_ID is not configured")
+    client_id, client_secret = await load_toolost_oauth_credentials()
+    if not client_id or not client_secret:
+        raise HTTPException(status_code=400, detail="Configure the Too Lost OAuth credentials before connecting")
     state = secrets.token_urlsafe(32)
     verifier, challenge = build_toolost_pkce_pair()
     state_now = datetime.now(timezone.utc)
@@ -2049,6 +2104,7 @@ async def create_toolost_authorization_url(user: dict) -> str:
         "_id": state,
         "state": state,
         "environment": TOOLOST_ENVIRONMENT,
+        "client_id": client_id,
         "code_verifier": verifier,
         "created_by": str(user.get("_id") or ""),
         "created_at": state_now,
@@ -2056,7 +2112,7 @@ async def create_toolost_authorization_url(user: dict) -> str:
     })
     query = {
         "response_type": "code",
-        "client_id": TOOLOST_CLIENT_ID,
+        "client_id": client_id,
         "redirect_uri": TOOLOST_REDIRECT_URI,
         "state": state,
         "code_challenge": challenge,
@@ -2086,43 +2142,51 @@ async def exchange_toolost_code(code: str, state: Optional[str]) -> dict:
             created_at_dt = None
         if not created_at_dt or created_at_dt < datetime.now(timezone.utc) - timedelta(minutes=10):
             raise HTTPException(status_code=400, detail="delivery API OAuth state expired")
+    client_id, client_secret = await load_toolost_oauth_credentials()
+    if state_record.get("client_id", TOOLOST_CLIENT_ID) != client_id:
+        raise HTTPException(status_code=400, detail="The Too Lost OAuth client ID changed. Start the connection again")
     data = {
         "grant_type": "authorization_code",
         "code": code,
         "redirect_uri": TOOLOST_REDIRECT_URI,
-        "client_id": TOOLOST_CLIENT_ID,
-        "client_secret": TOOLOST_CLIENT_SECRET,
+        "client_id": client_id,
+        "client_secret": client_secret,
         "code_verifier": (state_record or {}).get("code_verifier"),
     }
     token_payload = await asyncio.to_thread(post_toolost_production_token_form, {key: value for key, value in data.items() if value})
     token_doc = normalize_toolost_token_payload(token_payload)
-    await save_toolost_token(token_doc)
+    await save_toolost_token(token_doc, client_id=client_id)
     await db.toolost_oauth_states.delete_one({"_id": state})
     await db.site_settings.delete_one({"key": TOOLOST_OAUTH_STATE_SETTINGS_KEY})
-    return await load_toolost_token(include_secret=False) or {}
+    return await load_toolost_token(client_id=client_id) or {}
 
 
-async def refresh_toolost_token(token_doc: Optional[dict] = None) -> dict:
-    token_doc = token_doc or await load_toolost_token(include_secret=True)
+async def refresh_toolost_token(
+    token_doc: Optional[dict] = None, *, credentials: Optional[tuple[str, str]] = None,
+) -> dict:
+    client_id, client_secret = credentials or await load_toolost_oauth_credentials()
+    token_doc = token_doc or await load_toolost_token(include_secret=True, client_id=client_id)
     if not token_doc or not token_doc.get("refresh_token"):
         raise HTTPException(status_code=400, detail=f"delivery API {TOOLOST_ENVIRONMENT} refresh token is not available")
     token_payload = await asyncio.to_thread(post_toolost_production_token_form, {
         "grant_type": "refresh_token",
         "refresh_token": token_doc["refresh_token"],
-        "client_id": TOOLOST_CLIENT_ID,
-        "client_secret": TOOLOST_CLIENT_SECRET,
+        "client_id": client_id,
+        "client_secret": client_secret,
     })
     updated = normalize_toolost_token_payload(token_payload, existing=token_doc)
-    await save_toolost_token(updated)
+    await save_toolost_token(updated, client_id=client_id)
     return updated
 
 
 async def get_toolost_access_token() -> str:
-    token_doc = await load_toolost_token(include_secret=True)
+    credentials = await load_toolost_oauth_credentials()
+    client_id, client_secret = credentials
+    token_doc = await load_toolost_token(include_secret=True, client_id=client_id) if client_id and client_secret else None
     if not token_doc:
         raise HTTPException(status_code=400, detail=f"delivery API {TOOLOST_ENVIRONMENT} OAuth is not connected")
     if toolost_token_is_expiring(token_doc):
-        token_doc = await refresh_toolost_token(token_doc)
+        token_doc = await refresh_toolost_token(token_doc, credentials=credentials)
     return token_doc["access_token"]
 
 
@@ -2601,6 +2665,12 @@ async def request_toolost_api(method: str, path: str, payload: Optional[dict] = 
         else:
             message = str(body or "").strip()
         message = message or f"delivery API {TOOLOST_ENVIRONMENT} API request failed"
+        if status_code == 401 and isinstance(body, dict) and body.get("code") == "token_invalid":
+            try:
+                await mark_toolost_token_rejected(access_token)
+            except Exception:
+                logger.warning("Could not record Delivery API token rejection")
+            message = "Delivery API rejected the saved access token. Refresh the token or reconnect Delivery API."
         raise HTTPException(status_code=status_code, detail={"message": message, "response": envelope})
     return envelope
 
@@ -2623,6 +2693,15 @@ TOOLOST_LANGUAGE_CODES = {
     "chinese": "zh",
     "hindi": "hi",
     "arabic": "ar",
+    "yoruba": "yo",
+    "igbo": "ig",
+    "hausa": "ha",
+    "swahili": "sw",
+    "amharic": "am",
+    "somali": "so",
+    "zulu": "zu",
+    "xhosa": "xh",
+    "nigerian pidgin": "pcm",
     "instrumental": "zxx",
     "other": "und",
 }
@@ -3875,6 +3954,8 @@ def build_toolost_expired_upload_key_reset_fields(completed_stages: Any) -> dict
 
 def build_toolost_metadata_payload(release: dict) -> dict:
     release_year = _toolost_year_from_release(release)
+    c_year = _toolost_copyright_year(release.get("c_line"), release_year)
+    p_year = _toolost_copyright_year(release.get("p_line"), release_year)
     artwork_url = build_export_artwork_url(release) or str(release.get("artwork_url") or release.get("artwork_external_url") or "").strip()
     release_timezone = str(release.get("release_timezone") or release.get("time_zone") or "").strip()
     original_release_date = str(release.get("original_release_date") or "").strip()
@@ -3893,9 +3974,9 @@ def build_toolost_metadata_payload(release: dict) -> dict:
         "originalReleaseDate": original_release_date or None,
         "licenseType": release.get("license_type") if release.get("license_type") in {"Copyright", "Creative Commons", "CreativeCommons"} else "Copyright",
         "licenseInfo": release.get("license_info"),
-        "cYear": int(release_year),
+        "cYear": c_year,
         "cLine": str(release.get("c_line") or release.get("label_name") or "The Record Base").replace("©", "").strip(),
-        "pYear": int(release_year),
+        "pYear": p_year,
         "pLine": str(release.get("p_line") or release.get("label_name") or "The Record Base").replace("℗", "").strip(),
         # delivery API assigns a UPC when this is omitted. TRB sometimes stores an
         # internal catalog placeholder in the same field, so never send that
@@ -4070,13 +4151,18 @@ def build_toolost_source_fingerprint(release: dict) -> str:
         "dolby_atmos_enabled", "atmos_audio_path", "atmos_qc_status",
         "atmos_source_certified", "atmos_sync_confirmed",
     )
+    tracks = []
+    for track in release.get("tracks") or []:
+        if not isinstance(track, dict):
+            continue
+        fields = {key: track.get(key) for key in track_fields}
+        lyrics = track_lyrics.lyrics_text(track.get("lyrics"))
+        if lyrics:
+            fields["lyrics"] = lyrics
+        tracks.append(fields)
     payload = {
         "release": {key: release.get(key) for key in relevant_release_fields},
-        "tracks": [
-            {key: track.get(key) for key in track_fields}
-            for track in (release.get("tracks") or [])
-            if isinstance(track, dict)
-        ],
+        "tracks": tracks,
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
@@ -4120,7 +4206,7 @@ def validate_toolost_release_preflight(release: dict) -> None:
             if parsed_release_date and parsed_original_release_date >= parsed_release_date:
                 errors.append("original release date must be before the release date")
     if not _toolost_language_code("Instrumental" if release.get("is_instrumental") is True else release.get("language")):
-        errors.append("release language is missing")
+        errors.append("release language is missing or unsupported")
     artwork_url = build_export_artwork_url(release) or str(release.get("artwork_url") or release.get("artwork_external_url") or "").strip()
     if not is_supported_external_url(artwork_url):
         errors.append("public artwork URL is missing")
@@ -4140,6 +4226,9 @@ def validate_toolost_release_preflight(release: dict) -> None:
     for index, track in enumerate(_toolost_track_list(release), start=1):
         if not str(track.get("title") or "").strip():
             errors.append(f"track {index} title is missing")
+        track_language = "Instrumental" if track.get("is_instrumental") is True else (track.get("language") or release.get("language"))
+        if not _toolost_language_code(track_language):
+            errors.append(f"track {index} language is missing or unsupported")
         track_writers = build_toolost_track_writers(release, track)
         if not track_writers:
             errors.append(f"track {index} needs at least one writer credit")
@@ -5816,6 +5905,11 @@ async def build_release_slug(title: str, primary_artists: Optional[List[str]], r
 
 
 def get_external_pre_save_url(release: dict) -> Optional[str]:
+    # Keep the legacy field contract for release cards and share tools, but
+    # route linked releases to their TRB campaign ahead of provider imports.
+    campaign_slug = str(release.get("trb_presave_campaign_slug") or "").strip()
+    if campaign_slug and release.get("trb_presave_campaign_id"):
+        return f"{FRONTEND_URL}/pre-save/c/{quote_plus(campaign_slug)}"
     for key in ("external_pre_save_url", "pre_save_external_url", "presave_external_url", "presave_link_url"):
         url = (release.get(key) or "").strip()
         if url and is_supported_external_url(url):
@@ -5830,10 +5924,16 @@ def build_release_urls(release: dict) -> dict:
     release_ref = release.get("promo_slug") or release.get("id")
     release_id = (release.get("id") or "").strip()
     is_video_release = (release.get("distribution_mode") or "music").strip().lower() == "video"
-    external_pre_save_url = get_external_pre_save_url(release)
+    campaign_slug = str(release.get("trb_presave_campaign_slug") or "").strip()
+    pre_save_url = (
+        f"{FRONTEND_URL}/pre-save/c/{quote_plus(campaign_slug)}"
+        if campaign_slug and release.get("trb_presave_campaign_id")
+        else f"{FRONTEND_URL}/pre-save/{quote_plus(str(release_ref))}"
+    )
     return {
-        "smart_link_url": f"{FRONTEND_URL}/s/{release_ref}",
-        "pre_save_url": external_pre_save_url or f"{FRONTEND_URL}/pre-save/{release_ref}",
+        # Retain the API field for existing clients, using the single TRB page.
+        "smart_link_url": pre_save_url,
+        "pre_save_url": pre_save_url,
         "video_preview_url": f"{PUBLIC_API_BASE_URL}/api/releases/{release_id}/video-preview" if is_video_release and release_id and release.get("video_path") else None,
     }
 
@@ -5982,9 +6082,11 @@ def serialize_public_release(release: dict) -> dict:
         "label_name": get_release_display_label(release),
         "release_date": release_date,
         "pre_save_eligible": pre_save_eligible,
+        "spotify_presave_available": spotify_is_configured() and presave_campaigns.spotify_presave_enabled() and pre_save_eligible and bool(release_date) and release.get("status") in {"approved", "distributed"},
         "is_live": is_live,
         "promo_slug": release.get("promo_slug"),
         **build_release_urls(release),
+        "external_pre_save_url": get_external_pre_save_url(release),
         "platform_links": platform_links if is_live else {},
         "platform_redirects": build_platform_redirects(release, platform_links) if is_live else {},
         "smart_link_lookup": _json_safe_value(release.get("smart_link_lookup") or {}),
@@ -6287,6 +6389,34 @@ def build_sitemap_url_entry(path: str, *, lastmod: Optional[str] = None, changef
         "changefreq": changefreq,
         "priority": priority,
     }
+
+
+DISTROGRID_PUBLIC_HOSTNAME = "distrogrid.therecordbase.com"
+DISTROGRID_PUBLIC_URL = f"https://{DISTROGRID_PUBLIC_HOSTNAME}"
+TRB_RESERVED_SUBDOMAINS = {
+    "www", "admin", "support", "status", "store", "music", "api", "cdn", "wl", "distrogrid",
+}
+
+
+def is_distrogrid_public_hostname(hostname: str) -> bool:
+    return hostname == DISTROGRID_PUBLIC_HOSTNAME
+
+
+def is_distrogrid_tenant_hostname(hostname: str) -> bool:
+    """Tenant sign-in and workspaces are private and must never be indexed."""
+    if not hostname or is_distrogrid_public_hostname(hostname):
+        return False
+    if hostname.endswith(".therecordbase.com"):
+        return hostname.split(".", 1)[0] not in TRB_RESERVED_SUBDOMAINS
+    return is_potential_white_label_signup_host(hostname)
+
+
+def build_distrogrid_sitemap_entries() -> list[dict]:
+    return [
+        {"loc": f"{DISTROGRID_PUBLIC_URL}/", "changefreq": "weekly", "priority": "1.0"},
+        {"loc": f"{DISTROGRID_PUBLIC_URL}/pricing", "changefreq": "weekly", "priority": "0.9"},
+        {"loc": f"{DISTROGRID_PUBLIC_URL}/developers", "changefreq": "weekly", "priority": "0.9"},
+    ]
 
 
 def render_sitemap_xml(entries: list[dict]) -> str:
@@ -6823,23 +6953,27 @@ async def get_live_status_components(*, help_articles_count: int = 0, force: boo
         return components
 
 
-CURRENT_AGREEMENT_VERSION = 8
-CURRENT_AGREEMENT_TERMS_KEY = "master_agreement_v8"
-CURRENT_AGREEMENT_LAST_UPDATED = "Version 8.0 - Effective August 30, 2026"
+CURRENT_AGREEMENT_VERSION = 11  # Internal integer for display version 10.1.
+CURRENT_AGREEMENT_TERMS_KEY = "master_agreement_v10_1"
+CURRENT_AGREEMENT_LAST_UPDATED = "Version 10.1 - Effective October 17, 2026"
+CURRENT_AGREEMENT_TEXT = (Path(__file__).resolve().parent / "master_agreement_v10_1.md").read_text(encoding="utf-8")
+CURRENT_AGREEMENT_SHA256 = hashlib.sha256(CURRENT_AGREEMENT_TEXT.encode("utf-8")).hexdigest()
 
 STREAMING_BOT_STRIKE_TERMS_BODY = (
     "Streaming bots, paid artificial streaming services, farms, click manipulation, fake saves, fake playlist activity, "
-    "or any other attempt to inflate activity are prohibited. The Record Base may investigate suspicious activity and "
-    "log policy strikes in the Risk Queue. We may freeze royalties, hold payouts, request evidence, remove affected "
-    "releases, or take additional action if required by a DSP, payment provider, rights holder, or law."
+    "or any other attempt to inflate activity are prohibited. The Record Base may assess the takedown fee described "
+    "below for a confirmed violation and log it in the Risk Queue. Repeated or ongoing activity may be referred for "
+    "investigation and may require supporting evidence. We do not automatically freeze royalties, hold payouts, or "
+    "restrict an account solely because of a confirmed violation or investigation."
 )
 
 COPYRIGHT_STRIKE_TERMS_BODY = (
     "Uploading copyrighted songs, recordings, beats, samples, vocals, stems, melodies, loops, artwork, or other materials "
     "that you do not own or have not properly licensed is prohibited, even if automated scanning does not detect the issue "
     "at upload. If we later determine that copyrighted material was uploaded without the required rights or license proof, "
-    "we may log a policy strike, request documentation, leave the release in manual review, reject it, remove it, freeze "
-    "related royalties, or apply account restrictions under the strike policy."
+    "we may assess the takedown fee described below, log the violation, request documentation, leave the release in "
+    "manual review, reject it, or remove it. Repeated or ongoing violations may be referred for investigation. We do "
+    "not automatically freeze related royalties or restrict an account solely because of a confirmed violation or investigation."
 )
 
 TAKEDOWN_FEE_TERMS_BODY = (
@@ -6847,16 +6981,14 @@ TAKEDOWN_FEE_TERMS_BODY = (
     "samples, beats, loops, vocals, artwork, or other third-party content, or that a release or account is associated "
     "with streaming bots, artificial streams, paid playlist manipulation, fake engagement, or other fraudulent activity, "
     "TRB may remove the release or request its removal from any DSP or platform. After discovering the violation, TRB may "
-    "charge a takedown, rights-enforcement, or fraud-related fee at any time during the following three (3) months. The "
-    "first confirmed violation is subject to a $50 fee. Each subsequent confirmed violation is subject to a $100 fee. "
-    "These fees may be charged to your payment method, deducted from royalties or other amounts owed to you, or added to "
-    "your account balance. TRB may also recover documented third-party charges and reasonable administrative, investigation, "
-    "provider, payment-processing, and enforcement costs associated with the violation. A violation may be identified "
+    "charge a $50 takedown fee at any time during the following three (3) months. The fee may be charged to your payment "
+    "method or added to your account balance. A violation may be identified "
     "through automated detection, a rights-holder complaint, a DSP notice, manual review, account investigation, or another "
-    "reliable source. TRB may additionally freeze or reverse royalties, reject releases, remove Content ID claims, suspend "
-    "or terminate accounts, restrict future uploads, and pursue other remedies permitted by this Agreement or applicable "
-    "law. Payment of a fee does not establish or resolve copyright ownership and does not relieve you of responsibility for "
-    "obtaining all required rights and licenses."
+    "reliable source. TRB may reject or remove the affected release or Content ID claim. We will not automatically freeze, "
+    "reverse, deduct, offset, or forfeit royalties, or suspend, terminate, or otherwise restrict an account solely because "
+    "of a confirmed violation or investigation. Repeated or ongoing activity may be referred for investigation and a request "
+    "for supporting evidence. Payment of a fee does not establish or resolve copyright ownership and does not relieve you "
+    "of responsibility for obtaining all required rights and licenses."
 )
 
 def get_plan_terms_body() -> str:
@@ -6872,7 +7004,7 @@ def get_plan_terms_body() -> str:
         "",
         "New Artist plan releases are limited to TikTok, Instagram, Facebook, and YouTube/YouTube Music delivery. Existing releases may retain their original destinations. Musician, TRB Select program levels, Musician Pro, Label, API Portal, Enterprise, and Partner releases are eligible for all-store delivery, subject to store rules, content review, plan limits, partner availability, release type, territory, and rights restrictions.",
         "",
-        "Plan prices are the public United States list prices shown on the Pricing page and may exclude taxes, payment processor fees, chargebacks, refunds, currency conversion costs, and store or platform deductions. We pay the royalty share described for your active plan from Net Receipts actually received and cleared by us. No payments are released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.",
+        "Plan prices are the public United States list prices shown on the Pricing page and may exclude taxes, payment processor fees, chargebacks, refunds, currency conversion costs, and store or platform deductions. We pay the royalty share described for your active plan from Net Receipts actually received and cleared by us. No payments are released until appropriate tax documentation is uploaded and verified, such as IRS Form W-9 (US persons), W-8BEN (foreign individuals), or W-8BEN-E (foreign entities).",
     ])
 
 DELIVERY_STORE_GROUPS = [
@@ -7091,7 +7223,8 @@ SUBSCRIPTION_PLAN_CHANGE_TERMS_BODY = (
     "Musician, Musician Pro, and Label are the self-serve Stripe subscriptions shown on the Pricing page. Label includes API access. Existing API Portal subscriptions remain supported but are not offered as a separate new public tier. TRB Select is a paid application program with Core, Grow, and Select levels; fit, level, and pricing are confirmed after review rather than through immediate checkout. Enterprise is an approval-based add-on for eligible Label customers. "
     "Paid subscriptions renew on the billing interval shown for the active plan unless canceled or changed according to the billing tools available in your account. "
     "Downgrades may require support assistance when a lower plan would conflict with roster size, branding, API access, or Enterprise portal features. "
-    "Grandfathered plans such as Partner, Artist+, or Growth are legacy access types and are not available for new public checkout unless we separately approve them in writing."
+    "Grandfathered plans such as Partner, Artist+, or Growth are legacy access types and are not available for new public checkout unless we separately approve them in writing. "
+    "A customer-requested refund of a plan charge is available only if the plan has not been used during the paid period. Use of any plan benefit, including uploading or submitting a release, using paid delivery or API features, or using paid account or team tools, makes that plan charge ineligible for a discretionary refund. Canceling a plan does not itself create a right to a refund. Except where applicable law requires a refund, there are no exceptions unless an authorized TRB staff member determines that a refund is warranted. Prorated adjustments that TRB processes as part of a plan change are separate from customer-requested refunds."
 )
 
 PRIVACY_COMPLIANCE_USE_BODY = (
@@ -7472,8 +7605,8 @@ LEGAL_PAGE_DEFAULTS = {
                 "body": "TRB pays the royalty share for your active plan from Net Receipts actually received and cleared. No payment is owed until DSPs or partners report and pay TRB. Statements, analytics, and balances may be delayed, estimated, corrected, reversed, or adjusted. No payouts are released until valid tax documentation and payment details are provided.",
             },
             {
-                "title": "Holds, Setoff, Chargebacks, and Forfeiture",
-                "body": "TRB may hold, offset, reverse, deduct, or freeze royalties for fraud, artificial streaming, copyright claims, ownership disputes, chargebacks, refunds, taxes, unpaid fees, negative balances, DSP clawbacks, advances, takedown costs, payment processor issues, legal demands, or breach of this Agreement. Revenue connected to fraud, infringement, fake activity, or policy abuse may be forfeited.",
+                "title": "Payment Adjustments",
+                "body": "TRB does not hold, offset, reverse, deduct, freeze, or forfeit royalties solely because of a confirmed copyright, artificial-streaming, or other policy violation, or solely because an investigation is open. The $50 takedown fee is handled separately under the Takedown, Copyright, and Artificial Streaming Fees section. TRB may still make payment adjustments required for chargebacks, refunds, taxes, negative balances, DSP clawbacks, advances, payment processor issues, legal demands, or other obligations unrelated to a policy-violation finding.",
             },
             {
                 "title": "Warranties and Rights Clearance",
@@ -7767,6 +7900,15 @@ def _normalize_legal_sections(sections) -> List[dict]:
 
 
 def serialize_legal_page(page: Optional[dict], slug: str) -> dict:
+    if slug == "terms":
+        chunks = re.split(r"^## ", CURRENT_AGREEMENT_TEXT, flags=re.MULTILINE)
+        return {
+            "slug": "terms", "key": legal_page_storage_key("terms"),
+            "eyebrow": "Master Agreement", "title": "Master Digital Distribution and Terms of Service Agreement",
+            "last_updated": CURRENT_AGREEMENT_LAST_UPDATED, "intro": chunks[0].strip(),
+            "sections": [{"title": chunk.split("\n", 1)[0], "body": chunk.split("\n", 1)[1].strip()} for chunk in chunks[1:]],
+            "agreement_sha256": CURRENT_AGREEMENT_SHA256,
+        }
     base = get_default_legal_page(slug)
     serialized = {**base, **(page or {})}
     if "_id" in serialized:
@@ -7787,6 +7929,14 @@ def serialize_legal_page(page: Optional[dict], slug: str) -> dict:
     serialized["sections"] = _normalize_legal_sections(serialized.get("sections")) or base["sections"]
     if slug == "terms":
         serialized["last_updated"] = CURRENT_AGREEMENT_LAST_UPDATED
+        serialized["sections"] = [
+            section for section in serialized["sections"]
+            if section["title"].strip().lower() not in {
+                "takedown, rights violations, and artificial streaming fees",
+                "copyright policy",
+                "user conduct policy",
+            }
+        ]
         required_sections = [
             {"title": "Tiers and Compensation", "body": get_plan_terms_body()},
             {"title": "Subscriptions, Checkout, and Plan Changes", "body": SUBSCRIPTION_PLAN_CHANGE_TERMS_BODY},
@@ -7839,6 +7989,7 @@ def build_spotify_auth_url(state: str) -> str:
 
 
 async def spotify_post_form(url: str, payload: dict, *, auth_basic: bool = False) -> dict:
+    await spotify_request_control.check_cooldown(db)
     headers = {"Content-Type": "application/x-www-form-urlencoded"}
     if auth_basic:
         token = base64.b64encode(f"{SPOTIFY_CLIENT_ID}:{SPOTIFY_CLIENT_SECRET}".encode("utf-8")).decode("utf-8")
@@ -7854,6 +8005,8 @@ async def spotify_post_form(url: str, payload: dict, *, auth_basic: bool = False
     try:
         return await asyncio.to_thread(_send)
     except HTTPError as exc:
+        if exc.code == 429:
+            await spotify_request_control.rate_limited(db, exc.headers)
         body = exc.read().decode("utf-8", errors="ignore")
         logger.error(f"Spotify form POST failed ({url}): {exc.code} {body}")
         detail = "Spotify authorization failed"
@@ -7870,14 +8023,22 @@ async def spotify_post_form(url: str, payload: dict, *, auth_basic: bool = False
 
 
 async def spotify_get_json(url: str, access_token: str) -> dict:
+    cached = await spotify_request_control.cached_catalogue(db, url)
+    if cached is not None:
+        return cached
+    await spotify_request_control.pace(db)
     def _send():
         request = UrlRequest(url, headers={"Authorization": f"Bearer {access_token}"}, method="GET")
         with urlopen(request, timeout=30) as response:
             return json.loads(response.read().decode("utf-8"))
 
     try:
-        return await asyncio.to_thread(_send)
+        result = await asyncio.to_thread(_send)
+        await spotify_request_control.cache_catalogue(db, url, result)
+        return result
     except HTTPError as exc:
+        if exc.code == 429:
+            await spotify_request_control.rate_limited(db, exc.headers)
         body = exc.read().decode("utf-8", errors="ignore")
         logger.error(f"Spotify GET failed ({url}): {exc.code} {body}")
         detail = "Spotify request failed"
@@ -7897,6 +8058,7 @@ async def spotify_get_json(url: str, access_token: str) -> dict:
 
 
 async def spotify_put(url: str, access_token: str) -> None:
+    await spotify_request_control.pace(db)
     def _send():
         request = UrlRequest(url, data=b"", headers={"Authorization": f"Bearer {access_token}"}, method="PUT")
         with urlopen(request, timeout=30) as _response:
@@ -7905,6 +8067,8 @@ async def spotify_put(url: str, access_token: str) -> None:
     try:
         await asyncio.to_thread(_send)
     except HTTPError as exc:
+        if exc.code == 429:
+            await spotify_request_control.rate_limited(db, exc.headers)
         body = exc.read().decode("utf-8", errors="ignore")
         logger.error(f"Spotify PUT failed ({url}): {exc.code} {body}")
         raise HTTPException(status_code=502, detail="Spotify save failed")
@@ -7936,15 +8100,25 @@ async def spotify_refresh_access_token(refresh_token: str) -> dict:
     )
 
 
+_spotify_app_token_cache = {}
+_spotify_app_token_lock = asyncio.Lock()
+
+
 async def spotify_get_app_access_token() -> Optional[str]:
     if not spotify_is_configured():
         return None
-    token_payload = await spotify_post_form(
-        "https://accounts.spotify.com/api/token",
-        {"grant_type": "client_credentials"},
-        auth_basic=True,
-    )
-    return token_payload.get("access_token")
+    async with _spotify_app_token_lock:
+        if _spotify_app_token_cache.get('expires_at', 0) > time.monotonic():
+            return _spotify_app_token_cache.get('token')
+        token_payload = await spotify_post_form(
+            "https://accounts.spotify.com/api/token",
+            {"grant_type": "client_credentials"},
+            auth_basic=True,
+        )
+        token = token_payload.get('access_token')
+        if token:
+            _spotify_app_token_cache.update(token=token, expires_at=time.monotonic() + max(0, int(token_payload.get('expires_in') or 3600) - 60))
+        return token
 
 
 def apple_music_is_configured() -> bool:
@@ -8624,9 +8798,21 @@ async def attempt_spotify_presaves_for_release(release: dict) -> dict:
     if not spotify_is_configured():
         return {"configured": False, "album_found": False, "saved_count": 0}
 
-    album = await spotify_find_album_by_upc(release.get("upc"))
+    if not release.get("release_date") or not is_release_live_by_date(release["release_date"]):
+        return {"configured": True, "album_found": False, "saved_count": 0}
+    known_links = build_platform_links(release)
+    if release.get("trb_presave_campaign_id"):
+        campaign = await db.presave_campaigns.find_one(
+            {"id": release["trb_presave_campaign_id"], "active": True}, {"platform_links": 1}
+        )
+        known_links = {**known_links, **((campaign or {}).get("platform_links") or {})}
+    target = presave_campaigns.spotify_target(known_links.get("spotify"))
+    if not target and not presave_campaigns.campaign_needs_store_discovery(release, known_links):
+        return {"configured": True, "album_found": False, "saved_count": 0}
+    album = {"id": target["id"], "url": known_links["spotify"]} if target else await spotify_find_album_by_upc(release.get("upc"))
     if not album or not album.get("id"):
         return {"configured": True, "album_found": False, "saved_count": 0}
+    spotify_uri = target["uri"] if target else f"spotify:album:{album['id']}"
 
     if album.get("url") and not release.get("spotify_release_url"):
         await db.releases.update_one(
@@ -8643,6 +8829,8 @@ async def attempt_spotify_presaves_for_release(release: dict) -> dict:
             "release_id": release["id"],
             "spotify_refresh_token": {"$exists": True, "$ne": None},
             "spotify_saved_at": {"$exists": False},
+            "spotify_reconnect_required": {"$ne": True},
+            "$or": [{"spotify_next_attempt_at": {"$exists": False}}, {"spotify_next_attempt_at": {"$lte": datetime.now(timezone.utc).isoformat()}}],
         },
         {"_id": 0}
     ).to_list(1000)
@@ -8658,7 +8846,7 @@ async def attempt_spotify_presaves_for_release(release: dict) -> dict:
             if not access_token:
                 continue
             await spotify_put(
-                f"https://api.spotify.com/v1/me/albums?ids={quote_plus(album['id'])}",
+                f"https://api.spotify.com/v1/me/library?{urlencode({'uris': spotify_uri})}",
                 access_token,
             )
             await db.pre_save_signups.update_one(
@@ -8671,11 +8859,16 @@ async def attempt_spotify_presaves_for_release(release: dict) -> dict:
             )
             saved_count += 1
         except Exception as exc:
-            logger.error(f"Failed Spotify pre-save for signup {signup.get('id')}: {exc}")
-            await db.pre_save_signups.update_one(
-                {"id": signup["id"]},
-                {"$set": {"spotify_save_error": str(exc), "spotify_save_attempted_at": datetime.now(timezone.utc).isoformat()}},
-            )
+            reason = str(getattr(exc, "detail", "")).lower()
+            reconnect = any(marker in reason for marker in ("invalid client", "invalid_client", "invalid_grant", "refresh token revoked", "refresh token expired"))
+            fields = {
+                "spotify_save_error": "Spotify connection needs to be renewed." if reconnect else "Spotify save failed; scheduled to retry.",
+                "spotify_save_attempted_at": datetime.now(timezone.utc).isoformat(),
+                "spotify_next_attempt_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+            }
+            if reconnect:
+                fields["spotify_reconnect_required"] = True
+            await db.pre_save_signups.update_one({"id": signup["id"]}, {"$set": fields})
 
     return {"configured": True, "album_found": True, "saved_count": saved_count, "album_url": album.get("url")}
 
@@ -9815,6 +10008,7 @@ async def get_label_bank_scope_users(user: dict) -> list[dict]:
         "artist_name": 1,
         "bank_balance": 1,
         "wallet_balance": 1,
+        "bank_reset_at": 1,
     }
     scope_users = []
     seen_ids = set()
@@ -9858,6 +10052,14 @@ def filter_bank_scope_earning_users(scope_users: List[dict]) -> list[dict]:
     ]
     return earning_users or scope_users
 
+
+def filter_bank_entries_after_reset(entries: List[dict], scope_users: List[dict]) -> list[dict]:
+    reset_by_user = {str(member.get("_id")): str(member.get("bank_reset_at") or "") for member in scope_users}
+    return [
+        entry for entry in entries
+        if not reset_by_user.get(str(entry.get("user_id")))
+        or str(entry.get("created_at") or "") > reset_by_user[str(entry.get("user_id"))]
+    ]
 
 def summarize_bank_transactions(transactions: List[dict]) -> dict:
     net_income = 0.0
@@ -10005,7 +10207,7 @@ async def build_monthly_bank_statement_rows(user: dict, period: Optional[str] = 
             scope_users = filter_bank_scope_earning_users(scoped_users)
 
     scope_user_ids = collect_scope_user_identifiers(scope_users)
-    transactions = await _load_bank_statement_transactions(scope_user_ids)
+    transactions = filter_bank_entries_after_reset(await _load_bank_statement_transactions(scope_user_ids), scope_users)
 
     filtered_transactions = [entry for entry in transactions if _transaction_matches_statement_period(entry, statement_period)]
     pending_withdrawals = await db.withdrawals.find({"user_id": {"$in": scope_user_ids}, "status": "pending"}, {"_id": 0}).to_list(500)
@@ -10066,7 +10268,7 @@ async def build_team_artist_bank_breakdown(user: dict) -> tuple[list[dict], dict
     scope_users = filter_bank_scope_earning_users(scope_users)
 
     member_ids = collect_scope_user_identifiers(scope_users)
-    transactions = await _load_bank_statement_transactions(member_ids)
+    transactions = filter_bank_entries_after_reset(await _load_bank_statement_transactions(member_ids), scope_users)
     withdrawals = await db.withdrawals.find(
         {"user_id": {"$in": member_ids}},
         {"_id": 0, "user_id": 1, "amount": 1, "status": 1},
@@ -10594,6 +10796,7 @@ def preserve_existing_track_audio_metadata(
         "audio_original_filename",
         "audio_size_bytes",
         "audio_uploaded_at",
+        "lyrics_transcription",
         "atmos_audio_path",
         "atmos_audio_url",
         "atmos_audio_uploaded",
@@ -10783,6 +10986,7 @@ def release_update_is_split_only(update_dict: dict, existing_release: dict) -> b
 
 
 SERVER_OWNED_RELEASE_UPDATE_FIELDS = {
+    "auto_review", "auto_review_history", "auto_review_manual_hold", "auto_review_hold_by",
     "admin_priority",
     "approved_at",
     "approved_by",
@@ -11041,6 +11245,8 @@ def normalize_release_asset_mutation_status(value: Any) -> str:
 
 def require_release_primary_assets_mutable(release: dict) -> None:
     """Keep submitted artwork and stereo masters immutable until review returns them for fixes."""
+    if release.get("provider_edit_original_status"):
+        raise HTTPException(status_code=409, detail="Existing-release updates preserve the delivered artwork and audio. Contact support for an asset change.")
     status = normalize_release_asset_mutation_status(release.get("status"))
     if status in PRIMARY_ASSET_MUTABLE_RELEASE_STATUSES:
         return
@@ -11160,7 +11366,7 @@ async def send_release_share_link_email(to_email: str, release: dict) -> None:
     release_title = release.get("title", "Your release")
     artist_names = ", ".join(extract_artist_names(release)) or "your artist profile"
     release_urls = build_release_urls(release)
-    smart_link_url = release_urls.get("smart_link_url") or f"{FRONTEND_URL}/s/{release.get('promo_slug') or release.get('id')}"
+    smart_link_url = release_urls.get("smart_link_url") or f"{FRONTEND_URL}/pre-save/{release.get('promo_slug') or release.get('id')}"
     subject = f"Your Smart Link Is Ready: {release_title}"
     html = f"""
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
@@ -11324,7 +11530,7 @@ async def send_release_live_email(to_email: str, release: dict) -> None:
     release_title = release.get("title", "Your release")
     artist_names = ", ".join(extract_artist_names(release)) or "your artist profile"
     release_urls = build_release_urls(release)
-    smart_link_url = release_urls.get("smart_link_url") or f"{FRONTEND_URL}/s/{release.get('promo_slug') or release.get('id')}"
+    smart_link_url = release_urls.get("smart_link_url") or f"{FRONTEND_URL}/pre-save/{release.get('promo_slug') or release.get('id')}"
     spotify_url = (release.get("spotify_release_url") or "").strip()
     primary_url = spotify_url or smart_link_url
     primary_label = "Open on Spotify" if spotify_url else "Open the release"
@@ -13139,6 +13345,21 @@ def normalize_bio_social_links(value: Optional[dict]) -> dict:
     return normalized
 
 
+BIO_LINK_DESIGN_DEFAULTS = {
+    "theme": "midnight", "font": "modern", "button_style": "rounded",
+    "background_image_url": None, "signup_enabled": True,
+    "signup_title": "Stay in the loop",
+    "signup_description": "New music and updates, straight from me.",
+}
+
+
+def validate_bio_image_url(value: Optional[str]) -> Optional[str]:
+    url = str(value or "").strip()
+    if url and not (url.startswith("/uploads/bio-links/") or (is_supported_external_url(url) and url.startswith("https://"))):
+        raise HTTPException(status_code=400, detail="Bio Link images must use a secure image URL")
+    return url or None
+
+
 async def serialize_bio_link_profile(profile: dict, *, public: bool = False) -> dict:
     serialized = dict(profile)
     serialized.pop("_id", None)
@@ -13148,6 +13369,9 @@ async def serialize_bio_link_profile(profile: dict, *, public: bool = False) -> 
     serialized["public_url"] = f"{FRONTEND_URL}/@{serialized['slug']}"
     serialized["active"] = bool(serialized.get("active", False))
     serialized["social_links"] = serialized.get("social_links") or {}
+    for key, default in BIO_LINK_DESIGN_DEFAULTS.items():
+        if serialized.get(key) is None:
+            serialized[key] = default
     resolved_links = []
     for position, raw_link in enumerate(serialized.get("links") or []):
         link = dict(raw_link)
@@ -13159,8 +13383,9 @@ async def serialize_bio_link_profile(profile: dict, *, public: bool = False) -> 
             if not release:
                 continue
             link.update({
+                "title_override": bool(link.get("title")),
                 "title": link.get("title") or release.get("title") or "Untitled release",
-                "url": build_release_urls(release)["smart_link_url"],
+                "url": build_release_urls(release)["pre_save_url" if link.get("destination") == "presave" else "smart_link_url"],
                 "artwork_url": get_release_public_artwork_url(release),
                 "release_date": release.get("release_date"),
             })
@@ -19241,15 +19466,31 @@ async def run_automated_release_preflight(release: dict) -> dict:
     }
 
 
-async def run_automated_release_delivery_pipeline(release_id: str) -> None:
+async def run_automated_release_delivery_pipeline(release_id: str, *, enabled_by_auto_review: bool = False) -> None:
     """Prepare and publish an approved release through the existing locked API workflow."""
-    if not AUTOMATED_RELEASE_DELIVERY_ENABLED:
+    if not AUTOMATED_RELEASE_DELIVERY_ENABLED and not enabled_by_auto_review:
         return
 
     release = await db.releases.find_one({"id": release_id}, {"_id": 0})
     if not release or not is_release_waiting_in_admin_export_queue(release):
         return
 
+    if requires_existing_release_update(release) or has_active_approved_release_edit(release):
+        await db.releases.update_one(
+            toolost_release_unlocked_query(release_id),
+            {"$set": {"automated_delivery_status": "manual_edit_required", "automated_delivery_error": None}},
+        )
+        return
+
+    if enabled_by_auto_review:
+        config = await release_auto_review.settings(sys.modules[__name__])
+        review = release.get("auto_review") or {}
+        if (config["mode"] != "automatic" or not config["submission_enabled"]
+                or review.get("action") != "approved"
+                or review.get("source_fingerprint") != release_auto_review.source_fingerprint(sys.modules[__name__], release)):
+            return
+    if release.get("automated_delivery_status") in {"sending", "submitted", "export_failed"}:
+        return
     preflight = await run_automated_release_preflight(release)
     now = datetime.now(timezone.utc).isoformat()
     if not preflight["passed"]:
@@ -19270,8 +19511,10 @@ async def run_automated_release_delivery_pipeline(release_id: str) -> None:
         return
     attempt = attempts + 1
     system_actor = automated_release_system_actor()
-    await db.releases.update_one(
-        {"id": release_id, **admin_export_pending_query()},
+    claim = await db.releases.update_one(
+        {"id": release_id, **admin_export_pending_query(), "updated_at": release.get("updated_at"),
+         "automated_delivery_status": release.get("automated_delivery_status"),
+         "automated_delivery_attempts": release.get("automated_delivery_attempts")},
         {"$set": {
             "automated_delivery_status": "sending",
             "automated_delivery_reasons": [],
@@ -19281,6 +19524,9 @@ async def run_automated_release_delivery_pipeline(release_id: str) -> None:
             "updated_at": now,
         }},
     )
+
+    if not claim.matched_count:
+        return
 
     class AutomationRequest:
         def __init__(self, user):
@@ -19329,119 +19575,10 @@ async def run_automated_release_delivery_pipeline(release_id: str) -> None:
         logger.exception("Automated delivery failed for %s; release remains in export queue: %s", release_id, detail)
 
 
-async def maybe_auto_approve_music_queue_release(release_id: str) -> bool:
-    """Approve only fully cleared music uploads; uncertainty remains in the admin queue."""
-    if not MUSIC_QUEUE_AUTO_APPROVAL_ENABLED:
-        return False
-
-    release = await db.releases.find_one({"id": release_id})
-    if not release or is_video_distribution_release(release):
-        return False
-    if release.get("toolost_sandbox_test") or release.get("owner_approval_required"):
-        return False
-    if (release.get("status") or "").strip().lower() != "pending":
-        return False
-    if (release.get("moderation_status") or "").strip().upper() != "CLEARED":
-        return False
-    if cover_song_license_requires_payment(release):
-        return False
-    if (release.get("verification_status") or "").strip().lower() in {"requested", "responded", "internal_review"}:
-        return False
-
-    scan_decision = ((release.get("moderation_details") or {}).get("scan_decision") or {})
-    confidence = float(scan_decision.get("confidence") or 0.0)
-    sources_checked = {
-        str(source).strip().lower()
-        for source in (scan_decision.get("sources_checked") or [])
-        if str(source).strip()
-    }
-    if (scan_decision.get("scan_status") or "").strip().lower() != "auto_cleared":
-        return False
-    if confidence < MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD or len(sources_checked) < MODERATION_AUTO_CLEAR_MIN_SOURCES:
-        return False
-
-    approved_at = datetime.now(timezone.utc).isoformat()
-    system_actor = {"_id": "system:music-moderation", "name": "TRB Music Safety Engine", "role": "system"}
-    approval_fields = {
-        "status": "approved",
-        "edit_pending_review": False,
-        "approved_by": system_actor["_id"],
-        "approved_at": approved_at,
-        "approval_override": False,
-        "verification_approval_override": False,
-        "auto_approved": True,
-        "auto_approval_source": "music_moderation_pipeline",
-        "auto_approval_confidence": round(confidence, 4),
-        "auto_approval_threshold": MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD,
-        "updated_at": approved_at,
-    }
-    approval_result = await db.releases.update_one(
-        toolost_release_unlocked_query(
-            release_id,
-            {"status": "pending", "moderation_status": "CLEARED"},
-        ),
-        {
-            "$set": approval_fields,
-            "$push": {"moderation_history": {
-                "status": "approved",
-                "reason": f"Automatically approved after all music checks passed at {confidence * 100:.0f}% confidence.",
-                "checked_at": approved_at,
-                "approval_override": False,
-                "auto_approved": True,
-                "confidence": round(confidence, 4),
-                "threshold": MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD,
-                "sources_checked": sorted(sources_checked),
-            }},
-        },
-    )
-    if not toolost_safe_release_mutation_matched(approval_result):
-        return False
-
-    approved_release = {**release, **approval_fields}
-    try:
-        internal_catalog_result = await _store_internal_approved_catalog_entries(approved_release)
-        if internal_catalog_result.get("available") is False:
-            logger.warning("Internal approved catalog unavailable while auto-approving %s: %s", release_id, internal_catalog_result.get("reason"))
-        asyncio.create_task(_store_chromaprint_catalog_entries_background(approved_release))
-        await ensure_release_in_store(approved_release, source="release_auto_approved", actor=system_actor)
-        await log_activity_event(
-            action="release_auto_approved",
-            message=f'Automatically approved "{release.get("title", "Untitled Release")}" after music moderation cleared at {confidence * 100:.0f}% confidence.',
-            actor=system_actor,
-            release=approved_release,
-            metadata={"confidence": round(confidence, 4), "threshold": MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD},
-        )
-        release_owner = await get_release_owner(release)
-        if release_owner and release_owner.get("email"):
-            await send_notification_email(
-                to_email=release_owner["email"],
-                subject=f"Release Approved: {release.get('title', 'Your release')}",
-                html=f"""
-                <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
-                    <h2 style="color: #ffffff; margin: 0 0 12px 0;">Your Release Was Approved</h2>
-                    <p style="color: #9ca3af; font-size: 14px;"><strong>{release.get('title', 'Untitled Release')}</strong> passed the automated music review and is ready for the next step.</p>
-                </div>
-                """,
-            )
-            await create_user_notification(
-                user_id=str(release_owner.get("_id") or "") or None,
-                user_email=release_owner["email"],
-                title=f'Release approved: {release.get("title", "Your release")}',
-                body='Your release passed the automated music review and is ready for the next step.',
-                notification_type="release_approved",
-                link="/music",
-                metadata={"release_id": release_id, "auto_approved": True, "confidence": round(confidence, 4)},
-            )
-        if AUTOMATED_RELEASE_DELIVERY_ENABLED:
-            asyncio.create_task(run_automated_release_delivery_pipeline(release_id))
-    except Exception as exc:
-        logger.exception("Post-approval processing failed for automatically approved release %s: %s", release_id, exc)
-    return True
-
-
 async def run_release_moderation_pipeline(release_id: str):
     try:
         release = await db.releases.find_one({"id": release_id})
+        scan_source_fingerprint = release_auto_review.source_fingerprint(sys.modules[__name__], release) if release else None
         if release and is_video_distribution_release(release):
             await run_video_distribution_moderation_pipeline(release_id)
             return
@@ -19663,6 +19800,7 @@ async def run_release_moderation_pipeline(release_id: str):
             return
 
         moderation_details = {
+            "auto_review_source_fingerprint": scan_source_fingerprint,
             "levenshtein": levenshtein_result,
             "free_ai": first_free_ai_result,
             "audio_qc": first_audio_qc_result,
@@ -19688,14 +19826,18 @@ async def run_release_moderation_pipeline(release_id: str):
             audio_scan_decision["reason"],
             moderation_details,
         )
-        # Automatic approval is intentionally disabled. A cleared moderation result
-        # must remain available for an authorized staff member to approve manually.
         if cleared:
-            logger.info("Release %s cleared by moderation and held for manual staff approval", release_id)
+            logger.info("Release %s cleared by moderation and held in Staff Queue for approval", release_id)
     except Exception as e:
         logger.error(f"Moderation pipeline failed for {release_id}: {e}")
         await log_scan_health_issue(release_id, f"Moderation pipeline failed: {e}")
         await set_release_moderation_state(release_id, "FAILED", "Moderation pipeline error.", {"error": str(e)})
+
+    finally:
+        try:
+            await release_auto_review.run(sys.modules[__name__], release_id)
+        except Exception:
+            logger.exception("Auto Review could not finish for %s; retained for staff review", release_id)
 
 
 async def run_video_distribution_moderation_pipeline(release_id: str):
@@ -19812,6 +19954,7 @@ async def send_notification_email(
     to_email: str,
     subject: str,
     html: str,
+    text: Optional[str] = None,
     reply_to_email: Optional[str] = None,
     include_standard_footer: bool = True,
     from_email: Optional[str] = None,
@@ -19839,6 +19982,8 @@ async def send_notification_email(
             "subject": subject,
             "html": full_html,
         }
+        if text:
+            params["text"] = text
         if normalized_reply_to:
             params["reply_to"] = normalized_reply_to
         if headers:
@@ -19872,7 +20017,7 @@ async def send_notification_email(
         for header_name, header_value in (headers or {}).items():
             if "\r" not in str(header_name) + str(header_value) and "\n" not in str(header_name) + str(header_value):
                 message[str(header_name)] = str(header_value)
-        message.set_content("HTML email available in supported clients.")
+        message.set_content(text or "HTML email available in supported clients.")
         message.add_alternative(full_html, subtype="html")
 
         def _send_smtp():
@@ -19900,6 +20045,8 @@ async def send_notification_email(
             "subject": subject,
             "html": full_html
         }
+        if text:
+            params["text"] = text
         if normalized_reply_to:
             params["reply_to"] = normalized_reply_to
         if headers:
@@ -19973,6 +20120,7 @@ async def send_lifecycle_email_once(
     message: str,
     category: Optional[str],
     essential: bool = False,
+    require_reservation: bool = False,
     action_label: Optional[str] = None,
     action_url: Optional[str] = None,
     details: Optional[List[tuple[str, str]]] = None,
@@ -19994,15 +20142,24 @@ async def send_lifecycle_email_once(
         "created_at": utc_now().isoformat(),
     }
     delivery_events = getattr(db, "email_delivery_events", None)
+    if require_reservation and delivery_events is None:
+        return {"sent": False, "reason": "reservation_unavailable"}
     if delivery_events is not None:
         try:
             await delivery_events.insert_one(event_doc)
         except DuplicateKeyError:
+            if require_reservation:
+                existing = await delivery_events.find_one({"_id": normalized_key})
+                if existing and existing.get("status") == "sent":
+                    return {"sent": False, "reason": "already_sent"}
             return {"sent": False, "reason": "already_sent_or_processing"}
         except Exception as exc:
             logger.warning("Could not reserve lifecycle email event %s: %s", event_key, exc)
+            if require_reservation:
+                return {"sent": False, "reason": "reservation_unavailable"}
             delivery_events = None
 
+    accepted = False
     try:
         result = await send_notification_email(
             to_email,
@@ -20017,6 +20174,7 @@ async def send_lifecycle_email_once(
         )
         if not result:
             raise RuntimeError("Email delivery is not configured or the provider rejected the message")
+        accepted = True
         if delivery_events is not None:
             await delivery_events.update_one(
                 {"_id": normalized_key},
@@ -20024,7 +20182,8 @@ async def send_lifecycle_email_once(
             )
         return {"sent": True}
     except Exception as exc:
-        if delivery_events is not None:
+        # Keep an ambiguous accepted send reserved; retrying it could duplicate mail.
+        if delivery_events is not None and not (require_reservation and accepted):
             await delivery_events.delete_one({"_id": normalized_key})
         logger.warning("Lifecycle email %s failed for %s: %s", event_key, to_email, exc)
         return {"sent": False, "reason": "delivery_failed", "error": str(exc)}
@@ -21097,6 +21256,7 @@ async def send_payment_receipt_email_for_transaction(transaction: dict) -> Optio
 
 def render_marketing_broadcast_html(subject: str, body: str) -> str:
     subject_html = escape(subject)
+    preferences_url = escape(f"{FRONTEND_URL}/privacy-center", quote=True)
     paragraphs = []
     for block in (body or "").split("\n\n"):
         cleaned = block.strip()
@@ -21118,7 +21278,7 @@ def render_marketing_broadcast_html(subject: str, body: str) -> str:
             <div style="margin-top:28px;padding-top:20px;border-top:1px solid #222222;">
                 <p style="color:#6b7280;font-size:12px;line-height:1.6;margin:0;">
                     You are receiving this email because your account is registered with The Record Base.
-                    If you need to update your preferences, contact the team directly.
+                    <a href="{preferences_url}" style="color:#93c5fd;">Manage your email preferences</a>.
                 </p>
             </div>
         </div>
@@ -21130,18 +21290,23 @@ async def get_marketing_broadcast_recipients(recipient_scope: str = "all_users")
     if recipient_scope != "all_users":
         raise HTTPException(status_code=400, detail="Invalid recipient scope")
 
-    users = await db.users.find({}, {"email": 1, "banned_at": 1}).to_list(5000)
-    recipients = []
-    seen = set()
+    users = await db.users.find({}, {
+        "email": 1, "banned_at": 1, "is_demo_account": 1,
+        "privacy_marketing_emails": 1, "marketing_unsubscribed_at": 1,
+    }).to_list(None)
+    suppressions = await db.marketing_email_suppressions.find({}, {"email": 1}).to_list(None)
+    suppressed = {(entry.get("email") or "").strip().lower() for entry in suppressions}
+    recipients = {}
     for user in users:
         email = (user.get("email") or "").strip().lower()
-        if not email or email in seen:
+        if not email:
             continue
-        if user.get("banned_at"):
+        if user.get("privacy_marketing_emails") is False or user.get("marketing_unsubscribed_at"):
+            suppressed.add(email)
+        if user.get("banned_at") or user.get("is_demo_account"):
             continue
-        seen.add(email)
-        recipients.append(email)
-    return recipients
+        recipients[email] = None
+    return [email for email in recipients if email not in suppressed]
 
 
 def is_email_delivery_configured() -> bool:
@@ -23580,6 +23745,9 @@ async def serialize_auth_user(user: dict) -> dict:
         "active_paid_plan": subscription.get("plan") if subscription else user.get("active_paid_plan"),
         "has_paid_subscription": bool(subscription) or bool(user.get("has_paid_subscription")),
         "subscription_expires_at": subscription.get("expires_at") if subscription else user.get("subscription_expires_at"),
+        "subscription_status": user.get("subscription_status"),
+        "subscription_cancel_at_period_end": bool(user.get("subscription_cancel_at_period_end")),
+        "subscription_current_period_end": user.get("subscription_current_period_end"),
         "bio_links_enabled": has_bio_links_access({
             **user,
             "active_paid_plan": subscription.get("plan") if subscription else user.get("active_paid_plan"),
@@ -24961,26 +25129,27 @@ async def get_active_paid_subscription(user: dict) -> Optional[dict]:
     user_plan = (user.get("active_paid_plan") or user.get("plan") or "").strip().lower()
     user_subscription_status = (user.get("subscription_status") or "").strip().lower()
     user_subscription_period_end = parse_iso_datetime(user.get("subscription_current_period_end"))
+    if user_subscription_status == "canceling" and not user_subscription_period_end:
+        user_subscription_period_end = parse_iso_datetime(user.get("subscription_expires_at"))
     if user_plan in SELF_SERVE_PAID_PLANS and user_subscription_status in {"active", "trialing", "canceling"}:
-        if user_subscription_status == "canceling" and not user_subscription_period_end:
-            return None
-        if not user_subscription_period_end:
+        if not user_subscription_period_end and user_subscription_status != "canceling":
             fallback_days = TRIAL_OFFER_DAYS if user_subscription_status == "trialing" else PAID_SUBSCRIPTION_DAYS
             user_subscription_period_end = datetime.now(timezone.utc) + timedelta(days=fallback_days)
-        if user_subscription_period_end <= datetime.now(timezone.utc) and user_subscription_status != "canceling":
+        if user_subscription_period_end and user_subscription_period_end <= datetime.now(timezone.utc):
             return None
-        supporting_txn = None
-        if not user.get("subscription_id") or not user.get("subscription_session_id"):
-            supporting_txn = await get_recent_paid_subscription_transaction_for_user(user, plan_hint=user_plan)
-        return {
-            "plan": user_plan,
-            "expires_at": user_subscription_period_end.isoformat(),
-            "subscription_id": user.get("subscription_id") or (supporting_txn or {}).get("subscription_id"),
-            "session_id": user.get("subscription_session_id") or (supporting_txn or {}).get("session_id"),
-            "payment_status": user.get("subscription_status"),
-            "subscription_status": user_subscription_status,
-            **({"id": supporting_txn.get("id")} if supporting_txn and supporting_txn.get("id") else {}),
-        }
+        if user_subscription_period_end:
+            supporting_txn = None
+            if not user.get("subscription_id") or not user.get("subscription_session_id"):
+                supporting_txn = await get_recent_paid_subscription_transaction_for_user(user, plan_hint=user_plan)
+            return {
+                "plan": user_plan,
+                "expires_at": user_subscription_period_end.isoformat(),
+                "subscription_id": user.get("subscription_id") or (supporting_txn or {}).get("subscription_id"),
+                "session_id": user.get("subscription_session_id") or (supporting_txn or {}).get("session_id"),
+                "payment_status": user.get("subscription_status"),
+                "subscription_status": user_subscription_status,
+                **({"id": supporting_txn.get("id")} if supporting_txn and supporting_txn.get("id") else {}),
+            }
 
     canceled_at = parse_iso_datetime(user.get("subscription_canceled_at"))
     subscription_status = user_subscription_status
@@ -25189,8 +25358,9 @@ async def update_billing_state_from_stripe_status(
             "subscription_canceled_reason": "Canceled in Stripe",
             "subscription_canceled_by": None,
             "subscription_cancel_at_period_end": True,
-            "subscription_current_period_end": current_period_end_value,
         })
+        if current_period_end_value:
+            user_update["subscription_current_period_end"] = current_period_end_value
         if txn:
             txn_update.update({
                 "subscription_status": "canceling",
@@ -25198,8 +25368,9 @@ async def update_billing_state_from_stripe_status(
                 "subscription_canceled_reason": "Canceled in Stripe",
                 "subscription_canceled_by": None,
                 "subscription_cancel_at_period_end": True,
-                "subscription_current_period_end": current_period_end_value,
             })
+            if current_period_end_value:
+                txn_update["subscription_current_period_end"] = current_period_end_value
     elif normalized_stripe_status in {"active", "trialing"}:
         user_update.update({
             "subscription_status": "active" if normalized_stripe_status == "active" else "trialing",
@@ -25327,7 +25498,7 @@ async def sync_user_subscription_from_stripe_event(event: dict) -> Optional[dict
         return txn
 
     now = datetime.now(timezone.utc).isoformat()
-    current_period_end = parse_stripe_timestamp(data_object.get("current_period_end"))
+    current_period_end = get_stripe_subscription_period_end(data_object)
     if not current_period_end and event_type.startswith("invoice"):
         invoice_lines = data_object.get("lines") if isinstance(data_object.get("lines"), dict) else {}
         if isinstance(invoice_lines, dict):
@@ -25926,6 +26097,19 @@ def get_stripe_object_field(value, field_name: str):
     if isinstance(value, dict):
         return value.get(field_name)
     return getattr(value, field_name, None)
+
+
+def get_stripe_subscription_period_end(subscription) -> Optional[datetime]:
+    for field in ("current_period_end", "cancel_at"):
+        period_end = parse_stripe_timestamp(get_stripe_object_field(subscription, field))
+        if period_end:
+            return period_end
+    items = get_stripe_object_field(subscription, "items")
+    for item in get_stripe_object_field(items, "data") or []:
+        period_end = parse_stripe_timestamp(get_stripe_object_field(item, "current_period_end"))
+        if period_end:
+            return period_end
+    return None
 
 
 async def get_checkout_session_payment_intent_id(session_id: str) -> Optional[str]:
@@ -26683,7 +26867,7 @@ async def cancel_paid_subscription_at_period_end_for_user(user: dict, reason: Op
         raise HTTPException(status_code=502, detail=f"Stripe cancellation failed: {exc}") from exc
 
     canceled_at = parse_stripe_timestamp(get_stripe_object_field(subscription, "canceled_at"))
-    current_period_end = parse_stripe_timestamp(get_stripe_object_field(subscription, "current_period_end"))
+    current_period_end = get_stripe_subscription_period_end(subscription) or parse_iso_datetime(user.get("subscription_current_period_end"))
     subscription_status = (get_stripe_object_field(subscription, "status") or current_subscription.get("subscription_status") or "active").strip().lower()
     cancel_reason = (reason or "").strip() or "Canceled by user from account settings"
 
@@ -26717,7 +26901,7 @@ async def cancel_paid_subscription_at_period_end_for_user(user: dict, reason: Op
         "session_id": resolved_session_id,
         "canceled_at": canceled_at.isoformat() if canceled_at else None,
         "reason": cancel_reason,
-        "current_period_end": current_period_end.isoformat() if current_period_end else None,
+        "current_period_end": current_period_end.isoformat() if current_period_end else user.get("subscription_current_period_end"),
         "previous_plan": plan,
     }
 
@@ -26782,6 +26966,16 @@ ADMIN_PANEL_ROLE_ACCESS = {
     "needs_attention": {"owner", "coo", "cao", "aceo", "acoo", "cro", "cco", "admin", "qc_officer", "support_agent"},
     "artist_awards": {"owner", "coo", "cao", "aceo", "acoo", "cmo", "cro", "admin"},
     "social": {"owner", "coo", "cao", "aceo", "acoo", "cmo", "cro", "cco", "admin", "qc_officer", "support_agent"},
+    "distrogrid_overview": {"owner", "coo", "cao", "aceo", "acoo", "cto", "cfo", "cro", "admin", "qc_officer", "support_agent"},
+    "distrogrid_applications": {"owner", "coo", "cao", "aceo", "acoo", "cro", "admin", "support_agent"},
+    "distrogrid_tenants": {"owner", "coo", "cao", "aceo", "acoo", "cto", "cro", "admin"},
+    "distrogrid_release_ops": {"owner", "coo", "cao", "aceo", "acoo", "cro", "admin", "qc_officer"},
+    "distrogrid_developer": {"owner", "coo", "cao", "aceo", "acoo", "cto", "admin"},
+    "distrogrid_pricing": {"owner", "coo", "aceo", "acoo", "cfo"},
+    "distrogrid_billing": {"owner", "coo", "aceo", "acoo", "cfo", "admin"},
+    "distrogrid_domains": {"owner", "coo", "cao", "aceo", "acoo", "cto", "admin"},
+    "distrogrid_royalties": {"owner", "coo", "aceo", "acoo", "cfo", "admin"},
+    "distrogrid_audit": {"owner", "coo", "cao", "aceo", "acoo", "cto"},
 }
 
 ADMIN_PANEL_KEYS = set(ADMIN_PANEL_ROLE_ACCESS.keys())
@@ -27125,6 +27319,7 @@ class UserRegister(BaseModel):
     guardian_name: Optional[str] = None
     guardian_agreement: Optional[bool] = False
     agreement_version: Optional[str] = None
+    agreement_sha256: Optional[str] = None
     signup_intent_source: Optional[str] = None
     signup_intent_plan: Optional[str] = None
     signup_intent_promo_code: Optional[str] = None
@@ -29303,6 +29498,12 @@ async def log_legal_consent(*, user_id: str, email: str, request: Request, accep
         "dob": dob,
         "guardian_name": guardian_name,
     }
+    if accepted_terms == CURRENT_AGREEMENT_TERMS_KEY:
+        consent_doc.update({
+            "agreement_version_accepted": CURRENT_AGREEMENT_VERSION,
+            "agreement_sha256": CURRENT_AGREEMENT_SHA256,
+            "agreement_text": CURRENT_AGREEMENT_TEXT,
+        })
     await db.legal_consents.insert_one(consent_doc)
 
 
@@ -29745,6 +29946,7 @@ class PreSaveSignupCreate(BaseModel):
 
 class SpotifyPreSaveStartCreate(BaseModel):
     email: EmailStr
+    consent: bool = False
 
 
 class AdminPreSaveLinkUpdate(BaseModel):
@@ -30416,24 +30618,16 @@ def normalize_risk_strike_category(value: Optional[str]) -> str:
 
 def get_risk_strike_policy(strike_number: int, category: str, paid_botting_confirmed: bool = False) -> dict:
     enforcement_tier = min(max(int(strike_number or 1), 1), 3)
-    fee_amount = 0.0
+    fee_amount = 50.0
     ban_days = 0
-    action_label = "Warning"
-
-    if enforcement_tier == 2:
-        ban_days = 3
-        action_label = "3 day ban"
-    elif enforcement_tier >= 3:
-        ban_days = 7
-        action_label = "7 day ban"
-
-    if category == "streaming_bots" and paid_botting_confirmed and enforcement_tier >= 2:
-        fee_amount = 100.0
+    investigation_required = enforcement_tier >= 2
+    action_label = "Investigation opened" if investigation_required else "Takedown fee applied"
 
     return {
         "enforcement_tier": enforcement_tier,
         "fee_amount": fee_amount,
         "ban_days": ban_days,
+        "investigation_required": investigation_required,
         "action_label": action_label,
     }
 
@@ -32382,11 +32576,16 @@ class ArtistSiteUpdate(BaseModel):
 
 class BioLinkBlockInput(BaseModel):
     id: Optional[str] = None
-    type: str = Field(default="custom", pattern="^(custom|release)$")
+    type: str = Field(default="custom", pattern="^(custom|release|heading)$")
     title: Optional[str] = Field(default=None, max_length=120)
     url: Optional[str] = Field(default=None, max_length=2000)
     release_id: Optional[str] = Field(default=None, max_length=120)
     active: bool = True
+    featured: bool = False
+    subtitle: Optional[str] = Field(default=None, max_length=160)
+    artwork_url: Optional[str] = Field(default=None, max_length=2000)
+    cta_label: Optional[str] = Field(default=None, max_length=40)
+    destination: str = Field(default="smartlink", pattern="^(smartlink|presave)$")
 
 
 class BioLinksProfileUpdate(BaseModel):
@@ -32398,6 +32597,13 @@ class BioLinksProfileUpdate(BaseModel):
     social_links: Optional[Dict[str, str]] = None
     links: Optional[List[BioLinkBlockInput]] = Field(default=None, max_length=50)
     active: Optional[bool] = None
+    theme: Optional[str] = Field(default=None, pattern="^(midnight|paper|aurora|sunset)$")
+    font: Optional[str] = Field(default=None, pattern="^(modern|editorial|bold)$")
+    button_style: Optional[str] = Field(default=None, pattern="^(rounded|pill|square)$")
+    background_image_url: Optional[str] = Field(default=None, max_length=2000)
+    signup_enabled: Optional[bool] = None
+    signup_title: Optional[str] = Field(default=None, max_length=80)
+    signup_description: Optional[str] = Field(default=None, max_length=200)
 
 
 class BioLinkSignupRequest(BaseModel):
@@ -32406,6 +32612,7 @@ class BioLinkSignupRequest(BaseModel):
 
 class BioLinkTrackRequest(BaseModel):
     link_id: Optional[str] = Field(default=None, max_length=120)
+    referrer: Optional[str] = Field(default=None, max_length=253)
 
 
 DEFAULT_SITE_STAFF_CARDS = [
@@ -32702,6 +32909,11 @@ class DeveloperApiKeyRevokeRequest(BaseModel):
     reason: Optional[str] = None
 
 
+class AdminDeveloperApiKeyPermissionsUpdate(BaseModel):
+    scopes: List[str]
+    model_config = ConfigDict(extra="forbid")
+
+
 def normalize_developer_api_scopes(scopes: Optional[List[str]]) -> List[str]:
     normalized = []
     for scope in scopes or []:
@@ -32756,7 +32968,7 @@ async def get_developer_api_key_from_request(request: Request, required_scopes: 
     return key_doc
 
 
-async def resolve_developer_api_user(api_key: dict) -> dict:
+async def resolve_developer_api_user(api_key: dict, request: Optional[Request] = None) -> dict:
     user_id = str(api_key.get("user_id") or "").strip()
     contact_email = str(api_key.get("contact_email") or "").strip().lower()
     user = None
@@ -32792,6 +33004,7 @@ async def resolve_developer_api_user(api_key: dict) -> dict:
     user.update(get_user_power_context(user))
     require_api_portal_access(user)
     user["developer_api_context"] = True
+    user["developer_api_mode"] = api_key.get("mode") or "test"
     if user.get("role") in INTERNAL_ROLES:
         user["developer_api_original_role"] = user.get("role")
         user["role"] = "artist"
@@ -32800,9 +33013,28 @@ async def resolve_developer_api_user(api_key: dict) -> dict:
 
 async def set_developer_api_user(request: Request, required_scopes: Optional[List[str]] = None) -> tuple[dict, dict]:
     api_key = await get_developer_api_key_from_request(request, required_scopes)
-    user = await resolve_developer_api_user(api_key)
+    user = await resolve_developer_api_user(api_key, request)
+    if get_user_entitlement_plan(user) in {"label", "api_portal"}:
+        # One atomic allowance per account and UTC calendar month. Enterprise
+        # agreements retain their own capacity instead of inheriting this cap.
+        owner_id = str(get_effective_team_id(user) or user.get("_id") or "")
+        month = datetime.now(timezone.utc).strftime("%Y-%m")
+        try:
+            reservation = await db.developer_api_monthly_usage.update_one(
+                {"_id": f"{owner_id}:{month}", "requests": {"$lt": 100000}},
+                {"$inc": {"requests": 1}, "$setOnInsert": {"user_id": owner_id, "month": month}},
+                upsert=True,
+            )
+        except DuplicateKeyError:
+            raise HTTPException(status_code=429, detail="Monthly API request allowance reached")
+        if not reservation.acknowledged:
+            raise HTTPException(status_code=503, detail="API usage accounting is unavailable")
     request.state.current_user = user
     request.state.developer_api_key = api_key
+    if api_key.get("mode") != "live" and not (
+        request.url.path.startswith("/api/v1/releases") or request.url.path == "/api/v1/account"
+    ):
+        raise HTTPException(status_code=403, detail="Test keys are limited to sandbox releases")
     return user, api_key
 
 
@@ -33059,6 +33291,17 @@ class BankAdjustmentRequest(BaseModel):
     reason: str
 
 
+class ArtistRoyaltyResetRequest(BaseModel):
+    target_user_id: str
+    reason: str
+
+
+class AllArtistRoyaltyResetRequest(BaseModel):
+    reason: str
+    confirmation: Literal["RESET ALL ARTIST ROYALTIES"]
+    batch_id: str
+
+
 class WithdrawalStatusUpdate(BaseModel):
     status: Literal["processing", "failed", "returned", "canceled"]
     reason: Optional[str] = None
@@ -33153,6 +33396,8 @@ _first_release_award_scan_task: Optional[asyncio.Task] = None
 _first_release_award_scan_stop = asyncio.Event()
 _status_monitor_task: Optional[asyncio.Task] = None
 _status_monitor_stop = asyncio.Event()
+_developer_webhook_task: Optional[asyncio.Task] = None
+_developer_webhook_stop = asyncio.Event()
 _release_date_risk_email_task: Optional[asyncio.Task] = None
 _release_date_risk_email_stop = asyncio.Event()
 _chromaprint_reconciliation_cursor: Optional[str] = None
@@ -33188,12 +33433,17 @@ STARTUP_INDEX_SPECS = [
     ("releases", "created_at", {}),
     ("releases", "release_date", {}),
     ("releases", "promo_slug", {}),
+    ("releases", "tracks.lyrics_transcription.status", {"sparse": True}),
     ("releases", [("status", 1), ("updated_at", -1)], {}),
     ("toolost_sandbox_release_copies", [("toolost_sandbox_source_release_id", 1), ("toolost_sandbox_environment", 1)], {"unique": True}),
     ("toolost_oauth_states", "expires_at", {"expireAfterSeconds": 0}),
     ("developer_api_usage_events", "api_key_id", {}),
     ("developer_api_usage_events", "user_id", {}),
     ("developer_api_usage_events", "created_at", {}),
+    ("developer_api_keys", [("account_owner_id", 1), ("mode", 1)], {"unique": True, "partialFilterExpression": {"status": "active", "plan_slot": "label"}}),
+    ("developer_sandbox_releases", [("owner_user_id", 1), ("updated_at", -1)], {}),
+    ("developer_delivery_webhooks", [("owner_user_id", 1), ("active", 1)], {}),
+    ("developer_delivery_webhook_outbox", [("status", 1), ("next_attempt_at", 1)], {}),
     ("google_calendar_connections", "key", {"unique": True}),
     ("google_calendar_oauth_states", "expires_at", {"expireAfterSeconds": 0}),
     ("calendar_bookings", "booking_key", {"unique": True}),
@@ -33232,6 +33482,9 @@ STARTUP_INDEX_SPECS = [
     ("support_access_tokens", "expires_at", {}),
     ("notifications", [("user_id", 1), ("created_at", -1)], {}),
     ("email_delivery_events", [("recipient_email", 1), ("created_at", -1)], {}),
+    ("releases", "provider_edit_history.email_status", {}),
+    ("releases", [("status", 1), ("auto_review.checked_at", 1)], {}),
+    ("releases", "auto_review_history.notification_status", {}),
     ("label_sites", "custom_portal_domain", {}),
     ("artist_profiles", "user_id", {}),
     ("artist_profiles", "public_slug", {}),
@@ -33414,9 +33667,15 @@ def release_background_worker_lock() -> None:
 
 @app.get("/uploads/{category}/{filename:path}")
 async def serve_public_upload(category: str, filename: str):
-    upload_dir = PUBLIC_UPLOAD_DIRECTORIES.get((category or "").strip())
+    category = (category or "").strip()
+    upload_dir = PUBLIC_UPLOAD_DIRECTORIES.get(category)
     if upload_dir is None:
         raise HTTPException(status_code=404, detail="File not found")
+
+    # FFM's image uploader uses this fixed subdirectory of public bio images.
+    if category == "bio-links" and filename.startswith("ffm/"):
+        upload_dir = upload_dir / "ffm"
+        filename = filename[len("ffm/"):]
 
     safe_name = Path(filename).name
     if not safe_name or safe_name != filename or safe_name.startswith("."):
@@ -33454,7 +33713,24 @@ async def serve_public_upload(category: str, filename: str):
 
 
 @app.get("/robots.txt", include_in_schema=False)
-async def robots_txt():
+async def robots_txt(request: Request):
+    hostname = get_request_hostname(request)
+    if is_distrogrid_public_hostname(hostname):
+        return Response(content="\n".join([
+            "User-agent: *",
+            "Allow: /",
+            "Disallow: /login",
+            "Disallow: /signin",
+            "Disallow: /signup",
+            "Disallow: /forgot-password",
+            "Disallow: /admin",
+            "Disallow: /workspace",
+            "Disallow: /demo",
+            f"Sitemap: {DISTROGRID_PUBLIC_URL}/sitemap.xml",
+            "",
+        ]), media_type="text/plain; charset=utf-8")
+    if is_distrogrid_tenant_hostname(hostname):
+        return Response(content="User-agent: *\nDisallow: /\n", media_type="text/plain; charset=utf-8")
     content = "\n".join([
         "User-agent: *",
         "Allow: /",
@@ -33507,14 +33783,21 @@ async def robots_txt():
 
 
 @app.get("/sitemap.xml", include_in_schema=False)
-async def sitemap_xml():
-    entries = await build_public_sitemap_entries()
+async def sitemap_xml(request: Request):
+    hostname = get_request_hostname(request)
+    if is_distrogrid_public_hostname(hostname):
+        entries = build_distrogrid_sitemap_entries()
+    elif is_distrogrid_tenant_hostname(hostname):
+        entries = []
+    else:
+        entries = await build_public_sitemap_entries()
     return Response(content=render_sitemap_xml(entries), media_type="application/xml; charset=utf-8")
 
 
 @app.middleware("http")
 async def csrf_protection_middleware(request: Request, call_next):
-    if request.url.path.startswith("/api/") and request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
+    # Standalone Links uses its own host-only session and exact-origin checks.
+    if request.url.path.startswith("/api/") and not request.url.path.startswith("/api/ffm/") and request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
         auth_cookie_names = {
             "access_token",
             "refresh_token",
@@ -33608,6 +33891,8 @@ async def developer_api_usage_middleware(request: Request, call_next):
 # Auth routes
 @api_router.post("/auth/register")
 async def register(user_data: UserRegister, response: Response, request: Request):
+    if user_data.agreement_version != CURRENT_AGREEMENT_TERMS_KEY or user_data.agreement_sha256 != CURRENT_AGREEMENT_SHA256:
+        raise HTTPException(status_code=409, detail="The agreement has changed. Refresh the page and review the current terms before registering.")
     email = user_data.email.lower()
     request_hostname = get_request_hostname(request)
     portal_domain_candidate = (user_data.white_label_portal_domain or "").strip()
@@ -33878,7 +34163,7 @@ async def complete_register_age_check(payload: SignupAgeCheckRequest, response: 
         user_id=user_id,
         email=email,
         request=request,
-        accepted_terms=legal_consent.get("accepted_terms") or CURRENT_AGREEMENT_TERMS_KEY,
+        accepted_terms=legal_consent.get("accepted_terms") or "unknown_prior_agreement",
         guardian_name=legal_consent.get("guardian_name"),
         dob=legal_consent.get("dob"),
     )
@@ -33913,7 +34198,7 @@ async def complete_register_age_check(payload: SignupAgeCheckRequest, response: 
         "seat_limit": None,
         "max_team_seats": None,
         "compliance_status": "PENDING",
-        "agreement_version_accepted": CURRENT_AGREEMENT_VERSION,
+        "agreement_version_accepted": get_agreement_version_accepted(user_doc),
         "w9_uploaded": False,
         "w9_verified": False,
         "created_at": user_doc.get("created_at"),
@@ -34619,24 +34904,32 @@ async def change_password(payload: ChangePasswordRequest, request: Request, resp
 @api_router.post("/user/accept-agreement")
 async def accept_agreement(request: Request):
     user = await get_current_user(request)
+    try:
+        body = await request.json()
+    except (ValueError, UnicodeDecodeError):
+        body = {}
+    if not isinstance(body, dict) or body.get("agreement_sha256") != CURRENT_AGREEMENT_SHA256 or body.get("agreement_version") != CURRENT_AGREEMENT_TERMS_KEY:
+        raise HTTPException(status_code=409, detail="The agreement has changed. Refresh and review the current terms before accepting.")
     now = datetime.now(timezone.utc).isoformat()
-    client_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else None)
+    client_ip = request.client.host if request.client else None
     user_agent = request.headers.get("user-agent")
 
-    await db.users.update_one(
-        {"_id": ObjectId(user["_id"])},
-        {"$set": {"agreement_version_accepted": CURRENT_AGREEMENT_VERSION, "agreement_accepted_at": now, "agreement_accepted_ip_address": client_ip, "agreement_accepted_user_agent": user_agent, "updated_at": now}},
-    )
     await db.legal_consents.insert_one({
         "id": str(uuid.uuid4()),
         "user_id": user["_id"],
         "user_email": user.get("email"),
         "accepted_terms": CURRENT_AGREEMENT_TERMS_KEY,
         "agreement_version_accepted": CURRENT_AGREEMENT_VERSION,
+        "agreement_sha256": CURRENT_AGREEMENT_SHA256,
+        "agreement_text": CURRENT_AGREEMENT_TEXT,
         "accepted_at": now,
         "ip_address": client_ip,
         "user_agent": user_agent,
     })
+    await db.users.update_one(
+        {"_id": ObjectId(user["_id"])},
+        {"$set": {"agreement_version_accepted": CURRENT_AGREEMENT_VERSION, "agreement_accepted_at": now, "agreement_accepted_ip_address": client_ip, "agreement_accepted_user_agent": user_agent, "updated_at": now}},
+    )
     return {"message": "Agreement accepted", "agreement_version_accepted": CURRENT_AGREEMENT_VERSION, "accepted_at": now, "ip_address": client_ip}
 
 
@@ -34836,10 +35129,14 @@ async def stop_impersonation(request: Request, response: Response):
 
 
 @api_router.post("/compliance/upload")
-async def upload_compliance_document(request: Request, file: UploadFile = File(...)):
+async def upload_compliance_document(request: Request, file: UploadFile = File(...), form_type: Optional[str] = Form(None)):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot upload compliance documents")
     require_not_manual_review(user, "upload tax or compliance documents")
+    if not isinstance(form_type, str):
+        form_type = None
+    if form_type is not None and form_type not in {"w9", "w8ben", "w8bene"}:
+        raise HTTPException(status_code=400, detail="Choose W-9, W-8BEN, or W-8BEN-E")
 
     extension = validate_compliance_upload(file)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
@@ -34862,6 +35159,7 @@ async def upload_compliance_document(request: Request, file: UploadFile = File(.
         "w9_uploaded": True,
         "w9_verified": False,
         "compliance_status": "PENDING",
+        "compliance_form_type": form_type,
         "compliance_document_path": f"secure_docs/compliance/{stored_name}.enc",
         "w9_document_path": f"secure_docs/compliance/{stored_name}.enc",
         "compliance_drive_file_id": None,
@@ -34882,6 +35180,7 @@ async def upload_compliance_document(request: Request, file: UploadFile = File(.
         "uploaded": True,
         "file_path": update_fields["w9_document_path"],
         "compliance_status": update_fields["compliance_status"],
+        "compliance_form_type": form_type,
         "drive_file_name": update_fields["compliance_drive_file_name"],
     }
 
@@ -36467,6 +36766,14 @@ async def create_release_addons_checkout(request: Request):
     cancel_path = "/videos" if distribution_mode == "video" else "/music"
     cancel_url = f"{origin_url}{cancel_path}"
 
+    if getattr(request.state, "distrogrid_uploader", False):
+        portal_prefix = ""
+        parsed_origin = urlparse(origin_url)
+        if parsed_origin.hostname == "distrogrid.therecordbase.com":
+            tenant = await db.distrogrid_tenants.find_one({"id": release["distrogrid_tenant_id"]})
+            portal_prefix = f"/{tenant['portal_slug']}" if tenant and tenant.get("portal_slug") else ""
+        success_url = f"{origin_url}{portal_prefix}/workspace/releases/{release_id}?payment=returned"
+        cancel_url = f"{origin_url}{portal_prefix}/workspace/releases/{release_id}"
     selected_addons = []
     line_items = []
     if priority_release_selected:
@@ -37588,6 +37895,8 @@ async def stripe_webhook(request: Request, background_tasks: BackgroundTasks):
         raw_event_type = (stripe_event.get("type") or "").strip().lower() if isinstance(stripe_event, dict) else ""
         is_checkout_session_event = raw_event_type.startswith("checkout.session.")
         metadata = webhook_response.metadata or {}
+        if metadata.get('application') == 'trb_links' or (((stripe_event.get('data') or {}).get('object') or {}).get('metadata') or {}).get('application') == 'trb_links':
+            return {"status": "ok"}
         normalized_webhook_promo = (metadata.get("promo_code") or metadata.get("giveaway_code") or "").strip().upper()
         giveaway_plan = normalize_giveaway_plan(metadata.get("giveaway_plan") or metadata.get("plan"))
         is_giveaway_completion = normalized_webhook_promo == GIVEAWAY_PROMO_CODE and bool(giveaway_plan)
@@ -38084,7 +38393,7 @@ async def get_my_developer_account(request: Request):
         ]
     }
     applications = await db.developer_applications.find(ownership_query, {"_id": 0}).sort("created_at", -1).to_list(100)
-    keys = await db.developer_api_keys.find(ownership_query, {"_id": 0, "key_hash": 0}).sort("created_at", -1).to_list(100)
+    keys = await db.developer_api_keys.find(await developer_key_ownership_query(user), {"_id": 0, "key_hash": 0}).sort("created_at", -1).to_list(100)
     return {
         "account": {
             "user_id": user_id,
@@ -38095,7 +38404,7 @@ async def get_my_developer_account(request: Request):
         "api_keys": [serialize_developer_api_key(key) for key in keys],
         "allowed_scopes": sorted(DEVELOPER_API_ALLOWED_SCOPES),
         "default_scopes": list(DEVELOPER_API_DEFAULT_SCOPES),
-        "can_create_api_keys": True,
+        "can_create_api_keys": not (get_user_entitlement_plan(user) == "label" and is_label_team_member(user) and user.get("role") != "label_owner"),
         "api_portal_access": True,
         "upgrade_required": False,
     }
@@ -38197,6 +38506,29 @@ async def create_developer_sandbox_test_user(payload: DeveloperSandboxTestUserCr
     }
 
 
+async def developer_key_ownership_query(user: dict) -> dict:
+    user_id = str(user.get("_id") or "")
+    email = str(user.get("email") or "").strip().lower()
+    clauses = [{"user_id": user_id}, {"contact_email": email}]
+    if get_user_entitlement_plan(user) == "label":
+        account_owner_id = str(get_effective_team_id(user) or user_id)
+        owner_values = [account_owner_id]
+        if ObjectId.is_valid(account_owner_id):
+            owner_values.append(ObjectId(account_owner_id))
+        members = await db.users.find(
+            {"$or": [{"_id": {"$in": owner_values}}, {"team_id": {"$in": owner_values}}]},
+            {"_id": 1, "email": 1},
+        ).to_list(500)
+        member_ids = [str(member.get("_id")) for member in members if member.get("_id")]
+        member_emails = [str(member.get("email") or "").strip().lower() for member in members if member.get("email")]
+        clauses.extend([
+            {"account_owner_id": account_owner_id},
+            {"user_id": {"$in": member_ids}},
+            {"contact_email": {"$in": member_emails}},
+        ])
+    return {"$or": clauses}
+
+
 @api_router.post("/developer/keys")
 async def create_my_developer_api_key(payload: DeveloperApiKeyCreate, request: Request):
     user = await get_current_user(request)
@@ -38207,13 +38539,20 @@ async def create_my_developer_api_key(payload: DeveloperApiKeyCreate, request: R
     if not user_id or not user_email:
         raise HTTPException(status_code=403, detail="Developer keys require a complete signed-in account")
 
+    label_plan = get_user_entitlement_plan(user) == "label"
+    if label_plan and is_label_team_member(user) and user.get("role") != "label_owner":
+        raise HTTPException(status_code=403, detail="Only the Label owner can manage the two API keys")
+
     mode = normalize_developer_api_mode(payload.mode)
     scopes = normalize_developer_api_scopes(payload.scopes)
-    active_key_count = await db.developer_api_keys.count_documents({
-        "$or": [{"user_id": user_id}, {"contact_email": user_email}],
-        "status": "active",
-    })
-    if active_key_count >= 10:
+    ownership_query = await developer_key_ownership_query(user)
+    active_keys = await db.developer_api_keys.find({"$and": [ownership_query, {"status": "active"}]}, {"_id": 0}).to_list(50)
+    if label_plan:
+        if any((key.get("mode") or "test") == mode for key in active_keys):
+            raise HTTPException(status_code=409, detail=f"The Label plan already has an active {mode} key. Revoke it before creating another.")
+        if len(active_keys) >= 2:
+            raise HTTPException(status_code=409, detail="The Label plan includes one test key and one live key")
+    elif len(active_keys) >= 10:
         raise HTTPException(status_code=400, detail="You can have up to 10 active API keys. Revoke an old key before creating another.")
 
     raw_key = create_developer_api_key(mode)
@@ -38238,8 +38577,13 @@ async def create_my_developer_api_key(payload: DeveloperApiKeyCreate, request: R
         "last_used_at": None,
         "notes": (payload.notes or "").strip() or None,
         "self_serve": True,
+        "account_owner_id": str(get_effective_team_id(user) or user_id) if label_plan else user_id,
+        "plan_slot": "label" if label_plan else None,
     }
-    await db.developer_api_keys.insert_one(key_doc)
+    try:
+        await db.developer_api_keys.insert_one(key_doc)
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail=f"The Label plan already has an active {mode} key")
     return {
         "message": "Developer API key created. Save this key now; it will not be shown again.",
         "api_key": {**serialize_developer_api_key(key_doc), "key": raw_key},
@@ -38250,11 +38594,14 @@ async def create_my_developer_api_key(payload: DeveloperApiKeyCreate, request: R
 async def revoke_my_developer_api_key(key_id: str, payload: DeveloperApiKeyRevokeRequest, request: Request):
     user = await get_current_user(request)
     require_not_manual_review(user, "revoke developer API keys")
+    require_api_portal_access(user)
+    if get_user_entitlement_plan(user) == "label" and is_label_team_member(user) and user.get("role") != "label_owner":
+        raise HTTPException(status_code=403, detail="Only the Label owner can manage the two API keys")
     user_id = str(user.get("_id") or "")
-    user_email = (user.get("email") or "").strip().lower()
+    ownership_query = await developer_key_ownership_query(user)
     existing = await db.developer_api_keys.find_one({
         "id": key_id,
-        "$or": [{"user_id": user_id}, {"contact_email": user_email}],
+        **ownership_query,
     }, {"_id": 0})
     if not existing:
         raise HTTPException(status_code=404, detail="Developer API key not found")
@@ -38285,17 +38632,15 @@ async def get_api_portal_summary(request: Request):
 
     user_id = str(user.get("_id") or "")
     user_email = (user.get("email") or "").strip().lower()
-    ownership_query = {
-        "$or": [
-            {"user_id": user_id},
-            {"contact_email": user_email},
-        ]
-    }
+    ownership_query = await developer_key_ownership_query(user)
 
     keys = await db.developer_api_keys.find(ownership_query, {"_id": 0, "key_hash": 0}).sort("created_at", -1).to_list(100)
     key_ids = [key.get("id") for key in keys if key.get("id")]
     usage_query = {"api_key_id": {"$in": key_ids}} if key_ids else ownership_query
     total_requests = await db.developer_api_usage_events.count_documents(usage_query)
+    month = datetime.now(timezone.utc).strftime("%Y-%m")
+    usage_owner_id = str(get_effective_team_id(user) or user_id)
+    monthly_usage = await db.developer_api_monthly_usage.find_one({"_id": f"{usage_owner_id}:{month}"}) or {}
     error_requests = await db.developer_api_usage_events.count_documents({**usage_query, "success": False})
     recent_usage_events = await db.developer_api_usage_events.find(
         usage_query,
@@ -38334,12 +38679,19 @@ async def get_api_portal_summary(request: Request):
         },
         "access": {
             "api_portal": True,
-            "can_create_api_keys": True,
+            "can_create_api_keys": not (get_user_entitlement_plan(user) == "label" and is_label_team_member(user) and user.get("role") != "label_owner"),
+            "key_limit": 2 if get_user_entitlement_plan(user) == "label" else 10,
+            "one_key_per_mode": get_user_entitlement_plan(user) == "label",
+            "webhook_limit": 5,
+            "can_manage_webhooks": can_manage_developer_webhooks(user),
         },
         "api_keys": [serialize_developer_api_key(key) for key in keys],
         "allowed_scopes": sorted(DEVELOPER_API_ALLOWED_SCOPES),
         "default_scopes": list(DEVELOPER_API_DEFAULT_SCOPES),
         "usage_summary": {
+            "monthly_requests": int(monthly_usage.get("requests") or 0),
+            "monthly_limit": 100000 if get_user_entitlement_plan(user) in {"label", "api_portal"} else None,
+            "monthly_period": month,
             "total_requests": total_requests,
             "error_requests": error_requests,
             "success_requests": max(0, total_requests - error_requests),
@@ -38358,6 +38710,219 @@ async def get_api_portal_summary(request: Request):
         },
         "releases": serialized_releases,
     }
+
+
+class DeveloperDeliveryWebhookCreate(BaseModel):
+    url: str
+
+
+def can_manage_developer_webhooks(user: dict) -> bool:
+    return not (get_user_entitlement_plan(user) == "label" and is_label_team_member(user) and user.get("role") != "label_owner")
+
+
+async def developer_webhook_ownership_query(user: dict) -> dict:
+    key_query = await developer_key_ownership_query(user)
+    if get_user_entitlement_plan(user) != "label":
+        return {"owner_user_id": str(user["_id"])}
+    owner_id = str(get_effective_team_id(user) or user["_id"])
+    legacy_ids = []
+    for entry in key_query.get("$or", []):
+        value = entry.get("user_id")
+        if isinstance(value, str):
+            legacy_ids.append(value)
+        elif isinstance(value, dict):
+            legacy_ids.extend(value.get("$in", []))
+    return {"$or": [{"account_owner_id": owner_id}, {"owner_user_id": {"$in": legacy_ids}}]}
+
+
+def validate_developer_webhook_url(value: str) -> str:
+    parsed = urlparse((value or "").strip())
+    try:
+        valid_port = parsed.port in (None, 443)
+    except ValueError:
+        valid_port = False
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or not valid_port:
+        raise HTTPException(status_code=400, detail="Webhook URL must be a public HTTPS address")
+    try:
+        addresses = socket.getaddrinfo(parsed.hostname, 443, type=socket.SOCK_STREAM)
+        if not addresses or any(not ipaddress.ip_address(item[4][0]).is_global for item in addresses):
+            raise ValueError("nonpublic address")
+    except (OSError, ValueError):
+        raise HTTPException(status_code=400, detail="Webhook host must resolve to public addresses")
+    return parsed.geturl()
+
+
+def protect_developer_webhook_secret(secret: str) -> str:
+    nonce = os.urandom(12)
+    key = hashlib.sha256((get_jwt_secret() + ":developer-webhook").encode()).digest()
+    ciphertext = AESGCM(key).encrypt(nonce, secret.encode(), None)
+    return base64.urlsafe_b64encode(nonce + ciphertext).decode()
+
+
+def reveal_developer_webhook_secret(value: str) -> str:
+    raw = base64.urlsafe_b64decode(value)
+    key = hashlib.sha256((get_jwt_secret() + ":developer-webhook").encode()).digest()
+    return AESGCM(key).decrypt(raw[:12], raw[12:], None).decode()
+
+
+@api_router.get("/developer/delivery-webhooks")
+async def list_developer_delivery_webhooks(request: Request):
+    user = await get_current_user(request)
+    require_api_portal_access(user)
+    rows = await db.developer_delivery_webhooks.find(
+        await developer_webhook_ownership_query(user), {"_id": 0, "secret_encrypted": 0}
+    ).sort("created_at", -1).to_list(20)
+    return {"webhooks": rows}
+
+
+@api_router.post("/developer/delivery-webhooks", status_code=201)
+async def create_developer_delivery_webhook(payload: DeveloperDeliveryWebhookCreate, request: Request):
+    user = await get_current_user(request)
+    require_not_manual_review(user, "create delivery webhooks")
+    require_api_portal_access(user)
+    if not can_manage_developer_webhooks(user):
+        raise HTTPException(status_code=403, detail="Only the Label account owner can manage webhooks")
+    owner_id = str(user["_id"])
+    ownership_query = await developer_webhook_ownership_query(user)
+    if await db.developer_delivery_webhooks.count_documents({"$and": [ownership_query, {"active": True}]}) >= 5:
+        raise HTTPException(status_code=400, detail="Up to five active delivery webhooks are allowed")
+    url = validate_developer_webhook_url(payload.url)
+    secret = "trb_whsec_" + secrets.token_urlsafe(32)
+    webhook = {"id": str(uuid.uuid4()), "owner_user_id": owner_id,
+               "account_owner_id": str(get_effective_team_id(user) or owner_id), "url": url,
+               "event": "delivery.status", "active": True,
+               "secret_encrypted": protect_developer_webhook_secret(secret),
+               "created_at": datetime.now(timezone.utc).isoformat()}
+    await db.developer_delivery_webhooks.insert_one(webhook)
+    webhook.pop("_id", None)
+    webhook.pop("secret_encrypted", None)
+    return {"webhook": webhook, "signing_secret": secret}
+
+
+@api_router.delete("/developer/delivery-webhooks/{webhook_id}")
+async def delete_developer_delivery_webhook(webhook_id: str, request: Request):
+    user = await get_current_user(request)
+    require_api_portal_access(user)
+    if not can_manage_developer_webhooks(user):
+        raise HTTPException(status_code=403, detail="Only the Label account owner can manage webhooks")
+    result = await db.developer_delivery_webhooks.update_one(
+        {"$and": [{"id": webhook_id}, await developer_webhook_ownership_query(user)]},
+        {"$set": {"active": False, "disabled_at": datetime.now(timezone.utc).isoformat()}},
+    )
+    if not result.matched_count:
+        raise HTTPException(status_code=404, detail="Webhook not found")
+    return {"message": "Delivery webhook disabled"}
+
+
+async def queue_developer_delivery_status(release: dict) -> None:
+    if not release or release.get("sandbox") or release.get("toolost_sandbox_test"):
+        return
+    owner = await get_release_owner(release)
+    if not owner:
+        return
+    hooks = await db.developer_delivery_webhooks.find(
+        {"$and": [await developer_webhook_ownership_query(owner), {"active": True}]}, {"_id": 0}
+    ).to_list(10)
+    now = datetime.now(timezone.utc).isoformat()
+    for hook in hooks:
+        status = str(release.get("status") or "unknown")
+        delivery_status = str(release.get("automated_delivery_status") or release.get("toolost_production_export_status") or "")
+        export_status = str(release.get("toolost_production_export_status") or "")
+        snapshot = {"status": status, "delivery_status": delivery_status,
+                    "export_status": export_status, "is_exported": bool(release.get("is_exported"))}
+        state_id = f"{hook['id']}:{release['id']}"
+        state = await db.developer_delivery_webhook_states.find_one({"_id": state_id})
+        if state and state.get("snapshot") == snapshot:
+            continue
+        event_id = hashlib.sha256(
+            f"{state_id}:{json.dumps(snapshot, sort_keys=True)}:{release.get('updated_at') or now}".encode()
+        ).hexdigest()
+        event = {"id": event_id, "type": "delivery.status", "created_at": now,
+                 "data": {"release_id": release["id"], "status": status,
+                          "delivery_status": delivery_status, "export_status": export_status,
+                          "is_exported": snapshot["is_exported"],
+                          "previous_status": state.get("status") if state else None,
+                          "updated_at": release.get("updated_at") or now}}
+        try:
+            await db.developer_delivery_webhook_outbox.insert_one(
+                {"_id": event_id, "id": event_id, "webhook_id": hook["id"], "event": event,
+                 "attempts": 0, "next_attempt_at": now, "status": "pending"}
+            )
+        except DuplicateKeyError:
+            pass
+        await db.developer_delivery_webhook_states.update_one(
+            {"_id": state_id}, {"$set": {"status": status, "snapshot": snapshot, "updated_at": now}}, upsert=True,
+        )
+
+
+async def process_developer_delivery_webhooks() -> None:
+    now = datetime.now(timezone.utc).isoformat()
+    stale_before = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
+    await db.developer_delivery_webhook_outbox.update_many(
+        {"status": "processing", "processing_at": {"$lt": stale_before}},
+        {"$set": {"status": "pending", "next_attempt_at": now}},
+    )
+    pending = await db.developer_delivery_webhook_outbox.find(
+        {"status": "pending", "next_attempt_at": {"$lte": now}}
+    ).sort("next_attempt_at", 1).to_list(30)
+    for item in pending:
+        claimed = await db.developer_delivery_webhook_outbox.find_one_and_update(
+            {"_id": item["_id"], "status": "pending"},
+            {"$set": {"status": "processing", "processing_at": datetime.now(timezone.utc).isoformat()}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if not claimed:
+            continue
+        hook = await db.developer_delivery_webhooks.find_one({"id": item["webhook_id"], "active": True})
+        if not hook:
+            await db.developer_delivery_webhook_outbox.update_one({"_id": item["_id"]}, {"$set": {"status": "disabled"}})
+            continue
+        try:
+            url = validate_developer_webhook_url(hook["url"])
+            body = json.dumps(item["event"], separators=(",", ":"), sort_keys=True).encode()
+            timestamp = str(int(time.time()))
+            signed = timestamp.encode() + b"." + body
+            signature = hmac.new(reveal_developer_webhook_secret(hook["secret_encrypted"]).encode(), signed, hashlib.sha256).hexdigest()
+            response = await asyncio.to_thread(
+                requests.post, url, data=body, timeout=8, allow_redirects=False,
+                headers={"Content-Type": "application/json", "X-TRB-Event-Id": item["id"],
+                         "X-TRB-Timestamp": timestamp, "X-TRB-Signature": f"sha256={signature}"},
+            )
+            if not 200 <= response.status_code < 300:
+                raise ValueError(f"HTTP {response.status_code}")
+            await db.developer_delivery_webhook_outbox.update_one(
+                {"_id": item["_id"]}, {"$set": {"status": "delivered", "delivered_at": datetime.now(timezone.utc).isoformat()}}
+            )
+        except Exception as exc:
+            attempts = int(item.get("attempts") or 0) + 1
+            next_at = (datetime.now(timezone.utc) + timedelta(seconds=min(3600, 30 * (2 ** min(attempts, 7))))).isoformat()
+            await db.developer_delivery_webhook_outbox.update_one(
+                {"_id": item["_id"]}, {"$set": {"status": "failed" if attempts >= 10 else "pending",
+                                             "next_attempt_at": next_at, "last_error": str(exc)[:240]}, "$inc": {"attempts": 1}}
+            )
+
+
+async def scan_developer_delivery_statuses() -> None:
+    owners = await db.developer_delivery_webhooks.distinct("account_owner_id", {"active": True})
+    owners += await db.developer_delivery_webhooks.distinct("owner_user_id", {"active": True, "account_owner_id": {"$exists": False}})
+    for owner_id in set(owners):
+        owner_values = [owner_id]
+        if ObjectId.is_valid(owner_id):
+            owner_values.append(ObjectId(owner_id))
+        team_users = await db.users.find({"team_id": {"$in": owner_values}}, {"_id": 1}).to_list(100)
+        for team_user in team_users:
+            owner_values.extend([team_user["_id"], str(team_user["_id"])])
+        releases = db.releases.find(
+            {"user_id": {"$in": owner_values}},
+            {"_id": 0, "id": 1, "user_id": 1, "user_email": 1, "status": 1,
+             "automated_delivery_status": 1, "toolost_production_export_status": 1,
+             "is_exported": 1, "updated_at": 1},
+        )
+        async for release in releases:
+            try:
+                await queue_developer_delivery_status(release)
+            except Exception:
+                logger.exception("Could not scan delivery status for release %s", release.get("id"))
 
 
 # Careers
@@ -39296,21 +39861,65 @@ async def export_admin_toolost_sandbox_release(release_id: str, request: Request
 async def get_admin_toolost_status(request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "export")
-    token_doc = await load_toolost_token(include_secret=False)
+    try:
+        client_id, client_secret = await load_toolost_oauth_credentials()
+    except HTTPException as error:
+        if error.status_code != 503:
+            raise
+        client_id, client_secret = "", ""
+    configured = bool(client_id and client_secret)
+    token_doc = await load_toolost_token(client_id=client_id) if configured else None
+    can_update_credentials = TOOLOST_ENVIRONMENT == "production" and get_user_role_key(user) == "owner"
     return {
         "environment": TOOLOST_ENVIRONMENT,
         "is_sandbox": TOOLOST_ENVIRONMENT == "sandbox",
-        "configured": bool(TOOLOST_CLIENT_ID and TOOLOST_CLIENT_SECRET),
-        "client_id_configured": bool(TOOLOST_CLIENT_ID),
-        "client_secret_configured": bool(TOOLOST_CLIENT_SECRET),
-        "connected": bool(token_doc),
-        "needs_oauth": bool(TOOLOST_CLIENT_ID and TOOLOST_CLIENT_SECRET and not token_doc),
+        "configured": configured,
+        "client_id_configured": bool(client_id),
+        "client_secret_configured": bool(client_secret),
+        "can_update_client_secret": can_update_credentials,
+        "client_id": client_id if can_update_credentials else None,
+        "connected": bool(token_doc) and token_doc.get("validation_error") != "token_invalid",
+        "needs_oauth": configured and (not token_doc or token_doc.get("validation_error") == "token_invalid"),
         "redirect_uri": TOOLOST_REDIRECT_URI,
         "api_base_url": TOOLOST_API_BASE_URL,
         "scopes": TOOLOST_SCOPES,
         "token": token_doc,
         "usage": await get_toolost_usage_status_best_effort(),
     }
+
+
+@api_router.put("/admin/toolost/client-secret", include_in_schema=False)
+@api_router.put("/admin/toolost/oauth-credentials")
+async def update_admin_toolost_oauth_credentials(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+    if get_user_role_key(user) != "owner":
+        raise HTTPException(status_code=403, detail="Owner access required")
+    if TOOLOST_ENVIRONMENT != "production":
+        raise HTTPException(status_code=409, detail="These credentials are for the production Too Lost app")
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    secret = body.get("client_secret") if isinstance(body, dict) else None
+    if not isinstance(secret, str) or not re.fullmatch(r"[\x21-\x7e]{1,4096}", secret):
+        raise HTTPException(status_code=400, detail="Enter a single-line client secret without spaces")
+    if "client_id" in body:
+        client_id = body["client_id"]
+    else:
+        client_id, _ = await load_toolost_oauth_credentials()
+    if not isinstance(client_id, str) or not re.fullmatch(r"[\x21-\x7e]{1,512}", client_id):
+        raise HTTPException(status_code=400, detail="Enter a single-line OAuth client ID without spaces")
+    await db.toolost_oauth_credentials.update_one(
+        {"_id": "production"},
+        {"$set": {
+            "encrypted_value": encrypt_toolost_payload({"client_id": client_id, "client_secret": secret}),
+            "updated_at": datetime.now(timezone.utc),
+            "updated_by": str(user.get("_id") or ""),
+        }},
+        upsert=True,
+    )
+    return {"message": "Too Lost OAuth credentials saved", "client_id": client_id}
 
 
 @api_router.get("/admin/toolost/authorize-url")
@@ -39324,8 +39933,9 @@ async def get_admin_toolost_authorize_url(request: Request):
 async def refresh_admin_toolost(request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "export")
-    await refresh_toolost_token()
-    return {"message": f"delivery API {TOOLOST_ENVIRONMENT} token refreshed", "token": await load_toolost_token(include_secret=False)}
+    credentials = await load_toolost_oauth_credentials()
+    await refresh_toolost_token(credentials=credentials)
+    return {"message": f"delivery API {TOOLOST_ENVIRONMENT} token refreshed", "token": await load_toolost_token(client_id=credentials[0])}
 
 
 @api_router.post("/admin/toolost/test-me")
@@ -39550,7 +40160,8 @@ def is_release_waiting_in_admin_export_queue(release: Optional[dict]) -> bool:
         and release.get("sandbox_test_release") is not True
         and str(release.get("distribution_mode") or "music").lower() != "video"
         and release.get("status") in {"approved", "dummy_store_accepted"}
-        and release.get("is_exported") is not True
+        and (release.get("is_exported") is not True or has_active_approved_release_edit(release))
+        and release.get("provider_edit_status") != "completed"
     )
 
 
@@ -39655,11 +40266,12 @@ def toolost_owned_source_mutation_query(
     lock_id: str,
     *,
     now: Optional[datetime] = None,
+    require_distrogrid_editable: bool = False,
 ) -> dict:
     """Require ownership of a file lock and prove no export claimed after it went stale."""
     now = now or datetime.now(timezone.utc)
     export_stale_before = (now - timedelta(seconds=TOOLOST_EXPORT_LOCK_STALE_SECONDS)).isoformat()
-    return {"$and": [
+    clauses = [
         {"id": release_id},
         {"toolost_source_mutation_lock_id": lock_id},
         {"$or": [
@@ -39674,7 +40286,10 @@ def toolost_owned_source_mutation_query(
             {"toolost_production_export_lock_id": ""},
             {"toolost_production_export_locked_at": {"$lt": export_stale_before}},
         ]},
-    ]}
+    ]
+    if require_distrogrid_editable:
+        clauses.append({"status": "draft", "distrogrid_label_status": {"$in": ["draft", "changes_requested"]}, "delivery_status": {"$in": [None, "not_submitted"]}})
+    return {"$and": clauses}
 
 
 def toolost_safe_release_mutation_matched(result: Any) -> bool:
@@ -39778,6 +40393,21 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
     source_release = await db.releases.find_one({"id": source_release_id}, {"_id": 0})
     if not source_release:
         raise HTTPException(status_code=404, detail="Release not found")
+    if (
+        TOOLOST_ENVIRONMENT == "production"
+        and (requires_existing_release_update(source_release) or has_active_approved_release_edit(source_release))
+        and (
+            has_active_approved_release_edit(source_release)
+            or source_release.get("provider_edit_status")
+            or source_release.get("toolost_production_source_fingerprint") != build_toolost_source_fingerprint(source_release)
+            or not source_release.get("toolost_production_release_id")
+            or not (
+                source_release.get("toolost_production_export_status") == "submitted"
+                or "submitted" in (source_release.get("toolost_production_completed_stages") or [])
+            )
+        )
+    ):
+        raise HTTPException(status_code=409, detail="Apply this update to the existing release using the reviewed Edit Request in the export queue; the new-release API cannot send live edits.")
     if not is_release_waiting_in_admin_export_queue(source_release):
         raise HTTPException(status_code=400, detail="The release must be waiting in the admin export queue before it can be sent to delivery API")
     if source_release.get("additional_delivery_services"):
@@ -39981,16 +40611,33 @@ async def export_admin_toolost_release(release_id: str, payload: ToolostProducti
                 for key in release
             )
             if has_existing_checkpoint and previous_fingerprint != source_fingerprint:
-                unset_fields = {
-                    key: ""
-                    for key in release
-                    if key.startswith("toolost_production_")
+                # Changed queue drafts start a new provider release. Archive
+                # the previous identity and uploads before clearing checkpoints
+                # so retries use only the new draft and its current audio.
+                previous_checkpoint = {
+                    key: value
+                    for key, value in release.items()
+                    if key.startswith(("toolost_production_", "toolost_provider_"))
                 }
-                await db.releases.update_one(
+                reset_release = await db.releases.find_one_and_update(
                     {"id": source_release_id, "toolost_queue_export_lock_id": lock_id},
-                    {"$unset": unset_fields},
+                    {
+                        "$push": {"toolost_export_history": {
+                            "archived_at": now_iso,
+                            "archived_by": str(user.get("_id") or user.get("email") or ""),
+                            "reason": "source_changed",
+                            "checkpoint": previous_checkpoint,
+                        }},
+                        "$unset": {key: "" for key in previous_checkpoint},
+                    },
+                    projection={"_id": 0},
+                    return_document=ReturnDocument.AFTER,
                 )
-                release = await db.releases.find_one({"id": source_release_id}, {"_id": 0}) or source_release
+                if not reset_release:
+                    raise HTTPException(status_code=409, detail="The release changed before its new delivery API draft could start")
+                release = reset_release
+                # A changed Reprepare request also becomes a fresh preparation.
+                reprepare_requested = False
         if TOOLOST_ENVIRONMENT == "sandbox":
             job_collection = db.toolost_sandbox_release_copies
             copy_key = f"{TOOLOST_ENVIRONMENT}:{source_release_id}"
@@ -41823,6 +42470,8 @@ async def public_release_pre_save(release_ref: str, request: Request):
         raise HTTPException(status_code=404, detail="Release not found")
 
     if request.method == "GET":
+        if normalize_store_status(release.get("status")) not in {"approved", "distributed", "live"}:
+            raise HTTPException(status_code=404, detail="Release not available")
         return serialize_public_release(release)
 
     release_date = release.get("release_date")
@@ -41871,6 +42520,8 @@ async def public_release_pre_save(release_ref: str, request: Request):
 
 @api_router.post("/public/releases/{release_ref}/spotify-pre-save")
 async def start_spotify_pre_save(release_ref: str, payload: SpotifyPreSaveStartCreate):
+    if not payload.consent:
+        raise HTTPException(status_code=422, detail="Allow this release to be saved to your Spotify library first")
     if not spotify_is_configured():
         raise HTTPException(status_code=503, detail="Spotify pre-save is not configured yet")
 
@@ -41900,6 +42551,8 @@ async def start_spotify_pre_save(release_ref: str, payload: SpotifyPreSaveStartC
             "created_at": datetime.now(timezone.utc).isoformat(),
         })
 
+    if not presave_campaigns.spotify_presave_enabled():
+        raise HTTPException(status_code=503, detail="Spotify pre-save is paused. You're on the email list and will get the links on release day.")
     state = secrets.token_urlsafe(24)
     await db.spotify_pre_save_sessions.insert_one({
         "id": str(uuid.uuid4()),
@@ -41908,19 +42561,35 @@ async def start_spotify_pre_save(release_ref: str, payload: SpotifyPreSaveStartC
         "release_ref": release_ref,
         "email": normalized_email,
         "created_at": datetime.now(timezone.utc).isoformat(),
+        "expires_at": datetime.now(timezone.utc) + timedelta(minutes=15),
     })
     return {"auth_url": build_spotify_auth_url(state)}
 
 
 @api_router.get("/public/spotify/callback")
 async def spotify_pre_save_callback(code: Optional[str] = None, state: Optional[str] = None, error: Optional[str] = None):
+    if state and state.startswith('ffm_'):
+        return await ffm_site.campaigns.campaign_callback(state, code, error)
+    if state:
+        campaign_session = await db.spotify_pre_save_sessions.find_one({"state": state, "campaign_id": {"$exists": True}}, {"_id": 0})
+        if campaign_session:
+            return await presave_campaigns.campaign_callback(state, code, error)
     if error:
-        return Response(status_code=302, headers={"Location": f"{FRONTEND_URL}/pre-save?spotify_error={quote_plus(error)}"})
+        session = await db.spotify_pre_save_sessions.find_one({"state": state}, {"_id": 0}) if state else None
+        if session:
+            await db.spotify_pre_save_sessions.delete_one({"state": state})
+        release_ref = (session or {}).get("release_ref") or (session or {}).get("release_id")
+        path = f"/pre-save/{release_ref}" if release_ref else "/"
+        return Response(status_code=302, headers={"Location": f"{FRONTEND_URL}{path}?spotify_error=cancelled"})
     if not code or not state:
         raise HTTPException(status_code=400, detail="Missing Spotify callback parameters")
 
     session = await db.spotify_pre_save_sessions.find_one({"state": state}, {"_id": 0})
     if not session:
+        raise HTTPException(status_code=400, detail="Spotify session expired")
+    created_at = parse_iso_datetime(session.get("created_at"))
+    if not created_at or created_at < datetime.now(timezone.utc) - timedelta(minutes=15):
+        await db.spotify_pre_save_sessions.delete_one({"state": state})
         raise HTTPException(status_code=400, detail="Spotify session expired")
 
     try:
@@ -41973,7 +42642,7 @@ async def spotify_pre_save_callback(code: Optional[str] = None, state: Optional[
         update_doc["spotify_user_id"] = spotify_user_id
 
     if pre_save_signups is not None:
-        await pre_save_signups.update_one(signup_filter, {"$set": update_doc}, upsert=True)
+        await pre_save_signups.update_one(signup_filter, {"$set": update_doc, "$unset": {"spotify_reconnect_required": "", "spotify_save_error": "", "spotify_next_attempt_at": ""}}, upsert=True)
         if not (existing_signup or {}).get("spotify_presave_link_sent_at"):
             release = await get_release_by_ref(session["release_ref"] or session["release_id"])
             if release:
@@ -49696,6 +50365,11 @@ async def update_release(
         update_dict["owner_split_percent"] = max(0.0, round(100.0 - sum(float(split["share_percent"]) for split in collaborator_splits), 4))
 
     if "tracks" in update_dict:
+        if requires_existing_release_update(release):
+            for index, track in enumerate(update_dict["tracks"] or []):
+                existing_tracks = release.get("tracks") or []
+                if index < len(existing_tracks) and not track.get("id") and existing_tracks[index].get("id"):
+                    track["id"] = existing_tracks[index]["id"]
         normalized_primary_artists = update_dict.get("primary_artists_full") or release.get("primary_artists_full") or []
         genre_value = update_dict.get("genre") or release.get("genre")
         language_value = update_dict.get("language") or release.get("language")
@@ -49865,6 +50539,8 @@ async def update_release(
     if cover_song_payment_blocked:
         should_resubmit_for_review = False
         update_dict.update(build_cover_song_license_payment_block_fields(now))
+    if not split_only_update:
+        validate_existing_release_update(release, {**release, **update_dict})
     if should_resubmit_for_review:
         next_status = "owner_review" if release.get("owner_approval_required") else "pending"
         edit_baseline_snapshot = release.get("edit_baseline_snapshot") if release.get("edit_pending_review") else None
@@ -49894,6 +50570,7 @@ async def update_release(
             "exported_at": None,
             "moderation_status": "PENDING" if next_status == "owner_review" else "PROCESSING",
         })
+        update_dict.update(existing_release_review_fields(release, now))
         await _delete_internal_approved_catalog_entries(release_id)
         await _delete_chromaprint_catalog_entries(release_id)
 
@@ -50174,6 +50851,22 @@ def get_catalog_migration_submission_errors(release: dict) -> List[str]:
     return list(dict.fromkeys(errors))
 
 
+def validate_new_music_track_requirements(release: dict) -> None:
+    tracks = release.get("tracks") or [release]
+    for index, track in enumerate(tracks, start=1):
+        if not isinstance(track, dict):
+            raise HTTPException(400, f"Track {index} metadata is missing.")
+        credits = normalize_credit_entries(track.get("credits", release.get("credits")) or [])
+        roles = {credit["role"].lower().replace("_", " ") for credit in credits}
+        if not track_lyrics.is_instrumental(release, track):
+            if not track_lyrics.lyrics_text(track.get("lyrics")):
+                raise HTTPException(400, f"Track {index} needs lyrics.")
+            if roles.isdisjoint({"vocalist", "singer", "vocals", "lead vocals", "background vocals", "choir"}):
+                raise HTTPException(400, f"Track {index} needs a named vocals credit.")
+        if "producer" not in roles and not _toolost_name_list(track.get("producers", release.get("producers"))):
+            raise HTTPException(400, f"Track {index} needs a named Producer credit.")
+
+
 @api_router.post("/releases/{release_id}/submit")
 async def submit_release(release_id: str, request: Request, background_tasks: BackgroundTasks):
     user = await get_current_user(request)
@@ -50187,6 +50880,10 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
     
     if not can_access_release(user, release):
         raise HTTPException(status_code=403, detail="Access denied")
+    if release.get("provider_edit_status") == "submitted":
+        raise HTTPException(409, "This edit is already awaiting provider processing")
+    if release.get("provider_edit_original_status") and release.get("edit_pending_review") and release.get("status") in {"pending", "owner_review"}:
+        return {"message": "Release edits are already queued for review", "edit_pending_review": True}
     if release.get("imported_from_catalog"):
         raise HTTPException(status_code=400, detail="Imported catalog releases cannot be submitted for review")
     if release.get("rights_certified") is not True:
@@ -50222,6 +50919,12 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
                 status_code=400,
                 detail=f"Audio upload could not be confirmed for track(s) {track_list}. Upload them again before submission.",
             )
+        if (
+            not requires_existing_release_update(release)
+            and not release.get("distrogrid_tenant_id")
+            and not getattr(getattr(request, "state", None), "developer_api_key", None)
+        ):
+            validate_new_music_track_requirements(release)
         for index, track in enumerate(tracks):
             if not isinstance(track, dict) or not track.get("dolby_atmos_enabled"):
                 continue
@@ -50300,11 +51003,23 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
         "verification_response_at": None,
         "verification_response_message": None,
     }
+    api_key = getattr(getattr(request, "state", None), "developer_api_key", None)
+    api_live_submission = bool(api_key and api_key.get("mode") == "live" and distribution_mode == "music")
+    update_fields["api_submission_mode"] = "live" if api_live_submission else None
+    update_fields["api_submission_key_id"] = str(api_key.get("id") or "") if api_live_submission else None
     if next_priority:
         update_fields["admin_priority"] = next_priority
     if release.get("is_catalog_migration"):
         update_fields["catalog_migration_status"] = "in_review"
         update_fields["catalog_migration_submitted_at"] = now
+    if LYRICS_PYTHON and LYRICS_MODEL and not is_edit_resubmission:
+        for index, track in enumerate(tracks):
+            if not isinstance(track, dict) or not track_lyrics.eligible(release, track):
+                continue
+            job = track.get("lyrics_transcription") or {}
+            if job.get("status") in {None, "skipped"} and resolve_lyrics_track_audio(release, track, index):
+                update_fields[f"tracks.{index}.lyrics_transcription"] = track_lyrics.queued_job()
+    update_fields.update(existing_release_review_fields(release, now))
     submit_result = await db.releases.update_one(
         toolost_release_unlocked_query(release_id),
         {"$set": update_fields}
@@ -50427,7 +51142,7 @@ async def delete_release(release_id: str, request: Request):
     status = (release.get("status") or "").strip().lower()
     has_store_delivery = bool(release.get("exported_at") or release.get("distributed_at") or release.get("live_at"))
     deletable_statuses = {"draft", "owner_review", "pending", "rejected", "store_rejected"}
-    can_delete_release = status in deletable_statuses or (status == "approved" and not has_store_delivery)
+    can_delete_release = not release.get("provider_edit_original_status") and (status in deletable_statuses or (status == "approved" and not has_store_delivery))
 
     if can_delete_release:
         delete_result = await db.releases.delete_one(toolost_release_unlocked_query(release_id))
@@ -50473,6 +51188,8 @@ async def request_takedown(release_id: str, request: Request):
         raise HTTPException(status_code=403, detail="Access denied")
 
     takedown_eligible_statuses = {"approved", "dummy_store_accepted", "pending_distribution", "distributed", "live"}
+    if release.get("provider_edit_original_status"):
+        takedown_eligible_statuses.update({"owner_review", "pending", "rejected", "store_rejected"})
     if (release.get("status") or "").strip().lower() not in takedown_eligible_statuses:
         raise HTTPException(status_code=400, detail="Only delivered, approved, or live releases can be sent to the takedown queue")
 
@@ -50543,13 +51260,15 @@ async def upload_artwork(release_id: str, request: Request, file: UploadFile = F
 
         stored_path = str(path)
         uploaded_at = datetime.now(timezone.utc).isoformat()
+        api_upload_key = getattr(getattr(request, "state", None), "developer_api_key", None)
         update_result = await db.releases.update_one(
-            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
+            toolost_owned_source_mutation_query(release_id, mutation_lock_id, require_distrogrid_editable=getattr(request.state, "distrogrid_uploader", False)),
             {"$set": {
                 "artwork_path": stored_path,
                 "artwork_original_filename": file.filename,
                 "artwork_size_bytes": len(content),
                 "artwork_uploaded_at": uploaded_at,
+                "api_artwork_uploaded_at": uploaded_at if api_upload_key and api_upload_key.get("mode") == "live" else None,
                 "updated_at": uploaded_at,
                 **review_fields,
             }}
@@ -50673,7 +51392,7 @@ async def upload_release_motion_artwork(release_id: str, aspect: str, request: R
             "qc_details": qc_result,
         }
         update_result = await db.releases.update_one(
-            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
+            toolost_owned_source_mutation_query(release_id, mutation_lock_id, require_distrogrid_editable=getattr(request.state, "distrogrid_uploader", False)),
             {"$set": {
                 asset_key: asset_doc,
                 "apple_motion_artwork_status": "ready" if other_asset_ready else "partial",
@@ -50873,7 +51592,7 @@ async def upload_release_agreement_document(release_id: str, request: Request, b
         uploaded_at = datetime.now(timezone.utc).isoformat()
 
         update_result = await db.releases.update_one(
-            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
+            toolost_owned_source_mutation_query(release_id, mutation_lock_id, require_distrogrid_editable=getattr(request.state, "distrogrid_uploader", False)),
             {"$set": {
                 "agreement_document_path": stored_path,
                 "agreement_document_original_filename": file.filename,
@@ -50992,7 +51711,7 @@ async def upload_release_submission_attachment(release_id: str, request: Request
         stored_path = str(path)
         attachment_url = build_release_submission_attachment_url(release_id)
         update_result = await db.releases.update_one(
-            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
+            toolost_owned_source_mutation_query(release_id, mutation_lock_id, require_distrogrid_editable=getattr(request.state, "distrogrid_uploader", False)),
             {"$set": {
                 "submission_attachment_path": stored_path,
                 "submission_attachment_url": attachment_url,
@@ -51044,7 +51763,7 @@ async def delete_release_submission_attachment(release_id: str, request: Request
         updated_at = datetime.now(timezone.utc).isoformat()
         review_fields = build_release_asset_mutation_review_fields(release, updated_at)
         update_result = await db.releases.update_one(
-            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
+            toolost_owned_source_mutation_query(release_id, mutation_lock_id, require_distrogrid_editable=getattr(request.state, "distrogrid_uploader", False)),
             {"$set": {
                 "submission_attachment_path": None,
                 "submission_attachment_url": None,
@@ -51172,6 +51891,12 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
         stored_path = str(path)
         uploaded_at = datetime.now(timezone.utc).isoformat()
         track_index = track_number - 1
+        api_upload_key = getattr(getattr(request, "state", None), "developer_api_key", None)
+        lyrics_job = (
+            track_lyrics.queued_job()
+            if LYRICS_PYTHON and LYRICS_MODEL and track_lyrics.eligible(release, track_entry)
+            else None
+        )
         track_update_fields = {
             f"tracks.{track_index}.audio_path": stored_path,
             f"tracks.{track_index}.audio_uploaded": True,
@@ -51179,15 +51904,17 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
             f"tracks.{track_index}.audio_original_filename": file.filename,
             f"tracks.{track_index}.audio_size_bytes": bytes_written,
             f"tracks.{track_index}.audio_uploaded_at": uploaded_at,
+            f"tracks.{track_index}.lyrics_transcription": lyrics_job,
+            f"api_audio_uploaded_tracks.{track_number}": bool(api_upload_key and api_upload_key.get("mode") == "live"),
         }
         if track_number == 1:
             track_update_fields["audio_path"] = stored_path
         moderation_status = "PENDING" if release.get("owner_approval_required") else "PROCESSING"
         update_result = await db.releases.update_one(
-            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
+            toolost_owned_source_mutation_query(release_id, mutation_lock_id, require_distrogrid_editable=getattr(request.state, "distrogrid_uploader", False)),
             {"$set": {
                 **track_update_fields,
-                "moderation_status": moderation_status,
+                "moderation_status": "NOT_STARTED" if release.get("distrogrid_tenant_id") else moderation_status,
                 "moderation_reason": None,
                 "moderation_checked_at": None,
                 "moderation_details": None,
@@ -51201,7 +51928,7 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
         for candidate in get_track_audio_file_candidates(release_id, track_number):
             if candidate != path:
                 remove_file_if_exists(candidate)
-        if not release.get("owner_approval_required"):
+        if not release.get("owner_approval_required") and not release.get("distrogrid_tenant_id"):
             await queue_single_admin_release_rescan(
                 release_id,
                 requested_by=str(user.get("_id") or user.get("id") or "upload"),
@@ -51213,7 +51940,7 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
             track_number,
             user_id=str(user.get("_id") or user.get("id") or ""),
         )
-        if not release.get("owner_approval_required"):
+        if not release.get("owner_approval_required") and not release.get("distrogrid_tenant_id"):
             background_tasks.add_task(
                 process_track_audio_task,
                 task_id,
@@ -51333,7 +52060,7 @@ async def upload_track_atmos_audio(release_id: str, track_number: int, request: 
         track_index = track_number - 1
 
         update_result = await db.releases.update_one(
-            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
+            toolost_owned_source_mutation_query(release_id, mutation_lock_id, require_distrogrid_editable=getattr(request.state, "distrogrid_uploader", False)),
             {"$set": {
                 f"tracks.{track_index}.atmos_audio_path": stored_path,
                 f"tracks.{track_index}.atmos_audio_url": build_track_atmos_url(release_id, track_number),
@@ -51526,7 +52253,7 @@ async def upload_track_variant_asset(
             set_fields[f"tracks.{track_index}.apple_digital_master_email"] = validated_metadata_email
         set_fields.update(review_fields)
         update_result = await db.releases.update_one(
-            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
+            toolost_owned_source_mutation_query(release_id, mutation_lock_id, require_distrogrid_editable=getattr(request.state, "distrogrid_uploader", False)),
             {"$set": set_fields},
         )
         if not toolost_safe_release_mutation_matched(update_result):
@@ -51589,7 +52316,7 @@ async def delete_track_variant_asset(
             set_fields[f'tracks.{track_index}.{config["enabled_field"]}'] = False
         set_fields.update(review_fields)
         update_result = await db.releases.update_one(
-            toolost_owned_source_mutation_query(release_id, mutation_lock_id),
+            toolost_owned_source_mutation_query(release_id, mutation_lock_id, require_distrogrid_editable=getattr(request.state, "distrogrid_uploader", False)),
             {"$set": set_fields},
         )
         ensure_toolost_safe_release_mutation(update_result)
@@ -51764,6 +52491,7 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
         {"user_id": {"$in": scope_user_ids}},
         {
             "_id": 0,
+            "user_id": 1,
             "created_at": 1,
             "amount": 1,
             "estimated_amount": 1,
@@ -51777,7 +52505,8 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
             "description": 1,
             "type": 1,
         }
-    ).sort("created_at", 1).to_list(250)
+    ).sort("created_at", -1).to_list(250)
+    transaction_history = list(reversed(filter_bank_entries_after_reset(transaction_history, scope_users)))
 
     earnings_by_month = {}
     streams_by_month = {}
@@ -51986,7 +52715,14 @@ async def download_bank_monthly_statement_csv(request: Request, period: Optional
     )
 
 # Bank/Wallet routes
-ALLOWED_PAYOUT_METHODS = {"bank_transfer", "venmo", "cash_app"}
+ALLOWED_PAYOUT_METHODS = {"bank_transfer", "venmo", "cash_app", "paypal"}
+
+
+def require_enabled_payout_method(user: dict, method: str) -> None:
+    if method not in ALLOWED_PAYOUT_METHODS:
+        raise HTTPException(status_code=400, detail="Please choose a valid payout method")
+    if method == "paypal" and user.get("paypal_payout_enabled") is not True:
+        raise HTTPException(status_code=403, detail="PayPal payouts are not enabled for this account")
 MINIMUM_PAYOUT_AMOUNT = 7.0
 
 
@@ -52038,8 +52774,9 @@ async def get_bank_summary(request: Request):
     scope_user_ids = collect_scope_user_identifiers(scope_users)
 
     withdrawals = await db.withdrawals.find({"user_id": {"$in": scope_user_ids}}, {"_id": 0}).sort("created_at", -1).to_list(20)
+    withdrawals = filter_bank_entries_after_reset(withdrawals, scope_users)
     splits = await db.royalty_splits.find({"owner_id": {"$in": scope_user_ids}}, {"_id": 0}).to_list(50)
-    transactions = await _load_bank_statement_transactions(scope_user_ids)
+    transactions = filter_bank_entries_after_reset(await _load_bank_statement_transactions(scope_user_ids), scope_users)
     transaction_summary = summarize_bank_transactions(transactions)
     live_balance_summary = summarize_live_bank_balance(transactions)
     release_titles = await build_release_titles_map(transaction_summary["release_ids"])
@@ -52069,9 +52806,10 @@ async def get_bank_summary(request: Request):
         "can_manage_artist_earnings": bool(can_manage_artist_earnings(user) and user.get("role") not in INTERNAL_ROLES),
         "personal_wallet_balance": user.get("wallet_balance", 0),
         "personal_bank_balance": user.get("bank_balance", 0),
-        "pending_withdrawals": sum(w["amount"] for w in withdrawals if w["status"] == "pending"),
+        "pending_withdrawals": sum(w["amount"] for w in withdrawals if w["status"] in {"pending", "processing"}),
         "withdrawals": withdrawals,
         "payout_profile": user.get("payout_profile"),
+        "paypal_payout_enabled": user.get("paypal_payout_enabled") is True,
         "splits": splits,
         "transaction_history": transactions,
         "transactions": transactions,
@@ -52111,8 +52849,7 @@ async def save_payout_profile(payload: PayoutProfileUpdate, request: Request):
 
     payment_method = (payload.payment_method or "").strip()
     payment_details = (payload.payment_details or "").strip()
-    if payment_method not in ALLOWED_PAYOUT_METHODS:
-        raise HTTPException(status_code=400, detail="Please choose a valid payout method")
+    require_enabled_payout_method(user, payment_method)
     if not payment_details:
         raise HTTPException(status_code=400, detail="Payment details are required")
 
@@ -52211,6 +52948,114 @@ async def create_bank_adjustment(payload: BankAdjustmentRequest, request: Reques
 
     return {"message": "Earnings adjustment applied and artist notified"}
 
+async def reset_artist_royalty_account(target: dict, admin: dict, reason: str, *, batch_id: Optional[str] = None) -> dict:
+    target_ids = collect_scope_user_identifiers([target])
+    pending = await db.withdrawals.count_documents({
+        "user_id": {"$in": target_ids}, "status": {"$in": ["pending", "processing"]},
+    })
+    if pending or target.get("payout_reservations"):
+        raise HTTPException(status_code=409, detail="Resolve pending payout requests before resetting royalties")
+
+    now = datetime.now(timezone.utc).isoformat()
+    reset_record = {
+        "id": str(uuid.uuid4()), "at": now, "reason": reason,
+        "actor_id": str(admin.get("_id") or ""), "actor_email": admin.get("email"),
+        "batch_id": batch_id,
+        "previous_bank_balance": float(target.get("bank_balance") or 0),
+        "previous_wallet_balance": float(target.get("wallet_balance") or 0),
+    }
+    changed = await db.users.update_one(
+        {
+            "_id": target["_id"],
+            "bank_balance": target.get("bank_balance"),
+            "wallet_balance": target.get("wallet_balance"),
+            "bank_reset_at": target.get("bank_reset_at"),
+        },
+        {
+            "$set": {"bank_balance": 0.0, "wallet_balance": 0.0, "bank_reset_at": now,
+                     "bank_reset_batch_id": batch_id, "updated_at": now},
+            "$push": {"bank_reset_history": reset_record},
+        },
+    )
+    if not changed.matched_count:
+        raise HTTPException(status_code=409, detail="Balance changed. Refresh and try again")
+    try:
+        await log_audit_event(
+            actor_user=admin, action="authorized", subject=f"Artist royalty reset {target['_id']}",
+            note=reason, department="Finance", occurred_at=datetime.now(timezone.utc),
+        )
+    except Exception:
+        logger.exception("Could not write secondary audit event for royalty reset %s", reset_record["id"])
+    return reset_record
+
+
+@api_router.post("/admin/bank/reset-artist-royalties")
+async def reset_artist_royalties(payload: ArtistRoyaltyResetRequest, request: Request):
+    admin = await get_current_user(request)
+    if admin.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="Only the owner can reset artist royalties")
+    target = await find_bank_adjustment_target_user(payload.target_user_id)
+    if not target or target.get("role") in INTERNAL_ROLES:
+        raise HTTPException(status_code=404, detail="Artist account not found")
+    reason = payload.reason.strip()
+    if not reason:
+        raise HTTPException(status_code=400, detail="A reason is required")
+    reset_record = await reset_artist_royalty_account(target, admin, reason)
+    return {"message": "Artist balances reset to zero and prior royalty entries removed from the active artist view", "reset_at": reset_record["at"]}
+
+
+@api_router.get("/admin/bank/reset-all-preview")
+async def get_reset_all_artist_royalties_preview(request: Request):
+    admin = await get_current_user(request)
+    if admin.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="Only the owner can reset artist royalties")
+    account_query = {"role": {"$nin": list(INTERNAL_ROLES)}}
+    return {"account_count": await db.users.count_documents(account_query)}
+
+
+@api_router.post("/admin/bank/reset-all-artist-royalties")
+async def reset_all_artist_royalties(payload: AllArtistRoyaltyResetRequest, request: Request):
+    admin = await get_current_user(request)
+    if admin.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="Only the owner can reset artist royalties")
+    reason = payload.reason.strip()
+    if not reason:
+        raise HTTPException(status_code=400, detail="A reason is required")
+    targets = await db.users.find(
+        {"role": {"$nin": list(INTERNAL_ROLES)}},
+        {"_id": 1, "email": 1, "role": 1, "bank_balance": 1, "wallet_balance": 1,
+         "bank_reset_at": 1, "bank_reset_batch_id": 1, "payout_reservations": 1},
+    ).to_list(None)
+    if not targets:
+        return {"message": "No artist accounts to reset", "reset_count": 0, "failed_count": 0}
+    target_ids = collect_scope_user_identifiers(targets)
+    pending_count = await db.withdrawals.count_documents({
+        "user_id": {"$in": target_ids}, "status": {"$in": ["pending", "processing"]},
+    })
+    if pending_count or any(target.get("payout_reservations") for target in targets):
+        raise HTTPException(status_code=409, detail="Resolve all pending payout requests before resetting all royalties")
+
+    try:
+        batch_id = str(uuid.UUID(payload.batch_id))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Invalid reset batch ID")
+    reset_count = 0
+    failures = []
+    for target in targets:
+        if target.get("bank_reset_batch_id") == batch_id:
+            reset_count += 1
+            continue
+        try:
+            await reset_artist_royalty_account(target, admin, reason, batch_id=batch_id)
+            reset_count += 1
+        except Exception as exc:
+            logger.exception("Royalty reset batch %s failed for account %s", batch_id, target.get("_id"))
+            failures.append({"user_id": str(target.get("_id")), "error": str(getattr(exc, "detail", "Reset failed"))})
+    return {
+        "message": f"Reset {reset_count} artist accounts" + (f"; {len(failures)} require review" if failures else ""),
+        "batch_id": batch_id, "reset_count": reset_count, "failed_count": len(failures), "failures": failures,
+    }
+
 @api_router.post("/bank/withdraw")
 async def request_withdrawal(withdrawal: WithdrawalRequest, request: Request):
     user = await get_current_user(request)
@@ -52227,8 +53072,7 @@ async def request_withdrawal(withdrawal: WithdrawalRequest, request: Request):
     payout_profile = user.get("payout_profile") or {}
     payment_method = (withdrawal.payment_method or "").strip() or (payout_profile.get("payment_method") or "")
     payment_details = (withdrawal.payment_details or "").strip() or (payout_profile.get("payment_details") or "")
-    if payment_method not in ALLOWED_PAYOUT_METHODS:
-        raise HTTPException(status_code=400, detail="Please choose a valid payout method")
+    require_enabled_payout_method(user, payment_method)
     if not payment_details:
         raise HTTPException(status_code=400, detail="Payment details are required")
     
@@ -54727,25 +55571,42 @@ async def save_my_bio_links(payload: BioLinksProfileUpdate, request: Request):
     await ensure_bio_link_slug_is_separate(slug)
     links = changes.get("links", (existing or {}).get("links", []))
     normalized_links = []
+    seen_link_ids = set()
     for index, link_data in enumerate(links or []):
         link = link_data if isinstance(link_data, dict) else link_data.model_dump()
         kind = (link.get("type") or "custom").strip().lower()
+        link_id = str(link.get("id") or uuid.uuid4())
+        if link_id in seen_link_ids:
+            raise HTTPException(status_code=400, detail="Each Bio Link block must have a unique ID")
+        seen_link_ids.add(link_id)
+        presentation = {
+            "featured": bool(link.get("featured", False)),
+            "subtitle": str(link.get("subtitle") or "").strip(),
+            "cta_label": str(link.get("cta_label") or "").strip(),
+            "destination": link.get("destination") or "smartlink",
+        }
+        if kind == "heading":
+            title = str(link.get("title") or "").strip()
+            if not title:
+                raise HTTPException(status_code=400, detail="Section headings need a title")
+            normalized_links.append({"id": link_id, "type": "heading", "title": title, "active": bool(link.get("active", True)), "position": index})
+            continue
         if kind == "release":
             release_id = str(link.get("release_id") or "").strip()
             release = await db.releases.find_one({"id": release_id}, {"_id": 0})
             if not release or not can_access_release(user, release):
                 raise HTTPException(status_code=400, detail="Choose one of your TRB releases")
-            normalized_links.append({"id": str(link.get("id") or uuid.uuid4()), "type": "release", "release_id": release_id, "title": str(link.get("title") or "").strip() or None, "active": bool(link.get("active", True)), "position": index})
+            normalized_links.append({"id": link_id, "type": "release", "release_id": release_id, "title": str(link.get("title") or "").strip() or None, "active": bool(link.get("active", True)), "position": index, **presentation})
             continue
         title = str(link.get("title") or "").strip()
         url = str(link.get("url") or "").strip()
         if not title or not is_supported_external_url(url) or not url.startswith("https://"):
             raise HTTPException(status_code=400, detail="Custom Bio Links need a title and a valid HTTPS URL")
-        normalized_links.append({"id": str(link.get("id") or uuid.uuid4()), "type": "custom", "title": title, "url": url, "active": bool(link.get("active", True)), "position": index})
+        normalized_links.append({"id": link_id, "type": "custom", "title": title, "url": url, "active": bool(link.get("active", True)), "position": index, "artwork_url": validate_bio_image_url(link.get("artwork_url")), **presentation})
     social_links = normalize_bio_social_links(changes.get("social_links", (existing or {}).get("social_links", {})))
-    image_url = changes.get("image_url", (existing or {}).get("image_url")) or None
-    if image_url and not (str(image_url).startswith("/uploads/bio-links/") or (is_supported_external_url(str(image_url)) and str(image_url).startswith("https://"))):
-        raise HTTPException(status_code=400, detail="Bio Link images must use a secure image URL")
+    image_url = validate_bio_image_url(changes.get("image_url", (existing or {}).get("image_url")))
+    design = {key: changes.get(key) if changes.get(key) is not None else (existing or {}).get(key, default) for key, default in BIO_LINK_DESIGN_DEFAULTS.items()}
+    design["background_image_url"] = validate_bio_image_url(design.get("background_image_url"))
     now = datetime.now(timezone.utc).isoformat()
     profile = {
         **(existing or {}), "id": (existing or {}).get("id") or str(uuid.uuid4()), "owner_key": owner_key,
@@ -54753,7 +55614,7 @@ async def save_my_bio_links(payload: BioLinksProfileUpdate, request: Request):
         "bio": str(changes.get("bio", (existing or {}).get("bio", ""))).strip(),
         "image_url": image_url,
         "accent_color": changes.get("accent_color", (existing or {}).get("accent_color", "#16a34a")),
-        "social_links": social_links, "links": normalized_links,
+        "social_links": social_links, "links": normalized_links, **design,
         "active": bool(changes.get("active", (existing or {}).get("active", False))),
         "created_at": (existing or {}).get("created_at") or now, "updated_at": now,
     }
@@ -54810,16 +55671,26 @@ async def get_public_bio_link(slug: str):
 @api_router.post("/public/bio-links/{slug}/events")
 async def track_public_bio_link_event(slug: str, payload: BioLinkTrackRequest, request: Request):
     profile = await get_public_bio_link(slug)
-    if payload.link_id and payload.link_id not in {str(link.get("id")) for link in profile.get("links", [])}:
+    if payload.link_id and payload.link_id not in {str(link.get("id")) for link in profile.get("links", []) if link.get("type") != "heading"}:
         raise HTTPException(status_code=404, detail="Bio Link item not found")
+    # The API request's Referer is the artist page itself. New clients send only
+    # the incoming referring hostname, keeping paths and query strings private.
+    referring_domain = payload.referrer
+    if referring_domain is None:
+        referring_domain = urlparse(request.headers.get("referer") or "").hostname
+    referring_domain = str(referring_domain or "").lower().strip()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,252}", referring_domain):
+        referring_domain = "Direct"
     visitor_seed = f"{request.client.host if request.client else ''}:{request.headers.get('user-agent', '')[:120]}:{datetime.now(timezone.utc).strftime('%Y-%m-%d')}"
-    await db.bio_link_events.insert_one({"id": str(uuid.uuid4()), "bio_link_id": profile.get("id"), "event": "click" if payload.link_id else "visit", "link_id": payload.link_id, "visitor_key": hashlib.sha256(visitor_seed.encode()).hexdigest(), "referrer": (request.headers.get("referer") or "").split("/")[2] if "://" in (request.headers.get("referer") or "") else "Direct", "created_at": datetime.now(timezone.utc).isoformat()})
+    await db.bio_link_events.insert_one({"id": str(uuid.uuid4()), "bio_link_id": profile.get("id"), "event": "click" if payload.link_id else "visit", "link_id": payload.link_id, "visitor_key": hashlib.sha256(visitor_seed.encode()).hexdigest(), "referrer": referring_domain, "created_at": datetime.now(timezone.utc).isoformat()})
     return {"ok": True}
 
 
 @api_router.post("/public/bio-links/{slug}/signups")
 async def signup_to_bio_link(slug: str, payload: BioLinkSignupRequest, request: Request):
     profile = await get_public_bio_link(slug)
+    if not profile.get("signup_enabled", True):
+        raise HTTPException(status_code=400, detail="Email signup is disabled for this page")
     email = str(payload.email).strip().lower()
     await db.bio_link_signups.update_one({"bio_link_id": profile.get("id"), "email": email}, {"$setOnInsert": {"id": str(uuid.uuid4()), "bio_link_id": profile.get("id"), "email": email, "created_at": datetime.now(timezone.utc).isoformat()}}, upsert=True)
     return {"ok": True}
@@ -56243,6 +57114,14 @@ async def admin_update_status_components(payload: AdminStatusComponentsUpdate, r
     }
 
 
+@api_router.get("/public/current-agreement")
+async def public_current_agreement(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return {"version": "10.1", "version_id": CURRENT_AGREEMENT_VERSION,
+            "terms_key": CURRENT_AGREEMENT_TERMS_KEY, "sha256": CURRENT_AGREEMENT_SHA256,
+            "text": CURRENT_AGREEMENT_TEXT}
+
+
 @api_router.get("/public/legal-pages/{slug}")
 async def get_public_legal_page(slug: str):
     normalized_slug = slug.strip().lower()
@@ -56270,6 +57149,8 @@ async def update_admin_legal_page(slug: str, payload: LegalPageUpdate, request: 
     require_admin_panel_access(user, "legal")
 
     normalized_slug = slug.strip().lower()
+    if normalized_slug == "terms":
+        raise HTTPException(status_code=409, detail="The Master Agreement is versioned. Publish changes through an agreement release so accepted text is preserved.")
     if normalized_slug not in LEGAL_PAGE_DEFAULTS:
         raise HTTPException(status_code=404, detail="Legal page not found")
 
@@ -59546,6 +60427,9 @@ async def get_admin_release_library(request: Request):
     for release in releases:
         release = await reclaim_release_audio_links(release)
         serialized = serialize_release(release)
+        serialized["release_edit_request_pending"] = bool(
+            is_release_waiting_in_admin_export_queue(release) and has_active_approved_release_edit(release)
+        )
         owner = owner_map.get(str(release.get("user_id") or ""), build_admin_owner_payload(None, fallback={
             "id": release.get("user_id"),
             "email": None,
@@ -59699,6 +60583,14 @@ async def get_admin_presaves(request: Request):
         if owner and owner.get("_id") is not None
     }
 
+    campaigns = await db.presave_campaigns.find(
+        {"release_id": {"$in": release_ids}, "active": True}, {"_id": 0, "release_id": 1, "platform_links": 1}
+    ).to_list(2000) if release_ids else []
+    campaign_links = {row["release_id"]: row.get("platform_links") or {} for row in campaigns}
+    # Completed campaigns remain editable by the artist, but leave this queue.
+    releases = [release for release in releases if presave_campaigns.campaign_needs_store_discovery(release, {
+        **build_platform_links(release), **campaign_links.get(release.get("id"), {}),
+    })]
     items = [await serialize_admin_presave_release(release, owner_map, counts) for release in releases]
     items.sort(key=lambda item: (
         0 if item.get("pre_save_eligible") else 1,
@@ -59802,6 +60694,56 @@ def get_release_acrcloud_queue_rank(release: dict) -> int:
     return 3
 
 
+@api_router.get("/admin/auto-review/settings")
+async def get_release_auto_review_settings(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "queue")
+    return {**await release_auto_review.settings(sys.modules[__name__]),
+            "can_manage": get_user_power_level(user) >= BOARD_ACCESS_MIN_LEVEL}
+
+
+
+@api_router.patch("/admin/auto-review/settings")
+async def update_release_auto_review_settings(payload: release_auto_review.SettingsUpdate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "queue")
+    if get_user_power_level(user) < BOARD_ACCESS_MIN_LEVEL:
+        raise HTTPException(403, "Senior admin access required to change Auto Review settings")
+    update = payload.model_dump(exclude_none=True)
+    if update:
+        now = utc_now().isoformat()
+        await db.site_settings.update_one({"key": release_auto_review.KEY}, {"$set": {
+            **update, "revision": uuid.uuid4().hex, "updated_at": now,
+            "updated_by": str(user.get("_id") or ""),
+        }}, upsert=True)
+        await log_audit_event(actor_user=user, action="release_auto_review_settings_updated",
+                              subject="release_auto_review", note=json.dumps(update, sort_keys=True))
+    return {**await release_auto_review.settings(sys.modules[__name__]), "can_manage": True}
+
+
+
+@api_router.post("/admin/releases/{release_id}/auto-review")
+async def recheck_release_auto_review(release_id: str, payload: release_auto_review.ReviewRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "queue")
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(404, "Release not found")
+    if release.get("status") != "pending" or release.get("toolost_sandbox_test") or release.get("sandbox_test_release") or release.get("tenant_id") or release.get("distrogrid_tenant_id"):
+        raise HTTPException(409, "Auto Review is available for pending TRB releases")
+    if payload.hold_for_staff is not None:
+        result = await db.releases.update_one(toolost_release_unlocked_query(release_id, {
+            "status": "pending", "updated_at": release.get("updated_at")}), {"$set": {
+                "auto_review_manual_hold": payload.hold_for_staff,
+                "auto_review_hold_by": str(user.get("_id") or ""),
+                "updated_at": utc_now().isoformat(),
+            }})
+        ensure_toolost_safe_release_mutation(result)
+    decision = await release_auto_review.run(sys.modules[__name__], release_id)
+    return {"auto_review": decision, "mode": (await release_auto_review.settings(sys.modules[__name__]))["mode"]}
+
+
+
 @api_router.get("/admin/queue")
 async def get_admin_queue(
     request: Request,
@@ -59818,8 +60760,33 @@ async def get_admin_queue(
         include_escalated=include_escalated,
         limit=250,
     )
+    distrogrid_tenant_ids = list({release.get("distrogrid_tenant_id") for release in releases if release.get("distrogrid_tenant_id")})
+    if distrogrid_tenant_ids:
+        distrogrid_tenants = await db.distrogrid_tenants.find(
+            {"id": {"$in": distrogrid_tenant_ids}}, {"_id": 0, "id": 1, "company_name": 1},
+        ).to_list(len(distrogrid_tenant_ids))
+        distrogrid_tenant_names = {tenant["id"]: tenant.get("company_name") for tenant in distrogrid_tenants}
+        for release in releases:
+            if release.get("distrogrid_tenant_id"):
+                release["distrogrid_tenant_name"] = distrogrid_tenant_names.get(release["distrogrid_tenant_id"]) or "DistroGrid label"
     for index, release in enumerate(releases):
+        # DistroGrid releases are canonical TRB releases. Backfill older portal
+        # records as staff opens the normal queue so their existing nested
+        # portal metadata is visible in the exact same quality-control UI used
+        # for every other pending release.
+        if release.get("distrogrid_tenant_id"):
+            portal_user = await db.distrogrid_users.find_one({"id": release.get("distrogrid_submitter_id")})
+            canonical_fields = distrogrid_api.distrogrid_canonical_fields(release, actor=portal_user)
+            changed_fields = {
+                key: value for key, value in canonical_fields.items()
+                if release.get(key) != value
+            }
+            if changed_fields:
+                changed_fields["updated_at"] = datetime.now(timezone.utc).isoformat()
+                await db.releases.update_one({"id": release.get("id"), "distrogrid_tenant_id": release.get("distrogrid_tenant_id")}, {"$set": changed_fields})
+                release = {**release, **changed_fields}
         if not release.get("edit_baseline_snapshot"):
+            releases[index] = release
             continue
         if not release.get("edit_change_summary"):
             release = await sync_release_edit_change_summary(release.get("id")) or release
@@ -60122,12 +61089,12 @@ async def create_admin_risk_strike(user_id: str, payload: AdminRiskStrikeCreate,
             amount=-fee_amount,
             source="Compliance Fee",
             entry_type="Adjustment",
-            description=f"Streaming bot takedown fee: strike {strike_number}",
+            description=f"Policy-violation takedown fee: strike {strike_number}",
             created_at=now.isoformat(),
             extra={
                 "risk_strike_category": category,
                 "risk_strike_number": strike_number,
-                "paid_botting_confirmed": True,
+                "paid_botting_confirmed": bool(payload.paid_botting_confirmed),
                 "created_by_user_id": str(admin.get("_id") or ""),
                 "created_by_email": admin.get("email"),
             },
@@ -60148,6 +61115,7 @@ async def create_admin_risk_strike(user_id: str, payload: AdminRiskStrikeCreate,
         "fee_amount": fee_amount,
         "ban_days": policy["ban_days"],
         "banned_until": banned_until,
+        "investigation_required": policy["investigation_required"],
         "action_label": policy["action_label"],
         "created_at": now.isoformat(),
         "created_by": str(admin.get("_id") or ""),
@@ -60171,6 +61139,7 @@ async def create_admin_risk_strike(user_id: str, payload: AdminRiskStrikeCreate,
             "strike_number": strike_number,
             "fee_amount": fee_amount,
             "ban_days": policy["ban_days"],
+            "investigation_required": policy["investigation_required"],
         },
     )
 
@@ -60185,7 +61154,8 @@ async def create_admin_risk_strike(user_id: str, payload: AdminRiskStrikeCreate,
                   <h1 style="color:#ffffff;margin:0 0 12px 0;font-size:24px;">Policy strike {strike_number}</h1>
                   <p style="color:#d1d5db;font-size:15px;line-height:1.6;">{escape(reason)}</p>
                   <p style="color:#d1d5db;font-size:15px;line-height:1.6;">Action: {escape(policy["action_label"])}.</p>
-                  {"<p style='color:#fecaca;font-size:15px;line-height:1.6;'>A $100.00 takedown fee was applied because paid streaming bot activity was confirmed.</p>" if fee_amount else ""}
+                  {f"<p style='color:#fecaca;font-size:15px;line-height:1.6;'>A ${fee_amount:.2f} takedown fee was applied.</p>" if fee_amount else ""}
+                  {"<p style='color:#dbeafe;font-size:15px;line-height:1.6;'>Because this is repeated or ongoing activity, we opened an investigation and may request supporting evidence. Your royalties and account are not automatically frozen.</p>" if policy["investigation_required"] else ""}
                   <div style="margin-top:18px;padding:16px;border:1px solid #1f2937;border-radius:10px;background:#111827;">
                     <p style="color:#ffffff;font-size:15px;line-height:1.6;margin:0 0 10px 0;"><strong>Appeal this strike</strong></p>
                     <p style="color:#d1d5db;font-size:14px;line-height:1.6;margin:0 0 14px 0;">If you believe this strike was logged in error, submit an appeal from Account Standing and include rights documentation, distributor or store notices, screenshots, contracts, licenses, or any other evidence that helps Compliance review the decision.</p>
@@ -60699,7 +61669,7 @@ async def approve_release(
     
     approved_at = datetime.now(timezone.utc).isoformat()
     approval_result = await db.releases.update_one(
-        toolost_release_unlocked_query(release_id),
+        toolost_release_unlocked_query(release_id, {"status": release.get("status"), "updated_at": release.get("updated_at"), "moderation_checked_at": release.get("moderation_checked_at")}),
         {
             "$set": {
                 "status": "approved",
@@ -60793,6 +61763,10 @@ async def admin_resubmit_release(release_id: str, request: Request, background_t
     release = await db.releases.find_one({"id": release_id})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
+    if release.get("provider_edit_status") == "submitted":
+        raise HTTPException(409, "This edit is already awaiting provider processing")
+    if release.get("provider_edit_original_status") and release.get("edit_pending_review") and release.get("status") in {"pending", "owner_review"}:
+        return {"message": "Release edits are already queued for review", "edit_pending_review": True}
     if release.get("imported_from_catalog"):
         raise HTTPException(status_code=400, detail="Imported catalog releases cannot be resubmitted for review")
     if cover_song_license_requires_payment(release):
@@ -60844,6 +61818,7 @@ async def admin_resubmit_release(release_id: str, request: Request, background_t
         "catalog_hidden": False,
         "hidden_from_catalog": False,
     }
+    update_fields.update(existing_release_review_fields(release, now))
     resubmit_result = await db.releases.update_one(
         toolost_release_unlocked_query(release_id),
         {"$set": update_fields},
@@ -61011,7 +61986,7 @@ async def reject_release(release_id: str, request: Request, reason: str = Query(
         raise HTTPException(status_code=409, detail="This release is locked while its delivery API export is running")
     
     rejection_result = await db.releases.update_one(
-        toolost_release_unlocked_query(release_id),
+        toolost_release_unlocked_query(release_id, {"status": release.get("status"), "updated_at": release.get("updated_at"), "moderation_checked_at": release.get("moderation_checked_at")}),
         {"$set": {
             "status": "rejected",
             "edit_pending_review": False,
@@ -61382,6 +62357,41 @@ async def admin_reject_developer_application(application_id: str, payload: Devel
     )
     updated = await db.developer_applications.find_one({"id": application_id}, {"_id": 0})
     return {"message": "Developer application rejected", "application": serialize_developer_application(updated)}
+
+
+@api_router.patch("/admin/developer/keys/{key_id}/permissions")
+async def admin_update_developer_api_key_permissions(key_id: str, payload: AdminDeveloperApiKeyPermissionsUpdate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "developer")
+
+    # An empty selection must remove access, never restore default permissions.
+    scopes = list(dict.fromkeys(scope.strip().lower() for scope in payload.scopes))
+    unknown = sorted(set(scopes) - DEVELOPER_API_ALLOWED_SCOPES)
+    if unknown:
+        raise HTTPException(status_code=422, detail=f"Unknown API key permission: {unknown[0]}")
+
+    existing = await db.developer_api_keys.find_one({"id": key_id}, {"_id": 0, "key_hash": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Developer API key not found")
+    if existing.get("status") != "active":
+        raise HTTPException(status_code=409, detail="Only active API keys can have their permissions edited")
+
+    now = datetime.now(timezone.utc).isoformat()
+    actor_id = str(user.get("_id") or "")
+    result = await db.developer_api_keys.update_one(
+        {"id": key_id, "status": "active", "scopes": existing.get("scopes", [])},
+        {
+            "$set": {"scopes": scopes, "permissions_updated_at": now, "permissions_updated_by": actor_id},
+            "$push": {"permissions_history": {"$each": [{
+                "at": now, "by": actor_id,
+                "previous_scopes": existing.get("scopes", []), "scopes": scopes,
+            }], "$slice": -100}},
+        },
+    )
+    if not result.matched_count:
+        raise HTTPException(status_code=409, detail="This key changed. Refresh and try again.")
+    updated = await db.developer_api_keys.find_one({"id": key_id}, {"_id": 0, "key_hash": 0})
+    return {"message": "API key permissions updated", "api_key": serialize_developer_api_key(updated)}
 
 
 @api_router.post("/admin/developer/keys/{key_id}/revoke")
@@ -62566,6 +63576,7 @@ async def get_compliance_queue(request: Request):
             "role": item.get("role"),
             "plan": item.get("plan"),
             "compliance_status": get_compliance_status(item),
+            "compliance_form_type": item.get("compliance_form_type"),
             "compliance_document_path": item.get("compliance_document_path") or item.get("w9_document_path"),
             "compliance_uploaded_at": item.get("w9_uploaded_at"),
             "updated_at": item.get("updated_at"),
@@ -62823,6 +63834,7 @@ async def get_owner_vault(request: Request):
             "role": doc.get("role"),
             "plan": doc.get("plan"),
             "compliance_status": get_compliance_status(doc),
+            "compliance_form_type": doc.get("compliance_form_type"),
             "compliance_document_path": doc.get("compliance_document_path") or doc.get("w9_document_path"),
             "compliance_uploaded_at": doc.get("w9_uploaded_at"),
             "compliance_document_removed_at": doc.get("compliance_document_removed_at"),
@@ -64026,26 +65038,242 @@ async def developer_v1_account(request: Request):
     }
 
 
+def developer_sandbox_owner(user: dict) -> str:
+    return str(user.get("_id") or "")
+
+
+async def developer_sandbox_release(user: dict, release_id: str) -> dict:
+    release = await db.developer_sandbox_releases.find_one(
+        {"id": release_id, "owner_user_id": developer_sandbox_owner(user)}, {"_id": 0}
+    )
+    if not release:
+        raise HTTPException(status_code=404, detail="Sandbox release not found")
+    return release
+
+
+DEVELOPER_RELEASE_TRACK_FIELDS = {
+    "id", "track_number", "title", "version", "track_version", "isrc", "iswc",
+    "primary_artists", "featured_artists", "credits", "songwriter_names", "producers", "remixers",
+    "genre", "secondary_genre", "language", "explicit", "is_explicit", "is_instrumental",
+    "instrumental", "clean_version", "cleanVersion", "lyrics", "tiktok_start_time",
+    "dolby_atmos_enabled", "atmos_enabled", "atmos_secondary_isrc", "atmos_source_certified",
+    "atmos_sync_confirmed", "apple_digital_master_enabled", "apple_digital_master",
+    "apple_digital_master_email", "adm_email", "ai_usage", "ai_tool", "ai_plan",
+    "ai_paid_plan_active_at_creation", "ai_generated_vocals", "ai_generated_instrumental",
+    "lyrics_origin", "ai_rights_confirmed",
+}
+
+
+def validate_developer_isrc(value: Any, field_name: str) -> None:
+    if value in (None, ""):
+        return
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z]{2}[A-Za-z0-9]{3}\d{7}", value):
+        raise HTTPException(status_code=422, detail=f"{field_name} must be 12 letters and numbers in CCXXXYYNNNNN form, without separators")
+
+
+async def validate_developer_release_request(request: Request, model: type[BaseModel]) -> None:
+    """Reject fields the legacy uploader would otherwise silently discard."""
+    if not callable(getattr(request, "json", None)):
+        return  # Direct internal calls already received a typed model.
+    body = await request.json()
+    if not isinstance(body, dict):
+        return  # FastAPI handles non-object request bodies.
+    unknown = sorted(set(body) - set(model.model_fields))
+    if unknown:
+        raise HTTPException(status_code=422, detail=f"Unsupported release field(s): {', '.join(unknown)}")
+    if body.get("featured_artists"):
+        raise HTTPException(status_code=422, detail="Use tracks[].featured_artists so guests are assigned to the correct recordings")
+    if body.get("remixers"):
+        raise HTTPException(status_code=422, detail="Use tracks[].remixers so remixers are assigned to the correct recordings")
+    if body.get("preorder_date"):
+        raise HTTPException(status_code=422, detail="preorder_date is not supported for Developer API delivery; do not send a DSP pre-order date")
+    derived_fields = {"ai_usage", "ai_tools", "ai_plans", "ai_generated_vocals", "ai_generated_instrumental", "ai_track_count"}
+    supplied_derived = sorted(set(body) & derived_fields)
+    if supplied_derived:
+        raise HTTPException(status_code=422, detail=f"AI summary fields are derived from tracks[]: {', '.join(supplied_derived)}")
+    if "generate_codes" in body:
+        raise HTTPException(status_code=422, detail="generate_codes is not supported by the Developer API; supply existing transfer codes")
+    if model is ReleaseUpdate and "tracks" not in body and any(field in body for field in ("credits", "songwriter_names", "producers")):
+        raise HTTPException(status_code=422, detail="Update track credits and producers in the complete tracks[] array")
+    for field in ("upc", "original_upc"):
+        if field in body:
+            validate_upc_input(body[field], field_name=field)
+    for field in ("isrc", "original_isrc"):
+        if field in body:
+            validate_developer_isrc(body[field], field)
+    for field in ("release_date", "original_release_date", "preorder_date"):
+        value = body.get(field)
+        if value not in (None, ""):
+            try:
+                datetime.strptime(value, "%Y-%m-%d")
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=422, detail=f"{field} must use YYYY-MM-DD")
+    if body.get("language") and not _toolost_language_code(body["language"]):
+        raise HTTPException(status_code=422, detail="language must be a supported name or two/three-letter code")
+    if body.get("release_format") and normalize_release_format_label(body["release_format"]) not in {"Single", "EP", "Album", "Compilation"}:
+        raise HTTPException(status_code=422, detail="release_format must be Single, EP, Album, or Compilation")
+    tracks = body.get("tracks") or []
+    for position, track in enumerate(tracks, start=1):
+        if not isinstance(track, dict):
+            raise HTTPException(status_code=422, detail=f"tracks[{position - 1}] must be an object")
+        unknown_track = sorted(set(track) - DEVELOPER_RELEASE_TRACK_FIELDS)
+        if unknown_track:
+            raise HTTPException(status_code=422, detail=f"Unsupported tracks[{position - 1}] field(s): {', '.join(unknown_track)}")
+        if not str(track.get("title") or "").strip():
+            raise HTTPException(status_code=422, detail=f"tracks[{position - 1}].title is required")
+        if not _toolost_name_list(track.get("primary_artists")):
+            raise HTTPException(status_code=422, detail=f"tracks[{position - 1}].primary_artists is required for delivery")
+        validate_developer_isrc(track.get("isrc"), f"tracks[{position - 1}].isrc")
+        if track.get("language") and not _toolost_language_code(track["language"]):
+            raise HTTPException(status_code=422, detail=f"tracks[{position - 1}].language must be a supported name or two/three-letter code")
+        for array_field in ("primary_artists", "featured_artists", "credits", "songwriter_names", "producers", "remixers"):
+            if array_field in track and not isinstance(track[array_field], list):
+                raise HTTPException(status_code=422, detail=f"tracks[{position - 1}].{array_field} must be an array")
+        for credit_index, credit in enumerate(track.get("credits") or []):
+            if not isinstance(credit, dict) or not str(credit.get("name") or "").strip() or not (credit.get("role") or credit.get("roles")):
+                raise HTTPException(status_code=422, detail=f"tracks[{position - 1}].credits[{credit_index}] needs a name and role or roles")
+
+
+def validate_developer_release_submission_metadata(release: dict) -> None:
+    """Check delivery-critical metadata before sandbox or live API submission."""
+    errors: list[str] = []
+    if not str(release.get("title") or "").strip():
+        errors.append("title is required")
+    if not _toolost_name_list(release.get("primary_artists")):
+        errors.append("primary_artists is required")
+    if not normalize_toolost_genre(release.get("genre")):
+        errors.append("genre must be delivery compatible")
+    if not _toolost_language_code(release.get("language")):
+        errors.append("language is missing or unsupported")
+    try:
+        release_date = datetime.strptime(str(release.get("release_date") or ""), "%Y-%m-%d").date()
+    except ValueError:
+        release_date = None
+        errors.append("release_date must use YYYY-MM-DD")
+    if release.get("rights_certified") is not True:
+        errors.append("rights_certified must be true")
+    tracks = release.get("tracks") or []
+    if not tracks:
+        errors.append("at least one track is required")
+    for position, track in enumerate(tracks, start=1):
+        if not isinstance(track, dict) or not str(track.get("title") or "").strip():
+            errors.append(f"track {position} title is required")
+            continue
+        if not _toolost_name_list(track.get("primary_artists")):
+            errors.append(f"track {position} needs a primary artist")
+        if not _toolost_language_code("Instrumental" if track.get("is_instrumental") else (track.get("language") or release.get("language"))):
+            errors.append(f"track {position} language is missing or unsupported")
+        if not build_toolost_track_writers(release, track):
+            errors.append(f"track {position} needs a Composer or Lyricist credit")
+        if release.get("is_transfer") and not track.get("isrc"):
+            errors.append(f"track {position} needs its existing ISRC")
+    if release.get("is_transfer"):
+        for field in ("original_release_date", "original_upc", "original_isrc", "upc"):
+            if not release.get(field):
+                errors.append(f"{field} is required for transfers")
+        if release.get("original_release_date") and release_date:
+            try:
+                if datetime.strptime(str(release["original_release_date"]), "%Y-%m-%d").date() >= release_date:
+                    errors.append("original_release_date must be before release_date")
+            except ValueError:
+                errors.append("original_release_date must use YYYY-MM-DD")
+    if errors:
+        raise HTTPException(status_code=422, detail="Release metadata is incomplete: " + "; ".join(errors))
+
+
+async def developer_sandbox_asset(user: dict, release_id: str, file: UploadFile, kind: str, track_number: Optional[int] = None) -> dict:
+    release = await developer_sandbox_release(user, release_id)
+    if release.get("status") != "draft":
+        raise HTTPException(status_code=409, detail="Submitted sandbox releases cannot be changed")
+    limit = 150 * 1024 * 1024 if kind == "audio" else 20 * 1024 * 1024
+    asset_id = uuid.uuid4().hex
+    asset_dir = SECURE_DOCS_ROOT / "developer-sandbox" / developer_sandbox_owner(user)
+    asset_dir.mkdir(parents=True, exist_ok=True)
+    target = asset_dir / asset_id
+    size = 0
+    digest = hashlib.sha256()
+    try:
+        with target.open("xb") as destination:
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > limit:
+                    raise HTTPException(status_code=413, detail="Sandbox asset exceeds size limit")
+                digest.update(chunk)
+                destination.write(chunk)
+        asset = {"id": asset_id, "kind": kind, "track_number": track_number,
+                 "filename": Path(file.filename or "upload").name, "content_type": file.content_type,
+                 "size": size, "sha256": digest.hexdigest(), "uploaded_at": datetime.now(timezone.utc).isoformat()}
+        await db.developer_sandbox_releases.update_one(
+            {"id": release_id, "owner_user_id": developer_sandbox_owner(user), "status": "draft"},
+            {"$set": {f"assets.{kind if track_number is None else f'audio_{track_number}'}": asset,
+                      "updated_at": datetime.now(timezone.utc).isoformat()}},
+        )
+        return {"asset": asset, "sandbox": True, "delivered": False}
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
+
+
 @api_router.get("/v1/releases")
 async def developer_v1_get_releases(
     request: Request,
     status: Optional[str] = None,
     limit: int = Query(100, ge=1, le=5000),
 ):
-    await set_developer_api_user(request, ["releases:read"])
-    return await mobile_get_releases(request, status=status, limit=limit)
+    user, key = await set_developer_api_user(request, ["releases:read"])
+    if key.get("mode") != "live":
+        query = {"owner_user_id": developer_sandbox_owner(user)}
+        if status:
+            query["status"] = status
+        rows = await db.developer_sandbox_releases.find(query, {"_id": 0}).sort("updated_at", -1).to_list(limit)
+        return {"releases": rows, "items": rows, "count": len(rows), "sandbox": True}
+    # Distribution accounts manage multiple artists; mobile identity filters
+    # must not hide releases owned by the authenticated API account.
+    query = get_release_scope_query(user)
+    if status:
+        query = {"$and": [query, {"status": status}]}
+    rows = await db.releases.find(add_release_catalog_visibility_filter(query), {"_id": 0}).sort("created_at", -1).to_list(limit)
+    rows = [release for release in rows if can_access_release(user, release)]
+    rows = await attach_pre_save_counts(rows)
+    items = [serialize_release(release) for release in rows]
+    return {"releases": items, "items": items, "count": len(items)}
 
 
 @api_router.post("/v1/releases")
 async def developer_v1_create_release(release_data: ReleaseCreate, request: Request):
-    await set_developer_api_user(request, ["releases:write"])
+    user, key = await set_developer_api_user(request, ["releases:write"])
+    await validate_developer_release_request(request, ReleaseCreate)
+    if key.get("mode") != "live":
+        now = datetime.now(timezone.utc).isoformat()
+        release = {**release_data.model_dump(mode="json"), "id": f"sandbox_{uuid.uuid4().hex}",
+                   "owner_user_id": developer_sandbox_owner(user), "status": "draft", "sandbox": True,
+                   "delivered": False, "assets": {}, "created_at": now, "updated_at": now}
+        release["tracks"] = normalize_release_tracks(
+            release_data, genre=release_data.genre, language=release_data.language,
+            primary_artists=[normalize_artist_profile_links(artist) if isinstance(artist, dict) else {"name": str(artist), "isNewArtist": False} for artist in release_data.primary_artists],
+        )
+        release["credits"] = normalize_credit_entries(release_data.credits or [])
+        await db.developer_sandbox_releases.insert_one(release)
+        release.pop("_id", None)
+        return release
     return await create_release(release_data, request)
+
+
+async def load_developer_owned_release(release_id: str, user: dict) -> dict:
+    query = {"$and": [{"id": release_id}, get_release_scope_query(user)]}
+    release = await db.releases.find_one(add_release_catalog_visibility_filter(query), {"_id": 0})
+    if not release or not can_access_release(user, release):
+        raise HTTPException(status_code=404, detail="Release not found")
+    release = (await attach_pre_save_counts([release]))[0]
+    return serialize_release(release)
 
 
 @api_router.get("/v1/releases/{release_id}")
 async def developer_v1_get_release(release_id: str, request: Request):
-    await set_developer_api_user(request, ["releases:read"])
-    return await mobile_get_release(release_id, request)
+    user, key = await set_developer_api_user(request, ["releases:read"])
+    if key.get("mode") != "live":
+        return await developer_sandbox_release(user, release_id)
+    return {"release": await load_developer_owned_release(release_id, user)}
 
 
 @api_router.patch("/v1/releases/{release_id}")
@@ -64055,14 +65283,84 @@ async def developer_v1_update_release(
     request: Request,
     background_tasks: BackgroundTasks,
 ):
-    await set_developer_api_user(request, ["releases:write"])
-    return await update_release(release_id, update_data, request, background_tasks)
+    user, key = await set_developer_api_user(request, ["releases:write"])
+    await validate_developer_release_request(request, ReleaseUpdate)
+    if key.get("mode") != "live":
+        release = await developer_sandbox_release(user, release_id)
+        if release.get("status") != "draft":
+            raise HTTPException(status_code=409, detail="Submitted sandbox releases cannot be changed")
+        updates = update_data.model_dump(mode="json", exclude_unset=True)
+        if "tracks" in updates:
+            merged = ReleaseCreate.model_validate({**release, **updates})
+            updates["tracks"] = normalize_release_tracks(
+                merged, genre=merged.genre, language=merged.language,
+                primary_artists=[normalize_artist_profile_links(artist) if isinstance(artist, dict) else {"name": str(artist), "isNewArtist": False} for artist in merged.primary_artists],
+            )
+        if "credits" in updates:
+            updates["credits"] = normalize_credit_entries(updates["credits"] or [])
+        updates.update({"updated_at": datetime.now(timezone.utc).isoformat()})
+        await db.developer_sandbox_releases.update_one({"id": release_id, "owner_user_id": developer_sandbox_owner(user)}, {"$set": updates})
+        return await developer_sandbox_release(user, release_id)
+    result = await update_release(release_id, update_data, request, background_tasks)
+    if isinstance(result, dict):
+        result["auto_submission"] = await maybe_auto_submit_live_api_release(release_id, request, background_tasks)
+    return result
+
+
+async def maybe_auto_submit_live_api_release(release_id: str, request: Request, background_tasks: BackgroundTasks) -> dict:
+    """Move a complete live API draft into review while retaining staff approval."""
+    key = getattr(getattr(request, "state", None), "developer_api_key", None) or {}
+    if key.get("mode") != "live" or "releases:submit" not in (key.get("scopes") or []):
+        return {"state": "not_enabled"}
+    release = await db.releases.find_one({"id": release_id})
+    if not release or release.get("status") != "draft" or str(release.get("distribution_mode") or "music").strip().lower() != "music":
+        return {"state": "not_draft"}
+    tracks = release.get("tracks") or []
+    uploaded = release.get("api_audio_uploaded_tracks") or {}
+    if not isinstance(uploaded, dict) or not tracks or not release.get("api_artwork_uploaded_at") or not release.get("rights_certified"):
+        return {"state": "waiting_for_requirements"}
+    if any(not isinstance(track, dict) or not uploaded.get(str(track.get("track_number") or index + 1)) for index, track in enumerate(tracks)):
+        return {"state": "waiting_for_requirements"}
+    try:
+        validate_developer_release_submission_metadata(release)
+    except HTTPException as exc:
+        return {"state": "waiting_for_requirements", "detail": exc.detail}
+
+    now = datetime.now(timezone.utc)
+    lock_id = uuid.uuid4().hex
+    claim = await db.releases.update_one(
+        {"id": release_id, "status": "draft", "$or": [
+            {"api_auto_submission_lock_id": {"$exists": False}},
+            {"api_auto_submission_lock_at": {"$lt": (now - timedelta(minutes=5)).isoformat()}},
+        ]},
+        {"$set": {"api_auto_submission_lock_id": lock_id, "api_auto_submission_lock_at": now.isoformat()}},
+    )
+    if not claim.matched_count:
+        return {"state": "already_processing"}
+    try:
+        await submit_release(release_id, request, background_tasks)
+        return {"state": "owner_review" if release.get("owner_approval_required") else "pending_staff_review"}
+    except HTTPException as exc:
+        return {"state": "waiting_for_requirements", "detail": exc.detail}
+    except Exception:
+        logger.exception("Automatic API review submission failed for release %s", release_id)
+        return {"state": "submission_error"}
+    finally:
+        await db.releases.update_one(
+            {"id": release_id, "api_auto_submission_lock_id": lock_id},
+            {"$unset": {"api_auto_submission_lock_id": "", "api_auto_submission_lock_at": ""}},
+        )
 
 
 @api_router.post("/v1/releases/{release_id}/artwork")
-async def developer_v1_upload_artwork(release_id: str, request: Request, file: UploadFile = File(...)):
-    await set_developer_api_user(request, ["uploads:write"])
-    return await upload_artwork(release_id, request, file)
+async def developer_v1_upload_artwork(release_id: str, request: Request, background_tasks: BackgroundTasks, file: UploadFile = File(...)):
+    user, key = await set_developer_api_user(request, ["uploads:write"])
+    if key.get("mode") != "live":
+        return await developer_sandbox_asset(user, release_id, file, "artwork")
+    result = await upload_artwork(release_id, request, file)
+    if isinstance(result, dict):
+        result["auto_submission"] = await maybe_auto_submit_live_api_release(release_id, request, background_tasks)
+    return result
 
 
 @api_router.post("/v1/releases/{release_id}/tracks/{track_number}/audio")
@@ -64073,13 +65371,37 @@ async def developer_v1_upload_track_audio(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
 ):
-    await set_developer_api_user(request, ["uploads:write"])
-    return await upload_track_audio(release_id, track_number, request, background_tasks, file)
+    user, key = await set_developer_api_user(request, ["uploads:write"])
+    if key.get("mode") != "live":
+        if track_number < 1:
+            raise HTTPException(status_code=400, detail="Track number must be positive")
+        return await developer_sandbox_asset(user, release_id, file, "audio", track_number)
+    result = await upload_track_audio(release_id, track_number, request, background_tasks, file)
+    if isinstance(result, dict):
+        result["auto_submission"] = await maybe_auto_submit_live_api_release(release_id, request, background_tasks)
+    return result
 
 
 @api_router.post("/v1/releases/{release_id}/submit")
 async def developer_v1_submit_release(release_id: str, request: Request, background_tasks: BackgroundTasks):
-    await set_developer_api_user(request, ["releases:submit"])
+    user, key = await set_developer_api_user(request, ["releases:submit"])
+    if key.get("mode") != "live":
+        release = await developer_sandbox_release(user, release_id)
+        if release.get("status") != "draft":
+            raise HTTPException(status_code=409, detail="Sandbox release already submitted")
+        validate_developer_release_submission_metadata(release)
+        assets = release.get("assets") or {}
+        if not assets.get("artwork") or any(not assets.get(f"audio_{index}") for index in range(1, len(release.get("tracks") or []) + 1)):
+            raise HTTPException(status_code=400, detail="Sandbox artwork and audio for every track are required")
+        await db.developer_sandbox_releases.update_one(
+            {"id": release_id, "owner_user_id": developer_sandbox_owner(user), "status": "draft"},
+            {"$set": {"status": "sandbox_submitted", "submitted_at": datetime.now(timezone.utc).isoformat()}},
+        )
+        return await developer_sandbox_release(user, release_id)
+    release = await db.releases.find_one({"id": release_id})
+    if not release or not can_access_release(user, release):
+        raise HTTPException(status_code=404, detail="Release not found")
+    validate_developer_release_submission_metadata(release)
     return await submit_release(release_id, request, background_tasks)
 
 
@@ -64091,8 +65413,15 @@ async def developer_v1_stream_analytics(request: Request):
 
 @api_router.get("/v1/analytics/releases/{release_id}")
 async def developer_v1_release_analytics(release_id: str, request: Request):
-    await set_developer_api_user(request, ["analytics:read"])
-    return await mobile_release_analytics(release_id, request)
+    user, key = await set_developer_api_user(request, ["analytics:read"])
+    release = await load_developer_owned_release(release_id, user)
+    return {
+        "release_id": release.get("id"),
+        "release_title": release.get("title"),
+        "streams": int(float(release.get("streams", 0) or 0) or 0),
+        "revenue": float(release.get("revenue", 0) or 0),
+        "tracks": release.get("tracks") or [],
+    }
 
 
 @api_router.get("/v1/bank/summary")
@@ -64604,6 +65933,8 @@ async def update_user(user_id: str, request: Request):
         update_fields["youtube_content_id_blocked"] = bool(body["youtube_content_id_blocked"])
     if "additional_delivery_blocked" in body:
         update_fields["additional_delivery_blocked"] = bool(body["additional_delivery_blocked"])
+    if "paypal_payout_enabled" in body:
+        update_fields["paypal_payout_enabled"] = bool(body["paypal_payout_enabled"])
     if "enterprise_portal_enabled" in body:
         update_fields["enterprise_portal_enabled"] = bool(body["enterprise_portal_enabled"])
     if "enterprise_access_enabled" in body:
@@ -66559,6 +67890,22 @@ async def dummy_store_reject_delivery(delivery_id: str, payload: RejectReleaseRe
     return {"message": "Dummy store delivery rejected", "delivery": serialize_dummy_store_delivery(updated_delivery, include_snapshots=True)}
 
 
+def has_active_approved_release_edit(release: dict) -> bool:
+    if (
+        release.get("status") not in {"approved", "dummy_store_accepted"}
+        or release.get("provider_edit_status") == "completed"
+        or not has_prior_delivery_submission(release)
+    ):
+        return False
+    return bool(
+        release.get("provider_edit_status") in {"review_pending", "submitted"}
+        or release.get("edit_pending_review")
+        or release.get("edit_change_summary")
+        or was_resubmitted_after_delivery(release)
+        or build_release_edit_change_summary(release.get("edit_baseline_snapshot"), release)
+    )
+
+
 def admin_export_pending_query() -> dict:
     return {
         "ddex_test_release": {"$ne": True},
@@ -66566,7 +67913,15 @@ def admin_export_pending_query() -> dict:
         "sandbox_test_release": {"$ne": True},
         "distribution_mode": {"$ne": "video"},
         "status": {"$in": ["approved", "dummy_store_accepted"]},
-        "is_exported": {"$ne": True},
+        "provider_edit_status": {"$ne": "completed"},
+        "$or": [
+            {"is_exported": {"$ne": True}},
+            {"edit_pending_review": True},
+            {"edit_change_summary.0": {"$exists": True}},
+            {"edit_baseline_snapshot": {"$type": "object"}},
+            {"provider_edit_status": {"$in": ["review_pending", "submitted"]}},
+            {"submitted_at": {"$exists": True}, "approved_at": {"$exists": True}},
+        ],
     }
 
 
@@ -66576,7 +67931,8 @@ async def admin_export_pending_count(request: Request):
     require_admin_panel_access(user, "export")
 
     query = admin_export_pending_query()
-    pending_count = await db.releases.count_documents(query)
+    candidates = await db.releases.find(query, {"_id": 0}).to_list(None)
+    pending_count = sum(is_release_waiting_in_admin_export_queue(release) for release in candidates)
     return {
         "pending_count": pending_count,
     }
@@ -66591,9 +67947,11 @@ async def admin_export_pending_releases(request: Request):
         ("approved_at", -1),
         ("updated_at", -1),
         ("created_at", -1),
-    ]).to_list(1000)
+    ]).to_list(None)
     serialized_releases = []
     for release in releases:
+        if not is_release_waiting_in_admin_export_queue(release):
+            continue
         serialized = serialize_release(release)
         serialized["toolost_sandbox_test_passed"] = bool(
             release.get("toolost_sandbox_test_passed") is True
@@ -66605,15 +67963,383 @@ async def admin_export_pending_releases(request: Request):
             and release.get("toolost_sandbox_release_id")
         )
         serialized["toolost_export_locked"] = is_toolost_export_lock_active(release)
+        serialized["toolost_production_draft_current"] = (
+            release.get("toolost_production_source_fingerprint") == build_toolost_source_fingerprint(release)
+        )
         serialized["toolost_payload_preview"] = build_toolost_payload_preview(release)
+        serialized["requires_existing_release_update"] = has_prior_delivery_submission(release)
         serialized_releases.append(serialized)
     return serialized_releases
+
+
+class ExportLyricsReview(BaseModel):
+    draft_id: str = Field(min_length=1, max_length=64)
+    lyrics: str = Field(min_length=1, max_length=track_lyrics.MAX_LYRICS_LENGTH)
+
+
+@api_router.patch("/admin/export/{release_id}/tracks/{track_number}/lyrics")
+async def approve_export_track_lyrics(release_id: str, track_number: int, payload: ExportLyricsReview, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(404, "Release not found")
+    track = get_release_track_or_404(release, track_number)
+    draft = track.get("lyrics_transcription") or {}
+    lyrics = payload.lyrics.strip()
+    if not lyrics:
+        raise HTTPException(422, "Enter the reviewed lyrics before saving.")
+    if (
+        not is_release_waiting_in_admin_export_queue(release)
+        or requires_existing_release_update(release)
+        or has_active_approved_release_edit(release)
+        or not track_lyrics.eligible(release, track)
+        or draft.get("id") != payload.draft_id
+        or draft.get("status") != "ready"
+    ):
+        raise HTTPException(409, "Lyrics or release status changed. Refresh the release and review it again.")
+    prefix = f"tracks.{track_number - 1}"
+    guard = {
+        **admin_export_pending_query(),
+        "updated_at": release.get("updated_at"),
+        f"{prefix}.id": track.get("id"),
+        f"{prefix}.audio_path": track.get("audio_path"),
+        f"{prefix}.lyrics": track.get("lyrics"),
+        f"{prefix}.lyrics_transcription.id": payload.draft_id,
+        f"{prefix}.lyrics_transcription.status": "ready",
+    }
+    result = await db.releases.update_one(toolost_release_unlocked_query(release_id, guard), {
+        "$set": {f"{prefix}.lyrics": lyrics, "updated_at": datetime.now(timezone.utc).isoformat()},
+        "$unset": {f"{prefix}.lyrics_transcription": ""},
+    })
+    ensure_toolost_safe_release_mutation(result)
+    await log_activity_event(
+        action="admin_export_lyrics_approved",
+        message=f'Approved transcribed lyrics for track {track_number} on "{release.get("title", "Untitled Release")}".',
+        actor=user,
+        release=release,
+    )
+    return {"lyrics": lyrics}
+
+
+class ProviderEditProgressRequest(BaseModel):
+    status: Literal["submitted", "completed"]
+    fingerprint: str = Field(min_length=1, max_length=128)
+    reference: str = Field(min_length=3, max_length=500)
+    provider_release_id: str = Field(pattern=r"^[1-9][0-9]*$")
+    confirmed: bool = False
+
+
+def build_provider_edit_fingerprint(release: dict) -> str:
+    """Review token includes the complete edit without changing export checkpoints."""
+    snapshot = capture_release_edit_snapshot(release)
+    snapshot.pop("collaborator_splits", None)
+    payload = {
+        "snapshot": snapshot,
+        "provider_payload": build_toolost_payload_preview(release),
+        "source": build_toolost_source_fingerprint(release),
+    }
+    if not release.get("edit_baseline_snapshot") and release.get("edit_change_summary"):
+        payload["legacy_edit_changes"] = release["edit_change_summary"]
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def build_provider_reconciliation_changes(release: dict, remote: dict) -> list[dict]:
+    """Compare a legacy approved edit with its original provider metadata."""
+    changes = []
+    preview = build_toolost_payload_preview(release)
+    if release.get("toolost_production_writer_role_fallback") == "composer_instrumentalist":
+        preview["tracks"] = [build_toolost_track_payload(release, track, "", index, force_composer_instrumentalist=True) for index, track in enumerate(_toolost_track_list(release), 1)]
+    track_context = {}
+    def add(field, label, before, after, *, location="Release information", action=None):
+        if before != after:
+            def display(value):
+                if value is None or value == "": return "Not set"
+                if isinstance(value, list): return "\n".join(str(item) for item in value) or "Not set"
+                return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, sort_keys=True)
+            changes.append({"field": field, "label": label, "before": display(before), "after": display(after), "copy_value": display(after), "location": location, "action": action or ("Enter this value" if before in (None, "", []) else "Replace this value"), **track_context})
+    for key, label in {"title": "Title", "releaseDate": "Release date", "primaryGenre": "Genre", "secondaryGenre": "Secondary genre", "language": "Language", "cLine": "Copyright line", "pLine": "Phonographic copyright line"}.items():
+        if key in remote and key in preview["metadata"]:
+            add(key, label, remote.get(key) or None, preview["metadata"].get(key) or None, location=f'{"Basic information" if key == "title" else "Release information"} → {label}')
+    def participants(values):
+        result = []
+        for value in values or []:
+            roles = value.get("role") or []
+            if isinstance(roles, str): roles = re.split(r"[;,]", roles)
+            result.append({"name": str(value.get("name") or "").strip(), "roles": sorted(str(role).strip().casefold() for role in roles)})
+        return sorted(result, key=lambda value: (value["name"], value["roles"]))
+    for index, (old, new) in enumerate(zip(remote.get("tracks") or [], preview["tracks"]), 1):
+        track_context = {"track_number": index, "track_title": old.get("title") or new.get("title") or f"Track {index}", "track_isrc": old.get("isrc"), "provider_track_id": str(old.get("id") or "") or None}
+        track_location = f'Manage tracks → Track {index}: {track_context["track_title"]}'
+        for key, label in {"title": "Title", "version": "Version", "language": "Language", "iswc": "ISWC", "tiktokStartTime": "Preview start"}.items():
+            if key in old and key in new: add(f"tracks.{index}.{key}", f"Track {index}: {label}", old.get(key) or None, new.get(key) or None, location=f"{track_location} → Information → {label}")
+        for key, label in {"artists": "Artists", "writers": "Writers", "credits": "Credits"}.items():
+            if key not in old or key not in new: continue
+            before, after = participants(old.get(key)), participants(new.get(key))
+            location = f'{track_location} → Participants → { {"artists": "Artist roles", "writers": "Writer roles", "credits": "Credits"}[key] }'
+            prefix = f"tracks.{index}.{key}"
+            remaining_old, remaining_new = list(before), list(after)
+            # Match unchanged names first. Renames are paired only when one
+            # unmatched old/new participant has the exact same role set.
+            for person in before:
+                matches = [item for item in remaining_new if item["name"] == person["name"]]
+                if len(matches) != 1: continue
+                current = matches[0]
+                remaining_old.remove(person); remaining_new.remove(current)
+                add(f'{prefix}.roles.{person["name"]}', f'Track {index}: {label} — {person["name"]} — roles', person["roles"], current["roles"], location=location, action="Set these roles")
+            for person in list(remaining_old):
+                same_old = [item for item in remaining_old if item["roles"] == person["roles"]]
+                same_new = [item for item in remaining_new if item["roles"] == person["roles"]]
+                if len(same_old) == len(same_new) == 1:
+                    current = same_new[0]
+                    remaining_old.remove(person); remaining_new.remove(current)
+                    add(f'{prefix}.name.{person["name"]}', f'Track {index}: {label} — name ({", ".join(person["roles"])})', person["name"], current["name"], location=location, action="Change this name")
+            for position, person in enumerate(remaining_old):
+                add(f"{prefix}.remove.{position}", f"Track {index}: {label} — remove participant", f'{person["name"]} ({", ".join(person["roles"])})', None, location=location, action="Remove this participant")
+            for position, person in enumerate(remaining_new):
+                add(f"{prefix}.add.{position}", f"Track {index}: {label} — add participant", None, f'{person["name"]} ({", ".join(person["roles"])})', location=location, action="Add this participant")
+        if "lyrics" in old and "lyrics" in new:
+            def lyrics(value):
+                if isinstance(value, dict): return str(value.get("content") or value.get("text") or "").strip()
+                return str(value or "").strip()
+            add(f"tracks.{index}.lyrics", f"Track {index}: Lyrics", lyrics(old["lyrics"]), lyrics(new["lyrics"]), location=f"{track_location} → Lyrics", action="Replace lyrics with this exact text")
+    return changes
+
+
+@api_router.get("/admin/releases/{release_id}/provider-edit")
+async def get_provider_edit_request(release_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(404, "Release not found")
+    if not has_prior_delivery_submission(release):
+        raise HTTPException(409, "This release does not require an existing-release update")
+    changes = build_release_edit_change_summary(release.get("edit_baseline_snapshot"), release) or release.get("edit_change_summary") or []
+    if release.get("provider_edit_status") == "submitted" and release.get("provider_edit_submitted_changes"):
+        changes = release["provider_edit_submitted_changes"]
+    if release.get("provider_edit_status") != "submitted" and ((not changes and was_resubmitted_after_delivery(release)) or any(change.get("field") == "tracks" for change in changes)):
+        provider_id = existing_provider_release_id(release)
+        if re.fullmatch(r"[1-9][0-9]*", provider_id):
+            remote = toolost_response_data(await request_toolost_api("GET", f"/releases/{provider_id}"))
+            if str(remote.get("id") or "") != provider_id:
+                raise HTTPException(502, "The provider did not confirm the original release ID")
+            if (
+                not normalize_toolost_upc(release.get("upc"))
+                or normalize_toolost_upc(remote.get("upc")) != normalize_toolost_upc(release.get("upc"))
+                or [sanitize_export_code(track.get("isrc")) for track in remote.get("tracks") or []]
+                != [sanitize_export_code(track.get("isrc")) for track in release.get("tracks") or []]
+            ):
+                raise HTTPException(409, "The original release UPC and ordered track ISRCs must match before recovering this edit.")
+            changes = build_provider_reconciliation_changes(release, remote) or changes
+    return {
+        "release_id": release_id,
+        "provider_release_id": existing_provider_release_id(release) or None,
+        "provider_edit_url": existing_provider_edit_url(release),
+        "upc": release.get("upc"),
+        "status": release.get("provider_edit_status") or "review_pending",
+        "reference": release.get("provider_edit_reference"),
+        "fingerprint": build_provider_edit_fingerprint(release),
+        "changes": changes,
+        "recovered_legacy_edit": was_resubmitted_after_delivery(release),
+        "instructions": "Locate the existing release in the delivery dashboard, use Edit Request, review the changes, then Submit Edits. Record the confirmation here. Confirm completion only after the provider or the stores confirm the edits are live.",
+        "method": "manual_dashboard",
+        "api_submission_available": False,
+    }
+
+
+async def send_provider_edit_completion_emails(release: dict) -> None:
+    """Deliver durable completion notices recorded atomically in edit history."""
+    now = utc_now().isoformat()
+    for event in release.get("provider_edit_history") or []:
+        event_key = event.get("email_event_key")
+        if (event.get("status") != "completed" or not event_key
+                or event.get("email_status") not in {"pending", "failed"}
+                or (event.get("email_retry_at") or "") > now):
+            continue
+        try:
+            result = await send_release_owner_lifecycle_email_once(
+                release=release,
+                event_key=event_key,
+                subject="Your edit request for {{release_title}} is complete",
+                heading="Your release edit is complete",
+                message=("Hi {{artist_name}}, your edit request for {{release_title}} has been fulfilled. "
+                         "Our team has confirmed the update to your existing release. "
+                         "Individual stores may take additional time to display the changes."),
+                category="release_updates",
+                essential=True,
+                require_reservation=True,
+                action_label="View your release",
+                action_url=f"{FRONTEND_URL}/music/{release['id']}/command-center",
+                details=[("Release", str(release.get("title") or "Your release")),
+                         ("Status", "Edit request fulfilled")],
+            )
+            sent = result.get("sent") or result.get("reason") == "already_sent"
+            fields = {
+                "provider_edit_history.$[notice].email_status": "sent" if sent else "failed",
+                "provider_edit_history.$[notice].email_last_attempt_at": now,
+                "provider_edit_history.$[notice].email_retry_at": (
+                    None if sent else (utc_now() + timedelta(minutes=5)).isoformat()
+                ),
+                "provider_edit_history.$[notice].email_result": (
+                    "sent" if sent else result.get("reason", "delivery_failed")
+                ),
+            }
+            if sent:
+                fields["provider_edit_history.$[notice].email_sent_at"] = now
+            await db.releases.update_one(
+                {"id": release["id"]}, {"$set": fields},
+                array_filters=[{"notice.email_event_key": event_key}],
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # The pending history entry survives a mail/DB outage and process restarts.
+            logger.exception("Release edit completion notification failed for %s", release.get("id"))
+
+
+
+async def process_provider_edit_completion_emails() -> None:
+    now = utc_now().isoformat()
+    query = {"provider_edit_history": {"$elemMatch": {
+        "status": "completed", "email_event_key": {"$exists": True},
+        "email_status": {"$in": ["pending", "failed"]},
+        "$or": [{"email_retry_at": {"$exists": False}}, {"email_retry_at": {"$lte": now}}],
+    }}}
+    releases = await db.releases.find(query, {"_id": 0}).limit(25).to_list(length=25)
+    for release in releases:
+        await send_provider_edit_completion_emails(release)
+
+
+
+@api_router.patch("/admin/releases/{release_id}/provider-edit")
+async def record_provider_edit_progress(release_id: str, payload: ProviderEditProgressRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(404, "Release not found")
+    if not has_prior_delivery_submission(release) or not (release.get("edit_baseline_snapshot") or release.get("edit_change_summary") or was_resubmitted_after_delivery(release)):
+        raise HTTPException(409, "A reviewed existing-release edit request is required")
+    if not payload.confirmed:
+        raise HTTPException(422, "Confirm that you submitted or verified these edits on the existing provider release")
+    saved_provider_id = existing_provider_release_id(release)
+    if saved_provider_id and payload.provider_release_id != saved_provider_id:
+        raise HTTPException(409, "The edit must use the original provider release ID")
+    if payload.fingerprint != build_provider_edit_fingerprint(release):
+        raise HTTPException(409, "The release changed. Reload and review the latest edit request.")
+    if len(payload.reference.strip()) < 3:
+        raise HTTPException(422, "Enter the provider confirmation or completion evidence")
+    if release.get("moderation_status") != "CLEARED" or release.get("edit_pending_review"):
+        raise HTTPException(409, "The edit must clear TRB review before provider submission or completion")
+    if not is_release_waiting_in_admin_export_queue(release):
+        raise HTTPException(409, "This release has left the edit queue. Reconcile its status before recording provider progress.")
+    previous_status = release.get("provider_edit_status")
+    verified_track_ids = None
+    if payload.status == "submitted":
+        if release.get("status") not in {"approved", "dummy_store_accepted"}:
+            raise HTTPException(409, "Approve the edited release before recording provider submission")
+        if previous_status not in {None, "review_pending"}:
+            raise HTTPException(409, "This edit has already been submitted")
+        # Read only: verify the staff-entered ID belongs to our account and
+        # matches the original catalog identifiers before linking a legacy item.
+        remote = toolost_response_data(await request_toolost_api("GET", f"/releases/{payload.provider_release_id}"))
+        if str(remote.get("id") or "") != payload.provider_release_id:
+            raise HTTPException(502, "The provider did not confirm the existing release ID")
+        expected_upc = normalize_toolost_upc(release.get("upc"))
+        if not expected_upc or normalize_toolost_upc(remote.get("upc")) != expected_upc:
+            raise HTTPException(409, "The provider release UPC must match the existing TRB release")
+        expected_isrcs = [sanitize_export_code(track.get("isrc")) for track in release.get("tracks") or []]
+        remote_isrcs = [sanitize_export_code(track.get("isrc")) for track in remote.get("tracks") or []]
+        if not expected_isrcs or any(not value for value in expected_isrcs) or expected_isrcs != remote_isrcs:
+            raise HTTPException(409, "The existing track ISRCs and order must match the provider release")
+        if str(remote.get("status") or "").lower() not in {"live", "delivered", "distributed", "exported", "edited"}:
+            raise HTTPException(409, "The provider release must be delivered or live to record a live Edit Request")
+        verified_track_ids = [str(track.get("id") or "") for track in remote.get("tracks") or []]
+        if any(not value for value in verified_track_ids):
+            raise HTTPException(502, "The provider must return the existing track IDs")
+        if was_resubmitted_after_delivery(release) and not (release.get("edit_baseline_snapshot") or release.get("edit_change_summary")) and not build_provider_reconciliation_changes(release, remote):
+            raise HTTPException(409, "No metadata differences were found on the original release. Reconcile the approved request before recording a submission.")
+        prior_tracks = (release.get("toolost_provider_snapshot") or {}).get("tracks") or []
+        if prior_tracks and [str(track.get("id") or "") for track in prior_tracks] != verified_track_ids:
+            raise HTTPException(409, "Provider track IDs differ from the saved original release. Reconcile the catalog before recording this update.")
+        timestamp_field = "provider_edit_submitted_at"
+    else:
+        if previous_status != "submitted" or release.get("provider_edit_fingerprint") != payload.fingerprint:
+            raise HTTPException(409, "Record submission of this exact edit before confirming completion")
+        remote = toolost_response_data(await request_toolost_api("GET", f"/releases/{payload.provider_release_id}"))
+        remote_ids = [str(track.get("id") or "") for track in remote.get("tracks") or []]
+        if (
+            str(remote.get("id") or "") != payload.provider_release_id
+            or not release.get("provider_edit_track_ids")
+            or remote_ids != release["provider_edit_track_ids"]
+            or normalize_toolost_upc(remote.get("upc")) != normalize_toolost_upc(release.get("upc"))
+            or [sanitize_export_code(track.get("isrc")) for track in remote.get("tracks") or []]
+            != [sanitize_export_code(track.get("isrc")) for track in release.get("tracks") or []]
+        ):
+            raise HTTPException(409, "The original provider release and track IDs must still match before completion")
+        timestamp_field = "provider_edit_completed_at"
+    now = datetime.now(timezone.utc).isoformat()
+    fields = {
+        "provider_edit_status": payload.status,
+        "provider_edit_method": "manual_dashboard",
+        "provider_edit_reference": payload.reference.strip(),
+        "provider_edit_fingerprint": payload.fingerprint,
+        timestamp_field: now,
+        "updated_at": now,
+        "toolost_production_release_id": payload.provider_release_id,
+    }
+    if verified_track_ids is not None:
+        fields["provider_edit_track_ids"] = verified_track_ids
+        fields["provider_edit_submitted_changes"] = build_provider_reconciliation_changes(release, remote) or build_release_edit_change_summary(release.get("edit_baseline_snapshot"), release) or release.get("edit_change_summary") or []
+        fields["provider_edit_original_status"] = release.get("provider_edit_original_status") or (
+            "live" if str(remote.get("status") or "").lower() == "live" else "pending_distribution"
+        )
+        fields["provider_edit_original_exported_at"] = release.get("provider_edit_original_exported_at") or release.get("exported_at")
+    if payload.status == "completed":
+        fields.update({
+            "status": release.get("provider_edit_original_status") or ("live" if release.get("live_at") else "pending_distribution"),
+            "is_exported": True,
+            "exported_at": release.get("provider_edit_original_exported_at") or release.get("exported_at"),
+            "toolost_production_source_fingerprint": build_toolost_source_fingerprint(release),
+        })
+    history_event = {
+        "status": payload.status, "reference": payload.reference.strip(),
+        "fingerprint": payload.fingerprint, "at": now,
+        "actor_id": str(user.get("_id") or ""), "method": "manual_dashboard",
+        "provider_release_id": payload.provider_release_id,
+    }
+    if payload.status == "completed":
+        history_event.update({
+            "email_event_key": f"release_edit_completed:{release_id}:{uuid.uuid4().hex}",
+            "email_status": "pending",
+        })
+    result = await db.releases.update_one(
+        toolost_release_unlocked_query(release_id, {
+            "updated_at": release.get("updated_at"),
+            "provider_edit_status": previous_status,
+            "status": release.get("status"),
+            "moderation_status": "CLEARED",
+            "edit_pending_review": {"$ne": True},
+        }),
+        {"$set": fields, "$push": {"provider_edit_history": history_event}},
+    )
+    ensure_toolost_safe_release_mutation(result)
+    if payload.status == "completed":
+        await send_provider_edit_completion_emails({
+            **release, **fields, "provider_edit_history": [history_event],
+        })
+    return {"message": "Provider edit submission recorded" if payload.status == "submitted" else "Staff-confirmed edit completion recorded", "release": serialize_release({**release, **fields})}
 
 
 @api_router.post("/admin/releases/{release_id}/mark-distributed")
 async def mark_release_distributed(release_id: str, payload: MarkDistributedRequest, request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "export")
+
+    existing = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if existing and (requires_existing_release_update(existing) or has_active_approved_release_edit(existing)):
+        raise HTTPException(409, "Record submission and completion using this release's Edit Request instead of marking a new delivery.")
 
     release = await db.releases.find_one({"id": release_id})
     if not release:
@@ -66767,6 +68493,8 @@ async def reject_release_from_export(release_id: str, payload: RejectReleaseRequ
     release = await db.releases.find_one({"id": release_id})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
+    if release.get("provider_edit_status") == "submitted":
+        raise HTTPException(409, "This update is already with the provider. Reconcile its outcome before requesting another revision.")
     if is_toolost_export_lock_active(release):
         raise HTTPException(status_code=409, detail="This release is locked while its delivery API export is running")
 
@@ -66943,10 +68671,13 @@ async def download_release_assets_zip(release_id: str, request: Request):
         if agreement_document_path and Path(agreement_document_path).exists():
             archive.write(agreement_document_path, arcname=Path(agreement_document_path).name)
 
-        for track in release.get("tracks", []) or []:
+        for index, track in enumerate(release.get("tracks", []) or [], start=1):
             track_path = track.get("audio_path")
             if track_path and Path(track_path).exists():
                 archive.write(track_path, arcname=Path(track_path).name)
+            lyrics = track_lyrics.lyrics_text(track.get("lyrics"))
+            if lyrics and not track_lyrics.is_instrumental(release, track):
+                archive.writestr(f"lyrics/track_{index:02d}.txt", lyrics + "\n")
 
     filename = f"{release_id}_assets.zip"
     return Response(
@@ -66965,12 +68696,179 @@ def infer_artist_earnings_summary_period(filename: Optional[str]) -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m")
 
 
-async def process_artist_earnings_summary_file(file: UploadFile, reader: csv.DictReader) -> dict:
-    """Import monthly artist totals such as the Artists Earning Summary export."""
+def normalize_royalty_report_upc(value: Optional[str]) -> str:
+    """Compare equivalent UPC-A and EAN/GTIN representations by their 14 digits."""
+    code = sanitize_export_code(value)
+    return code.zfill(14) if code.isdigit() and len(code) in {12, 13, 14} else ""
+
+
+async def process_track_earnings_summary_file(file: UploadFile, reader: csv.DictReader, *, upc_mappings: Optional[dict[str, str]] = None) -> dict:
+    """Credit a track earnings report by release UPC; never infer ownership from names or ISRCs."""
+    rows = list(reader)
+    period = infer_artist_earnings_summary_period(file.filename)
+    buckets: dict[str, dict[str, Any]] = {}
+    legacy_artist_keys: set[str] = set()
+    invalid_rows = 0
+    for row in rows:
+        upc = normalize_royalty_report_upc(get_csv_value(row, "release upc", "upc"))
+        try:
+            amount = Decimal(str(get_csv_value(row, "total", "amount", "earnings") or "0").replace(",", ""))
+            if not amount.is_finite():
+                raise InvalidOperation
+        except (InvalidOperation, TypeError, ValueError):
+            invalid_rows += 1
+            continue
+        if not upc:
+            invalid_rows += 1
+            continue
+        artist_name = get_csv_value(row, "release artist", "artist name", "artist")
+        artist_key = normalize_import_artist_text(artist_name)
+        if artist_key:
+            legacy_artist_keys.add(artist_key)
+        bucket = buckets.setdefault(upc, {
+            "upc": get_csv_value(row, "release upc", "upc").strip(),
+            "artist_name": artist_name.strip(),
+            "release_title": get_csv_value(row, "release title").strip(),
+            "amount_exact": Decimal("0"), "row_count": 0,
+        })
+        bucket["amount_exact"] += amount
+        bucket["row_count"] += 1
+
+    users = await db.users.find({"role": {"$nin": list(INTERNAL_ROLES)}}, {
+        "_id": 1, "email": 1, "bank_reset_at": 1,
+    }).to_list(10000)
+    user_by_id = {str(user["_id"]): user for user in users}
+    upc_mappings = {normalize_royalty_report_upc(key): value for key, value in (upc_mappings or {}).items() if value}
+    if "" in upc_mappings or set(upc_mappings) - set(buckets) or set(upc_mappings.values()) - set(user_by_id):
+        raise HTTPException(status_code=400, detail="UPC mapping contains an unknown UPC or account")
+    releases = await db.releases.find({}, {
+        "user_id": 1, "upc": 1, "toolost_provider_upc": 1, "id": 1, "title": 1,
+        "distrogrid_tenant_id": 1, "distrogrid_submitter_id": 1, "distrogrid_environment": 1,
+    }).to_list(10000)
+    distrogrid_by_upc = distrogrid_api.index_portal_catalog_by_upc(releases, normalize_royalty_report_upc)
+    owners_by_upc: dict[str, set[str]] = {}
+    for release in releases:
+        owner_id = str(release.get("user_id") or "")
+        if owner_id not in user_by_id:
+            continue
+        for raw_upc in (release.get("upc"), release.get("toolost_provider_upc")):
+            upc = normalize_royalty_report_upc(raw_upc)
+            if upc:
+                owners_by_upc.setdefault(upc, set()).add(owner_id)
+
+    # Allocate fractional cents across UPCs so the report's rounded grand
+    # total is preserved, including when some UPCs remain unmatched.
+    cent = Decimal("0.01")
+    amount_by_upc = {upc: bucket["amount_exact"].quantize(cent, rounding=ROUND_DOWN) for upc, bucket in buckets.items()}
+    rounded_report_total = sum((bucket["amount_exact"] for bucket in buckets.values()), Decimal("0")).quantize(cent, rounding=ROUND_HALF_UP)
+    remaining_cents = int((rounded_report_total - sum(amount_by_upc.values(), Decimal("0"))) / cent)
+    if remaining_cents:
+        ranked_upcs = sorted(buckets, key=lambda upc: (
+            -(buckets[upc]["amount_exact"] - amount_by_upc[upc]) if remaining_cents > 0 else
+            buckets[upc]["amount_exact"] - amount_by_upc[upc], upc,
+        ))
+        for upc in ranked_upcs[:abs(remaining_cents)]:
+            amount_by_upc[upc] += cent if remaining_cents > 0 else -cent
+
+    # Older versions credited this same monthly file by artist. Replace those
+    # credits once before creating UPC entries so reuploads cannot double-pay.
+    users_updated: set[str] = set()
+    for artist_key in legacy_artist_keys:
+        legacy_key = f"artist-earnings-summary:{period}:{artist_key}"
+        existing = await db.transactions.find_one({"import_key": legacy_key}, {"_id": 0})
+        if not existing or existing.get("replaced_by_upc_import"):
+            continue
+        old_amount = round(float(existing.get("amount") or 0), 2)
+        old_user_id = str(existing.get("user_id") or "")
+        if old_amount and old_user_id not in user_by_id:
+            raise HTTPException(status_code=409, detail="A prior artist credit has an unavailable account; review it before UPC migration")
+        if old_amount:
+            await db.users.update_one({"_id": user_by_id[old_user_id]["_id"]}, {"$inc": {
+                "wallet_balance": -old_amount, "bank_balance": -old_amount,
+            }})
+            users_updated.add(old_user_id)
+        update = {"amount": 0.0, "replaced_by_upc_import": True, "updated_at": datetime.now(timezone.utc).isoformat()}
+        await db.transactions.update_one({"id": existing["id"]}, {"$set": update})
+        await db.transaction_history.update_one({"id": existing["id"]}, {"$set": update})
+
+    breakdown = []
+    skipped_rows = invalid_rows
+    matched_rows = 0
+    total_amount = Decimal("0")
+    for upc, bucket in buckets.items():
+        amount = float(amount_by_upc[upc])
+        owner_ids = owners_by_upc.get(upc, set())
+        mapped_id = upc_mappings.get(upc)
+        target_id = mapped_id or (next(iter(owner_ids)) if len(owner_ids) == 1 else None)
+        base = {"upc": bucket["upc"], "artist_name": bucket["artist_name"],
+                "release_title": bucket["release_title"], "row_count": bucket["row_count"], "amount": amount}
+        distrogrid_matches = distrogrid_by_upc.get(upc, []) if not mapped_id and not owner_ids else []
+        if len(distrogrid_matches) == 1:
+            credit = await distrogrid_api.credit_release_royalty(
+                distrogrid_matches[0], gross_amount=amount, period=period, source="Track Earnings Summary",
+                import_key=f"track-earnings-summary:{period}:{upc}", upc=bucket["upc"],
+            )
+            matched_rows += 1
+            total_amount += Decimal(str(amount))
+            breakdown.append({**base, "status": "distrogrid_credited", "distrogrid_tenant_id": (credit or {}).get("tenant_id")})
+            continue
+        if not target_id:
+            skipped_rows += bucket["row_count"]
+            breakdown.append({**base, "status": "ambiguous_release_owner" if len(owner_ids) > 1 else "unmatched"})
+            continue
+        target_user = user_by_id[target_id]
+        import_key = f"track-earnings-summary:{period}:{upc}"
+        existing = await db.transactions.find_one({"import_key": import_key}, {"_id": 0})
+        if existing and target_user.get("bank_reset_at") and str(existing.get("created_at") or "") <= str(target_user["bank_reset_at"]):
+            skipped_rows += bucket["row_count"]
+            breakdown.append({**base, "status": "reset_history"})
+            continue
+        old_amount = round(float((existing or {}).get("amount") or 0), 2)
+        old_user_id = str((existing or {}).get("user_id") or "")
+        if existing and old_user_id != target_id:
+            old_user = user_by_id.get(old_user_id)
+            if old_user and old_amount:
+                await db.users.update_one({"_id": old_user["_id"]}, {"$inc": {"wallet_balance": -old_amount, "bank_balance": -old_amount}})
+                users_updated.add(old_user_id)
+            delta = amount
+        else:
+            delta = round(amount - old_amount, 2)
+        if delta:
+            await db.users.update_one({"_id": target_user["_id"]}, {"$inc": {"wallet_balance": delta, "bank_balance": delta}})
+            users_updated.add(target_id)
+        now = datetime.now(timezone.utc).isoformat()
+        transaction = {
+            "id": (existing or {}).get("id") or str(uuid.uuid4()), "user_id": target_user["_id"],
+            "release_id": None, "amount": amount, "source": "Track Earnings Summary",
+            "type": "Credit", "status": "completed",
+            "description": f"{period} track earnings summary UPC {bucket['upc']}",
+            "created_at": (existing or {}).get("created_at") or now, "updated_at": now,
+            "period": period, "upc": bucket["upc"], "import_key": import_key,
+            "track_earnings_summary": True,
+        }
+        if existing:
+            await db.transactions.update_one({"id": transaction["id"]}, {"$set": transaction})
+            await db.transaction_history.update_one({"id": transaction["id"]}, {"$set": transaction})
+        else:
+            await db.transactions.insert_one(transaction)
+            await db.transaction_history.insert_one(transaction)
+        matched_rows += 1
+        total_amount += Decimal(str(amount))
+        breakdown.append({**base, "user_id": target_id, "user_email": target_user.get("email"),
+                          "status": "updated" if existing else "credited"})
+    return {"message": "Monthly UPC earnings imported", "source_format": "track_earning_summary",
+            "period": period, "imported_rows": len(rows), "matched_rows": matched_rows,
+            "users_updated": len(users_updated), "total_amount": float(total_amount),
+            "skipped_rows": skipped_rows, "artist_breakdown": breakdown}
+
+
+async def process_artist_earnings_summary_file(file: UploadFile, reader: csv.DictReader, *, track_level: bool = False, artist_mappings: Optional[dict[str, str]] = None) -> dict:
+    """Import monthly artist totals, including track-level earnings reports."""
     rows = list(reader)
     period = infer_artist_earnings_summary_period(file.filename)
     totals_by_artist: dict[str, dict[str, Any]] = {}
     invalid_rows = 0
+    source_format = "track_earning_summary" if track_level else "artist_earning_summary"
 
     for row in rows:
         artist_name = get_csv_value(row, "release artist", "artist name", "artist")
@@ -66978,21 +68876,33 @@ async def process_artist_earnings_summary_file(file: UploadFile, reader: csv.Dic
             invalid_rows += 1
             continue
         try:
-            amount = round(float(get_csv_value(row, "total", "amount", "earnings") or 0), 2)
-        except (TypeError, ValueError):
+            amount = Decimal(str(get_csv_value(row, "total", "amount", "earnings") or "0").replace(",", ""))
+            if not amount.is_finite():
+                raise InvalidOperation
+        except (InvalidOperation, TypeError, ValueError):
             invalid_rows += 1
             continue
         artist_key = normalize_import_artist_text(artist_name)
         if not artist_key:
             invalid_rows += 1
             continue
-        bucket = totals_by_artist.setdefault(artist_key, {"artist_name": artist_name.strip(), "amount": 0.0})
-        bucket["amount"] = round(float(bucket["amount"]) + amount, 2)
+        bucket = totals_by_artist.setdefault(artist_key, {
+            "artist_name": artist_name.strip(), "amount_exact": Decimal("0"), "upcs": set(), "isrcs": set(), "row_count": 0,
+        })
+        bucket["amount_exact"] += amount
+        bucket["row_count"] += 1
+        if track_level:
+            upc = sanitize_export_code(get_csv_value(row, "release upc", "upc"))
+            isrc = sanitize_export_code(get_csv_value(row, "track isrc", "isrc"))
+            if upc:
+                bucket["upcs"].add(upc)
+            if isrc:
+                bucket["isrcs"].add(isrc)
 
     if not totals_by_artist:
         return {
             "message": "Artist earnings summary contained no usable rows",
-            "source_format": "artist_earning_summary",
+            "source_format": source_format,
             "period": period,
             "imported_rows": len(rows),
             "matched_rows": 0,
@@ -67002,7 +68912,7 @@ async def process_artist_earnings_summary_file(file: UploadFile, reader: csv.Dic
             "artist_breakdown": [],
         }
 
-    user_projection = {"_id": 1, "name": 1, "artist_name": 1, "label_name": 1, "email": 1, "role": 1}
+    user_projection = {"_id": 1, "name": 1, "artist_name": 1, "label_name": 1, "email": 1, "role": 1, "bank_reset_at": 1}
     users = await db.users.find({"role": {"$nin": list(INTERNAL_ROLES)}}, user_projection).to_list(10000)
     users_by_artist: dict[str, list[dict]] = {}
     for user in users:
@@ -67013,14 +68923,33 @@ async def process_artist_earnings_summary_file(file: UploadFile, reader: csv.Dic
 
     # Roster exports can use the release artist while the account itself has a
     # different legal/name field. Use uniquely owned releases as a second match.
-    releases = await db.releases.find({}, {"id": 1, "user_id": 1, "primary_artists": 1, "assigned_artist_name": 1, "label_name": 1}).to_list(10000)
+    release_projection = {"id": 1, "user_id": 1, "primary_artists": 1, "assigned_artist_name": 1, "label_name": 1}
+    if track_level:
+        release_projection.update({"upc": 1, "isrc": 1, "tracks.isrc": 1})
+    releases = await db.releases.find({}, release_projection).to_list(10000)
     user_by_id = {str(user.get("_id")): user for user in users if user.get("_id") is not None}
+    artist_mappings = artist_mappings or {}
+    unknown_artists = set(artist_mappings) - set(totals_by_artist)
+    unknown_users = {value for value in artist_mappings.values() if value} - set(user_by_id)
+    if unknown_artists or unknown_users:
+        raise HTTPException(status_code=400, detail="Artist mapping contains an unknown report artist or account")
     release_owner_by_artist: dict[str, set[str]] = {}
+    release_owner_by_upc: dict[str, set[str]] = {}
+    release_owner_by_isrc: dict[str, set[str]] = {}
     for release in releases:
         owner_id = release.get("user_id")
         artist_key = normalize_import_artist_text(get_release_primary_artist_text(release))
         if owner_id is not None and artist_key:
             release_owner_by_artist.setdefault(artist_key, set()).add(str(owner_id))
+        if track_level and owner_id is not None:
+            upc = sanitize_export_code(release.get("upc"))
+            if upc:
+                release_owner_by_upc.setdefault(upc, set()).add(str(owner_id))
+            isrcs = [release.get("isrc"), *(track.get("isrc") for track in release.get("tracks") or [] if isinstance(track, dict))]
+            for raw_isrc in isrcs:
+                isrc = sanitize_export_code(raw_isrc)
+                if isrc:
+                    release_owner_by_isrc.setdefault(isrc, set()).add(str(owner_id))
 
     breakdown = []
     users_updated: set[str] = set()
@@ -67030,22 +68959,40 @@ async def process_artist_earnings_summary_file(file: UploadFile, reader: csv.Dic
     source = "Artist Earnings Summary"
 
     for artist_key, bucket in totals_by_artist.items():
-        candidates = list({str(user.get("_id")): user for user in users_by_artist.get(artist_key, []) if user.get("_id") is not None}.values())
-        if len(candidates) != 1:
+        amount = float(bucket["amount_exact"].quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+        mapped_user = user_by_id.get(artist_mappings.get(artist_key, ""))
+        identifier_owner_ids: set[str] = set()
+        if track_level:
+            for upc in bucket["upcs"]:
+                identifier_owner_ids.update(release_owner_by_upc.get(upc, set()))
+            for isrc in bucket["isrcs"]:
+                identifier_owner_ids.update(release_owner_by_isrc.get(isrc, set()))
+        if len(identifier_owner_ids) > 1 and not mapped_user:
+            skipped_rows += bucket["row_count"]
+            breakdown.append({"artist_key": artist_key, "artist_name": bucket["artist_name"], "row_count": bucket["row_count"], "amount": amount, "status": "ambiguous_release_owner"})
+            continue
+        candidates = [mapped_user] if mapped_user else [user_by_id[user_id] for user_id in identifier_owner_ids if user_id in user_by_id]
+        if not candidates:
+            candidates = list({str(user.get("_id")): user for user in users_by_artist.get(artist_key, []) if user.get("_id") is not None}.values())
+        if len(candidates) != 1 and not mapped_user:
             release_owner_ids = release_owner_by_artist.get(artist_key, set())
             candidates = [user_by_id[user_id] for user_id in release_owner_ids if user_id in user_by_id]
         if len(candidates) != 1:
-            skipped_rows += 1
-            breakdown.append({"artist_name": bucket["artist_name"], "amount": bucket["amount"], "status": "unmatched"})
+            skipped_rows += bucket["row_count"]
+            breakdown.append({"artist_key": artist_key, "artist_name": bucket["artist_name"], "row_count": bucket["row_count"], "amount": amount, "status": "unmatched"})
             continue
 
         target_user = candidates[0]
         target_user_id = target_user["_id"]
         import_key = f"artist-earnings-summary:{period}:{artist_key}"
         existing = await db.transactions.find_one({"import_key": import_key}, {"_id": 0})
+        if existing and target_user.get("bank_reset_at") and str(existing.get("created_at") or "") <= str(target_user["bank_reset_at"]):
+            skipped_rows += bucket["row_count"]
+            breakdown.append({"artist_key": artist_key, "artist_name": bucket["artist_name"], "row_count": bucket["row_count"], "amount": amount, "status": "reset_history"})
+            continue
         old_amount = round(float((existing or {}).get("amount") or 0), 2)
         old_user_id = (existing or {}).get("user_id")
-        new_amount = round(float(bucket["amount"]), 2)
+        new_amount = amount
 
         # The report is a monthly total, so the balance changes only by the
         # difference from the prior import for this artist and month.
@@ -67085,7 +69032,9 @@ async def process_artist_earnings_summary_file(file: UploadFile, reader: csv.Dic
         matched_rows += 1
         total_amount = round(total_amount + new_amount, 2)
         breakdown.append({
+            "artist_key": artist_key,
             "artist_name": bucket["artist_name"],
+            "row_count": bucket["row_count"],
             "amount": new_amount,
             "user_id": str(target_user_id),
             "user_email": target_user.get("email"),
@@ -67094,7 +69043,7 @@ async def process_artist_earnings_summary_file(file: UploadFile, reader: csv.Dic
 
     return {
         "message": "Monthly artist earnings summary imported",
-        "source_format": "artist_earning_summary",
+        "source_format": source_format,
         "period": period,
         "imported_rows": len(rows),
         "matched_rows": matched_rows,
@@ -67105,7 +69054,7 @@ async def process_artist_earnings_summary_file(file: UploadFile, reader: csv.Dic
     }
 
 
-async def process_royalty_report_file(file: UploadFile) -> dict:
+async def process_royalty_report_file(file: UploadFile, *, artist_mappings: Optional[dict[str, str]] = None) -> dict:
     content = await file.read()
     try:
         decoded = content.decode("utf-8-sig")
@@ -67118,7 +69067,13 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
 
     header_names = {str(name).strip().lower() for name in (reader.fieldnames or []) if str(name).strip()}
     if {"release artist", "total"}.issubset(header_names):
-        return await process_artist_earnings_summary_file(file, reader)
+        if {"release upc", "track isrc", "track title"}.issubset(header_names):
+            return await process_track_earnings_summary_file(file, reader, upc_mappings=artist_mappings)
+        return await process_artist_earnings_summary_file(
+            file, reader,
+            track_level=False,
+            artist_mappings=artist_mappings,
+        )
     filename_lower = (file.filename or "").strip().lower()
     usage_summary_platform = None
     for platform_key, aliases in [
@@ -67168,6 +69123,9 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
             "tracks": 1,
             "release_link": 1,
             "smart_link_url": 1,
+            "distrogrid_tenant_id": 1,
+            "distrogrid_submitter_id": 1,
+            "distrogrid_environment": 1,
         },
     ).to_list(5000)
 
@@ -67404,6 +69362,14 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         )
         release["streams"] = current_streams + stream_count
         release["revenue"] = round(current_revenue + amount, 2)
+        if release.get("distrogrid_tenant_id"):
+            # DistroGrid releases pay the portal artist through the DistroGrid
+            # ledger, after TRB's DistroGrid fee; they have no TRB wallet.
+            await distrogrid_api.credit_release_royalty(
+                release, gross_amount=amount, period=period, source="Royalty import",
+                stream_count=stream_count, platform=platform, isrc=isrc, upc=upc, description=description,
+            )
+            continue
         if platform == "spotify":
             automatic_awards_created.extend(
                 await evaluate_stream_awards_for_release(
@@ -67686,10 +69652,19 @@ async def import_royalties_csv(request: Request, file: UploadFile = File(...)):
 
 
 @api_router.post("/admin/upload-report")
-async def upload_distributor_report(request: Request, file: UploadFile = File(...)):
+async def upload_distributor_report(request: Request, file: UploadFile = File(...), artist_mappings: Optional[str] = Form(None)):
     user = await get_current_user(request)
     require_admin_panel_access(user, "bank")
-    return await process_royalty_report_file(file)
+    mappings = {}
+    if artist_mappings:
+        try:
+            parsed = json.loads(artist_mappings)
+            if not isinstance(parsed, dict) or not all(isinstance(key, str) and isinstance(value, str) for key, value in parsed.items()):
+                raise ValueError
+            mappings = {normalize_import_artist_text(key): value.strip() for key, value in parsed.items()}
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=400, detail="Invalid artist mappings")
+    return await process_royalty_report_file(file, artist_mappings=mappings)
 
 
 @api_router.post("/admin/boardroom/royalties/import")
@@ -68014,7 +69989,7 @@ async def export_csv(request: Request):
         content=output.getvalue(),
         media_type="text/csv",
         headers={
-            "Content-Disposition": "attachment; filename=too_lost_export.csv",
+            "Content-Disposition": "attachment; filename=delivery_api_export.csv",
             "X-TRB-Automatic-Awards-Created": str(len(automatic_awards_created)),
         }
     )
@@ -68040,100 +70015,120 @@ def _toolost_year_from_release(release: dict) -> str:
     return str(datetime.now(timezone.utc).year)
 
 
-def _toolost_release_participants(release: dict) -> str:
+def _toolost_copyright_year(line: Any, fallback_year: str) -> int:
+    match = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", str(line or ""))
+    return int(match.group(1)) if match else int(fallback_year)
+
+
+def _delivery_csv_participants(release: dict, track: Optional[dict] = None) -> str:
+    """Translate saved credits into the bulk importer's role vocabulary."""
+    data = track if track is not None else release
+    primary = _toolost_name_list(_toolost_track_or_release_value(
+        release, data, ("artists", "artists_full", "primary_artists", "primary_artists_full"),
+        ("primary_artists", "primary_artists_full"),
+    ))
+    featured = _toolost_name_list(_toolost_track_or_release_value(
+        release, data, ("featured_artists", "featured_artists_full"),
+    ))
+    featured_keys = {name.casefold() for name in featured}
+    primary = [name for name in primary if name.casefold() not in featured_keys]
+    primary_keys = {name.casefold() for name in primary}
     parts: list[str] = []
 
-    for artist in release.get("primary_artists_full") or []:
-        name = str(artist.get("name") or "").strip()
-        if name:
-            parts.append(f"primary:{name}")
+    def add(role: str, name: Any) -> None:
+        name = str(name or "").strip()
+        if not name:
+            return
+        if role == "primary" and name.casefold() in featured_keys:
+            return
+        if role in {"featuring", "performer", "with"} and name.casefold() in primary_keys:
+            return
+        if role in {"performer", "with"} and name.casefold() in featured_keys:
+            return
+        value = f"{role}:{name}"
+        if value.casefold() not in {part.casefold() for part in parts}:
+            parts.append(value)
 
-    for producer_name in release.get("producers") or []:
-        name = str(producer_name or "").strip()
-        if name:
-            parts.append(f"producer:{name}")
-
-    for credit in release.get("credits") or []:
-        role = str(credit.get("role") or "").strip().lower()
-        name = str(credit.get("name") or "").strip()
-        if not role or not name:
+    for name in primary:
+        add("primary", name)
+    for name in featured:
+        add("featuring", name)
+    for name in _toolost_name_list(_toolost_track_or_release_value(release, data, ("producers",))):
+        add("producer", name)
+    for name in _toolost_name_list(_toolost_track_or_release_value(release, data, ("remixers",))):
+        add("remixer", name)
+    credits = _toolost_track_or_release_value(release, data, ("credits",)) or []
+    accepted = {"primary", "performer", "featuring", "with", "producer", "remixer",
+                "composer", "author", "editor", "conductor", "arranger", "orchestra", "actor"}
+    for credit in credits:
+        if not isinstance(credit, dict):
             continue
-        if role in {"composer", "producer", "primary"}:
-            parts.append(f"{role}:{name}")
+        for role in _toolost_role_list(credit.get("roles") or credit.get("role")):
+            if role in accepted:
+                add(role, credit.get("name"))
 
-    for songwriter_name in release.get("songwriter_names") or []:
-        name = str(songwriter_name or "").strip()
-        if name:
-            parts.append(f"composer:{name}")
+    saved_composer = bool(_toolost_name_list(_toolost_track_or_release_value(release, data, ("songwriter_names",)))) or any(
+        "composer" in _toolost_role_list(credit.get("roles") or credit.get("role"))
+        for credit in credits if isinstance(credit, dict)
+    )
+    for writer in build_toolost_track_writers(release, data):
+        roles = writer.get("role") or []
+        if "composer" in roles or (not saved_composer and "lyricist" in roles):
+            # Owner's standing preference: missing composer -> saved lyricists.
+            add("composer", writer.get("name"))
+        if "lyricist" in roles:
+            add("author", writer.get("name"))
+    return ";".join(parts)
 
-    return ";".join(dict.fromkeys(parts))
+def _delivery_csv_identifiers(release: dict) -> tuple[str, str]:
+    upc = sanitize_export_code(release.get("upc"))
+    upc = upc.zfill(13) if upc.isdigit() and len(upc) in {12, 13} else "auto"
+    catalog = re.sub(r"[^A-Z0-9]", "", str(release.get("catalog_number") or "").upper())[:45]
+    if not catalog or catalog == "AUTO":
+        # At least one real grouping identifier is required; both cannot be auto.
+        identity = str(release.get("id") or release.get("_id") or "").strip()
+        catalog = "TRB" + hashlib.sha256(identity.encode()).hexdigest()[:32].upper() if identity else ""
+        if not catalog:
+            raise HTTPException(400, "Delivery API CSV requires a release ID or catalog number")
+    return upc, catalog
+
+def _delivery_csv_territories(value: Any) -> str:
+    values = value if isinstance(value, (list, tuple, set)) else re.split(r"[,;\s]+", str(value or ""))
+    codes = [str(item).strip().upper() for item in values if str(item).strip()]
+    if not codes or any(code in {"WORLDWIDE", "WORLD", "ALL", "WD"} for code in codes):
+        return "WD"
+    if not all(re.fullmatch(r"[A-Z]{2}", code) for code in codes):
+        raise HTTPException(400, "Delivery API CSV territories must be two-letter country codes or Worldwide")
+    return ";".join(dict.fromkeys(codes))
+
+def _delivery_csv_genre(value: Any) -> str:
+    genre = str(value or "").strip()
+    return {"christian": "Spiritual/Christian", "gospel": "Spiritual/Gospel"}.get(genre.casefold(), genre)
+
+def _toolost_release_participants(release: dict) -> str:
+    return _delivery_csv_participants(release)
 
 
 def _toolost_track_participants(release: dict, track: dict) -> str:
-    parts: list[str] = []
-
-    track_primary = track.get("artists_full") or []
-    if not track_primary:
-        track_primary = [{"name": name} for name in track.get("artists") or []]
-    if not track_primary:
-        track_primary = release.get("primary_artists_full") or []
-    for artist in track_primary:
-        name = str(artist.get("name") or "").strip()
-        if name:
-            parts.append(f"primary:{name}")
-
-    track_featured = track.get("featured_artists_full") or []
-    if not track_featured:
-        track_featured = [{"name": name} for name in track.get("featured_artists") or []]
-    for artist in track_featured:
-        name = str(artist.get("name") or "").strip()
-        if name:
-            parts.append(f"featuring:{name}")
-
-    for remixer in track.get("remixers") or []:
-        name = str(remixer.get("name") if isinstance(remixer, dict) else remixer or "").strip()
-        if name:
-            parts.append(f"remixer:{name}")
-
-    for producer_name in track.get("producers") or release.get("producers") or []:
-        name = str(producer_name or "").strip()
-        if name:
-            parts.append(f"producer:{name}")
-
-    for credit in track.get("credits") or []:
-        role = str(credit.get("role") or "").strip().lower()
-        name = str(credit.get("name") or "").strip()
-        if not role or not name:
-            continue
-        if role in {"composer", "producer", "featuring", "featured", "primary"}:
-            normalized_role = "featuring" if role == "featured" else role
-            parts.append(f"{normalized_role}:{name}")
-
-    for songwriter_name in track.get("songwriter_names") or []:
-        name = str(songwriter_name or "").strip()
-        if name:
-            parts.append(f"composer:{name}")
-
-    if not parts:
-        release_level = _toolost_release_participants(release)
-        if release_level:
-            return release_level
-
-    return ";".join(dict.fromkeys(parts))
+    return _delivery_csv_participants(release, track)
 
 
 def _toolost_track_audio_url(track: dict, release: dict) -> str:
-    track_audio_url = str(track.get("audio_url") or track.get("download_audio_url") or "").strip()
-    if track_audio_url:
-        return track_audio_url
-
+    # Hydration sets audio_url to an authenticated /api/releases/... route.
+    # A bulk importer needs the public media URL instead.
     resolved_track_path = resolve_track_audio_path(str(release.get("id") or ""), track)
     if resolved_track_path:
-        return build_public_upload_url(resolved_track_path)
+        return build_public_upload_url(resolved_track_path, allow_streaming_media=True)
 
     tracks = release.get("tracks") or []
-    if tracks and track == tracks[0]:
+    if (not tracks or track == tracks[0]) and resolve_release_audio_path(release):
         return build_export_audio_url(release)
+    track_audio_url = str(track.get("audio_external_url") or track.get("audio_url") or track.get("download_audio_url") or "").strip()
+    if not track_audio_url and not tracks:
+        track_audio_url = str(release.get("audio_external_url") or release.get("audio_url") or "").strip()
+    parsed = urlparse(track_audio_url)
+    if parsed.scheme in {"http", "https"} and parsed.netloc and not parsed.path.startswith("/api/releases/"):
+        return track_audio_url
     return ""
 
 
@@ -68144,26 +70139,26 @@ def _toolost_export_rows_for_release(release: dict) -> list[list[str]]:
     # Leave this optional CSV field blank when the customer did not provide it.
     # Repeating release_date here causes the provider's strict-before check to fail.
     original_release_date = str(release.get("original_release_date") or "").strip()
-    upc_value = sanitize_export_code(release.get("upc"))
+    upc_value, catalog_number = _delivery_csv_identifiers(release)
     year_value = _toolost_year_from_release(release)
-    p_line = str(release.get("p_line") or label_name).replace("℗", "").strip() or label_name
-    c_line = str(release.get("c_line") or label_name).replace("©", "").strip() or label_name
+    c_year = str(_toolost_copyright_year(release.get("c_line"), year_value))
+    p_year = str(_toolost_copyright_year(release.get("p_line"), year_value))
+    p_line = re.sub(r"^(?:℗\s*)?(?:\d{4}\s+)?", "", str(release.get("p_line") or label_name)).strip() or label_name
+    c_line = re.sub(r"^(?:©\s*)?(?:\d{4}\s+)?", "", str(release.get("c_line") or label_name)).strip() or label_name
     release_language = _toolost_language_code(release.get("language"))
-    release_explicit = "yes" if bool(release.get("is_explicit") or release.get("explicit")) else ""
+    release_explicit = "YES" if bool(release.get("is_explicit") or release.get("explicit")) else "NO"
     release_participants = _toolost_release_participants(release)
     cover_url = build_export_artwork_url(release) or str(release.get("artwork_url") or release.get("artwork_external_url") or "").strip()
-    user_email = str(
-        release.get("catalog_source_user_email")
-        or release.get("user_email")
-        or release.get("owner_email")
-        or ""
-    ).strip()
+    user_email = "jaxon@therecordbase.com"
     track_count = len(release.get("tracks") or []) or 1
-    primary_genre = str(release.get("genre") or "").strip()
-    secondary_genre = str(release.get("secondary_genre") or "").strip()
-    license_type = str(release.get("license_type") or "Copyright").strip()
+    primary_genre = _delivery_csv_genre(release.get("genre"))
+    secondary_genre = _delivery_csv_genre(release.get("secondary_genre"))
+    license_type = str(release.get("license_type") or "Copyright").strip().casefold()
+    license_type = {"copyright": "(c)", "creative commons": "cc", "creativecommons": "cc"}.get(license_type, license_type)
+    if license_type not in {"(c)", "cc"}:
+        raise HTTPException(400, "Delivery API CSV license must be Copyright or Creative Commons")
     license_info = str(release.get("license_info") or "").strip()
-    territories = str(release.get("territories") or "").strip()
+    territories = _delivery_csv_territories(release.get("territories"))
     release_version = str(release.get("version") or release.get("release_version") or "").strip()
 
     tracks = release.get("tracks") or [{
@@ -68181,19 +70176,23 @@ def _toolost_export_rows_for_release(release: dict) -> list[list[str]]:
     for track in tracks:
         track_title = str(track.get("title") or release_title).strip()
         track_version = str(track.get("version") or track.get("track_version") or "").strip()
-        track_genre = str(track.get("genre") or primary_genre).strip()
-        track_secondary_genre = str(track.get("secondary_genre") or secondary_genre).strip()
+        track_genre = _delivery_csv_genre(track.get("genre") or primary_genre)
+        track_secondary_genre = _delivery_csv_genre(track.get("secondary_genre") or secondary_genre)
         track_language = _toolost_language_code(track.get("language") or release_language)
-        track_isrc = sanitize_export_code(track.get("isrc")) or sanitize_export_code(release.get("isrc"))
+        track_isrc = sanitize_export_code(track.get("isrc"))
+        if not track_isrc and track_count == 1:
+            track_isrc = sanitize_export_code(release.get("isrc"))
+        track_isrc = track_isrc if re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}\d{7}", track_isrc) else "auto"
         track_iswc = str(track.get("iswc") or "").strip()
-        track_explicit = "yes" if bool(track.get("is_explicit") or track.get("explicit") or release.get("is_explicit") or release.get("explicit")) else ""
+        track_explicit_value = next((track[key] for key in ("is_explicit", "explicit") if track.get(key) is not None), release.get("is_explicit") or release.get("explicit"))
+        track_explicit = "YES" if bool(track_explicit_value) else "NO"
         track_audio_url = _toolost_track_audio_url(track, release)
         track_participants = _toolost_track_participants(release, track)
 
         rows.append([
             "",
             upc_value,
-            str(release.get("catalog_number") or "").strip(),
+            catalog_number,
             "",
             release_title,
             release_version,
@@ -68209,9 +70208,9 @@ def _toolost_export_rows_for_release(release: dict) -> list[list[str]]:
             original_release_date,
             license_type,
             license_info,
-            year_value,
+            c_year,
             c_line,
-            year_value,
+            p_year,
             p_line,
             territories,
             cover_url,
@@ -68225,7 +70224,7 @@ def _toolost_export_rows_for_release(release: dict) -> list[list[str]]:
             track_secondary_genre,
             track_language,
             track_explicit,
-            year_value,
+            p_year,
             p_line,
             track_audio_url,
         ])
@@ -68238,17 +70237,23 @@ async def export_toolost_test_csv(request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "export")
 
-    releases = await db.releases.find({"ddex_test_release": {"$ne": True}}).to_list(5000)
+    # Use the same eligibility check as the visible Export queue. A download
+    # must not include drafts, delivered catalog entries, or sandbox copies.
+    releases = await db.releases.find(admin_export_pending_query()).sort([
+        ("approved_at", -1), ("updated_at", -1), ("created_at", -1),
+    ]).to_list(None)
 
     hydrated_releases = []
     for release in releases:
+        if not is_release_waiting_in_admin_export_queue(release):
+            continue
         hydrated_releases.append(await reclaim_release_audio_links(release))
 
     total_tracks = 0
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(["#metadata"] + [""] * 36)
-    writer.writerow(["description", f"TRB delivery API Test Export {datetime.now(timezone.utc).date().isoformat()}"] + [""] * 35)
+    writer.writerow(["description", f"TRB Delivery API Export Queue {datetime.now(timezone.utc).date().isoformat()}"] + [""] * 35)
     writer.writerow(["format_version", "4"] + [""] * 35)
     writer.writerow(["total_releases", str(len(hydrated_releases))] + [""] * 35)
 
@@ -68268,14 +70273,15 @@ async def export_toolost_test_csv(request: Request):
         "#remix_or_version", "#participants", "#primary_genre", "#secondary_genre", "#language", "#explicit_lyrics",
         "#p_year", "#p_line", "#audio_url",
     ])
-    for row in release_rows:
-        writer.writerow(row)
+    # Preserve leading-zero UPCs exactly as required by the bulk CSV contract.
+    data_writer = csv.writer(output, quoting=csv.QUOTE_ALL)
+    data_writer.writerows(release_rows)
 
     output.seek(0)
     return Response(
         content=output.getvalue(),
         media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=toolost_test_export.csv"},
+        headers={"Content-Disposition": "attachment; filename=delivery_api_bulk_import.csv"},
     )
 
 
@@ -70848,6 +72854,10 @@ async def update_admin_release_status(release_id: str, payload: AdminReleaseStat
     )
     ensure_toolost_safe_release_mutation(status_result)
     updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    try:
+        await queue_developer_delivery_status(updated_release)
+    except Exception:
+        logger.exception("Could not queue delivery webhook for release %s; scheduled scan will retry", release_id)
     if status not in {"approved", "dummy_store_accepted", "pending_distribution", "distributed", "live"}:
         await _delete_internal_approved_catalog_entries(release_id)
         await _delete_chromaprint_catalog_entries(release_id)
@@ -70943,6 +72953,7 @@ async def update_admin_release_codes(release_id: str, payload: AdminReleaseCodes
     if not update_fields:
         return {"message": "No code changes were needed", "release": serialize_release(release)}
 
+    validate_existing_release_update(release, {**release, **update_fields})
     update_fields["updated_at"] = datetime.now(timezone.utc).isoformat()
     codes_result = await db.releases.update_one(
         toolost_release_unlocked_query(release_id),
@@ -71100,6 +73111,8 @@ async def update_admin_export_metadata(release_id: str, payload: AdminExportMeta
     if not is_release_waiting_in_admin_export_queue(release):
         raise HTTPException(status_code=409, detail="This release is no longer waiting in the export queue")
 
+    if requires_existing_release_update(release):
+        raise HTTPException(409, "Use the full release editor so changes to this existing release return through review.")
     update_fields = build_admin_export_inline_metadata_update(release, payload.field, payload.value)
     if payload.field in {"title", "primary_artists"}:
         update_fields["promo_slug"] = await build_release_slug(
@@ -74223,9 +76236,230 @@ async def get_public_site_status():
         "stale": bool(status_warnings),
     }
 
-# Include router
+async def resolve_distrogrid_admin(request: Request, permission: str) -> dict:
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, permission)
+    return admin
+
+
+async def store_distrogrid_branding_logo(tenant: dict, user: dict, *, file: UploadFile) -> dict:
+    """Store public portal branding art with the same type and signature checks as TRB images."""
+    if not tenant.get("id") or tenant.get("id") != user.get("tenant_id"):
+        raise HTTPException(status_code=404, detail="DistroGrid tenant not found")
+    result = await upload_image_file(
+        file,
+        upload_dir=DISTROGRID_BRANDING_UPLOAD_DIR,
+        url_prefix="/uploads/distrogrid-branding",
+        label="Portal logo",
+    )
+    return {
+        "url": result["image_url"], "filename": result["filename"],
+        "size_bytes": None,
+    }
+
+
+async def store_distrogrid_branding_favicon(tenant: dict, user: dict, *, file: UploadFile) -> dict:
+    """Use the established raster image validator for portal favicons."""
+    result = await store_distrogrid_branding_logo(tenant, user, file=file)
+    return result
+
+
+DISTROGRID_EMAIL_CREDENTIAL_MAGIC = "dg-email-v1:"
+
+
+def get_distrogrid_email_credential_key() -> bytes:
+    secret = os.environ.get("DISTROGRID_EMAIL_CREDENTIAL_ENCRYPTION_SECRET", "").strip() or get_jwt_secret()
+    return hashlib.sha256(secret.encode("utf-8")).digest()
+
+
+def encrypt_distrogrid_email_credential(value: str) -> str:
+    nonce = secrets.token_bytes(12)
+    ciphertext = AESGCM(get_distrogrid_email_credential_key()).encrypt(nonce, value.encode("utf-8"), b"distrogrid-email-identity")
+    return DISTROGRID_EMAIL_CREDENTIAL_MAGIC + base64.urlsafe_b64encode(nonce + ciphertext).decode("utf-8")
+
+
+def decrypt_distrogrid_email_credential(value: str) -> str:
+    text = (value or "").strip()
+    if not text.startswith(DISTROGRID_EMAIL_CREDENTIAL_MAGIC):
+        raise ValueError("Tenant email credential cannot be decrypted")
+    raw = base64.urlsafe_b64decode(text[len(DISTROGRID_EMAIL_CREDENTIAL_MAGIC):].encode("utf-8"))
+    nonce, ciphertext = raw[:12], raw[12:]
+    return AESGCM(get_distrogrid_email_credential_key()).decrypt(nonce, ciphertext, b"distrogrid-email-identity").decode("utf-8")
+
+
+def normalize_distrogrid_uploader_release(release: dict) -> dict:
+    """Use the same model, artist normalization, codes and track metadata as TRB."""
+    metadata = release.get("metadata") or {}
+    safe_metadata = {key: value for key, value in metadata.items() if key in distrogrid_api.TRB_METADATA_FIELDS}
+    artists = safe_metadata.get("primary_artists_full") or release.get("primary_artists_full") or release.get("primary_artists") or []
+    profiles = [normalize_artist_profile_links(artist) if isinstance(artist, dict) else {"name": str(artist), "isNewArtist": False} for artist in artists]
+    tracks = []
+    for index, track in enumerate(release.get("tracks") or []):
+        entry = dict(track)
+        if not entry.get("credits") and entry.get("writers"):
+            entry["credits"] = [{"name": writer.get("name"), "role": role} for writer in entry["writers"] if isinstance(writer, dict) for role in (writer.get("roles") or [])]
+        tracks.append(entry)
+    data = ReleaseCreate.model_validate({**safe_metadata, "title": release.get("title") or "", "genre": safe_metadata.get("genre") or "", "language": safe_metadata.get("language") or "English", "release_date": release.get("release_date") or "", "primary_artists": profiles, "tracks": tracks, "save_as_draft": True})
+    safe_metadata["upc"] = validate_upc_input(data.upc) or None
+    safe_metadata["original_upc"] = validate_upc_input(data.original_upc, field_name="Original UPC") or None
+    safe_metadata["release_timezone"] = normalize_release_timezone(data.release_timezone)
+    safe_metadata["primary_artists_full"] = profiles
+    safe_metadata["license_type"] = normalize_release_license_type(data.license_type) or "Copyright"
+    safe_metadata["release_format"] = normalize_release_format_label(data.release_format) or "Single"
+    safe_metadata["additional_delivery_services"], safe_metadata["additional_delivery_rights_confirmations"] = normalize_additional_delivery_services(data.additional_delivery_services, data.additional_delivery_rights_confirmations, require_confirmations=False)
+    if tracks and all(str(track.get("title") or "").strip() for track in tracks):
+        normalized = normalize_release_tracks(data, genre=data.genre, language=data.language, primary_artists=profiles)
+        tracks = distrogrid_api.trusted_tracks(normalized, tracks)
+    return {"title": normalize_tier_title(data.title), "tracks": tracks, "metadata": {**metadata, **safe_metadata}}
+
+
+def validate_distrogrid_uploader_submission(release: dict) -> None:
+    """Apply TRB's submission requirements without bypassing tenant/staff review."""
+    validate_upc_input(release.get("upc"))
+    normalize_release_timezone(release.get("release_timezone"))
+    normalize_additional_delivery_services(release.get("additional_delivery_services") or [], release.get("additional_delivery_rights_confirmations") or {}, require_confirmations=True)
+    if release.get("is_transfer") and not all(release.get(field) for field in ("original_release_date", "original_upc")):
+        raise HTTPException(422, "Original release date and UPC are required for transfers")
+    if release.get("is_cover_song") and cover_song_license_requires_payment(release):
+        raise HTTPException(402, COVER_SONG_LICENSE_PAYMENT_REQUIRED_MESSAGE)
+    for index, track in enumerate(release.get("tracks") or []):
+        if track.get("dolby_atmos_enabled") and (not track.get("atmos_source_certified") or not track.get("atmos_sync_confirmed") or not track.get("atmos_audio_path") or track.get("atmos_qc_status") != "passed"):
+            raise HTTPException(422, f"Track {index + 1} needs an uploaded Dolby Atmos master with source, sync and QC confirmation")
+    if release.get("apple_motion_artwork_enabled"):
+        for aspect, spec in APPLE_MOTION_ARTWORK_SPECS.items():
+            asset = (release.get("apple_motion_artwork") or {}).get(aspect) or {}
+            if not asset.get("path") or asset.get("qc_status") != "passed":
+                raise HTTPException(422, f'{spec["label"]} Apple Motion Artwork must be uploaded and pass QC')
+
+
+def distrogrid_trb_actor(release: dict, user: dict) -> dict:
+    # The DistroGrid router has already checked tenant, environment, artist
+    # ownership and permissions. The internal adapter grants no staff role.
+    return {"_id": str(release.get("user_id") or release.get("distrogrid_submitter_id") or user["id"]),
+            "name": user.get("name") or release.get("contact_name") or "Portal user", "email": user.get("email") or release.get("user_email") or "",
+            "role": "uploader", "plan": "label", "has_paid_subscription": True,
+            "label_name": release.get("label_name"), "apple_motion_artwork_enabled": bool(user.get("apple_motion_artwork_enabled"))}
+
+
+async def distrogrid_uploader_support(operation: str, request: Request, user: dict, **kwargs):
+    release = kwargs.get("release") or {}
+    if release and release.get("distrogrid_tenant_id") != user.get("tenant_id"):
+        raise HTTPException(404, "Release not found")
+    previous_user = getattr(request.state, "current_user", None)
+    request.state.current_user = distrogrid_trb_actor(release, user)
+    request.state.distrogrid_uploader = True
+    try:
+        if operation == "delivery-stores":
+            return await get_delivery_store_catalog(request)
+        if operation == "spotify-search":
+            return await spotify_get_transfer_catalog(kwargs["kind"], kwargs["q"], None)
+        if operation == "addons-checkout":
+            body = await request.json()
+            if body.get("release_id") != release.get("id"):
+                raise HTTPException(422, "Release ID does not match the checkout route")
+            return await create_release_addons_checkout(request)
+        release_id = release["id"]
+        kind = kwargs["kind"]
+        track_number = kwargs.get("track_number") or 0
+        if kind in {"audio", "atmos", "instrumental-alternate", "apple-digital-master"} and (track_number < 1 or track_number > len(release.get("tracks") or [])):
+            raise HTTPException(404, "Track not found")
+        if operation in {"asset", "delete"} and not distrogrid_api.release_is_editable(release):
+            raise HTTPException(409, "Assets are locked after submission")
+        if operation == "asset":
+            file = kwargs["file"]
+            tasks = kwargs.get("background_tasks") or BackgroundTasks()
+            if kind == "artwork":
+                result = await upload_artwork(release_id, request, file)
+            elif kind == "audio":
+                result = await upload_track_audio(release_id, track_number, request, tasks, file)
+            elif kind == "atmos":
+                result = await upload_track_atmos_audio(release_id, track_number, request, file)
+            elif kind == "instrumental-alternate":
+                result = await upload_track_instrumental_alternate(release_id, track_number, request, file)
+            elif kind == "apple-digital-master":
+                result = await upload_track_apple_digital_master(release_id, track_number, request, file, kwargs.get("email"))
+            elif kind == "motion-artwork":
+                result = await upload_release_motion_artwork(release_id, kwargs["aspect"], request, file)
+            elif kind == "agreement-document":
+                result = await upload_release_agreement_document(release_id, request, tasks, file)
+            elif kind == "submission-attachment":
+                result = await upload_release_submission_attachment(release_id, request, file)
+            else:
+                raise HTTPException(422, "Unsupported asset type")
+            if kind == "audio":
+                # Scans start in TRB's staff queue after label approval, exactly
+                # as for first-party releases requiring owner approval.
+                await update_audio_processing_task(result["task_id"], "success")
+                result.update({"status": "success", "scan_status": "pending_label_approval"})
+            result["url"] = f"/api/distrogrid/releases/{release_id}/" + (f"tracks/{track_number}/{kind}" if track_number else kind)
+            return result
+        if operation == "delete":
+            if kind == "instrumental-alternate":
+                return await delete_track_instrumental_alternate(release_id, track_number, request)
+            if kind == "apple-digital-master":
+                return await delete_track_apple_digital_master(release_id, track_number, request)
+            if kind == "submission-attachment":
+                return await delete_release_submission_attachment(release_id, request)
+            raise HTTPException(422, "Asset cannot be deleted here")
+        if operation == "download":
+            if kind == "artwork":
+                path = Path(release.get("artwork_path") or "")
+                if not path.is_file():
+                    raise HTTPException(404, "Artwork not found")
+                return FileResponse(path, media_type=media_type_for_upload_path(path), filename=release.get("artwork_original_filename") or path.name, headers={"X-Content-Type-Options": "nosniff"})
+            handlers = {"audio": download_track_audio, "atmos": download_track_atmos_audio, "instrumental-alternate": download_track_instrumental_alternate, "apple-digital-master": download_track_apple_digital_master}
+            if kind in handlers:
+                return await handlers[kind](release_id, track_number, request)
+            if kind == "motion-artwork":
+                return await download_release_motion_artwork(release_id, kwargs["aspect"], request)
+            if kind == "agreement-document":
+                return await download_release_agreement_document(release_id, request)
+            if kind == "submission-attachment":
+                return await download_release_submission_attachment(release_id, request)
+        raise HTTPException(422, "Unsupported uploader operation")
+    finally:
+        request.state.current_user = previous_user
+        request.state.distrogrid_uploader = False
+
+
+async def store_distrogrid_release_asset(asset_type: str, release: dict, user: dict, *, file: UploadFile, track_number: Optional[int] = None) -> dict:
+    """Delegate primary assets to the exact first-party TRB upload handlers."""
+    request = Request({"type": "http", "method": "POST", "path": "/api/distrogrid/internal-upload", "headers": [], "query_string": b""})
+    return await distrogrid_uploader_support("asset", request, user, release=release, kind=asset_type, file=file, track_number=track_number)
+
+
+
+distrogrid_api.configure(
+    db,
+    moderation_runner=run_release_moderation_pipeline,
+    admin_resolver=resolve_distrogrid_admin,
+    asset_uploader=store_distrogrid_release_asset,
+    branding_logo_uploader=store_distrogrid_branding_logo,
+    branding_favicon_uploader=store_distrogrid_branding_favicon,
+    email_sender=send_notification_email,
+    credential_encryptor=encrypt_distrogrid_email_credential,
+    credential_decryptor=decrypt_distrogrid_email_credential,
+    uploader_support=distrogrid_uploader_support,
+    release_normalizer=normalize_distrogrid_uploader_release,
+    submission_validator=validate_distrogrid_uploader_submission,
+)
+
+# Include routers. DistroGrid owns the replacement tenant platform.
+import sys
+from backend import ffm_site, ffm_bio
+ffm_site.configure(sys.modules[__name__])
+ffm_bio.configure(sys.modules[__name__])
+app.include_router(ffm_site.router)
+app.include_router(ffm_site.distribution_connection_router)
+app.include_router(ffm_site.admin_router)
+app.include_router(ffm_site.campaigns.router)
+app.include_router(ffm_bio.api_router)
+presave_campaigns.configure(sys.modules[__name__])
+app.include_router(presave_campaigns.router)
+
 app.include_router(api_router)
-app.include_router(b2b_api.b2b_router)
+app.include_router(distrogrid_api.router)
+app.include_router(distrogrid_api.public_api)
 
 # CORS
 app.add_middleware(
@@ -74367,15 +76601,58 @@ async def _status_monitor_loop() -> None:
             continue
 
 
+async def _developer_webhook_loop() -> None:
+    while not _developer_webhook_stop.is_set():
+        try:
+            await scan_developer_delivery_statuses()
+            await process_developer_delivery_webhooks()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Scheduled delivery webhook processing failed")
+        try:
+            await distrogrid_api.scan_webhook_events()
+            await distrogrid_api.process_webhook_outbox()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Scheduled DistroGrid webhook processing failed")
+        try:
+            await process_provider_edit_completion_emails()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Scheduled release edit completion email processing failed")
+        try:
+            await release_auto_review.process_queue(sys.modules[__name__])
+            await release_auto_review.process_followups(sys.modules[__name__])
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Scheduled Auto Review processing failed")
+        try:
+            await asyncio.wait_for(_developer_webhook_stop.wait(), timeout=30)
+        except asyncio.TimeoutError:
+            continue
+
+
+def resolve_lyrics_track_audio(release: dict, track: dict, index: int) -> Optional[str]:
+    return resolve_track_audio_path(release["id"], track) or (
+        resolve_release_audio_path(release) if index == 0 else None
+    )
+
+
 @app.on_event("startup")
 async def startup():
-    global _catalog_reconciliation_task, _acrcloud_queue_task, _admin_queue_rescan_task, _billing_trial_reminder_task, _first_release_award_scan_task, _status_monitor_task, _release_date_risk_email_task
+    global _lyrics_task
+    global _catalog_reconciliation_task, _acrcloud_queue_task, _admin_queue_rescan_task, _billing_trial_reminder_task, _first_release_award_scan_task, _status_monitor_task, _developer_webhook_task, _release_date_risk_email_task
     _catalog_reconciliation_stop.clear()
     _acrcloud_queue_stop.clear()
     _admin_queue_rescan_stop.clear()
     _billing_trial_reminder_stop.clear()
     _first_release_award_scan_stop.clear()
     _status_monitor_stop.clear()
+    _developer_webhook_stop.clear()
     _release_date_risk_email_stop.clear()
     ensure_upload_dirs()
     if acquire_background_worker_lock():
@@ -74383,6 +76660,8 @@ async def startup():
         # the Uvicorn worker pool. The remaining workers become ready quickly
         # and stay dedicated to API traffic.
         await ensure_startup_indexes()
+        await presave_campaigns.start()
+        await ffm_site.startup()
         await seed_company_policies()
         await seed_boardroom_documents()
         await ensure_social_default_blocked_keywords()
@@ -74397,7 +76676,12 @@ async def startup():
         await restore_manual_override_queue_releases_to_export_queue()
         await seed_admin()
         await seed_help_articles()
-        await b2b_api.startup_b2b()
+        await distrogrid_api.startup()
+        if LYRICS_PYTHON and LYRICS_MODEL and (_lyrics_task is None or _lyrics_task.done()):
+            _lyrics_task = asyncio.create_task(
+                track_lyrics.run_worker(db.releases, resolve_lyrics_track_audio, LYRICS_PYTHON, LYRICS_MODEL)
+            )
+            logger.info("Local track lyrics worker started")
         if CHROMAPRINT_ENABLE_AUTO_RECONCILIATION and (_catalog_reconciliation_task is None or _catalog_reconciliation_task.done()):
             _catalog_reconciliation_task = asyncio.create_task(_catalog_reconciliation_loop())
         elif not CHROMAPRINT_ENABLE_AUTO_RECONCILIATION:
@@ -74413,19 +76697,29 @@ async def startup():
             _first_release_award_scan_task = asyncio.create_task(_first_release_award_scan_loop())
         if _status_monitor_task is None or _status_monitor_task.done():
             _status_monitor_task = asyncio.create_task(_status_monitor_loop())
+        if _developer_webhook_task is None or _developer_webhook_task.done():
+            _developer_webhook_task = asyncio.create_task(_developer_webhook_loop())
         if _release_date_risk_email_task is None or _release_date_risk_email_task.done():
             _release_date_risk_email_task = asyncio.create_task(_release_date_risk_email_loop())
     logger.info("The Record Base API started")
 
 @app.on_event("shutdown")
 async def shutdown():
-    global _catalog_reconciliation_task, _acrcloud_queue_task, _admin_queue_rescan_task, _billing_trial_reminder_task, _first_release_award_scan_task, _status_monitor_task, _release_date_risk_email_task
+    global _lyrics_task
+    if _lyrics_task:
+        _lyrics_task.cancel()
+        await asyncio.gather(_lyrics_task, return_exceptions=True)
+        _lyrics_task = None
+    global _catalog_reconciliation_task, _acrcloud_queue_task, _admin_queue_rescan_task, _billing_trial_reminder_task, _first_release_award_scan_task, _status_monitor_task, _developer_webhook_task, _release_date_risk_email_task
+    await presave_campaigns.stop()
+    await ffm_site.campaigns.stop()
     _catalog_reconciliation_stop.set()
     _acrcloud_queue_stop.set()
     _admin_queue_rescan_stop.set()
     _billing_trial_reminder_stop.set()
     _first_release_award_scan_stop.set()
     _status_monitor_stop.set()
+    _developer_webhook_stop.set()
     _release_date_risk_email_stop.set()
     if _catalog_reconciliation_task and not _catalog_reconciliation_task.done():
         _catalog_reconciliation_task.cancel()
@@ -74469,6 +76763,13 @@ async def shutdown():
         except asyncio.CancelledError:
             pass
     _status_monitor_task = None
+    if _developer_webhook_task and not _developer_webhook_task.done():
+        _developer_webhook_task.cancel()
+        try:
+            await _developer_webhook_task
+        except asyncio.CancelledError:
+            pass
+    _developer_webhook_task = None
     if _release_date_risk_email_task and not _release_date_risk_email_task.done():
         _release_date_risk_email_task.cancel()
         try:
@@ -74477,5 +76778,4 @@ async def shutdown():
             pass
     _release_date_risk_email_task = None
     release_background_worker_lock()
-    await b2b_api.shutdown_b2b()
     client.close()

@@ -8,6 +8,9 @@ import { Input } from '../../components/ui/input';
 import TrackList from '../../components/TrackList';
 import { motion } from 'framer-motion';
 import { AlertTriangle, Building2, CheckCheck, Copy, Disc3, FileUp, Loader2, Pencil, Search, Users } from 'lucide-react';
+import { getCurrentHostname } from '../../lib/portalHost';
+import { CatalogDirectory, catalogEntries } from './AdminReleaseWorkspace';
+import ReleaseManagementDashboard from './ReleaseManagementDashboard';
 
 const categoryStyles = {
   manager_managed: {
@@ -31,6 +34,7 @@ const categoryStyles = {
 };
 
 const statusLabels = {
+  release_edits: 'Release edits',
   draft: 'Draft',
   owner_review: 'Owner Review',
   pending: 'Pending',
@@ -66,6 +70,7 @@ const releaseStatusOptions = [
 
 const releaseStatusFilters = [
   { key: 'all', label: 'All Releases' },
+  { key: 'release_edits', label: 'Release edits' },
   ...releaseStatusOptions.map((status) => ({ key: status, label: statusLabels[status] || status })),
 ];
 
@@ -169,9 +174,13 @@ const sortSectionsByPlan = (items = []) => [...items].sort((left, right) => {
 }));
 
 export default function AdminReleases() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const linkedReleaseSearch = searchParams.get('search') || searchParams.get('releaseId') || '';
   const catalogPanelRef = useRef(null);
+  const catalogHeadingRef = useRef(null);
+  const isAdminWorkspace = getCurrentHostname().startsWith('admin.');
+  const managedReleaseId = isAdminWorkspace ? searchParams.get('manage') : null;
+  const [catalogOpen, setCatalogOpen] = useState(() => searchParams.get('tool') === 'catalog-import');
   const [sections, setSections] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -262,12 +271,13 @@ export default function AdminReleases() {
   }, [linkedReleaseSearch]);
 
   useEffect(() => {
-    if (searchParams.get('tool') !== 'catalog-import') return;
+    if (managedReleaseId || searchParams.get('tool') !== 'catalog-import') return;
+    setCatalogOpen(true);
     const timer = window.setTimeout(() => {
       catalogPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [searchParams]);
+  }, [managedReleaseId, searchParams]);
 
   const handleMarkStoreRejected = async (release) => {
     const storeName = window.prompt('Which store rejected this release?', release.store_rejection_store || '');
@@ -371,7 +381,8 @@ export default function AdminReleases() {
           .map((group) => ({
             ...group,
             releases: group.releases.filter((release) => {
-              if (normalizedStatusFilter && release.status !== normalizedStatusFilter) {
+              const displayStatus = release.release_edit_request_pending ? 'release_edits' : release.status;
+              if (normalizedStatusFilter && displayStatus !== normalizedStatusFilter) {
                 return false;
               }
               if (!search.trim()) {
@@ -379,6 +390,9 @@ export default function AdminReleases() {
               }
               const haystack = [
                 release.id,
+                release.upc,
+                release.isrc,
+                ...(release.tracks || []).map(track => track.isrc),
                 release.title,
                 release.primary_artists?.join(' '),
                 release.label_name,
@@ -397,12 +411,45 @@ export default function AdminReleases() {
       .filter((section) => section.groups.length > 0));
   }, [sections, search, statusFilter]);
 
+  const entries = useMemo(() => catalogEntries(filteredSections), [filteredSections]);
+  const managedEntry = useMemo(() => {
+    if (!managedReleaseId) return null;
+    return catalogEntries(sections).find(entry => entry.release.id === managedReleaseId) || null;
+  }, [managedReleaseId, sections]);
+
+  const selectCatalogRelease = (key) => {
+    const entry = entries.find(item => item.key === key);
+    if (!entry) return;
+    setError('');
+    setActionSuccess('');
+    setCopiedDetectorUrl('');
+    setSearchParams(current => {
+      const next = new URLSearchParams(current);
+      next.set('manage', entry.release.id);
+      return next;
+    });
+  };
+
+  const closeManagement = () => {
+    setSearchParams(current => {
+      const next = new URLSearchParams(current);
+      next.delete('manage');
+      return next;
+    }, { replace: true });
+  };
+
+  useEffect(() => {
+    if (!isAdminWorkspace) return;
+    window.scrollTo({ top: 0 });
+    if (!managedReleaseId) catalogHeadingRef.current?.focus({ preventScroll: true });
+  }, [isAdminWorkspace, managedReleaseId]);
+
   const releaseStatusCounts = useMemo(() => {
     const counts = { all: 0 };
     sections.forEach((section) => {
       (section.groups || []).forEach((group) => {
         (group.releases || []).forEach((release) => {
-          const status = release.status || 'unknown';
+          const status = release.release_edit_request_pending ? 'release_edits' : release.status || 'unknown';
           counts.all += 1;
           counts[status] = (counts[status] || 0) + 1;
         });
@@ -625,6 +672,7 @@ export default function AdminReleases() {
 
   const handleSaveReleaseCodes = useCallback(async (release) => {
     const draft = releaseCodeDrafts[release.id] || buildReleaseCodeDraft(release);
+    setActionSuccess('');
     setCodeSavingId(release.id);
     setError('');
     setCatalogSuccess('');
@@ -637,6 +685,7 @@ export default function AdminReleases() {
           isrc: track.isrc || undefined,
         })),
       });
+      setActionSuccess('Release codes saved.');
       await loadLibrary();
     } catch (err) {
       console.error('Failed to save release codes:', err);
@@ -650,20 +699,269 @@ export default function AdminReleases() {
     try {
       await navigator.clipboard.writeText(url);
       setCopiedDetectorUrl(url);
-      setCatalogSuccess(`Copied the public audio URL for ${trackTitle || 'this track'}.`);
+      setActionSuccess(`Copied the public audio URL for ${trackTitle || 'this track'}.`);
     } catch {
       setError('Could not copy the audio URL. Please copy it from a supported browser.');
     }
   }, []);
 
+  const releaseEditPath = (release) => {
+    const params = new URLSearchParams({
+      releaseId: release.id,
+      adminEdit: '1',
+      returnTo: managedReleaseId ? `/admin/releases?${searchParams.toString()}` : '/admin/releases',
+    });
+    return `/upload?${params.toString()}`;
+  };
+
+  const renderTrackDetails = (release) => (
+    <>
+      {release.tracks?.length > 0 && (
+      <div className="mt-4 max-w-2xl">
+        <TrackList tracks={release.tracks} title="Songs in this album" />
+      </div>
+    )}
+    {(release.tracks || []).some((track) => track.detector_audio_url) && (
+      <div className="mt-4 max-w-2xl rounded-xl border border-cyan-400/20 bg-cyan-500/5 p-4">
+        <p className="text-xs uppercase tracking-[0.18em] text-cyan-200">AI detector audio</p>
+        <p className="mt-1 text-xs text-gray-400">Copy a public audio URL to paste into a detector that accepts URLs. Detector results still need staff review and evidence.</p>
+        <div className="mt-3 space-y-2">
+          {release.tracks.filter((track) => track.detector_audio_url).map((track, index) => (
+            <div key={track.track_number || index} className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-black/20 px-3 py-2">
+              <span className="min-w-0 truncate text-sm text-white">{track.title || `Track ${track.track_number || index + 1}`}</span>
+              <Button type="button" variant="outline" size="sm" onClick={() => copyDetectorUrl(track.detector_audio_url, track.title)} className="shrink-0 border-cyan-300/25 text-cyan-100 hover:bg-cyan-500/10">
+                <Copy className="mr-2 h-3.5 w-3.5" />{copiedDetectorUrl === track.detector_audio_url ? 'Copied' : 'Copy audio URL'}
+              </Button>
+            </div>
+          ))}
+        </div>
+      </div>
+    )}
+    </>
+  );
+
+  const renderCodes = (release, inDashboard = false) => (
+    <div className={inDashboard ? "trb-manage-codes" : "mt-4 rounded-xl border border-white/10 bg-black/20 p-4"}>
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+          <div>
+            {!inDashboard && <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Admin Codes</p>}
+            <p className="mt-1 text-xs text-gray-400">Assign release UPC / ISRC and track ISRCs here without sending the release back into review.</p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => handleSaveReleaseCodes(release)}
+            disabled={codeSavingId === release.id}
+            className="border-[#0070f3]/20 text-[#cfe6ff] hover:bg-[#0070f3]/10"
+          >
+            {codeSavingId === release.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+            Save Codes
+          </Button>
+        </div>
+
+        <div className="mt-4 grid gap-3 md:grid-cols-2">
+          <div>
+            <p className="mb-1 text-[11px] uppercase tracking-[0.18em] text-gray-500">UPC</p>
+            <Input
+              value={(releaseCodeDrafts[release.id] || buildReleaseCodeDraft(release)).upc}
+              onChange={(event) => updateReleaseCodeDraft(release.id, (current) => ({
+                ...current,
+                upc: event.target.value,
+              }))}
+              aria-label="Release UPC"
+                placeholder="Assign UPC"
+              className="bg-surface border-white/10 text-white"
+            />
+          </div>
+          <div>
+            <p className="mb-1 text-[11px] uppercase tracking-[0.18em] text-gray-500">Release ISRC</p>
+            <Input
+              value={(releaseCodeDrafts[release.id] || buildReleaseCodeDraft(release)).isrc}
+              onChange={(event) => updateReleaseCodeDraft(release.id, (current) => ({
+                ...current,
+                isrc: event.target.value,
+              }))}
+              aria-label="Release ISRC"
+                placeholder="Assign release ISRC"
+              className="bg-surface border-white/10 text-white"
+            />
+          </div>
+        </div>
+
+        {!!release.tracks?.length && (
+          <div className="mt-4 grid gap-3">
+            {(releaseCodeDrafts[release.id] || buildReleaseCodeDraft(release)).tracks.map((track, index) => (
+              <div key={`${release.id}-code-track-${track.track_number || index + 1}`} className="rounded-lg border border-white/8 bg-white/[0.03] px-3 py-3">
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-white">
+                      {track.track_number || index + 1}. {track.title}
+                    </p>
+                  </div>
+                  <div className="w-full lg:w-80">
+                    <p className="mb-1 text-[11px] uppercase tracking-[0.18em] text-gray-500">Track ISRC</p>
+                    <Input
+                      value={track.isrc}
+                      onChange={(event) => updateReleaseCodeDraft(release.id, (current) => ({
+                        ...current,
+                        tracks: (current.tracks || []).map((entry, entryIndex) => (
+                          entryIndex === index
+                            ? { ...entry, isrc: event.target.value }
+                            : entry
+                        )),
+                      }))}
+                      aria-label={`Track ${track.track_number || index + 1} ISRC`}
+                      placeholder="Assign track ISRC"
+                      className="bg-surface border-white/10 text-white"
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+  );
+
+  const renderActions = (release, inDashboard = false) => (
+    <div className="rounded-lg border border-white/10 bg-black/20 p-3">
+        <label className="mb-2 block text-xs font-semibold text-gray-500" htmlFor={inDashboard ? "manage-release-status" : undefined}>{inDashboard ? "Change release status" : "Release Actions"}</label>
+        <select
+          id={inDashboard ? "manage-release-status" : undefined}
+          value={release.status || ''}
+          onChange={(event) => handleReleaseStatusChange(release, event.target.value)}
+          disabled={actionLoadingId === `${release.id}:status`}
+          className="mb-3 min-h-10 w-full rounded-md border border-white/10 bg-surface px-3 py-2 text-sm text-white outline-none hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-60"
+          aria-label={`Change status for ${release.title}`}
+        >
+          {releaseStatusOptions.map((status) => (
+            <option key={status} value={status}>
+              {statusLabels[status] || status}
+            </option>
+          ))}
+        </select>
+        <div className="grid gap-2">
+          {!inDashboard && !release.imported_from_catalog && (
+            <Link className="w-full" to={releaseEditPath(release)}>
+              <Button className="w-full justify-start bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                <Pencil className="w-4 h-4 mr-2" />
+                Edit Release
+              </Button>
+            </Link>
+          )}
+          {release.status === 'distributed' && (
+            <Button
+              variant="outline"
+              disabled
+              className="w-full justify-start border-emerald-500/20 text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/10"
+            >
+              Sent to Stores
+            </Button>
+          )}
+          {canAdminResubmitRelease(release) && (
+            <Button
+              variant="outline"
+              onClick={() => handleResubmitRelease(release)}
+              disabled={actionLoadingId === release.id}
+              className="w-full justify-start border-[#0070f3]/20 text-[#8fc2ff] hover:bg-[#0070f3]/10"
+            >
+              {actionLoadingId === release.id ? (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              ) : (
+                <CheckCheck className="w-4 h-4 mr-2" />
+              )}
+              Resubmit for Review
+            </Button>
+          )}
+          {release.status === 'store_rejected' ? (
+            <Button
+              variant="outline"
+              onClick={() => handleMarkAcceptedByStores(release)}
+              disabled={actionLoadingId === release.id}
+              className="w-full justify-start border-emerald-500/20 text-emerald-300 hover:bg-emerald-500/10"
+            >
+              {actionLoadingId === release.id ? (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              ) : null}
+              Accepted by Stores
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              onClick={() => handleMarkStoreRejected(release)}
+              disabled={actionLoadingId === release.id}
+              className="w-full justify-start border-red-500/20 text-red-300 hover:bg-red-500/10"
+            >
+              {actionLoadingId === release.id ? (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              ) : null}
+              Rejected by Stores
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            onClick={() => handleDeleteRelease(release)}
+            disabled={actionLoadingId === release.id}
+            className="w-full justify-start border-red-500/20 text-red-300 hover:bg-red-500/10"
+          >
+            {actionLoadingId === release.id ? (
+              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+            ) : null}
+            Mark Taken Down
+          </Button>
+          {(release.release_link || release.smart_link_url) && (
+            <a className="w-full" href={release.imported_from_catalog ? (release.release_link || release.smart_link_url) : (release.smart_link_url || release.release_link)} target="_blank" rel="noreferrer">
+              <Button variant="outline" className="w-full justify-start border-white/10 text-white hover:bg-white/5">
+                {release.imported_from_catalog ? 'Open Live Link' : 'Open Promo Link'}
+              </Button>
+            </a>
+          )}
+          {release.external_pre_save_url && release.pre_save_url && release.release_date && new Date(release.release_date) > new Date() && (
+            <a className="w-full" href={release.pre_save_url} target="_blank" rel="noreferrer">
+              <Button variant="outline" className="w-full justify-start border-emerald-500/20 text-emerald-300 hover:bg-emerald-500/10">
+                Open Pre-Save Page
+              </Button>
+            </a>
+          )}
+        </div>
+      </div>
+  );
+
+  const managedRelease = managedEntry?.release;
+
   return (
     <Layout>
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <div className={isAdminWorkspace ? "trb-release-workspace" : "max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8"}>
+        {managedReleaseId && (managedRelease ? (
+          <ReleaseManagementDashboard
+            key={managedRelease.id}
+            entry={managedEntry}
+            onBack={closeManagement}
+            statusLabel={getReleaseStatusLabel(managedRelease)}
+            editPath={managedRelease.imported_from_catalog ? null : releaseEditPath(managedRelease)}
+            visibilityBadges={<>
+              {managedRelease.release_edit_request_pending && <span className="trb-release-status warning">Edit requested</span>}
+              {managedRelease.imported_from_catalog && <span className="trb-release-status neutral">Imported</span>}
+              {hasPartnerReviewLane(managedRelease.owner) && managedRelease.status === 'pending' && <span className="trb-release-status neutral">Partner review lane</span>}
+              <AccountPriorityBadge level={(managedRelease.owner?.account_priority_level || 'default').toLowerCase()} />
+            </>}
+            trackDetails={renderTrackDetails(managedRelease)}
+            codes={renderCodes(managedRelease, true)}
+            actions={renderActions(managedRelease, true)}
+            busy={loading || Boolean(actionLoadingId) || codeSavingId === managedRelease.id}
+            error={error}
+            feedback={actionSuccess}
+          />
+        ) : <div className="trb-release-panel p-6" role={loading ? 'status' : undefined}>
+          <button type="button" className="trb-release-secondary" onClick={closeManagement}>Back to catalog</button>
+          <p className="trb-release-empty">{loading ? 'Loading release…' : error || 'This release is unavailable in the catalog.'}</p>
+        </div>)}
+        <div hidden={Boolean(managedReleaseId)}>
         <div className="mb-8 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div>
-            <h1 className="font-unbounded text-2xl font-bold text-white">Release Manager</h1>
+            <h1 ref={catalogHeadingRef} tabIndex={isAdminWorkspace ? -1 : undefined} className="font-unbounded text-2xl font-bold text-white">{isAdminWorkspace ? "Release management" : "Release Manager"}</h1>
             <p className="text-sm text-gray-400 mt-1">
-              Browse every release by account type and jump into edit mode at any time.
+              Browse the catalog, manage release metadata, and review distribution status.
             </p>
           </div>
           <div className="relative w-full lg:max-w-md">
@@ -671,7 +969,7 @@ export default function AdminReleases() {
             <Input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search release, artist, label, or owner..."
+              placeholder="Search release, artist, label, UPC or ISRC..."
               className="pl-10 bg-surface border-white/10 text-white"
             />
           </div>
@@ -700,7 +998,7 @@ export default function AdminReleases() {
             </Button>
           </div>
 
-          <div className="mt-4 flex flex-wrap gap-2">
+          {isAdminWorkspace ? <div className="mt-4 flex flex-wrap gap-3 items-center"><label className="trb-release-muted" htmlFor="catalog-status-filter">Release status</label><select id="catalog-status-filter" className="trb-release-select" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>{releaseStatusFilters.map(filter => <option key={filter.key} value={filter.key}>{filter.label} ({releaseStatusCounts[filter.key] || 0})</option>)}</select></div> : <div className="mt-4 flex flex-wrap gap-2">
             {releaseStatusFilters.map((filter) => {
               const count = releaseStatusCounts[filter.key] || 0;
               const active = statusFilter === filter.key;
@@ -720,10 +1018,11 @@ export default function AdminReleases() {
                 </button>
               );
             })}
-          </div>
+          </div>}
         </div>
 
-        <div ref={catalogPanelRef} className="mb-8 rounded-2xl border border-white/10 bg-gradient-to-br from-white/[0.05] to-[#0070f3]/[0.05] p-5">
+        {isAdminWorkspace && <div className="trb-release-import-heading"><div><h2>Catalog tools</h2><p>Import or sync the live distributor catalog using the existing CSV workflows.</p></div><div className="trb-release-nav-actions"><Link to="/admin/export" className="trb-release-secondary">Delivery &amp; export</Link><button type="button" className="trb-release-primary" aria-expanded={catalogOpen} onClick={() => setCatalogOpen(value => !value)}><FileUp size={16}/>{catalogOpen ? "Hide import tools" : "Catalog import"}</button></div></div>}
+        <div ref={catalogPanelRef} hidden={isAdminWorkspace && !catalogOpen} className="mb-8 rounded-2xl border border-white/10 bg-gradient-to-br from-white/[0.05] to-[#0070f3]/[0.05] p-5">
           <div className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
             <div className="max-w-2xl">
               <div className="flex items-center gap-2 text-sm text-[#66a8ff]">
@@ -1054,7 +1353,8 @@ export default function AdminReleases() {
           </div>
         ) : (
           <div className="space-y-8">
-            {filteredSections.map((section) => {
+            {isAdminWorkspace && <CatalogDirectory entries={entries} onSelect={selectCatalogRelease} statusLabel={getReleaseStatusLabel} counts={releaseStatusCounts} onStatusFilter={setStatusFilter} filterKey={search + "|" + statusFilter} />}
+            {!isAdminWorkspace && filteredSections.map((section) => {
               const sectionStyle = categoryStyles[section.category] || categoryStyles.artist_accounts;
               const SectionIcon = sectionStyle.icon;
 
@@ -1111,8 +1411,9 @@ export default function AdminReleases() {
                                 <div className="flex flex-wrap items-center gap-3 mb-1">
                                   <p className="text-white font-medium truncate">{release.title}</p>
                                   <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-white/10 text-gray-300">
-                                    {getReleaseStatusLabel(release)}
+                                    {release.release_edit_request_pending ? 'Release edit requested' : getReleaseStatusLabel(release)}
                                   </span>
+                                  {release.release_edit_request_pending && <Link to="/admin/export?queue=edits" className="text-xs text-sky-300 underline">Review edit request</Link>}
                                   {hasPartnerReviewLane(release.owner) && release.status === 'pending' && (
                                     <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-purple-500/15 text-purple-200 border border-purple-400/20">
                                       Partner Review Lane
@@ -1137,206 +1438,11 @@ export default function AdminReleases() {
                                   <span>Created: {release.created_at ? new Date(release.created_at).toLocaleDateString() : 'Unknown'}</span>
                                   {release.assigned_artist_name && <span>Assigned artist: {release.assigned_artist_name}</span>}
                                 </div>
-                                {release.tracks?.length > 0 && (
-                                  <div className="mt-4 max-w-2xl">
-                                    <TrackList tracks={release.tracks} title="Songs in this album" />
-                                  </div>
-                                )}
-                                {(release.tracks || []).some((track) => track.detector_audio_url) && (
-                                  <div className="mt-4 max-w-2xl rounded-xl border border-cyan-400/20 bg-cyan-500/5 p-4">
-                                    <p className="text-xs uppercase tracking-[0.18em] text-cyan-200">AI detector audio</p>
-                                    <p className="mt-1 text-xs text-gray-400">Copy a public audio URL to paste into a detector that accepts URLs. Detector results still need staff review and evidence.</p>
-                                    <div className="mt-3 space-y-2">
-                                      {release.tracks.filter((track) => track.detector_audio_url).map((track, index) => (
-                                        <div key={track.track_number || index} className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-black/20 px-3 py-2">
-                                          <span className="min-w-0 truncate text-sm text-white">{track.title || `Track ${track.track_number || index + 1}`}</span>
-                                          <Button type="button" variant="outline" size="sm" onClick={() => copyDetectorUrl(track.detector_audio_url, track.title)} className="shrink-0 border-cyan-300/25 text-cyan-100 hover:bg-cyan-500/10">
-                                            <Copy className="mr-2 h-3.5 w-3.5" />{copiedDetectorUrl === track.detector_audio_url ? 'Copied' : 'Copy audio URL'}
-                                          </Button>
-                                        </div>
-                                      ))}
-                                    </div>
-                                  </div>
-                                )}
-                                <div className="mt-4 rounded-xl border border-white/10 bg-black/20 p-4">
-                                  <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-                                    <div>
-                                      <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Admin Codes</p>
-                                      <p className="mt-1 text-xs text-gray-400">Assign release UPC / ISRC and track ISRCs here without sending the release back into review.</p>
-                                    </div>
-                                    <Button
-                                      type="button"
-                                      variant="outline"
-                                      onClick={() => handleSaveReleaseCodes(release)}
-                                      disabled={codeSavingId === release.id}
-                                      className="border-[#0070f3]/20 text-[#cfe6ff] hover:bg-[#0070f3]/10"
-                                    >
-                                      {codeSavingId === release.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                                      Save Codes
-                                    </Button>
-                                  </div>
-
-                                  <div className="mt-4 grid gap-3 md:grid-cols-2">
-                                    <div>
-                                      <p className="mb-1 text-[11px] uppercase tracking-[0.18em] text-gray-500">UPC</p>
-                                      <Input
-                                        value={(releaseCodeDrafts[release.id] || buildReleaseCodeDraft(release)).upc}
-                                        onChange={(event) => updateReleaseCodeDraft(release.id, (current) => ({
-                                          ...current,
-                                          upc: event.target.value,
-                                        }))}
-                                        placeholder="Assign UPC"
-                                        className="bg-surface border-white/10 text-white"
-                                      />
-                                    </div>
-                                    <div>
-                                      <p className="mb-1 text-[11px] uppercase tracking-[0.18em] text-gray-500">Release ISRC</p>
-                                      <Input
-                                        value={(releaseCodeDrafts[release.id] || buildReleaseCodeDraft(release)).isrc}
-                                        onChange={(event) => updateReleaseCodeDraft(release.id, (current) => ({
-                                          ...current,
-                                          isrc: event.target.value,
-                                        }))}
-                                        placeholder="Assign release ISRC"
-                                        className="bg-surface border-white/10 text-white"
-                                      />
-                                    </div>
-                                  </div>
-
-                                  {!!release.tracks?.length && (
-                                    <div className="mt-4 grid gap-3">
-                                      {(releaseCodeDrafts[release.id] || buildReleaseCodeDraft(release)).tracks.map((track, index) => (
-                                        <div key={`${release.id}-code-track-${track.track_number || index + 1}`} className="rounded-lg border border-white/8 bg-white/[0.03] px-3 py-3">
-                                          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                                            <div className="min-w-0">
-                                              <p className="text-sm font-medium text-white">
-                                                {track.track_number || index + 1}. {track.title}
-                                              </p>
-                                            </div>
-                                            <div className="w-full lg:w-80">
-                                              <p className="mb-1 text-[11px] uppercase tracking-[0.18em] text-gray-500">Track ISRC</p>
-                                              <Input
-                                                value={track.isrc}
-                                                onChange={(event) => updateReleaseCodeDraft(release.id, (current) => ({
-                                                  ...current,
-                                                  tracks: (current.tracks || []).map((entry, entryIndex) => (
-                                                    entryIndex === index
-                                                      ? { ...entry, isrc: event.target.value }
-                                                      : entry
-                                                  )),
-                                                }))}
-                                                placeholder="Assign track ISRC"
-                                                className="bg-surface border-white/10 text-white"
-                                              />
-                                            </div>
-                                          </div>
-                                        </div>
-                                      ))}
-                                    </div>
-                                  )}
-                                </div>
+                                {renderTrackDetails(release)}
+                                {renderCodes(release)}
                               </div>
+                              {renderActions(release)}
 
-                              <div className="rounded-lg border border-white/10 bg-black/20 p-3">
-                                <p className="mb-2 text-[11px] uppercase tracking-[0.18em] text-gray-500">Release Actions</p>
-                                <select
-                                  value={release.status || ''}
-                                  onChange={(event) => handleReleaseStatusChange(release, event.target.value)}
-                                  disabled={actionLoadingId === `${release.id}:status`}
-                                  className="mb-3 min-h-10 w-full rounded-md border border-white/10 bg-surface px-3 py-2 text-sm text-white outline-none hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-60"
-                                  aria-label={`Change status for ${release.title}`}
-                                >
-                                  {releaseStatusOptions.map((status) => (
-                                    <option key={status} value={status}>
-                                      {statusLabels[status] || status}
-                                    </option>
-                                  ))}
-                                </select>
-                                <div className="grid gap-2">
-                                  {!release.imported_from_catalog && (
-                                    <Link className="w-full" to={`/upload?releaseId=${release.id}&adminEdit=1&returnTo=/admin/releases`}>
-                                      <Button className="w-full justify-start bg-[#0070f3] hover:bg-[#328bf6] text-white">
-                                        <Pencil className="w-4 h-4 mr-2" />
-                                        Edit Release
-                                      </Button>
-                                    </Link>
-                                  )}
-                                  {release.status === 'distributed' && (
-                                    <Button
-                                      variant="outline"
-                                      disabled
-                                      className="w-full justify-start border-emerald-500/20 text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/10"
-                                    >
-                                      Sent to Stores
-                                    </Button>
-                                  )}
-                                  {canAdminResubmitRelease(release) && (
-                                    <Button
-                                      variant="outline"
-                                      onClick={() => handleResubmitRelease(release)}
-                                      disabled={actionLoadingId === release.id}
-                                      className="w-full justify-start border-[#0070f3]/20 text-[#8fc2ff] hover:bg-[#0070f3]/10"
-                                    >
-                                      {actionLoadingId === release.id ? (
-                                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                                      ) : (
-                                        <CheckCheck className="w-4 h-4 mr-2" />
-                                      )}
-                                      Resubmit for Review
-                                    </Button>
-                                  )}
-                                  {release.status === 'store_rejected' ? (
-                                    <Button
-                                      variant="outline"
-                                      onClick={() => handleMarkAcceptedByStores(release)}
-                                      disabled={actionLoadingId === release.id}
-                                      className="w-full justify-start border-emerald-500/20 text-emerald-300 hover:bg-emerald-500/10"
-                                    >
-                                      {actionLoadingId === release.id ? (
-                                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                                      ) : null}
-                                      Accepted by Stores
-                                    </Button>
-                                  ) : (
-                                    <Button
-                                      variant="outline"
-                                      onClick={() => handleMarkStoreRejected(release)}
-                                      disabled={actionLoadingId === release.id}
-                                      className="w-full justify-start border-red-500/20 text-red-300 hover:bg-red-500/10"
-                                    >
-                                      {actionLoadingId === release.id ? (
-                                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                                      ) : null}
-                                      Rejected by Stores
-                                    </Button>
-                                  )}
-                                  <Button
-                                    variant="outline"
-                                    onClick={() => handleDeleteRelease(release)}
-                                    disabled={actionLoadingId === release.id}
-                                    className="w-full justify-start border-red-500/20 text-red-300 hover:bg-red-500/10"
-                                  >
-                                    {actionLoadingId === release.id ? (
-                                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                                    ) : null}
-                                    Mark Taken Down
-                                  </Button>
-                                  {(release.release_link || release.smart_link_url) && (
-                                    <a className="w-full" href={release.imported_from_catalog ? (release.release_link || release.smart_link_url) : release.smart_link_url} target="_blank" rel="noreferrer">
-                                      <Button variant="outline" className="w-full justify-start border-white/10 text-white hover:bg-white/5">
-                                        {release.imported_from_catalog ? 'Open Live Link' : 'Open Promo Link'}
-                                      </Button>
-                                    </a>
-                                  )}
-                                  {release.external_pre_save_url && release.pre_save_url && release.release_date && new Date(release.release_date) > new Date() && (
-                                    <a className="w-full" href={release.pre_save_url} target="_blank" rel="noreferrer">
-                                      <Button variant="outline" className="w-full justify-start border-emerald-500/20 text-emerald-300 hover:bg-emerald-500/10">
-                                        Open Pre-Save Page
-                                      </Button>
-                                    </a>
-                                  )}
-                                </div>
-                              </div>
                             </div>
                           ))}
                         </div>
@@ -1348,6 +1454,7 @@ export default function AdminReleases() {
             })}
           </div>
         )}
+        </div>
       </div>
     </Layout>
   );

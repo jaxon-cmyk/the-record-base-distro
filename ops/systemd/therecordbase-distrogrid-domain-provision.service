@@ -1,0 +1,13 @@
+[Unit]
+Description=Provision verified DistroGrid custom domains
+After=network-online.target therecordbase-backend.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+EnvironmentFile=/etc/therecordbase/backend.env
+Environment=DISTROGRID_DOMAIN_QUEUE_DIR=/var/lib/therecordbase/distrogrid-domain-queue
+Environment=DISTROGRID_DOMAIN_API_URL=http://127.0.0.1:8001/api/distrogrid/internal/domains
+ExecStart=/usr/bin/python3 /home/ubuntu/the-record-base-distro/ops/deploy/provision-distrogrid-domains.py

@@ -8,6 +8,15 @@ if ! sudo test -s /etc/letsencrypt/live/wl.therecordbase.com/fullchain.pem || ! 
   echo "  sudo certbot certonly --webroot -w /var/www/certbot -d wl.therecordbase.com" >&2
   exit 1
 fi
+if ! getent hosts distrogrid.therecordbase.com >/dev/null 2>&1; then
+  echo "distrogrid.therecordbase.com does not resolve; add its production DNS record before deployment." >&2
+  exit 1
+fi
+if ! sudo openssl x509 -in /etc/letsencrypt/live/therecordbase.com/fullchain.pem -noout -ext subjectAltName 2>/dev/null | grep -Fq 'DNS:distrogrid.therecordbase.com'; then
+  echo "The therecordbase.com TLS certificate does not cover distrogrid.therecordbase.com." >&2
+  echo "Issue or renew the certificate with that hostname before installing the updated nginx configuration." >&2
+  exit 1
+fi
 
 git fetch origin main
 git reset --hard origin/main
@@ -17,7 +26,7 @@ cd frontend
 npm ci --no-audit --no-fund --legacy-peer-deps
 BUILD_TMP=/tmp/therecordbase-frontend-build
 rm -rf "$BUILD_TMP"
-DISABLE_ESLINT_PLUGIN=true BUILD_PATH="$BUILD_TMP" npm run build:trb
+DISABLE_ESLINT_PLUGIN=true BUILD_PATH="$BUILD_TMP" TRB_SEO_AFFILIATE_API="${TRB_SEO_AFFILIATE_API:-https://therecordbase.com/api/public/affiliates/jaxonwest}" npm run build:trb
 cd ..
 
 sudo install -d -o root -g ubuntu -m 0750 /etc/therecordbase
@@ -281,6 +290,7 @@ for CRM_BLOCKED_HOST in \
   portal.therecordbase.com \
   support.therecordbase.com \
   b2b.therecordbase.com \
+  distrogrid.therecordbase.com \
   store.therecordbase.com; do
   for CRM_BLOCKED_PATH in crm/login api/crm/v1/health; do
     CRM_BLOCKED_STATUS=$(curl -sS --connect-timeout 5 --max-time 20 -o /dev/null -w '%{http_code}' "https://$CRM_BLOCKED_HOST/$CRM_BLOCKED_PATH")
@@ -307,13 +317,19 @@ for SPA_URL in \
   https://portal.therecordbase.com/login \
   https://portal.therecordbase.com/staff \
   https://support.therecordbase.com/support \
-  https://b2b.therecordbase.com/ \
+  https://distrogrid.therecordbase.com/ \
+  https://distrogrid.therecordbase.com/demo \
   https://store.therecordbase.com/stores \
   https://store.therecordbase.com/staff; do
   curl -fsSL --connect-timeout 5 --max-time 20 -D "$PUBLIC_HEADERS" -o "$PUBLIC_BODY" "$SPA_URL"
   grep -Eiq '^content-type:.*text/html' "$PUBLIC_HEADERS"
   grep -Fq '<div id="root">' "$PUBLIC_BODY"
 done
+
+curl -fsS --connect-timeout 5 --max-time 20 -D "$PUBLIC_HEADERS" -o "$PUBLIC_BODY" https://distrogrid.therecordbase.com/api/distrogrid/plans
+grep -Eiq '^content-type:.*application/json' "$PUBLIC_HEADERS"
+grep -Fq '"starter"' "$PUBLIC_BODY"
+grep -Fq '"launch"' "$PUBLIC_BODY"
 
 # Expected unauthenticated API failures must stay JSON instead of being
 # intercepted and replaced with the storefront maintenance page.

@@ -25,6 +25,7 @@ const payoutMethods = [
   { value: 'bank_transfer', label: 'Bank Transfer', hint: 'Use for direct deposit or ACH details.' },
   { value: 'venmo', label: 'Venmo', hint: 'Use your Venmo handle for a quick payout request.' },
   { value: 'cash_app', label: 'Cash App', hint: 'Use your Cash App tag if you prefer app-based payouts.' },
+  { value: 'paypal', label: 'PayPal', hint: 'Use the email address of your enabled commercial PayPal account for USD payouts.' },
 ];
 const DEFAULT_MINIMUM_PAYOUT_AMOUNT = 7;
 
@@ -145,6 +146,7 @@ export default function Bank() {
   const [error, setError] = useState('');
   const [payoutProfileFeedback, setPayoutProfileFeedback] = useState('');
   const [complianceFile, setComplianceFile] = useState(null);
+  const [complianceFormType, setComplianceFormType] = useState('');
   const [complianceSubmitting, setComplianceSubmitting] = useState(false);
   const [complianceFeedback, setComplianceFeedback] = useState('');
 
@@ -156,14 +158,16 @@ export default function Bank() {
   const complianceStatus = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING') || 'PENDING').toUpperCase();
   const canRequestPayout = Boolean(summary?.can_request_payout) && complianceStatus === 'VERIFIED' && canSeePayoutAction && !manualReviewLocked;
   const minimumPayoutAmount = Number(summary?.minimum_payout_amount || DEFAULT_MINIMUM_PAYOUT_AMOUNT);
-  const availablePayoutBalance = Number(summary?.bank_balance || summary?.wallet_balance || 0);
+  const availablePayoutBalance = Number(summary?.payout_available_balance ?? summary?.bank_balance ?? summary?.wallet_balance ?? 0);
+  const overviewBalance = Number(summary?.bank_balance ?? summary?.wallet_balance ?? 0);
   const payoutAmountRemaining = Math.max(0, minimumPayoutAmount - availablePayoutBalance);
   const payoutProgressPercent = Math.min(100, Math.max(0, (availablePayoutBalance / minimumPayoutAmount) * 100));
   const canManageArtistEarnings = Boolean(summary?.can_manage_artist_earnings);
   const isLabelTeamScope = summary?.scope_type === 'label_team';
   const savedPayoutProfile = summary?.payout_profile || null;
+  const availablePayoutMethods = payoutMethods.filter((method) => method.value !== 'paypal' || summary?.paypal_payout_enabled);
   const selectedMethod = payoutMethods.find((method) => method.value === paymentMethod);
-  const displayPaymentMethod = paymentMethod || savedPayoutProfile?.payment_method || '';
+  const displayPaymentMethod = paymentMethod || (savedPayoutProfile?.payment_method === 'paypal' && !summary?.paypal_payout_enabled ? '' : savedPayoutProfile?.payment_method) || '';
   const displayPaymentDetails = formatSavedPayoutDetails(
     displayPaymentMethod,
     paymentDetails || savedPayoutProfile?.payment_details || ''
@@ -249,7 +253,7 @@ export default function Bank() {
 
   useEffect(() => {
     if (savedPayoutProfile?.payment_method) {
-      setPaymentMethod(savedPayoutProfile.payment_method);
+      setPaymentMethod(savedPayoutProfile.payment_method === 'paypal' && !summary?.paypal_payout_enabled ? '' : savedPayoutProfile.payment_method);
     }
     if (savedPayoutProfile?.payment_details) {
       setPaymentDetails(savedPayoutProfile.payment_details);
@@ -257,7 +261,7 @@ export default function Bank() {
         setBankTransferDetails(parseBankTransferDetails(savedPayoutProfile.payment_details));
       }
     }
-  }, [savedPayoutProfile?.payment_method, savedPayoutProfile?.payment_details]);
+  }, [savedPayoutProfile?.payment_method, savedPayoutProfile?.payment_details, summary?.paypal_payout_enabled]);
 
   const syncBankTransferField = (field, value) => {
     setBankTransferDetails((current) => ({
@@ -402,7 +406,7 @@ export default function Bank() {
 
   const handleComplianceUpload = async (e) => {
     e.preventDefault();
-    if (!complianceFile) return;
+    if (!complianceFile || !complianceFormType) return;
     if (manualReviewLocked) {
       setComplianceFeedback('Tax and identity documents are locked while manual review is active. Contact support with anything the review team requested.');
       return;
@@ -410,8 +414,9 @@ export default function Bank() {
     setComplianceSubmitting(true);
     setComplianceFeedback('');
     try {
-      await complianceAPI.upload(complianceFile);
+      await complianceAPI.upload(complianceFile, complianceFormType);
       setComplianceFile(null);
+      setComplianceFormType('');
       await refreshUser();
       await loadSummary();
       setComplianceFeedback('Tax document uploaded and queued for admin verification.');
@@ -530,7 +535,7 @@ export default function Bank() {
                         <SelectValue placeholder="Select method" />
                       </SelectTrigger>
                       <SelectContent className="bg-surface border-white/10">
-                        {payoutMethods.map((method) => (
+                        {availablePayoutMethods.map((method) => (
                           <SelectItem key={method.value} value={method.value} className="text-white">
                             {method.label}
                           </SelectItem>
@@ -685,6 +690,17 @@ export default function Bank() {
             </div>
 
             <form onSubmit={handleComplianceUpload} className="w-full lg:max-w-md">
+              <Label className="text-gray-300">IRS form type</Label>
+              <Select value={complianceFormType} onValueChange={setComplianceFormType} disabled={manualReviewLocked}>
+                <SelectTrigger className="mt-1 mb-3 bg-surface-elevated border-white/10 text-white">
+                  <SelectValue placeholder="Choose your completed form" />
+                </SelectTrigger>
+                <SelectContent className="bg-surface border-white/10">
+                  <SelectItem value="w9">W-9 · US person</SelectItem>
+                  <SelectItem value="w8ben">W-8BEN · Foreign individual</SelectItem>
+                  <SelectItem value="w8bene">W-8BEN-E · Foreign entity</SelectItem>
+                </SelectContent>
+              </Select>
               <Label className="text-gray-300">Upload Tax Document</Label>
               <Input
                 type="file"
@@ -701,7 +717,7 @@ export default function Bank() {
               )}
               <Button
                 type="submit"
-                disabled={!complianceFile || complianceSubmitting || manualReviewLocked}
+                disabled={!complianceFile || !complianceFormType || complianceSubmitting || manualReviewLocked}
                 className="mt-3 w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
               >
                 {complianceSubmitting ? (
@@ -734,7 +750,7 @@ export default function Bank() {
           </div>
 
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {payoutMethods.map((method) => (
+            {availablePayoutMethods.map((method) => (
               <button
                 key={method.value}
                 type="button"
@@ -775,7 +791,7 @@ export default function Bank() {
                       <SelectValue placeholder="Select method" />
                     </SelectTrigger>
                     <SelectContent className="bg-surface border-white/10">
-                      {payoutMethods.map((method) => (
+                      {availablePayoutMethods.map((method) => (
                         <SelectItem key={method.value} value={method.value} className="text-white">
                           {method.label}
                         </SelectItem>

@@ -1,0 +1,52 @@
+name: personal-assistant
+services:
+  db:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_DB: assistant
+      POSTGRES_USER: assistant
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a unique database password}
+    volumes: [assistant-db:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U assistant -d assistant]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  api:
+    build: .
+    env_file: .env
+    depends_on:
+      db: {condition: service_healthy}
+    restart: unless-stopped
+    init: true
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8098/api/health')"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+  worker:
+    build: .
+    command: [python, -m, app.worker]
+    env_file: .env
+    depends_on:
+      api: {condition: service_healthy}
+    restart: unless-stopped
+    init: true
+  web:
+    image: caddy:2-alpine
+    environment:
+      ASSISTANT_DOMAIN: ${ASSISTANT_DOMAIN:?Set the application domain}
+    ports: ['80:80', '443:443']
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - assistant-caddy-data:/data
+      - assistant-caddy-config:/config
+    depends_on:
+      api: {condition: service_healthy}
+    restart: unless-stopped
+volumes:
+  assistant-db:
+  assistant-caddy-data:
+  assistant-caddy-config:
+

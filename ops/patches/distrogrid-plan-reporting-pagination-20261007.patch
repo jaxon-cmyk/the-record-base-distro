@@ -1,0 +1,20 @@
+--- a/backend/distrogrid_api.py
++++ b/backend/distrogrid_api.py
+@@ -2758,9 +2758,14 @@
+ 
+ 
+ @public_api.get("/analytics/releases")
+-async def api_release_analytics(limit: int = Query(100, ge=1, le=500), principal=Depends(require_scope("analytics:read", feature="release_analytics"))):
+-    rows = await db.releases.find({"distrogrid_tenant_id": principal["tenant"]["id"], "distrogrid_environment": principal["environment"]}).sort("id", 1).limit(limit).to_list(limit)
+-    return {"data": [{"release_id": row["id"], "title": row.get("title"), "upc": row.get("upc"), "streams": int(float(row.get("streams") or 0)), "revenue": round(float(row.get("revenue") or 0), 2)} for row in rows], "reporting": "Updated when usage reports are imported; delivery does not imply analytics are available.", "limit": limit}
++async def api_release_analytics(limit: int = Query(100, ge=1, le=500), after: Optional[str] = Query(None, max_length=100), principal=Depends(require_scope("analytics:read", feature="release_analytics"))):
++    query = {"distrogrid_tenant_id": principal["tenant"]["id"], "distrogrid_environment": principal["environment"]}
++    if after:
++        query["id"] = {"$gt": after}
++    rows = await db.releases.find(query).sort("id", 1).limit(limit + 1).to_list(limit + 1)
++    page = rows[:limit]
++    return {"data": [{"release_id": row["id"], "title": row.get("title"), "upc": row.get("upc"), "streams": int(float(row.get("streams") or 0)), "revenue": round(float(row.get("revenue") or 0), 2)} for row in page], "reporting": "Updated when usage reports are imported; delivery does not imply analytics are available.", "limit": limit, "next_cursor": page[-1]["id"] if len(rows) > limit else None}
++
+ 
+ 
+ @public_api.get("/usage")

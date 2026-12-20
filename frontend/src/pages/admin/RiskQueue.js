@@ -202,17 +202,13 @@ export default function AdminRiskQueue() {
     );
     if (reason === null) return;
 
-    const paidBottingConfirmed = normalizedCategory === 'streaming_bots'
-      ? window.confirm('Was paid streaming bot activity confirmed? Strike 2+ will apply a $100 takedown fee if yes.')
-      : false;
-
     setStrikeSavingId(ownerId);
     setError('');
     try {
       await adminAPI.createRiskStrike(ownerId, {
         category: normalizedCategory,
         reason,
-        paid_botting_confirmed: paidBottingConfirmed,
+        paid_botting_confirmed: false,
       });
       await loadQueue();
     } catch (err) {

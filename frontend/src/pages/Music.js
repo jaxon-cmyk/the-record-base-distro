@@ -72,6 +72,7 @@ const sortReleasesForRoster = (items, selectedArtistKey) => {
 };
 
 const canDeleteReleaseFromCatalog = (release) => {
+  if (release?.provider_edit_original_status) return false;
   const status = (release?.status || '').toLowerCase();
   const hasStoreDelivery = Boolean(release?.exported_at || release?.distributed_at || release?.live_at);
   return ['draft', 'owner_review', 'pending', 'rejected', 'store_rejected'].includes(status) || (status === 'approved' && !hasStoreDelivery);
@@ -81,7 +82,7 @@ const canRequestReleaseTakedown = (release) => {
   const status = (release?.status || '').toLowerCase();
   if (['takedown_requested', 'takedown_completed'].includes(status)) return false;
   if (canDeleteReleaseFromCatalog(release)) return false;
-  return ['approved', 'dummy_store_accepted', 'pending_distribution', 'distributed', 'live'].includes(status) || Boolean(release?.exported_at || release?.distributed_at || release?.live_at);
+  return ['approved', 'dummy_store_accepted', 'pending_distribution', 'distributed', 'live'].includes(status) || Boolean(release?.provider_edit_original_status || release?.exported_at || release?.distributed_at || release?.live_at);
 };
 
 const canDeleteReleaseFromWebsite = (release) => {
@@ -860,6 +861,7 @@ export default function MusicCatalog() {
                     {/* Info */}
                   <div className="flex-1 min-w-0">
                     <h3 className="font-semibold text-white truncate">{release.title}</h3>
+                    {release.provider_edit_original_status && <p className="mt-1 text-xs text-sky-200">Existing release · {release.provider_edit_status === 'completed' ? 'Update confirmed complete' : release.provider_edit_status === 'submitted' ? 'Update submitted — awaiting completion' : 'Update awaiting review and processing'}</p>}
                     <p className="text-sm text-gray-400 truncate">
                       {release.primary_artists?.join(', ')}
                     </p>

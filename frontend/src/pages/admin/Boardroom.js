@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { AlertTriangle, Building2, CalendarDays, CheckCircle2, Disc3, Download, FileText, FileUp, Loader2, RefreshCw, Shield, Sparkles, TrendingUp, Upload } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
@@ -267,6 +267,7 @@ function downloadSpotifyStreamTemplate() {
 }
 
 export default function AdminBoardroom() {
+  const location = useLocation();
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
@@ -298,6 +299,13 @@ export default function AdminBoardroom() {
   const [royaltyImportLoading, setRoyaltyImportLoading] = useState(false);
   const [royaltyImportSampleLoading, setRoyaltyImportSampleLoading] = useState(false);
   const [royaltyImportError, setRoyaltyImportError] = useState('');
+
+  useEffect(() => {
+    if (loading || location.hash !== '#royalty-streams') return;
+    if (!window.location.hostname.startsWith('admin.')) return;
+    document.getElementById('royalty-streams')?.scrollIntoView({ block: 'start' });
+  }, [loading, location.hash]);
+
   const royaltyFileInputRef = useRef(null);
 
   useEffect(() => {

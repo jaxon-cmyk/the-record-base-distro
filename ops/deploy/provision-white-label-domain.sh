@@ -38,6 +38,7 @@ fi
 OUTPUT_PATH="$AVAILABLE_DIR/white-label-$DOMAIN.conf"
 ENABLED_PATH="$ENABLED_DIR/white-label-$DOMAIN.conf"
 RENDERED_CONFIG=$(mktemp /tmp/therecordbase-white-label-config.XXXXXX)
+HTTP_CONFIG=$(mktemp /tmp/therecordbase-white-label-http.XXXXXX)
 ROLLBACK_DIR=$(mktemp -d /tmp/therecordbase-white-label-rollback.XXXXXX)
 HAD_OUTPUT=0
 HAD_ENABLED=0
@@ -54,6 +55,7 @@ fi
 
 restore_white_label_config() {
   rm -f "$RENDERED_CONFIG" >/dev/null 2>&1 || true
+  rm -f "$HTTP_CONFIG" >/dev/null 2>&1 || true
   if [[ "$PROVISION_SUCCESS" == "1" ]]; then
     sudo rm -rf "$ROLLBACK_DIR" >/dev/null 2>&1 || true
     return
@@ -72,7 +74,32 @@ trap restore_white_label_config EXIT
 
 sudo mkdir -p "$CERTBOT_WEBROOT"
 sed "s/__CLIENT_PORTAL_DOMAIN__/$DOMAIN/g" "$TEMPLATE_PATH" > "$RENDERED_CONFIG"
-sudo certbot certonly --webroot -w "$CERTBOT_WEBROOT" -d "$DOMAIN"
+
+# Install a temporary HTTP-only vhost before ACME runs. This makes HTTP-01
+# explicit and safe even when the hostname has never had a TLS certificate.
+cat > "$HTTP_CONFIG" <<EOF
+server {
+    listen 80;
+    listen [::]:80;
+    server_name $DOMAIN;
+
+    location /.well-known/acme-challenge/ {
+        root $CERTBOT_WEBROOT;
+    }
+
+    location / {
+        return 302 https://\$host\$request_uri;
+    }
+}
+EOF
+sudo install -m 0644 "$HTTP_CONFIG" "$OUTPUT_PATH"
+sudo ln -sfn "$OUTPUT_PATH" "$ENABLED_PATH"
+sudo nginx -t
+sudo systemctl reload nginx
+
+# The host already has a registered Certbot account. --keep-until-expiring
+# makes the command idempotent when a verified hostname is checked again.
+sudo certbot certonly --webroot -w "$CERTBOT_WEBROOT" -d "$DOMAIN" --non-interactive --agree-tos --keep-until-expiring
 sudo install -m 0644 "$RENDERED_CONFIG" "$OUTPUT_PATH"
 sudo ln -sfn "$OUTPUT_PATH" "$ENABLED_PATH"
 sudo nginx -t
@@ -81,6 +108,7 @@ sudo systemctl reload nginx
 PROVISION_SUCCESS=1
 trap - EXIT
 rm -f "$RENDERED_CONFIG"
+rm -f "$HTTP_CONFIG"
 sudo rm -rf "$ROLLBACK_DIR"
 
 echo "White-label portal provisioned: https://$DOMAIN"
