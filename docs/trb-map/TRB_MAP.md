@@ -16,8 +16,8 @@ Snapshot: 2026-12-06. Paste this file at the start of a new Claude session for c
 - Server-only patches (local copies hold the user's other uncommitted work):
   - backend/server.py: royalty patch, Spotify pause patch
   - frontend/src/lib/api.js and frontend/src/App.js
-- Don't ship the user's unrelated uncommitted work: FFM, ToolOst, Selah, LinksConnect in App.js, legal draft in lib/api.js
-- Tests: `MONGO_URL=mongodb://127.0.0.1:27017 DB_NAME=trb_ci JWT_SECRET=<32+ chars> python -m pytest backend/tests --ignore=backend/tests/test_selah_integration.py -k "distrogrid or queue or royalt or earning or bank or presave or spotify"` (260 pass)
+- Don't ship the user's unrelated uncommitted work: FFM, ToolOst, LinksConnect in App.js, legal draft in lib/api.js
+- Tests: `MONGO_URL=mongodb://127.0.0.1:27017 DB_NAME=trb_ci JWT_SECRET=<32+ chars> python -m pytest backend/tests -k "distrogrid or queue or royalt or earning or bank or presave or spotify"` (260 pass)
 - Local preview: .claude/launch.json "frontend" on :3600; DistroGrid at http://distrogrid.localhost:3600 (no local backend, 404s expected)
 
 ## Domains
@@ -99,7 +99,6 @@ Snapshot: 2026-12-06. Paste this file at the start of a new Claude session for c
 - Gemini: AI-assisted moderation
 - ToolOst: delivery provider (OAuth, live edits, exports); also DDEX and SourceAudio
 - YouTube Content ID, Vevo, Rocket.Chat (staff chat)
-- Selah: draft-first announcements
 - Mobile API: /mobile/* (auth, releases, bank, support)
 
 ## Backend layout
@@ -107,7 +106,7 @@ Snapshot: 2026-12-06. Paste this file at the start of a new Claude session for c
 - Feature modules:
   - distrogrid_api.py, presave_campaigns.py, release_auto_review.py, account_moderation.py, moderation_eval.py
   - payout_verification.py, ticket_visibility.py, spotify_request_control.py
-  - toolost_oauth.py, toolost_live_edits.py, b2b_api.py (old, not mounted), selah_integration.py
+  - toolost_oauth.py, toolost_live_edits.py, b2b_api.py (old, not mounted)
 - FFM / TRB Links (standalone links product): ffm_site.py, ffm_bio.py, ffm_business.py, ffm_presaves.py, ffm_tools.py, ffm_domains.py, ffm_connections.py, ffm_subscriptions.py, ffm_api.py
 
 ## Open items (2026-12-06)
