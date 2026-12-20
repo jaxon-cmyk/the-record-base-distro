@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Selah database backup
+
+[Timer]
+OnCalendar=*-*-* 08:00:00 UTC
+RandomizedDelaySec=20m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

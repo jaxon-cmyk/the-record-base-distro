@@ -1,0 +1,34 @@
+[Unit]
+Description=Selah music platform
+After=network.target therecordbase-backend.service
+
+[Service]
+Type=simple
+User=selah
+Group=selah
+WorkingDirectory=/opt/selah/current
+Environment=SELAH_STATE_DIR=/var/lib/selah
+Environment=SELAH_ORIGIN=https://therecordbase.com
+Environment=SELAH_TRB_API=http://127.0.0.1:8001/api
+EnvironmentFile=-/etc/therecordbase/selah-bridge.env
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/selah/venv/bin/python -m uvicorn server:application --host 127.0.0.1 --port 8020 --proxy-headers --forwarded-allow-ips 127.0.0.1 --no-access-log
+Restart=on-failure
+RestartSec=4
+StateDirectory=selah
+StateDirectoryMode=0750
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/selah
+MemoryAccounting=true
+MemoryMax=768M
+TasksMax=128
+LimitNOFILE=8192
+
+[Install]
+WantedBy=multi-user.target
