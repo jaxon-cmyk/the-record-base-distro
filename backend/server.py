@@ -76450,6 +76450,7 @@ from backend import ffm_site, ffm_bio
 ffm_site.configure(sys.modules[__name__])
 ffm_bio.configure(sys.modules[__name__])
 app.include_router(ffm_site.router)
+app.include_router(ffm_site.distribution_connection_router)
 app.include_router(ffm_site.admin_router)
 app.include_router(ffm_site.campaigns.router)
 app.include_router(ffm_bio.api_router)

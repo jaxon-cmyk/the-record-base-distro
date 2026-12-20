@@ -8,6 +8,7 @@ import { MUSIC_PLATFORMS, MUSIC_PLATFORM_LABELS } from '../../lib/musicPlatforms
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '../../components/ui/dialog';
 import { useDocumentMeta } from '../useDocumentMeta';
 import {PAGE_DEFAULTS,pageStyle,visibleServices} from '../linkTools';
+import {FutureReleaseSignup} from './PublicTools';
 import PrivacyPanel,{usePagePrivacy} from '../components/PrivacyPanel';
 
 const labels = MUSIC_PLATFORM_LABELS;
@@ -92,8 +93,9 @@ export default function PreSavePage() {
   const visiblePlatforms=visibleServices({...release,platform_links:links});
   return <main className={`ffm-link-page ffm-public-link style-${settings.button_style} layout-${settings.layout} min-h-screen px-5 py-12`} style={pageStyle(release||{})}>
     {loading ? <div className="flex min-h-[60vh] items-center justify-center"><Loader2 className="animate-spin" aria-label="Loading pre-save" /></div> : !release ? <div className="mx-auto max-w-md rounded-2xl border border-white/10 p-8 text-center"><Music2 className="mx-auto mb-4 text-gray-400" /><h1 className="text-xl">This pre-save is unavailable</h1><p className="mt-3 text-sm text-gray-400">{error}</p></div> : <div className="ffm-link-body mx-auto max-w-md">
+      {settings.brand_logo_url&&<img className="mx-auto mb-5 max-h-16 max-w-[160px] object-contain" src={settings.brand_logo_url} alt={settings.brand_name||'Artist logo'}/>}
       {release.artwork_url ? <img src={release.artwork_url} alt={`${release.title} cover artwork`} className="ffm-link-cover aspect-square w-full rounded-2xl object-cover shadow-2xl" /> : <div className="ffm-link-cover placeholder flex aspect-square items-center justify-center rounded-2xl bg-white/5"><Music2 size={64} className="text-lime-300" /></div>}
-      <div className="mt-7 text-center"><p className="inline-flex items-center gap-2 text-xs uppercase tracking-[.14em] text-lime-300"><CalendarClock size={14} />{release.release_date > new Date().toISOString().slice(0,10) ? `Coming ${release.release_date}` : Object.keys(links).length ? 'Listen now' : 'Listening links coming soon'}</p><h1 className="mt-4 text-3xl !font-[Manrope] font-bold">{marketing.headline || release.title}</h1><p className="mt-2 text-sm text-gray-300">{artists}</p>{(release.description || marketing.fan_message) && <p className="mt-4 whitespace-pre-line text-sm leading-6 text-gray-400">{release.description || marketing.fan_message}</p>}</div>
+      <div className="mt-7 text-center"><p className="inline-flex items-center gap-2 text-xs uppercase tracking-[.14em] text-lime-300"><CalendarClock size={14} />{(release.release_at?new Date(release.release_at).getTime()>Date.now():release.release_date > new Date().toISOString().slice(0,10)) ? `Coming ${release.release_at?new Date(release.release_at).toLocaleString():release.release_date}` : Object.keys(links).length ? 'Listen now' : 'Listening links coming soon'}</p><h1 className="mt-4 text-3xl !font-[Manrope] font-bold">{marketing.headline || release.title}</h1><p className="mt-2 text-sm text-gray-300">{artists}</p>{(release.description || marketing.fan_message) && <p className="mt-4 whitespace-pre-line text-sm leading-6 text-gray-400">{release.description || marketing.fan_message}</p>}</div>
       {error && <p role="alert" className="mt-6 rounded-xl border border-red-400/30 bg-red-400/10 p-4 text-sm text-red-200">{error}</p>}
       {campaignSlug && <>
         <section className="mt-7 space-y-3" aria-label="Music services">
@@ -122,6 +124,6 @@ export default function PreSavePage() {
       {Object.values(settings.social_links).some(Boolean)&&<nav className="ffm-public-socials" aria-label="Artist social profiles">{Object.entries(settings.social_links).filter(([,url])=>url).map(([key,url])=><a key={key} href={url} target="_blank" rel="noopener noreferrer">{key.replaceAll('_',' ')}</a>)}</nav>}
       {!settings.hide_branding&&<p className="mt-9 text-center text-[11px] text-gray-500">Powered by <a href="https://ffm.therecordbase.com">TRB Links</a></p>}
     </div>}
-    {release&&<PrivacyPanel artistName={artists} imageUrl={release.artwork_url} privacy={privacy}/>}
+    {release&&<>{campaignSlug&&<div className="mx-auto max-w-lg px-5 pb-8"><FutureReleaseSignup slug={campaignSlug} artistName={release.artist_name}/></div>}<PrivacyPanel artistName={artists} imageUrl={release.artwork_url} privacy={privacy}/></>}
   </main>;
 }

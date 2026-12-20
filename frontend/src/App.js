@@ -130,6 +130,7 @@ const EnterpriseDashboard = lazy(() => import("./pages/EnterpriseDashboard"));
 const EnterpriseAccessDenied = lazy(() => import("./pages/EnterpriseAccessDenied"));
 const LabelWebsite = lazy(() => import("./pages/LabelWebsite"));
 const ArtistWebsite = lazy(() => import("./pages/ArtistWebsite"));
+const LinksConnect = lazy(() => import("./pages/LinksConnect"));
 const BioLinks = lazy(() => import("./pages/BioLinks"));
 const PreSaveCampaigns = lazy(() => import("./pages/PreSaveCampaigns"));
 const PublicBioLink = lazy(() => import("./pages/PublicBioLink"));
@@ -982,6 +983,7 @@ function CoreApp() {
             </ProtectedRoute>
           } />
           <Route path="/pre-saves" element={<ProtectedRoute><PreSaveCampaigns /></ProtectedRoute>} />
+          <Route path="/links-connect" element={<ProtectedRoute><LinksConnect /></ProtectedRoute>} />
           <Route path="/bio-links" element={
             <ProtectedRoute>
               <BioLinks />

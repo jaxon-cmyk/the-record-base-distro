@@ -12,6 +12,7 @@ import re
 import secrets
 import uuid
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from urllib.parse import urlencode, urlparse, parse_qs
 
 import requests
@@ -98,6 +99,8 @@ def decode_token(value):
 
 
 class CampaignPageSettings(BaseModel):
+    brand_name: str = Field(default='',max_length=100)
+    brand_logo_url: str = Field(default='',max_length=2000)
     hide_branding: bool = False
     layout: str = Field(default='card', pattern='^(card|compact)$')
     background_mode: str = Field(default='color', pattern='^(color|blur|image)$')
@@ -134,10 +137,32 @@ class CampaignPageSettings(BaseModel):
         return value
 
 
+def scheduled_release(day,clock='00:00',zone='UTC'):
+    try:
+        tz=ZoneInfo(zone)
+        if not re.fullmatch(r'\d{2}:\d{2}',clock):raise ValueError()
+        local=datetime.fromisoformat(str(day)+'T'+clock)
+        candidates={local.replace(tzinfo=tz,fold=fold).astimezone(timezone.utc) for fold in (0,1) if local.replace(tzinfo=tz,fold=fold).astimezone(timezone.utc).astimezone(tz).replace(tzinfo=None)==local}
+        if len(candidates)!=1:raise ValueError()
+        return candidates.pop().isoformat()
+    except (ValueError,ZoneInfoNotFoundError):
+        raise HTTPException(422,'Choose a valid release time and IANA timezone. Avoid skipped or repeated daylight-saving times.')
+
+def is_released(campaign):
+    if campaign.get('release_at'):
+        try:return datetime.fromisoformat(campaign['release_at']).astimezone(timezone.utc)<=utcnow()
+        except (ValueError,TypeError):return False
+    return bool(campaign.get('release_date') and campaign['release_date']<=utcnow().date().isoformat())
+
+def released_query():
+    return {'$or':[{'release_at':{'$lte':utcnow().isoformat()}},{'release_at':{'$exists':False},'release_date':{'$lte':utcnow().date().isoformat()}}]}
+
 class CampaignInput(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     artist_name: str = Field(min_length=1, max_length=120)
     release_date: date
+    release_time: str = Field(default='00:00',max_length=5)
+    release_timezone: str = Field(default='UTC',max_length=80)
     slug: str = Field(min_length=1, max_length=80)
     release_id: str | None = Field(default=None, max_length=120)
     upc: str = Field(default='', max_length=14)
@@ -201,9 +226,9 @@ async def public_campaign(slug):
 
 
 def public_data(campaign):
-    upcoming = campaign['release_date'] > utcnow().date().isoformat()
+    upcoming = not is_released(campaign)
     waiting = not bool(store_links(campaign.get('platform_links')))
-    return {key: campaign.get(key) for key in ('id', 'slug', 'title', 'artist_name', 'description', 'artwork_url', 'release_date', 'platform_links', 'page_settings')} | {
+    return {key: campaign.get(key) for key in ('id', 'slug', 'title', 'artist_name', 'description', 'artwork_url', 'release_date', 'release_time', 'release_timezone', 'release_at', 'platform_links', 'page_settings')} | {
         'public_url': f'{S.FRONTEND_URL}/p/{campaign["slug"]}',
         'pre_save_eligible': upcoming or waiting,
         'email_signup_available': True,
@@ -232,12 +257,13 @@ async def list_campaigns(request: Request):
 
 async def save_campaign(data, user, existing=None):
     values = data.model_dump(mode='json')
+    values['release_at']=scheduled_release(data.release_date,data.release_time,data.release_timezone)
     if data.page_settings.hide_branding:
         from . import ffm_site as F
         if F.plan_id(user) == 'free': raise HTTPException(403, 'A paid TRB Links plan is required to hide branding.')
     if data.archived and data.active:
         raise HTTPException(422,'Archived links must be unpublished.')
-    for url in (data.page_settings.background_image_url,data.page_settings.share_image_url):
+    for url in (data.page_settings.background_image_url,data.page_settings.share_image_url,data.page_settings.brand_logo_url):
         if url: S.validate_bio_image_url(url)
     for url in data.page_settings.social_links.values():
         if url and (not url.startswith('https://') or not S.is_supported_external_url(url)):
@@ -581,7 +607,7 @@ async def campaign_spotify_start(slug: str, data: SpotifyFanInput, request: Requ
         raise HTTPException(422, 'Confirm permission to save this release to your Spotify library')
     if not S.spotify_is_configured():
         raise HTTPException(503, 'Spotify connection is temporarily unavailable')
-    if campaign['release_date'] <= utcnow().date().isoformat():
+    if is_released(campaign):
         raise HTTPException(400, 'Pre-save is closed for this release')
     state = 'ffm_' + secrets.token_urlsafe(32)
     await S.db.spotify_pre_save_sessions.insert_one({'id': str(uuid.uuid4()), 'state': state, 'campaign_id': campaign['id'], 'campaign_slug': campaign['slug'], 'email': str(data.email).lower(), 'created_at': utcnow().isoformat(), 'expires_at': utcnow() + timedelta(minutes=15)})
@@ -591,6 +617,9 @@ async def campaign_spotify_start(slug: str, data: SpotifyFanInput, request: Requ
 
 
 async def campaign_callback(state, code=None, error=None):
+    if state.startswith('ffm_artist_'):
+        from .ffm_subscriptions import spotify_callback
+        return await spotify_callback(state,code,error)
     session = await S.db.spotify_pre_save_sessions.find_one_and_delete({'state': state, 'campaign_id': {'$exists': True}})
     if not session:
         raise HTTPException(400, 'Spotify connection expired. Please try again.')
@@ -607,7 +636,7 @@ async def campaign_callback(state, code=None, error=None):
         tokens = await S.spotify_exchange_code_for_tokens(code)
         if 'user-library-modify' not in str(tokens.get('scope') or '').split() or not tokens.get('refresh_token'):
             raise HTTPException(502, 'Spotify did not grant automatic save permission')
-        await S.db.presave_campaign_signups.update_one({'campaign_id': campaign['id'], 'email': session['email']}, {'$setOnInsert': {'id': str(uuid.uuid4()), 'campaign_id': campaign['id'], 'email': session['email'], 'created_at': utcnow().isoformat()}, '$set': {'refresh_token_encrypted': encode_token(tokens['refresh_token']), 'spotify_connected_at': utcnow().isoformat(), 'consent_version': 1}, '$unset': {'spotify_reconnect_required': '', 'save_error': '', 'next_attempt_at': ''}}, upsert=True)
+        await S.db.presave_campaign_signups.update_one({'campaign_id': campaign['id'], 'email': session['email']}, {'$setOnInsert': {'id': str(uuid.uuid4()), 'campaign_id': campaign['id'], 'email': session['email'], 'created_at': utcnow().isoformat()}, '$set': {'refresh_token_encrypted': encode_token(tokens['refresh_token']), 'spotify_connected_at': utcnow().isoformat(), 'consent_version': 1}, '$unset': {'source_subscription_id':'','spotify_reconnect_required': '', 'save_error': '', 'next_attempt_at': ''}}, upsert=True)
     except Exception:
         S.logger.warning('Campaign Spotify authorization failed for campaign %s', campaign['id'])
         return RedirectResponse(path + '?spotify_error=connection_failed', status_code=302)
@@ -647,7 +676,7 @@ def campaign_store_scan_eligible(campaign, links=None):
     release_date = campaign_release_date(campaign)
     return bool(
         campaign.get('active') and release_date
-        and release_date <= utcnow().date().isoformat()
+        and is_released(campaign)
         and campaign_needs_store_discovery(campaign, store_links(campaign.get('platform_links')) if links is None else links)
     )
 
@@ -733,7 +762,7 @@ async def artist_sync_stores(campaign_id: str, request: Request):
 
 
 async def process_campaign(campaign, resolved_links=None):
-    if not campaign.get('active') or campaign['release_date'] > utcnow().date().isoformat():
+    if not campaign.get('active') or not is_released(campaign):
         return 0
     # Honor current owner entitlement and publication before touching fan accounts.
     try:
@@ -758,6 +787,9 @@ async def process_campaign(campaign, resolved_links=None):
             claim = await S.db.presave_campaign_signups.find_one_and_update({'id': signup['id'], 'spotify_saved_at': {'$exists': False}, '$or': [{'save_lock_until': {'$exists': False}}, {'save_lock_until': {'$lt': utcnow().isoformat()}}]}, {'$set': {'save_lock_until': (utcnow() + timedelta(minutes=5)).isoformat()}}, return_document=ReturnDocument.AFTER)
             if not claim:
                 continue
+            if signup.get('source_subscription_id'):
+                from .ffm_subscriptions import subscription_can_save
+                if not await subscription_can_save(signup['source_subscription_id'],campaign['owner_key']):continue
             tokens = await S.spotify_refresh_access_token(decode_token(signup['refresh_token_encrypted']))
             if 'user-library-modify' not in str(tokens.get('scope') or 'user-library-modify').split() or not tokens.get('access_token'):
                 raise ValueError('Missing library permission')
@@ -936,14 +968,14 @@ async def process_store_sync_batch():
 
 
 async def send_ready_campaign_notifications():
-    ready = await S.db.presave_campaigns.find({'active': True, 'release_date': {'$lte': utcnow().date().isoformat()}}, {'_id': 0}).to_list(10000)
+    ready = await S.db.presave_campaigns.find({'active':True,**released_query()}, {'_id': 0}).to_list(10000)
     await send_service_ready_notifications(ready)
     ready_ids = [row['id'] for row in ready if store_links(row.get('platform_links'))]
     query = {'campaign_id': {'$in': ready_ids}, 'notification_platforms': {'$exists': False}, 'release_ready_email_sent_at': {'$exists': False}, '$or': [{'release_ready_email_retry_at': {'$exists': False}}, {'release_ready_email_retry_at': {'$lte': utcnow().isoformat()}}]}
     rows = await S.db.presave_campaign_signups.find(query, {'_id': 0}).to_list(100)
     for signup in rows:
         campaign = await S.db.presave_campaigns.find_one({'id': signup['campaign_id'], 'active': True}, {'_id': 0})
-        if not campaign or campaign['release_date'] > utcnow().date().isoformat() or not store_links(campaign.get('platform_links')):
+        if not campaign or not is_released(campaign) or not store_links(campaign.get('platform_links')):
             continue
         try:
             await public_campaign(campaign['slug'])
@@ -968,7 +1000,7 @@ SERVICE_LABELS = {'spotify': 'Spotify', 'apple_music': 'Apple Music', 'youtube_m
 async def send_service_ready_notifications(campaigns):
     sent_attempts = 0
     for platform in PLATFORMS:
-        ready = {row['id']: row for row in campaigns if store_links(row.get('platform_links')).get(platform)}
+        ready = {row['id']: row for row in campaigns if is_released(row) and store_links(row.get('platform_links')).get(platform)}
         sent_key = f'service_ready_{platform}_sent_at'
         retry_key = f'service_ready_{platform}_retry_at'
         query = {'campaign_id': {'$in': list(ready)}, 'notification_platforms': platform, sent_key: {'$exists': False}, '$or': [{retry_key: {'$exists': False}}, {retry_key: {'$lte': utcnow().isoformat()}}]}
@@ -996,6 +1028,13 @@ async def send_service_ready_notifications(campaigns):
 
 async def worker_once():
     await generate_catalog_campaigns()
+    from . import ffm_subscriptions
+    if getattr(ffm_subscriptions.F,'S',None) is not None and hasattr(ffm_subscriptions.F.S.db,'ffm_subscription_settings'):
+        try:
+            await ffm_subscriptions.send_updates()
+            from .ffm_connections import sync_selected_drafts
+            await sync_selected_drafts()
+        except Exception:S.logger.exception('Artist subscription processing failed; continuing ordinary campaign work.')
     forced_refreshes = await process_store_sync_batch()
     await send_ready_campaign_notifications()
     spotify_configured = S.spotify_is_configured()
@@ -1011,7 +1050,7 @@ async def worker_once():
         if not account or not S.has_bio_links_access(account): continue
         release_date = campaign.get('release_date', '')
         should_refresh = campaign_metadata_refresh_due(campaign) and await S.ffm_store_discovery_enabled(campaign.get('owner_key'))
-        should_process = spotify_configured and release_date <= today and campaign['id'] in pending_ids
+        should_process = spotify_configured and is_released(campaign) and campaign['id'] in pending_ids
         if not should_refresh and not should_process:
             continue
         try:

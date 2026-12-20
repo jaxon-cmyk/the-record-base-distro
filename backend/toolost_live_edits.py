@@ -60,6 +60,9 @@ def requires_existing_release_update(release):
         # Continue protecting the identifiers of releases already in a delivered
         # status, even if their original submission checkpoint is missing.
         or str(release.get("status") or "").lower() in DELIVERED_STATUSES
+        # A preserved live/delivered baseline is evidence of an existing release.
+        # Pending distribution alone may be an unsent draft awaiting its first export.
+        or str(release.get("provider_edit_original_status") or "").lower() in (DELIVERED_STATUSES - {"pending_distribution"})
     )
 
 
