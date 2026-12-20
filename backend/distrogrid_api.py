@@ -1742,6 +1742,21 @@ def portal_operational_email_html(tenant: dict, *, subject: str, body: str) -> s
     )
 
 
+@router.get("/tenant/emails/compose")
+async def get_tenant_email_compose(user=Depends(require_tenant_roles("owner", "admin", "staff", "reviewer", "support", "finance"))):
+    """Return only the recipient choices and sender readiness needed by the composer."""
+    require_tenant_permission(user, "emails:send")
+    tenant = await db.distrogrid_tenants.find_one({"id": user["tenant_id"]}, {"email_identity": 1}) or {}
+    identity = tenant.get("email_identity") or {}
+    verification = identity.get("verification") or {}
+    members = await db.distrogrid_users.find(
+        {"tenant_id": user["tenant_id"], "status": "active"},
+        {"_id": 0, "id": 1, "name": 1, "email": 1},
+    ).sort("name", 1).to_list(1000)
+    return {"ready": bool(identity.get("api_key_ciphertext") and verification.get("status") == "verified" and verification.get("sending_enabled")),
+            "from_email": identity.get("from_email"), "recipients": json_safe(members)}
+
+
 @router.post("/tenant/emails/send")
 async def send_tenant_portal_email(payload: TenantPortalEmailSend, request: Request, user=Depends(require_tenant_roles("owner", "admin", "staff", "reviewer", "support", "finance"))):
     """Send one audited operational email to an active member of this tenant."""

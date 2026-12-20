@@ -131,6 +131,7 @@ def test_automatic_approval_is_once_and_does_not_claim_staff_checklist(workflow)
     {'moderation_status':'PENDING'}, {'moderation_status':'FAILED'},
     {'verification_status':'requested'}, {'verification_status':'responded'},
     {'senior_review_status':'escalated'}, {'auto_review_manual_hold':True},
+    {'distrogrid_quality_queue_at':'2026-12-20T00:00:00+00:00'},
     {'rights_certified':False}, {'is_cover_song':True}, {'agreement_document_path':'license.pdf'},
     {'apple_motion_artwork_enabled':True}, {'additional_delivery_services':['youtube_content_id']},
     {'provider_edit_original_status':'live'},

@@ -324,7 +324,7 @@ const tenantPermissionOptions = [
   ['releases:approve','Approve label submissions'], ['artists:manage','Manage artist identities'],
   ['team:manage','Invite users and set access'], ['branding:manage','Manage white-label branding'],
   ['api:manage','Create and revoke API keys'], ['billing:view','View subscription billing'],
-  ['royalties:view','View statements and royalties'],
+  ['royalties:view','View statements and royalties'], ['emails:send','Send operational portal email'],
 ];
 const rolePermissionDefaults = {
   owner: tenantPermissionOptions.map(([key])=>key).filter(key=>key!=='releases:create'), admin: tenantPermissionOptions.map(([key])=>key).filter(key=>key!=='releases:create'),
@@ -502,8 +502,8 @@ function WorkspaceShell({children,user,tenant,entitlements,onLogout,basePath='/w
     ['analytics','/analytics',TrendingUp,'Analytics','releases:view'], ['presaves','/presaves',Megaphone,'Pre-save pages','releases:view'],
     ['bulk','/bulk-upload',FolderUp,'Bulk upload','releases:approve'],
     ['earnings','/earnings',WalletCards,isArtistAccount(user)?'Earnings':'Royalties','royalties:view'],
-    ['branding','/branding',Globe2,'Branding & domains','branding:manage'], ['billing','/billing',CreditCard,'Billing','billing:view'], ['settings','/settings',Settings2,'Settings',null],
-  ].filter(([key, , , , permission, product])=>(!permission||tenantCan(user,permission))&&(!product||!!entitlements?.api_plan)&&(!isArtistAccount(user)||!['catalog','delivery','api','branding','billing','bulk'].includes(key)));
+    ['branding','/branding',Globe2,'Branding & domains','branding:manage'], ['send-email','/send-email',Mail,'Send email','emails:send'], ['billing','/billing',CreditCard,'Billing','billing:view'], ['settings','/settings',Settings2,'Settings',null],
+  ].filter(([key, , , , permission, product])=>(!permission||tenantCan(user,permission))&&(!product||!!entitlements?.api_plan)&&(!isArtistAccount(user)||!['catalog','delivery','api','branding','billing','bulk','send-email'].includes(key)));
   useEffect(()=>{if(window.innerWidth<=600)document.querySelector('.dg-workspace>aside nav a.active')?.scrollIntoView({inline:'center',block:'nearest'});},[active]);
   const analyticsNew=!demo&&active!=='analytics'&&!!user?.analytics_updated_at&&user.analytics_updated_at>(user.analytics_seen_at||'');
   const billingIssue=!demo&&!isArtistAccount(user)&&!tenant?.billing_exempt&&['past_due','unpaid','incomplete_expired'].includes(tenant?.subscription_status);
@@ -526,13 +526,20 @@ const greeting = () => { const hour = new Date().getHours(); return hour < 12 ? 
 function WorkspaceOverview({ session, releases, onLogout, preview = false, basePath='/workspace' }) {
   const counts={review:releases.filter(r=>r.status==='label_review').length,moderation:releases.filter(r=>['PENDING','PROCESSING','REVIEW'].includes(r.moderation_status)).length,live:releases.filter(r=>r.status==='live').length};
   const canWrite=canCreateRelease(session.user);
+  const artistAccount=isArtistAccount(session.user);
   const limits=session.entitlements?.limits||{};
   const planLabel=value=>value?value.replaceAll('_',' ').replace(/\b\w/g,letter=>letter.toUpperCase()):'Not included';
   const health = preview
-    ? [['Domain & SSL','Verified'],['Branded email','Healthy'],['Quality review','Operational'],['Delivery provider','Operational']]
-    : [['Domain & SSL','Needs configuration'],['Branded email','SPF / DKIM pending'],['Quality review','Operational'],['Delivery provider','Operational']];
+    ? [['Domain & SSL','Verified'],['Branded email','Healthy'],['quality review','Operational'],['Delivery provider','Operational']]
+    : [['Domain & SSL','Needs configuration'],['Branded email','SPF / DKIM pending'],['quality review','Operational'],['Delivery provider','Operational']];
   const includedFeatures=[...new Set([...(session.entitlements?.portal_features||[]),...(session.entitlements?.api_features||[])])];
-  return <WorkspaceShell {...session} onLogout={onLogout} basePath={basePath} active="overview" demo={preview}><div className="dg-work-head"><div><small>{session.tenant.company_name.toUpperCase()}</small><h1>{greeting()}, {session.user.name?.split(' ')[0]}.</h1><p>Here’s what needs attention across your release operation.</p></div>{canWrite&&<Link className="dg-button" to={`${basePath}/releases/new`}><Plus/> New release</Link>}</div>{preview&&<div className="dg-preview-note"><span>Demo account</span><p>Explore every area using representative catalog and operations data. Nothing here affects a live tenant.</p></div>}<section className="dg-entitlement-card"><div><small>ACCOUNT PLAN</small><h2>{session.entitlements?.portal_plan?`${planLabel(session.entitlements.portal_plan)} portal`:'Portal not included'}{session.entitlements?.api_plan?` · ${planLabel(session.entitlements.api_plan)} API`:''}</h2><p>Plan limits apply to yearly releases, roster, staff access, and API usage.</p></div><div className="dg-entitlement-limits">{session.entitlements?.portal_plan&&<><span><b>{(session.entitlements?.usage?.portal_releases_this_year??0).toLocaleString()}{limits.portal_submissions_per_year!=null?` / ${limits.portal_submissions_per_year.toLocaleString()}`:''}</b><small>releases this year</small></span><span><b>{limits.artists??'Custom'}</b><small>active artists</small></span><span><b>{limits.staff??'Unlimited'}</b><small>staff seats</small></span></>}{session.entitlements?.api_plan&&<><span><b>{limits.api_requests_per_month?.toLocaleString()??'Custom'}</b><small>API requests / month</small></span><span><b>{limits.api_keys??'Custom'}</b><small>API keys</small></span><span><b>{limits.webhook_endpoints??'Custom'}</b><small>webhook endpoints</small></span></>}</div><div className="dg-entitlement-access"><small>INCLUDED WORKFLOW</small><div>{(includedFeatures||[]).map(feature=><span key={feature}>{planFeatureLabels[feature]||feature}</span>)}</div></div></section>{!preview&&<PlanTools session={session}/>}<div className="dg-kpis"><article><span>Active releases</span><b>{releases.length}</b><small><Activity/> Canonical catalog</small></article><article><span>Awaiting label review</span><b>{counts.review}</b><small><CircleAlert/> Your team’s action</small></article><article><span>In quality review</span><b>{counts.moderation}</b><small><ShieldCheck/> Checks run automatically; staff approves</small></article><article><span>Live releases</span><b>{counts.live}</b><small><RadioTower/> Store-level status</small></article></div><div className="dg-work-grid"><section className="dg-panel"><header><div><h2>Release operations</h2><p>Latest tenant activity</p></div><Link to={`${basePath}/releases`}>View all</Link></header><div className="dg-release-table"><div className="head"><span>Release</span><span>Label state</span><span>Quality review</span><span>Delivery</span></div>{releases.slice(0,6).map(r=><Link to={`${basePath}/releases/${r.id}`} key={r.id}><span><i>{(r.title||'R').slice(0,2).toUpperCase()}</i><b>{r.title}<small>{(r.primary_artists||[]).join(', ')}</small></b></span><span className="dg-pill">{statusLabel(r.distrogrid_label_status,'draft')}</span><span className="dg-pill">{statusLabel(r.moderation_status,'not started')}</span><span>{statusLabel(r.delivery_status,'not submitted')} <ChevronRight/></span></Link>)}{!releases.length&&<div className="dg-empty"><FileAudio2/><b>No releases yet</b><p>Create your first canonical release record.</p></div>}</div></section><aside className="dg-panel dg-health"><header><div><h2>Operational health</h2><p>Tenant readiness</p></div><b className="dg-pill green">Operational</b></header>{health.map(([a,b],i)=><div key={a}><i className={!preview&&i<2?'warn':''}/><span><b>{a}</b><small>{b}</small></span></div>)}</aside></div></WorkspaceShell>;
+  return <WorkspaceShell {...session} onLogout={onLogout} basePath={basePath} active="overview" demo={preview}>
+    <div className="dg-work-head"><div><small>{session.tenant.company_name.toUpperCase()}</small><h1>{artistAccount?'Ready to release something new?':`${greeting()}, ${session.user.name?.split(' ')[0]}.`}</h1><p>{artistAccount?'Start a release, add your artwork and masters, then send it to your label for review.':'Here’s what needs attention across your release operation.'}</p></div>{canWrite&&<Link className="dg-button" to={`${basePath}/releases/new`}><Plus/> {artistAccount?'Upload your release':'New release'}</Link>}</div>
+    {preview&&<div className="dg-preview-note"><span>Demo account</span><p>Explore every area using representative catalog and operations data. Nothing here affects a live tenant.</p></div>}
+    {artistAccount?<section className="dg-entitlement-card"><div><small>RELEASE UPLOAD</small><h2>Upload your release today.</h2><p>Use the same store-facing metadata, artwork rules, audio requirements, and review steps as The Record Base.</p></div><div className="dg-entitlement-access"><small>WHAT YOU WILL NEED</small><div><span>Release details and date</span><span>Artist identity</span><span>Square artwork</span><span>Audio for every track</span></div></div></section>:<section className="dg-entitlement-card"><div><small>ACCOUNT PLAN</small><h2>{session.entitlements?.portal_plan?`${planLabel(session.entitlements.portal_plan)} portal`:'Portal not included'}{session.entitlements?.api_plan?` · ${planLabel(session.entitlements.api_plan)} API`:''}</h2><p>Current account limits are applied to roster, staff access, and API usage.</p></div><div className="dg-entitlement-limits">{session.entitlements?.portal_plan&&<><span><b>{limits.artists??'Custom'}</b><small>active artists</small></span><span><b>{limits.staff??'Unlimited'}</b><small>staff seats</small></span></>}{session.entitlements?.api_plan&&<><span><b>{limits.api_requests_per_month?.toLocaleString()??'Custom'}</b><small>API requests / month</small></span><span><b>{limits.api_keys??'Custom'}</b><small>API keys</small></span><span><b>{limits.webhook_endpoints??'Custom'}</b><small>webhook endpoints</small></span></>}</div><div className="dg-entitlement-access"><small>INCLUDED WORKFLOW</small><div>{(includedFeatures||[]).slice(0,6).map(feature=><span key={feature}>{planFeatureLabels[feature]||feature}</span>)}</div></div></section>}
+    <div className="dg-kpis"><article><span>{artistAccount?'Your releases':'Active releases'}</span><b>{releases.length}</b><small><Activity/> {artistAccount?'Your catalog':'Canonical catalog'}</small></article><article><span>Awaiting label review</span><b>{counts.review}</b><small><CircleAlert/> {artistAccount?'Your label is reviewing':'Your team’s action'}</small></article><article><span>In quality review</span><b>{counts.moderation}</b><small><ShieldCheck/> Checks run automatically; staff approves</small></article><article><span>Live releases</span><b>{counts.live}</b><small><RadioTower/> Store-level status</small></article></div>
+    <div className="dg-work-grid"><section className="dg-panel"><header><div><h2>{artistAccount?'Your releases':'Release operations'}</h2><p>{artistAccount?'Your drafts, submissions, and delivery updates':'Latest tenant activity'}</p></div><Link to={`${basePath}/releases`}>View all</Link></header><div className="dg-release-table"><div className="head"><span>Release</span><span>Label state</span><span>quality review</span><span>Delivery</span></div>{releases.slice(0,6).map(r=><Link to={`${basePath}/releases/${r.id}`} key={r.id}><span><i>{(r.title||'R').slice(0,2).toUpperCase()}</i><b>{r.title}<small>{(r.primary_artists||[]).join(', ')}</small></b></span><span className="dg-pill">{r.distrogrid_label_status||'draft'}</span><span className="dg-pill">{r.moderation_status||'not started'}</span><span>{r.delivery_status||'not submitted'} <ChevronRight/></span></Link>)}{!releases.length&&<div className="dg-empty"><FileAudio2/><b>No releases yet</b><p>{artistAccount?'Upload your first release to begin.':'Create your first canonical release record.'}</p></div>}</div></section>{!artistAccount&&<aside className="dg-panel dg-health"><header><div><h2>Operational health</h2><p>Tenant readiness</p></div><b className="dg-pill green">Operational</b></header>{health.map(([a,b],i)=><div key={a}><i className={!preview&&i<2?'warn':''}/><span><b>{a}</b><small>{b}</small></span></div>)}</aside>}</div>
+  </WorkspaceShell>;
 }
 
 function Workspace() {
@@ -584,7 +591,7 @@ function WorkspaceSettings() {
   const load=async()=>{const me=await dg.getMe();setSession(me.data);if(tenantCan(me.data.user,'team:manage')){const [memberRows,inviteRows]=await Promise.all([dg.getMembers(),dg.getInvitations()]);setMembers(memberRows.data.data||[]);setInvites(inviteRows.data.data||[])}};
   useEffect(()=>{load()},[]);
   const setRole=role=>setForm(current=>({...current,role,permissions:[...(rolePermissionDefaults[role]||[])]}));
-  const invite=async e=>{e.preventDefault();setMessage('');try{const {data}=await dg.createInvitation(form);const url=`https://distrogrid.therecordbase.com/${session.tenant.portal_slug}/signup?invite=${encodeURIComponent(data.token)}`;setInviteUrl(url);setMessage('Invitation created. Copy the one-time link below.');setForm({name:'',email:'',role:'artist',permissions:rolePermissionDefaults.artist});await load()}catch(err){setMessage(err.response?.data?.detail||'Could not create invitation.')}};
+  const invite=async e=>{e.preventDefault();setMessage('');try{const {data}=await dg.createInvitation(form);const url=data.invite_url||`https://distrogrid.therecordbase.com/${session.tenant.portal_slug}/signup?invite=${encodeURIComponent(data.token)}`;setInviteUrl(url);setMessage(data.email_sent?'Invitation email sent from your verified portal sender.':'Invitation created. Copy the one-time link below.');setForm({name:'',email:'',role:'artist',permissions:rolePermissionDefaults.artist});await load()}catch(err){setMessage(err.response?.data?.detail||'Could not create invitation.')}};
   const changeMember=async (member,changes)=>{setMessage('');try{await dg.updateMember(member.id,changes);setMessage('Team access updated.');setEditingMember(null);await load()}catch(err){setMessage(err.response?.data?.detail||'Could not update this team member.')}};
   const cancelInvite=async invitation=>{setMessage('');try{await dg.cancelInvitation(invitation.id);setMessage('Invitation cancelled.');await load()}catch(err){setMessage(err.response?.data?.detail||'Could not cancel this invitation.')}};
   if(!session)return <div className="dg-loading"><div/></div>; if(basePath.startsWith('/admin')&&isArtistAccount(session.user))return <Navigate to="/workspace/settings" replace/>;
@@ -681,6 +688,16 @@ function WorkspaceBranding() {
   const requestDomain=async e=>{e.preventDefault();setMessage('');try{const {data}=await dg.requestPortalDomain(customDomain);setMessage(data.message||`${data.hostname} is waiting for DNS.`);setCustomDomain('');const {data:updated}=await dg.getMe();setSession(updated)}catch(err){setMessage(err.response?.data?.detail||'Could not request this domain.')}};
   const checkDomain=async hostname=>{setCheckingDomain(true);setMessage('');try{const {data}=await dg.checkPortalDomain(hostname);setMessage(data.message||'DNS verification has been queued.');const {data:updated}=await dg.getMe();setSession(updated)}catch(err){setMessage(err.response?.data?.detail||'Could not check this domain.')}finally{setCheckingDomain(false)}};
   const uploadLogo=async file=>{if(!file)return;setLogoUploading(true);setMessage('');try{const {data}=await dg.uploadBrandingLogo(file);setForm(current=>({...current,logo_url:data.url}));setSession(current=>({...current,tenant:{...current.tenant,branding:data.branding||{...(current.tenant.branding||{}),logo_url:data.url}}}));setMessage('Portal logo uploaded. It is ready for your sign-in and workspace screens.')}catch(err){setMessage(err.response?.data?.detail||'Could not upload this logo.')}finally{setLogoUploading(false)}};
+  const uploadFavicon = async file => {
+    if (!file) return;
+    setMessage('');
+    try {
+      const { data } = await dg.uploadBrandingFavicon(file);
+      setForm(current => ({ ...current, favicon_url: data.url }));
+      setSession(current => ({ ...current, tenant: { ...current.tenant, branding: data.branding } }));
+      setMessage('Portal tab icon updated.');
+    } catch (error) { setMessage(errorText(error, 'Could not upload the portal tab icon.')); }
+  };
   if(!session)return <div className="dg-loading"><div/></div>; if(!tenantCan(session.user,'branding:manage'))return <Navigate to={basePath} replace/>;
   const slug=session.tenant.portal_slug||portalSlug;
   const platformBase=slug?`https://distrogrid.therecordbase.com/${slug}`:'Portal route will be assigned';
@@ -689,7 +706,7 @@ function WorkspaceBranding() {
   const instructions=requestedDomain?.instructions||{hostname:requestedDomain?.hostname,record_type:'CNAME',record_name:requestedDomain?.hostname,record_target:'wl.therecordbase.com'};
   const customBase=session.tenant.primary_domain?`https://${session.tenant.primary_domain}`:platformBase;
   const domainState=!requestedDomain?'Platform URL ready':requestedDomain.status==='verified'?'Secure & live':requestedDomain.certificate_status==='provisioning'?'Issuing certificate':requestedDomain.certificate_status==='retrying'?'Retrying certificate':'Waiting for CNAME';
-  return <WorkspaceShell {...session} basePath={basePath} active="branding" onLogout={()=>dg.logout().then(()=>nav('/'))}><DemoHeader eyebrow="WHITE-LABEL PORTAL" title="Branding & domains" description="Set your portal URL, custom domain, and the identity artists and staff see."/>{message&&<div className="dg-notice">{message}</div>}<div className="dg-demo-two dg-live-settings"><section className="dg-panel dg-demo-brand"><h2>Portal identity</h2><form onSubmit={save} className="dg-stack-form"><label>Brand name<input value={form.brand_name} onChange={e=>setForm({...form,brand_name:e.target.value})}/></label><label className="dg-logo-drop" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();uploadLogo(e.dataTransfer.files?.[0])}}><span>Portal logo</span><input aria-label="Upload a portal logo" type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>uploadLogo(e.target.files?.[0])}/>{form.logo_url?<img src={form.logo_url} alt="Current portal logo"/>:<Image/>}<b>{logoUploading?'Uploading logo…':'Drop a logo here or choose a file'}</b><small>JPG, PNG, or WebP · up to 8MB</small></label><div className="dg-color-row"><label>Primary color<input type="color" value={form.primary_color} onChange={e=>setForm({...form,primary_color:e.target.value})}/></label><label>Accent color<input type="color" value={form.accent_color} onChange={e=>setForm({...form,accent_color:e.target.value})}/></label></div><label>Typography<select value={!form.typography||form.typography==='Geist'?'Manrope':form.typography} onChange={e=>setForm({...form,typography:e.target.value})}><option value="Manrope">Unbounded + Manrope (default)</option><option value="Inter">Inter</option><option value="System">System default</option></select></label><label>Support email<input type="email" value={form.support_email} onChange={e=>setForm({...form,support_email:e.target.value})}/></label><label>Portal welcome copy<textarea rows="4" value={form.portal_copy} onChange={e=>setForm({...form,portal_copy:e.target.value})}/></label><label>Portal name<input required minLength="2" maxLength="48" pattern="[a-z0-9]+(-[a-z0-9]+)*" value={portalSlug} onChange={e=>setPortalSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g,'').replace(/--+/g,'-'))}/><small>Artist sign-in: {platformBase}/login · Staff sign-in: {platformBase}/admin</small></label><button className="dg-button">Save branding & portal URL</button></form><form onSubmit={requestDomain} className="dg-stack-form dg-domain-request"><h2>Connect a custom domain</h2><p>Use a subdomain such as <b>portal.yourlabel.com</b>. Root domains are not supported by this CNAME setup.</p><div className="dg-domain-quickstart"><b>Before you request it</b><ol><li>Open DNS settings with the company where you manage <b>yourlabel.com</b>.</li><li>Create a <b>CNAME</b> record: use <b>portal</b> as the host/name (or your chosen subdomain) and <b>wl.therecordbase.com</b> as the target/value.</li><li>Set it to <b>DNS-only</b> — turn off Cloudflare or CDN proxying until the connection is confirmed.</li><li>Enter the complete address below. We will show the exact record, verify it, and issue HTTPS automatically.</li></ol></div><label>Custom portal domain<input required placeholder="portal.yourlabel.com" value={customDomain} onChange={e=>setCustomDomain(e.target.value)}/></label><button className="dg-secondary">Save domain & show setup record</button></form>{requestedDomain&&<section className="dg-domain-instructions"><header><div><small>DNS SETUP</small><h2>Connect {requestedDomain.hostname}</h2></div><b className={`dg-pill ${requestedDomain.status==='verified'?'green':''}`}>{domainState}</b></header><p>At your DNS provider, create the record below. We check it automatically and create a free TLS certificate once it resolves.</p><div className="dg-review-grid"><div><small>Record type</small><b>{instructions.record_type||'CNAME'}</b></div><div><small>Name / host</small><b>{instructions.record_name||requestedDomain.hostname}</b></div><div><small>Target / value</small><b>{instructions.record_target||instructions.record_value||'wl.therecordbase.com'}</b></div><div><small>Proxy setting</small><b>DNS-only</b></div></div><ol><li>Open DNS settings for the domain and add this CNAME record.</li><li>Use the full hostname above if your provider asks for a name; do not proxy it through Cloudflare or another CDN while it is connecting.</li><li>Return here after saving. DistroGrid verifies DNS, issues HTTPS, and activates your portal automatically.</li></ol>{requestedDomain.last_error&&<div className="dg-notice">{requestedDomain.last_error}</div>}<button type="button" className="dg-secondary" disabled={checkingDomain||requestedDomain.status==='verified'} onClick={()=>checkDomain(requestedDomain.hostname)}>{checkingDomain?'Checking connection…':requestedDomain.status==='verified'?'Connection verified':'Check connection now'}</button><small>When connected: artists use <b>https://{requestedDomain.hostname}/login</b> and staff use <b>https://{requestedDomain.hostname}/admin</b>.</small></section>}</section><section className="dg-panel dg-health"><header><div><h2>Domain readiness</h2><p>{customBase}</p></div><b className={`dg-pill ${session.tenant.primary_domain?'green':''}`}>{domainState}</b></header>{[['Artist sign-in',`${customBase}/login`],['Staff admin',`${customBase}/admin`],['Custom domain',session.tenant.primary_domain||requestedDomain?.hostname||'Not connected'],['HTTPS certificate',requestedDomain?.certificate_status==='active'?'Active and renewing automatically':requestedDomain?.certificate_status==='provisioning'?'Issuing automatically':'Issued after CNAME verification'],['Branded email',session.tenant.email_identity?.verification?.status==='verified'?`Sending from ${session.tenant.email_identity.from_email}`:'Set up below to send from your domain']].map(([name,status])=><div key={name}><i/><span><b>{name}</b><small>{status}</small></span></div>)}</section></div><EmailIdentityPanel/></WorkspaceShell>;
+  return <WorkspaceShell {...session} basePath={basePath} active="branding" onLogout={()=>dg.logout().then(()=>nav('/'))}><DemoHeader eyebrow="WHITE-LABEL PORTAL" title="Branding & domains" description="Set your portal URL, custom domain, and the identity artists and staff see."/>{message&&<div className="dg-notice">{message}</div>}<div className="dg-demo-two dg-live-settings"><section className="dg-panel dg-demo-brand"><h2>Portal identity</h2><form onSubmit={save} className="dg-stack-form"><label>Brand name<input value={form.brand_name} onChange={e=>setForm({...form,brand_name:e.target.value})}/></label><label className="dg-logo-drop" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();uploadLogo(e.dataTransfer.files?.[0])}}><span>Portal logo</span><input aria-label="Upload a portal logo" type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>uploadLogo(e.target.files?.[0])}/>{form.logo_url?<img src={form.logo_url} alt="Current portal logo"/>:<Image/>}<b>{logoUploading?'Uploading logo…':'Drop a logo here or choose a file'}</b><small>JPG, PNG, or WebP · up to 8MB</small></label><label>Portal tab icon<input type="file" accept="image/png,image/jpeg,image/webp,image/x-icon,image/vnd.microsoft.icon" onChange={event => uploadFavicon(event.target.files?.[0])}/><small>Defaults to your portal logo.</small>{form.favicon_url && <img src={form.favicon_url} alt="Current portal tab icon" width="32" height="32"/>}</label><div className="dg-color-row"><label>Primary color<input type="color" value={form.primary_color} onChange={e=>setForm({...form,primary_color:e.target.value})}/></label><label>Accent color<input type="color" value={form.accent_color} onChange={e=>setForm({...form,accent_color:e.target.value})}/></label></div><label>Typography<select value={!form.typography||form.typography==='Geist'?'Manrope':form.typography} onChange={e=>setForm({...form,typography:e.target.value})}><option value="Manrope">Unbounded + Manrope (default)</option><option value="Inter">Inter</option><option value="System">System default</option></select></label><label>Support email<input type="email" value={form.support_email} onChange={e=>setForm({...form,support_email:e.target.value})}/></label><label>Portal welcome copy<textarea rows="4" value={form.portal_copy} onChange={e=>setForm({...form,portal_copy:e.target.value})}/></label><label>Portal name<input required minLength="2" maxLength="48" pattern="[a-z0-9]+(-[a-z0-9]+)*" value={portalSlug} onChange={e=>setPortalSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g,'').replace(/--+/g,'-'))}/><small>Artist sign-in: {platformBase}/login · Staff sign-in: {platformBase}/admin</small></label><button className="dg-button">Save branding & portal URL</button></form><form onSubmit={requestDomain} className="dg-stack-form dg-domain-request"><h2>Connect a custom domain</h2><p>Use a subdomain such as <b>portal.yourlabel.com</b>. Root domains are not supported by this CNAME setup.</p><div className="dg-domain-quickstart"><b>Before you request it</b><ol><li>Open DNS settings with the company where you manage <b>yourlabel.com</b>.</li><li>Create a <b>CNAME</b> record: use <b>portal</b> as the host/name (or your chosen subdomain) and <b>wl.therecordbase.com</b> as the target/value.</li><li>Set it to <b>DNS-only</b> — turn off Cloudflare or CDN proxying until the connection is confirmed.</li><li>Enter the complete address below. We will show the exact record, verify it, and issue HTTPS automatically.</li></ol></div><label>Custom portal domain<input required placeholder="portal.yourlabel.com" value={customDomain} onChange={e=>setCustomDomain(e.target.value)}/></label><button className="dg-secondary">Save domain & show setup record</button></form>{requestedDomain&&<section className="dg-domain-instructions"><header><div><small>DNS SETUP</small><h2>Connect {requestedDomain.hostname}</h2></div><b className={`dg-pill ${requestedDomain.status==='verified'?'green':''}`}>{domainState}</b></header><p>At your DNS provider, create the record below. We check it automatically and create a free TLS certificate once it resolves.</p><div className="dg-review-grid"><div><small>Record type</small><b>{instructions.record_type||'CNAME'}</b></div><div><small>Name / host</small><b>{instructions.record_name||requestedDomain.hostname}</b></div><div><small>Target / value</small><b>{instructions.record_target||instructions.record_value||'wl.therecordbase.com'}</b></div><div><small>Proxy setting</small><b>DNS-only</b></div></div><ol><li>Open DNS settings for the domain and add this CNAME record.</li><li>Use the full hostname above if your provider asks for a name; do not proxy it through Cloudflare or another CDN while it is connecting.</li><li>Return here after saving. DistroGrid verifies DNS, issues HTTPS, and activates your portal automatically.</li></ol>{requestedDomain.last_error&&<div className="dg-notice">{requestedDomain.last_error}</div>}<button type="button" className="dg-secondary" disabled={checkingDomain||requestedDomain.status==='verified'} onClick={()=>checkDomain(requestedDomain.hostname)}>{checkingDomain?'Checking connection…':requestedDomain.status==='verified'?'Connection verified':'Check connection now'}</button><small>When connected: artists use <b>https://{requestedDomain.hostname}/login</b> and staff use <b>https://{requestedDomain.hostname}/admin</b>.</small></section>}</section><section className="dg-panel dg-health"><header><div><h2>Domain readiness</h2><p>{customBase}</p></div><b className={`dg-pill ${session.tenant.primary_domain?'green':''}`}>{domainState}</b></header>{[['Artist sign-in',`${customBase}/login`],['Staff admin',`${customBase}/admin`],['Custom domain',session.tenant.primary_domain||requestedDomain?.hostname||'Not connected'],['HTTPS certificate',requestedDomain?.certificate_status==='active'?'Active and renewing automatically':requestedDomain?.certificate_status==='provisioning'?'Issuing automatically':'Issued after CNAME verification'],['Branded email',session.tenant.email_identity?.verification?.status==='verified'?`Sending from ${session.tenant.email_identity.from_email}`:'Set up below to send from your domain']].map(([name,status])=><div key={name}><i/><span><b>{name}</b><small>{status}</small></span></div>)}</section></div><EmailIdentityPanel/></WorkspaceShell>;
 }
 
 function WorkspaceOperations({type}) {
@@ -885,13 +902,47 @@ export default function DistroGridApp({ initialPortalContext = null, portalSlug 
     setMeta('meta[name="twitter:description"]', 'content', description);
     setMeta('meta[name="twitter:image"]', 'content', socialImage);
     setMeta('meta[name="twitter:image:alt"]', 'content', 'DistroGrid music distribution infrastructure');
+    const structuredData = publicPage ? document.createElement('script') : null;
+    if (structuredData) {
+      structuredData.type = 'application/ld+json';
+      structuredData.textContent = JSON.stringify([
+        { '@context': 'https://schema.org', '@type': 'Organization', name: 'DistroGrid', url: 'https://distrogrid.therecordbase.com', parentOrganization: { '@type': 'Organization', name: 'The Record Base', url: 'https://therecordbase.com' } },
+        { '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'DistroGrid', applicationCategory: 'BusinessApplication', operatingSystem: 'Web', url: canonical, description },
+      ]);
+      document.head.appendChild(structuredData);
+    }
+    const portalIcon = branding.favicon_url || branding.logo_url;
+    let icon = document.querySelector('link[rel="icon"]');
+    const originalIcon = icon?.getAttribute('href');
+    const originalType = icon?.getAttribute('type');
+    if (portalIcon) {
+      if (!icon) {
+        icon = document.createElement('link');
+        icon.rel = 'icon';
+        document.head.appendChild(icon);
+      }
+      icon.setAttribute('href', portalIcon);
+      icon.removeAttribute('type');
+      icon.setAttribute('data-distrogrid-favicon', 'true');
+    }
     const root = document.documentElement;
     if (branding.primary_color) root.style.setProperty('--dg-violet', branding.primary_color);
     if (branding.accent_color) root.style.setProperty('--dg-mint', branding.accent_color);
     const [bodyFont, headingFont] = {Inter:["'Inter'","'Inter'"],System:['system-ui','system-ui']}[branding.typography] || ["'Manrope'","'Unbounded'"];
     root.style.setProperty('--dg-font-family', bodyFont);
     root.style.setProperty('--dg-heading-family', headingFont);
-    return()=>{['--dg-violet','--dg-mint','--dg-font-family','--dg-heading-family'].forEach(name=>root.style.removeProperty(name))};
+    return () => {
+      structuredData?.remove();
+      ['--dg-violet', '--dg-mint', '--dg-font-family', '--dg-heading-family'].forEach(name => root.style.removeProperty(name));
+      if (portalIcon && icon) {
+        if (originalIcon === undefined) icon.remove();
+        else {
+          if (originalIcon === null) icon.removeAttribute('href'); else icon.setAttribute('href', originalIcon);
+          if (originalType) icon.setAttribute('type', originalType); else icon.removeAttribute('type');
+          icon.removeAttribute('data-distrogrid-favicon');
+        }
+      }
+    };
   },[portalContext,location.pathname]);
   if(portalLoading) return <div className="dg-loading"><div/></div>;
   const tenantPortal = Boolean(portalContext);
@@ -936,6 +987,7 @@ export default function DistroGridApp({ initialPortalContext = null, portalSlug 
     <Route path="/admin/workspace/catalog" element={<WorkspaceGate staff><WorkspaceOperations type="catalog"/></WorkspaceGate>}/>
     <Route path="/admin/workspace/delivery" element={<WorkspaceGate staff><WorkspaceOperations type="delivery"/></WorkspaceGate>}/>
     <Route path="/admin/workspace/settings" element={<WorkspaceGate staff><WorkspaceSettings/></WorkspaceGate>}/>
+    <Route path="/admin/workspace/send-email" element={<WorkspaceGate staff><WorkspaceSendEmail/></WorkspaceGate>}/>
     <Route path="/admin/workspace/branding" element={<WorkspaceGate staff><WorkspaceBranding/></WorkspaceGate>}/>
     <Route path="/admin/workspace/api" element={<WorkspaceGate staff><WorkspaceApi/></WorkspaceGate>}/>
     <Route path="*" element={<Navigate to={tenantPortal?'/signin':'/'} replace/>}/>
@@ -1134,6 +1186,56 @@ function WorkspaceBilling() {
       {billing.can_manage && billing.can_change_plan && !!billing.plan_options?.length && !['past_due', 'unpaid', 'incomplete'].includes(billing.subscription_status) && <PlanChangePanel billing={billing} onChanged={async message => { await load(); setNotice(message); }} />}
       <section className="dg-panel"><header><div><h2>Invoices</h2><p>Receipts from Stripe</p></div></header>{billing.invoices.length ? <div className="dg-settings-list">{billing.invoices.map(invoice => <div key={invoice.id}><span>DG</span><div><b>{invoice.number || 'Invoice'} · {money(invoice.amount_paid || invoice.amount_due)}</b><small>{shortDate(invoice.created)}</small></div><em className={invoice.status === 'paid' ? 'ok' : ''}>{invoice.status}</em>{invoice.hosted_invoice_url && <a className="dg-link-inline" href={invoice.hosted_invoice_url} target="_blank" rel="noreferrer">View</a>}</div>)}</div> : <div className="dg-empty"><FileAudio2 /><b>No invoices yet</b><p>Invoices appear here after your first payment.</p></div>}</section>
     </div>}
+  </WorkspaceShell>;
+}
+
+function WorkspaceSendEmail() {
+  const nav = useNavigate();
+  const [session, setSession] = useState(null);
+  const [compose, setCompose] = useState(null);
+  const [form, setForm] = useState({ recipient_user_id: '', subject: '', body: '' });
+  const [message, setMessage] = useState('');
+  const [sending, setSending] = useState(false);
+  const [sendKey, setSendKey] = useState(() => (window.crypto?.randomUUID?.() || `portal-email-${Date.now()}-${Math.random().toString(36).slice(2)}`));
+
+  useEffect(() => {
+    dg.getMe().then(({ data }) => {
+      setSession(data);
+      if (tenantCan(data.user, 'emails:send') && !isArtistAccount(data.user)) {
+        return dg.getPortalEmailCompose().then(({ data: details }) => setCompose(details));
+      }
+    }).catch(error => setMessage(errorText(error, 'Could not load portal email settings.')));
+  }, []);
+
+  const send = async event => {
+    event.preventDefault();
+    setSending(true);
+    setMessage('');
+    try {
+      const { data } = await dg.sendTenantPortalEmail({ ...form, idempotency_key: sendKey });
+      setMessage(data.message);
+      setForm({ recipient_user_id: '', subject: '', body: '' });
+      setSendKey((window.crypto?.randomUUID?.() || `portal-email-${Date.now()}-${Math.random().toString(36).slice(2)}`));
+    } catch (error) { setMessage(errorText(error, 'Could not send this portal email.')); }
+    finally { setSending(false); }
+  };
+
+  if (!session) return message ? <div className="dg-notice">{message}</div> : <div className="dg-loading"><div/></div>;
+  if (isArtistAccount(session.user) || !tenantCan(session.user, 'emails:send')) return <Navigate to="/admin/workspace" replace/>;
+  return <WorkspaceShell {...session} basePath="/admin/workspace" active="send-email" onLogout={() => dg.logout().then(() => nav('/'))}>
+    <DemoHeader eyebrow="PORTAL COMMUNICATIONS" title="Send email" description="Send a one-to-one operational message from your verified portal sender."/>
+    {message && <div className="dg-notice" role="status">{message}</div>}
+    <section className="dg-panel dg-demo-brand"><h2>Compose operational email</h2>
+      <p>Use for release, account, payout or support updates to active portal users.</p>
+      {!compose ? <p>Loading sender details…</p> : !compose.ready ? <div className="dg-callout"><CircleAlert/><span>Verify your branded sender before sending.</span>{tenantCan(session.user, 'branding:manage') && <Link to="/admin/workspace/branding">Set up sender</Link>}</div> :
+        <form className="dg-stack-form" onSubmit={send}>
+          <label>Recipient<select required value={form.recipient_user_id} onChange={event => setForm({ ...form, recipient_user_id: event.target.value })}><option value="">Choose an active portal user</option>{compose.recipients.map(member => <option key={member.id} value={member.id}>{member.name} · {member.email}</option>)}</select></label>
+          <label>Subject<input required maxLength={180} value={form.subject} onChange={event => setForm({ ...form, subject: event.target.value })}/></label>
+          <label>Message<textarea required rows={9} maxLength={6000} value={form.body} onChange={event => setForm({ ...form, body: event.target.value })}/></label>
+          <small>Sending from {compose.from_email}. Messages are logged for your tenant.</small>
+          <button className="dg-button" disabled={sending}><Send/>{sending ? 'Sending…' : 'Send email'}</button>
+        </form>}
+    </section>
   </WorkspaceShell>;
 }
 

@@ -48,6 +48,11 @@ export const uploadBrandingLogo = (file, onUploadProgress) => {
   const data = new FormData(); data.append('file', file);
   return distroGridApi.post('/tenant/branding/logo', data, { headers: { 'Content-Type': 'multipart/form-data' }, onUploadProgress });
 };
+export const uploadBrandingFavicon = (file, onUploadProgress) => {
+  const data = new FormData();
+  data.append('file', file);
+  return distroGridApi.post('/tenant/branding/favicon', data, { headers: { 'Content-Type': 'multipart/form-data' }, onUploadProgress });
+};
 export const updatePortalSlug = (portal_slug) => distroGridApi.patch('/tenant/portal-slug', { portal_slug });
 export const requestPortalDomain = (hostname) => distroGridApi.post('/tenant/portal-domain', { hostname });
 export const checkPortalDomain = (hostname) => distroGridApi.post('/tenant/portal-domain/check', { hostname });
@@ -84,6 +89,8 @@ export const openBillingPortal = () => distroGridApi.post('/tenant/billing/porta
 export const cancelBilling = (reason) => distroGridApi.post('/tenant/billing/cancel', { reason: reason || null });
 export const resumeBilling = () => distroGridApi.post('/tenant/billing/resume');
 export const changePlan = (portal_plan, billing_cycle) => distroGridApi.post('/tenant/billing/plan', { portal_plan, billing_cycle });
+export const getPortalEmailCompose = () => distroGridApi.get('/tenant/emails/compose');
+export const sendTenantPortalEmail = (payload) => distroGridApi.post('/tenant/emails/send', payload);
 export const getEmailIdentity = () => distroGridApi.get('/tenant/email-identity');
 export const saveEmailIdentity = (payload) => distroGridApi.put('/tenant/email-identity', payload);
 export const verifyEmailIdentity = () => distroGridApi.post('/tenant/email-identity/verify');

@@ -1128,6 +1128,7 @@ export const adminAPI = {
   getDistroGridApiCustomers: () => api.get('/distrogrid/admin/api-customers'),
   createDistroGridApiKey: (tenantId, data) => api.post(`/distrogrid/admin/tenants/${tenantId}/keys`, data),
   revokeDistroGridApiKey: (keyId, data) => api.post(`/distrogrid/admin/api-keys/${keyId}/revoke`, data),
+  updateDistroGridTenantCapacity: (tenantId, data) => api.patch(`/distrogrid/admin/tenants/${tenantId}/capacity`, data),
   setDistroGridTenantDomain: (tenantId, data) => api.put(`/distrogrid/admin/tenants/${tenantId}/domain`, data),
   setDistroGridTenantPortalSlug: (tenantId, data) => api.put(`/distrogrid/admin/tenants/${tenantId}/portal-slug`, data),
   getDistroGridPricing: () => api.get('/distrogrid/admin/pricing'),

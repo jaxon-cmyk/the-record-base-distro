@@ -90,6 +90,7 @@ def decide(release, context, config):
         checks.append({"code": code, "result": "pass" if passed else failure, "reason": reason})
 
     check("staff_hold", not release.get("auto_review_manual_hold"), "Staff requested a manual decision.")
+    check("distrogrid_staff_review", not release.get("distrogrid_quality_queue_at"), "DistroGrid label approvals require a staff decision in the TRB queue.")
     check("account", context.get("owner_clear") is True, "Account permissions or restrictions need staff review.")
     check("verification", str(release.get("verification_status") or "").lower() not in {"requested", "responded", "internal_review"}, "Artist verification requires staff review.")
     check("escalation", release.get("senior_review_status") != "escalated", "This release is escalated for senior review.")

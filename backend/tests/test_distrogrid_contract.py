@@ -203,3 +203,188 @@ def test_tenant_portal_slug_routing_and_custom_domain_controls_are_wired():
     assert 'form onSubmit={requestDomain}' in portal
     assert 'Save domain & show setup record' in portal
     assert 'Portal URL name' in admin and 'Set portal URL' in admin
+
+
+def test_incomplete_drafts_can_be_saved_repeatedly_before_submission_validation():
+    """Saving a draft must not require the fields enforced only on submit."""
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    assert 'title: Optional[str] = Field(default=None, max_length=200)' in source
+    assert 'label_name: Optional[str] = Field(default=None, max_length=160)' in source
+    assert 'title: Optional[str] = Field(default=None, min_length=1, max_length=200)' not in source
+    assert 'label_name: Optional[str] = Field(default=None, min_length=1, max_length=160)' not in source
+    assert 'validation_error = release_is_ready_for_label_review(release)' in source
+
+
+def test_tenant_staff_can_browse_the_catalog_but_only_approve_the_submission_queue():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    ui = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "DistroGridApp.js").read_text(encoding="utf-8")
+    assert '"owner": TENANT_PERMISSIONS - {"releases:create"}' in source
+    assert '"admin": TENANT_PERMISSIONS - {"releases:create"}' in source
+    assert '"staff": {"releases:view", "releases:approve", "artists:manage"}' in source
+    assert 'RELEASE_WRITE_ROLES = ARTIST_ROLES' in source
+    assert 'permissions.discard("releases:create")' in source
+    assert 'queue_only=False' in source
+    assert "const queue=artistAccount?releases:releases.filter(r=>r.distrogrid_label_status==='submitted');" in ui
+    assert 'decision: Literal["approve", "request_changes", "reject"]' in source
+    assert 'A reason is required for this decision' in source
+    assert 'const canCreateRelease = user => isArtistAccount(user)' in ui
+    assert "const title=artistAccount?'Releases':'Release queue'" in ui
+    assert "decide('reject')" in ui
+
+
+def test_label_approval_requires_trb_staff_queue_review_before_delivery():
+    """A tenant approval must become the normal TRB queue item, never an export."""
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    server = (REPO_ROOT / "backend" / "server.py").read_text(encoding="utf-8")
+    portal = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "DistroGridApp.js").read_text(encoding="utf-8")
+
+    assert '"status": "pending", "moderation_status": "PENDING"' in source
+    assert '"distrogrid_quality_queue_at": timestamp' in source
+    assert "Do not advance them through the automatic" in source
+    assert 'query = {"status": "pending"}' in server
+    assert 'check("distrogrid_staff_review", not release.get("distrogrid_quality_queue_at")' in (REPO_ROOT / "backend" / "release_auto_review.py").read_text(encoding="utf-8")
+    assert '"status": "approved"' in server
+    assert '"status": {"$in": ["approved", "dummy_store_accepted"]}' in server
+    assert "Approved releases then move through quality checks and TRB staff review before delivery." in portal
+    assert "Checks run automatically; staff approves" in portal
+
+
+def test_portal_operational_email_is_verified_scoped_and_audited():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    portal = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "DistroGridApp.js").read_text(encoding="utf-8")
+    api = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "api.js").read_text(encoding="utf-8")
+    assert "emails:send" in module_constants()["TENANT_PERMISSIONS"]
+    assert '@router.post("/tenant/emails/send")' in source
+    assert 'recipient_user_id' in source
+    assert '"tenant_id": user["tenant_id"]' in source
+    assert 'verification.get("status") != "verified"' in source
+    assert 'idempotency_key' in source
+    assert 'db.distrogrid_portal_email_log' in source
+    assert 'include_standard_footer=False' in source
+    assert 'sendTenantPortalEmail' in api
+    assert 'Send email' in portal
+    assert 'one-to-one operational message' in portal
+
+
+def test_tenant_lifecycle_email_uses_portal_links_and_never_changes_release_state():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    portal = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "DistroGridApp.js").read_text(encoding="utf-8")
+    server = (REPO_ROOT / "backend" / "server.py").read_text(encoding="utf-8")
+    assert 'def tenant_portal_base_url(tenant: dict)' in source
+    assert 'def tenant_portal_url(tenant: dict, path: str)' in source
+    assert 'def tenant_transactional_email_ready(tenant: dict)' in source
+    assert 'verification.get("status") == "verified"' in source
+    assert 'async def notify_release_lifecycle(' in source
+    assert 'background_tasks.add_task(notify_release_lifecycle' in source
+    assert 'tenant_portal_url(tenant, f"/admin/workspace/releases/{release_id}")' in source
+    assert 'tenant_portal_url(tenant, f"/workspace/releases/{release_id}")' in source
+    assert 'data.invite_url||' in portal
+    assert 'Invitation email sent from your verified portal sender.' in portal
+    assert 'text: Optional[str] = None' in server
+
+
+def test_artist_home_hides_tenant_operations_and_prioritizes_release_upload():
+    ui = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "DistroGridApp.js").read_text(encoding="utf-8")
+    assert "const artistAccount=isArtistAccount(session.user);" in ui
+    assert "Upload your release today." in ui
+    assert "{!artistAccount&&<aside className=\"dg-panel dg-health\"" in ui
+    assert "artistAccount?<section className=\"dg-entitlement-card\"" in ui
+
+
+def test_admin_can_apply_a_tenant_specific_artist_capacity():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    admin = (REPO_ROOT / "frontend" / "src" / "pages" / "admin" / "DistroGrid.js").read_text(encoding="utf-8")
+    api = (REPO_ROOT / "frontend" / "src" / "lib" / "api.js").read_text(encoding="utf-8")
+    assert 'class AdminTenantCapacityUpdate(BaseModel)' in source
+    assert '@router.patch("/admin/tenants/{tenant_id}/capacity")' in source
+    assert 'tenant.get("artist_limit") if tenant and tenant.get("artist_limit") is not None' in source
+    assert '"artists": artist_limit' in source
+    assert 'updateDistroGridTenantCapacity' in api
+    assert 'Artist limit' in admin
+
+
+def test_branded_portal_uses_the_uploaded_favicon_or_logo_as_a_tab_icon():
+    portal = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "DistroGridApp.js").read_text(encoding="utf-8")
+    assert "document.querySelector('link[rel=\"icon\"]')" in portal
+    assert "const portalIcon = branding.favicon_url || branding.logo_url;" in portal
+    assert "data-distrogrid-favicon" in portal
+
+
+def test_custom_domains_have_automatic_dns_and_certificate_provisioning_contracts():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    portal = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "DistroGridApp.js").read_text(encoding="utf-8")
+    worker = (REPO_ROOT / "ops" / "deploy" / "provision-distrogrid-domains.py").read_text(encoding="utf-8")
+    provisioner = (REPO_ROOT / "ops" / "deploy" / "provision-white-label-domain.sh").read_text(encoding="utf-8")
+    service = (REPO_ROOT / "ops" / "systemd" / "therecordbase-distrogrid-domain-provision.service").read_text(encoding="utf-8")
+    timer = (REPO_ROOT / "ops" / "systemd" / "therecordbase-distrogrid-domain-provision.timer").read_text(encoding="utf-8")
+    assert 'DOMAIN_CNAME_TARGET' in source
+    assert 'domain_connection_instructions' in source
+    assert '@router.post("/tenant/portal-domain/check")' in source
+    assert '@router.post("/internal/domains/{tenant_id}/provision-result")' in source
+    assert 'secrets.compare_digest' in source
+    assert 'status": "verified"' in source
+    assert 'Connect a custom domain' in portal
+    assert 'Check connection now' in portal
+    assert 'DNS-only' in portal
+    assert 'checkPortalDomain' in portal
+    assert 'No tenant input is ever interpolated into a shell command.' in worker
+    assert 'X-DistroGrid-Domain-Token' in worker
+    assert '[PROVISIONER, hostname, TARGET]' in worker
+    assert '--non-interactive --agree-tos --keep-until-expiring' in provisioner
+    assert 'temporary HTTP-only vhost before ACME runs' in provisioner
+    assert 'User=root' in service
+    assert 'OnUnitActiveSec=10min' in timer
+
+
+def test_tenant_can_claim_only_its_own_managed_therecordbase_portal_hostname():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    assert 'MANAGED_PORTAL_DOMAIN_SUFFIX = ".therecordbase.com"' in source
+    assert 'def is_managed_portal_hostname(tenant: dict, hostname: str)' in source
+    assert 'host == f"{slug}{MANAGED_PORTAL_DOMAIN_SUFFIX}"' in source
+    assert 'host.endswith(MANAGED_PORTAL_DOMAIN_SUFFIX) and not is_managed_portal_hostname(tenant, host)' in source
+
+
+def test_managed_therecordbase_portals_load_the_white_label_frontend():
+    host_routing = (REPO_ROOT / "frontend" / "src" / "lib" / "portalHost.js").read_text(encoding="utf-8")
+    assert 'RESERVED_RECORD_BASE_SUBDOMAINS' in host_routing
+    assert 'isManagedDistroGridPortalSubdomain' in host_routing
+    assert 'isPortalSubdomain(host) || isManagedDistroGridPortalSubdomain(host)' in host_routing
+
+
+def test_distrogrid_has_a_separate_public_search_identity_and_private_portals_are_noindex():
+    server = (REPO_ROOT / "backend" / "server.py").read_text(encoding="utf-8")
+    portal = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "DistroGridApp.js").read_text(encoding="utf-8")
+    document_meta = (REPO_ROOT / "frontend" / "src" / "components" / "useDocumentMeta.js").read_text(encoding="utf-8")
+    assert 'DISTROGRID_PUBLIC_HOSTNAME = "distrogrid.therecordbase.com"' in server
+    assert 'def build_distrogrid_sitemap_entries()' in server
+    assert 'def is_distrogrid_tenant_hostname(hostname: str)' in server
+    assert 'Sitemap: {DISTROGRID_PUBLIC_URL}/sitemap.xml' in server
+    assert 'entries = build_distrogrid_sitemap_entries()' in server
+    assert "publicPage ? document.createElement('script')" in portal
+    assert 'DistroGrid — Music distribution infrastructure' in portal
+    assert 'DistroGrid API — Build your distribution product' in portal
+    assert "publicPage ? 'index,follow' : 'noindex,follow'" in portal
+    assert "'@type': 'SoftwareApplication'" in portal
+    assert 'canonicalPath' in document_meta
+    nginx_template = (REPO_ROOT / "ops" / "nginx" / "white-label-portal.example.conf").read_text(encoding="utf-8")
+    assert 'location = /robots.txt' in nginx_template
+    assert 'Disallow: /' in nginx_template
+
+
+def test_branding_logo_is_a_validated_tenant_upload_not_an_external_link():
+    source = SOURCE_PATH.read_text(encoding="utf-8")
+    server = (REPO_ROOT / "backend" / "server.py").read_text(encoding="utf-8")
+    portal = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "DistroGridApp.js").read_text(encoding="utf-8")
+    api = (REPO_ROOT / "frontend" / "src" / "distrogrid" / "api.js").read_text(encoding="utf-8")
+    assert '@router.post("/tenant/branding/logo")' in source
+    assert 'DistroGrid logo uploads are not configured' in source
+    assert 'tenant.branding.logo_uploaded' in source
+    assert 'branding_logo_uploader=store_distrogrid_branding_logo' in server
+    assert 'DISTROGRID_BRANDING_UPLOAD_DIR' in server
+    assert 'url_prefix="/uploads/distrogrid-branding"' in server
+    assert 'label="Portal logo"' in server
+    assert 'uploadBrandingLogo' in api
+    assert 'Drop a logo here or choose a file' in portal
+    assert 'image/jpeg,image/png,image/webp' in portal
+    assert 'Before you request it' in portal
+    assert 'wl.therecordbase.com' in portal
